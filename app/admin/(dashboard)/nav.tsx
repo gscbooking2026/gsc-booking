@@ -30,6 +30,7 @@ export function DashboardNav({ session }: { session: AdminSession }) {
   const pathname = usePathname();
   const router = useRouter();
   const visibleItems = filter(NAV_ITEMS, (item) => some(item.permissions, (p) => includes(session.permissions, p)));
+  const profileActive = pathname === "/admin/profile";
 
   async function handleLogout() {
     const supabase = createClient();
@@ -70,8 +71,16 @@ export function DashboardNav({ session }: { session: AdminSession }) {
       </nav>
 
       <div className="mt-6 border-t border-[#E4E1DA] pt-4">
-        <div className="mb-2 truncate px-1 text-[12px] font-semibold text-[#16151F]">{session.displayName}</div>
-        <div className="mb-3 truncate px-1 text-[11px] text-[#8A8598]">{session.roleName}</div>
+        <Link
+          href="/admin/profile"
+          className={cn(
+            "mb-3 block rounded-[10px] px-1 py-1.5 hover:bg-[#F5F6F8]",
+            profileActive && "bg-[#F5F6F8]",
+          )}
+        >
+          <div className="truncate text-[12px] font-semibold text-[#16151F]">{session.displayName}</div>
+          <div className="truncate text-[11px] text-[#8A8598]">{session.roleName}</div>
+        </Link>
         <button
           onClick={handleLogout}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8]"
