@@ -1,0 +1,232 @@
+"use client";
+
+import { useState } from "react";
+import { filter, map, groupBy, includes, xor } from "lodash-es";
+import useSWR from "swr";
+import { toast } from "sonner";
+import { Eye, ShieldCheck } from "lucide-react";
+import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+  SheetClose,
+} from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { fetcher } from "@/lib/fetcher";
+import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+
+type RoleRow = {
+  id: string;
+  name: string;
+  description: string | null;
+  isSystem: boolean;
+  permissions: { permissionId: string }[];
+};
+
+type Permission = { id: string; code: string; name: string; groupName: string | null };
+
+export function RolesClient() {
+  const { data, isLoading, mutate } = useSWR<{ roles: RoleRow[] }>("/api/admin/roles", fetcher, {
+    onError: () => toast.error("Failed to load roles."),
+  });
+  const { data: permissionData, isLoading: permissionsLoading } = useSWR<{ permissions: Permission[] }>(
+    "/api/admin/permissions",
+    fetcher,
+    { onError: () => toast.error("Failed to load permissions.") },
+  );
+  const roles = data?.roles ?? [];
+  const permissions = permissionData?.permissions ?? [];
+  const groupedPermissions = groupBy(permissions, (p) => p.groupName ?? "Other");
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<RoleRow | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [viewTarget, setViewTarget] = useState<RoleRow | null>(null);
+
+  function openEdit(role: RoleRow) {
+    setEditing(role);
+    setSelectedIds(map(role.permissions, (p) => p.permissionId));
+    setDrawerOpen(true);
+  }
+
+  function togglePermission(id: string) {
+    setSelectedIds((prev) => xor(prev, [id]));
+  }
+
+  async function handleSave() {
+    if (!editing) return;
+    setSaving(true);
+    const res = await fetch(`/api/admin/roles/${editing.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ permissionIds: selectedIds }),
+    });
+    setSaving(false);
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to save permissions.");
+      return;
+    }
+
+    toast.success("Permissions updated.");
+    setDrawerOpen(false);
+    mutate();
+  }
+
+  return (
+    <div>
+      <div className="mb-4">
+        <p className="text-[13px] text-[#6B685F]">
+          {isLoading ? <ListCountSkeleton /> : `${roles.length} role${roles.length === 1 ? "" : "s"}`}
+        </p>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Description</TableHead>
+              <TableHead>Permissions</TableHead>
+              <TableHead className="w-[100px]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? <TableSkeletonRows columns={4} /> : null}
+            {map(roles, (r) => (
+              <TableRow key={r.id} className="cursor-pointer" onClick={() => setViewTarget(r)}>
+                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="text-[#6B685F]">{r.description ?? "—"}</TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {r.permissions.length} of {permissions.length}
+                </TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewTarget(r);
+                    }}
+                    aria-label={`View ${r.name}`}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={(e) => {
+   e.stopPropagation();
+   openEdit(r);
+ }} aria-label={`Edit permissions for ${r.name}`}>
+                    <ShieldCheck className="h-4 w-4" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!isLoading && roles.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={4} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  No roles yet.
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{editing?.name} Permissions</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-5 px-4">
+            {permissionsLoading
+              ? map([0, 1], (g) => (
+                  <div key={g} className="space-y-2">
+                    <Skeleton className="h-3 w-24" />
+                    <div className="space-y-2">
+                      {map([0, 1, 2], (i) => (
+                        <div
+                          key={i}
+                          className="flex items-start gap-2.5 rounded-lg border border-[#E4E1DA] px-3 py-2.5"
+                        >
+                          <Skeleton className="mt-0.5 h-4 w-4 rounded" />
+                          <Skeleton className="h-3.5 w-40" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              : null}
+            {map(Object.entries(groupedPermissions), ([groupName, perms]) => (
+              <div key={groupName} className="space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">{groupName}</div>
+                <div className="space-y-2">
+                  {map(perms, (p) => (
+                    <label
+                      key={p.id}
+                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-[#E4E1DA] px-3 py-2.5"
+                    >
+                      <Checkbox
+                        checked={includes(selectedIds, p.id)}
+                        onCheckedChange={() => togglePermission(p.id)}
+                        className="mt-0.5"
+                      />
+                      <span className="text-[13px]">{p.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!permissionsLoading && permissions.length === 0 ? (
+              <p className="text-[13px] text-[#8A8598]">No permissions defined.</p>
+            ) : null}
+          </div>
+          <SheetFooter>
+            <Button onClick={handleSave} disabled={saving || permissionsLoading} variant="gradient">
+              {saving ? "Saving…" : "Save"}
+            </Button>
+            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <RecordViewDialog
+        open={!!viewTarget}
+        onOpenChange={(open) => !open && setViewTarget(null)}
+        title={viewTarget?.name ?? ""}
+        subtitle="Role"
+        status={viewTarget ? roleStatus(viewTarget) : null}
+        fields={viewTarget ? roleFields(viewTarget, permissions) : []}
+      />
+    </div>
+  );
+}
+
+function roleFields(r: RoleRow, permissions: Permission[]): ViewField[] {
+  const grantedIds = map(r.permissions, (rp) => rp.permissionId);
+  const granted = filter(permissions, (p) => includes(grantedIds, p.id));
+  return [
+    { label: "Name", value: r.name },
+    { label: "Permissions", value: `${r.permissions.length} of ${permissions.length}` },
+    { label: "Description", value: r.description, wide: true },
+    { label: "Granted", value: map(granted, (p) => p.name).join(", "), wide: true, section: "Permissions" },
+  ];
+}
+
+function roleStatus(r: RoleRow): ViewStatus {
+  return r.isSystem ? { label: "System role", tone: "neutral" } : { label: "Custom role", tone: "positive" };
+}

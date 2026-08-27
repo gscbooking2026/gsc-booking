@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Kantumruy+Pro:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="gsc-system.css">
+<style>
+  body { width:390px; }
+  .center-wrap { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:80px 30px; }
+  .spinner { width:64px; height:64px; border-radius:50%; border:5px solid #EDE8FB; border-top-color:var(--brand-blue); margin-bottom:28px; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .proc-title { font-family:'Archivo Black',sans-serif; font-size:20px; text-transform:uppercase; margin-bottom:10px; }
+  .proc-sub { font-size:13.5px; color:var(--text-secondary); line-height:1.5; max-width:280px; }
+  .proc-ref { margin-top:24px; font-size:12px; color:var(--text-tertiary); background:var(--surface-card); border:1px solid var(--border-default); padding:8px 14px; border-radius:999px; }
+</style>
+</head>
+<body>
+  <div class="m-topbar"><span>9:41</span><span>••••  📶  🔋</span></div>
+  <div class="center-wrap">
+    <div class="spinner"></div>
+    <div class="proc-title">Confirming Your <span class="gradient-text">Payment</span></div>
+    <div class="proc-sub">Hang tight — we're verifying your ABA payment. This usually takes a few seconds.</div>
+    <div class="proc-ref">Ref: ABA-8821-4471</div>
+  </div>
+</body></html>

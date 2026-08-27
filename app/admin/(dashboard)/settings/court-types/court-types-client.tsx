@@ -1,0 +1,374 @@
+"use client";
+
+import { useState } from "react";
+import { map } from "lodash-es";
+import useSWR from "swr";
+import { toast } from "sonner";
+import { fetcher } from "@/lib/fetcher";
+import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { ActorCell } from "../../_components/actor-cell";
+import { Eye, Plus, Pencil, Trash, Clock } from "lucide-react";
+import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
+import { CourtTypeSlotsSheet } from "./court-type-slots-sheet";
+import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+  SheetClose,
+} from "@/components/ui/sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
+
+type RateRange = { min: string; max: string } | null;
+
+type CourtType = {
+  id: string;
+  name: string;
+  internalNote: string | null;
+  /** Number of hours open across the day — pricing is set per hour, in the slots sheet. */
+  openHours: number;
+  /** Earliest and latest open hour, as "HH:MM". */
+  availableHours: { from: string; to: string } | null;
+  weekdayFullCourtRate: RateRange;
+  weekdayPerPersonRate: RateRange;
+  deletedAt: string | null;
+  createdByName: string | null;
+  updatedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  _count: { courts: number };
+};
+
+export function CourtTypesClient() {
+  const { data, isLoading, mutate } = useSWR<{ courtTypes: CourtType[] }>(
+    "/api/admin/court-types",
+    fetcher,
+    { onError: () => toast.error("Failed to load court types.") },
+  );
+  const courtTypes = data?.courtTypes ?? [];
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<CourtType | null>(null);
+  const [name, setName] = useState("");
+  const [internalNote, setInternalNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CourtType | null>(null);
+  const [slotsTarget, setSlotsTarget] = useState<CourtType | null>(null);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<CourtType | null>(null);
+
+  function openCreate() {
+    setEditing(null);
+    setName("");
+    setInternalNote("");
+    setDrawerOpen(true);
+  }
+
+  function openEdit(courtType: CourtType) {
+    setEditing(courtType);
+    setName(courtType.name);
+    setInternalNote(courtType.internalNote ?? "");
+    setDrawerOpen(true);
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    const url = editing ? `/api/admin/court-types/${editing.id}` : "/api/admin/court-types";
+    const method = editing ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, internalNote: internalNote || null }),
+    });
+    setSaving(false);
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to save.");
+      return;
+    }
+
+    toast.success(editing ? "Court type updated." : "Court type created.");
+    setDrawerOpen(false);
+    mutate();
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/admin/court-types/${deleteTarget.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to delete.");
+      setDeleteTarget(null);
+      return;
+    }
+    toast.success("Court type deleted.");
+    setDeleteTarget(null);
+    mutate();
+  }
+
+  const canSave = saving || !name.trim();
+
+  return (
+    <div>
+      <div className="mb-4 flex items-center justify-between">
+        <p className="text-[13px] text-[#6B685F]">
+          {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
+            <Trash className="h-4 w-4" />
+            Deleted Items
+          </Button>
+          <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
+            <Plus className="h-4 w-4" />
+            Add Court Type
+          </Button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Available Hours</TableHead>
+              <TableHead>Open Hours</TableHead>
+              <TableHead>Weekday Rates</TableHead>
+              <TableHead>Courts</TableHead>
+              <TableHead>Created By</TableHead>
+              <TableHead>Updated By</TableHead>
+              <TableHead className="w-[100px]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
+            {map(courtTypes, (ct) => (
+              <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
+                <TableCell className="font-medium">{ct.name}</TableCell>
+                <TableCell className="whitespace-nowrap text-[#6B685F]">
+                  {ct.availableHours ? (
+                    `${hhmmTo12Hour(ct.availableHours.from)} – ${hhmmTo12Hour(ct.availableHours.to)}`
+                  ) : (
+                    <span className="text-[#8A8598]">—</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : <span className="text-[#8A8598]">None open</span>}
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  <RateCell fullCourtRate={ct.weekdayFullCourtRate} perPersonRate={ct.weekdayPerPersonRate} />
+                </TableCell>
+                <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
+                <ActorCell name={ct.createdByName} at={ct.createdAt} />
+                <ActorCell name={ct.updatedByName} at={ct.updatedAt} />
+                <TableCell className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSlotsTarget(ct);
+                    }}
+                    aria-label={`Manage slot times for ${ct.name}`}
+                  >
+                    <Clock className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewTarget(ct);
+                    }}
+                    aria-label={`View ${ct.name}`}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={(e) => {
+   e.stopPropagation();
+   openEdit(ct);
+ }} aria-label={`Edit ${ct.name}`}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!isLoading && courtTypes.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  No court types yet — add the first one.
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{editing ? "Edit Court Type" : "Add Court Type"}</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-4 px-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="court-type-name">Name</Label>
+              <Input
+                id="court-type-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Large Court"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="court-type-note">Internal Note</Label>
+              <Textarea
+                id="court-type-note"
+                value={internalNote}
+                onChange={(e) => setInternalNote(e.target.value)}
+                rows={2}
+                placeholder="Staff-only, never shown to the customer"
+              />
+            </div>
+
+            <div className="rounded-lg border border-[#E4E1DA] bg-[#FAF9F7] p-3">
+              <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-bold">
+                <Clock className="h-3.5 w-3.5" />
+                Pricing
+              </div>
+              <p className="text-[11.5px] text-[#8A8598]">
+                Opening hours and their rates are set per hour, so evenings can cost more than mornings.
+                {editing
+                  ? " Use the clock button on this court type's row to edit them."
+                  : " Save this court type, then use the clock button on its row to open its hours and set rates."}
+              </p>
+            </div>
+          </div>
+          <SheetFooter>
+            <Button onClick={handleSave} disabled={canSave} variant="gradient">
+              {saving ? "Saving…" : "Save"}
+            </Button>
+            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.name}&rdquo;?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget && deleteTarget._count.courts > 0
+                ? `This court type is used by ${deleteTarget._count.courts} court(s) and can't be deleted until they're reassigned.`
+                : "You can restore it later from Deleted Items."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete} disabled={!!deleteTarget && deleteTarget._count.courts > 0}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <CourtTypeSlotsSheet
+        courtType={slotsTarget}
+        onOpenChange={(open) => !open && setSlotsTarget(null)}
+        onSaved={mutate}
+      />
+
+      <DeletedItemsSheet
+        open={deletedOpen}
+        onOpenChange={setDeletedOpen}
+        apiBase="/api/admin/court-types"
+        dataKey="courtTypes"
+        title="Deleted Court Types"
+        getLabel={(ct: CourtType) => ct.name}
+        getDetail={(ct: CourtType) => ct.internalNote}
+        onRestored={mutate}
+      />
+
+      <RecordViewDialog
+        open={!!viewTarget}
+        onOpenChange={(open) => !open && setViewTarget(null)}
+        title={viewTarget?.name ?? ""}
+        subtitle="Court type"
+        onDelete={() => {
+          setDeleteTarget(viewTarget);
+          setViewTarget(null);
+        }}
+        fields={viewTarget ? courtTypeFields(viewTarget) : []}
+      />
+    </div>
+  );
+}
+
+/** Rates differ per hour, so a range is shown when a type's open hours aren't all
+ *  priced the same (e.g. "$25–$32 full court" for cheaper mornings, pricier evenings). */
+function formatRange(range: RateRange) {
+  if (!range) return null;
+  return range.min === range.max ? `$${range.min}` : `$${range.min}–$${range.max}`;
+}
+
+function RateCell({ fullCourtRate, perPersonRate }: { fullCourtRate: RateRange; perPersonRate: RateRange }) {
+  const full = formatRange(fullCourtRate);
+  const perPerson = formatRange(perPersonRate);
+
+  if (!full && !perPerson) {
+    return <span className="text-[#8A8598]">Not priced</span>;
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      {full ? <span>{full} full court</span> : null}
+      {perPerson ? <span>{perPerson}/person</span> : null}
+    </div>
+  );
+}
+
+function courtTypeFields(ct: CourtType): ViewField[] {
+  return [
+    { label: "Name", value: ct.name },
+    { label: "Courts of this type", value: ct._count.courts },
+    {
+      label: "Available hours",
+      value: ct.availableHours
+        ? `${hhmmTo12Hour(ct.availableHours.from)} – ${hhmmTo12Hour(ct.availableHours.to)}`
+        : null,
+      section: "Hours & Rates",
+    },
+    {
+      label: "Open hours",
+      value: ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : null,
+      section: "Hours & Rates",
+    },
+    { label: "Weekday full court", value: formatRange(ct.weekdayFullCourtRate), section: "Hours & Rates" },
+    { label: "Weekday per person", value: formatRange(ct.weekdayPerPersonRate), section: "Hours & Rates" },
+    { label: "Internal Note", value: ct.internalNote, wide: true },
+    { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
+    { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
+  ];
+}

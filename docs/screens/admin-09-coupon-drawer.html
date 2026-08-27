@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Kantumruy+Pro:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="gsc-system.css">
+<style>
+  body { display:flex; justify-content:center; align-items:stretch; padding:0; }
+  .backdrop { position:relative; width:1040px; height:700px; background:var(--surface-light); }
+  .d-drawer-overlay { position:absolute; }
+  .d-drawer { width:420px; }
+  .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .branch-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .branch-chip { padding:6px 12px; border-radius:8px; font-size:11.5px; font-weight:700; background:var(--surface-light); border:1px solid var(--border-default); }
+  .branch-chip.active { background:var(--brand-blue); color:#fff; border-color:var(--brand-blue); }
+</style>
+</head>
+<body>
+<div class="backdrop">
+  <div class="d-drawer-overlay">
+    <div class="d-drawer">
+      <div class="d-drawer-head">
+        <div class="d-drawer-title">Edit Coupon</div>
+        <div class="d-close"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg></div>
+      </div>
+
+      <div class="d-field"><label class="d-label">Code</label><input class="d-input" value="GRAND20" style="font-family:monospace; font-weight:700;"></div>
+
+      <div class="grid-2">
+        <div class="d-field"><label class="d-label">Discount Type</label><select class="d-select"><option>Percentage</option><option>Fixed Amount</option></select></div>
+        <div class="d-field"><label class="d-label">Value</label><input class="d-input" value="20%"></div>
+      </div>
+
+      <div class="d-field">
+        <label class="d-label">Applicable Branches</label>
+        <div class="branch-chips">
+          <div class="branch-chip active">All Branches</div>
+          <div class="branch-chip">Chamkarmon</div>
+          <div class="branch-chip">Toul Kork</div>
+          <div class="branch-chip">Sen Sok</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="d-field"><label class="d-label">Usage Limit</label><input class="d-input" value="500"></div>
+        <div class="d-field"><label class="d-label">Expires</label><input class="d-input" value="Sep 30, 2026"></div>
+      </div>
+
+      <div class="d-field">
+        <label class="d-label">Status</label>
+        <div class="d-radio-group">
+          <div class="d-radio-option selected"><input type="radio" checked><div><div class="d-radio-label">Active</div><div class="d-radio-desc">Customers can redeem this code now.</div></div></div>
+          <div class="d-radio-option"><input type="radio"><div><div class="d-radio-label">Paused</div><div class="d-radio-desc">Hidden from checkout, kept for later reuse.</div></div></div>
+        </div>
+      </div>
+
+      <button class="cta" style="margin-top:20px;">Save Changes</button>
+      <button class="cta secondary" style="margin-top:10px; color:var(--danger-text); border-color:#E8B8AE;">Delete Coupon</button>
+    </div>
+  </div>
+</div>
+</body></html>

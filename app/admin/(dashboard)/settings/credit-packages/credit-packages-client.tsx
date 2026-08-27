@@ -1,0 +1,314 @@
+"use client";
+
+import { useState } from "react";
+import { map } from "lodash-es";
+import useSWR from "swr";
+import { toast } from "sonner";
+import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+  SheetClose,
+} from "@/components/ui/sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { fetcher } from "@/lib/fetcher";
+import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { ActorCell } from "../../_components/actor-cell";
+import { InternalNoteField } from "../../_components/internal-note-field";
+import { dateToShortDate } from "@/lib/time";
+
+type CreditPackage = {
+  id: string;
+  name: string;
+  credits: string;
+  price: string;
+  badge: string | null;
+  active: boolean;
+  internalNote: string | null;
+  deletedAt: string | null;
+  createdByName: string | null;
+  updatedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const EMPTY_FORM = { name: "", credits: "", price: "", badge: "", internalNote: "" };
+
+export function CreditPackagesClient() {
+  const { data, isLoading, mutate } = useSWR<{ creditPackages: CreditPackage[] }>(
+    "/api/admin/credit-packages",
+    fetcher,
+    { onError: () => toast.error("Failed to load credit packages.") },
+  );
+  const creditPackages = data?.creditPackages ?? [];
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<CreditPackage | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<CreditPackage | null>(null);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<CreditPackage | null>(null);
+
+  function openCreate() {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setDrawerOpen(true);
+  }
+
+  function openEdit(pkg: CreditPackage) {
+    setEditing(pkg);
+    setForm({ name: pkg.name, credits: pkg.credits, price: pkg.price, badge: pkg.badge ?? "", internalNote: pkg.internalNote ?? "" });
+    setDrawerOpen(true);
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    const url = editing ? `/api/admin/credit-packages/${editing.id}` : "/api/admin/credit-packages";
+    const method = editing ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        internalNote: form.internalNote || null,
+        name: form.name,
+        credits: form.credits,
+        price: form.price,
+        badge: form.badge || null,
+      }),
+    });
+    setSaving(false);
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to save.");
+      return;
+    }
+
+    toast.success(editing ? "Credit package updated." : "Credit package created.");
+    setDrawerOpen(false);
+    mutate();
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/admin/credit-packages/${deleteTarget.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to delete.");
+      setDeleteTarget(null);
+      return;
+    }
+    toast.success("Credit package deleted.");
+    setDeleteTarget(null);
+    mutate();
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex items-center justify-between">
+        <p className="text-[13px] text-[#6B685F]">
+          {isLoading ? <ListCountSkeleton /> : `${creditPackages.length} package${creditPackages.length === 1 ? "" : "s"}`}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
+            <Trash className="h-4 w-4" />
+            Deleted Items
+          </Button>
+          <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
+            <Plus className="h-4 w-4" />
+            Add Package
+          </Button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Credits</TableHead>
+              <TableHead>Price (USD)</TableHead>
+              <TableHead>Badge</TableHead>
+              <TableHead>Created By</TableHead>
+              <TableHead>Updated By</TableHead>
+              <TableHead className="w-[100px]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {map(creditPackages, (p) => (
+              <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
+                <TableCell className="font-medium">{p.name}</TableCell>
+                <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
+                <TableCell className="text-[#6B685F]">${p.price}</TableCell>
+                <TableCell className="text-[#6B685F]">{p.badge ?? "—"}</TableCell>
+                <ActorCell name={p.createdByName} at={p.createdAt} />
+                <ActorCell name={p.updatedByName} at={p.updatedAt} />
+                <TableCell className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewTarget(p);
+                    }}
+                    aria-label={`View ${p.name}`}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={(e) => {
+   e.stopPropagation();
+   openEdit(p);
+ }} aria-label={`Edit ${p.name}`}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!isLoading && creditPackages.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  No credit packages yet — add the first one.
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{editing ? "Edit Credit Package" : "Add Credit Package"}</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-4 px-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="pkg-name">Name</Label>
+              <Input id="pkg-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pkg-credits">Credits</Label>
+              <Input
+                id="pkg-credits"
+                type="number"
+                min="0"
+                step="1"
+                value={form.credits}
+                onChange={(e) => setForm({ ...form, credits: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pkg-price">Price (USD)</Label>
+              <Input
+                id="pkg-price"
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.price}
+                onChange={(e) => setForm({ ...form, price: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pkg-badge">Badge (optional)</Label>
+              <Input
+                id="pkg-badge"
+                value={form.badge}
+                onChange={(e) => setForm({ ...form, badge: e.target.value })}
+                placeholder="e.g. Most Popular"
+              />
+            </div>
+            <InternalNoteField
+              id="credit-package-internal-note"
+              value={form.internalNote}
+              onChange={(internalNote) => setForm({ ...form, internalNote })}
+            />
+          </div>
+          <SheetFooter>
+            <Button onClick={handleSave} disabled={saving || !form.name.trim() || !form.credits || !form.price} variant="gradient">
+              {saving ? "Saving…" : "Save"}
+            </Button>
+            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.name}&rdquo;?</AlertDialogTitle>
+            <AlertDialogDescription>You can restore it later from Deleted Items.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <DeletedItemsSheet
+        open={deletedOpen}
+        onOpenChange={setDeletedOpen}
+        apiBase="/api/admin/credit-packages"
+        dataKey="creditPackages"
+        title="Deleted Credit Packages"
+        getLabel={(p: CreditPackage) => p.name}
+        getDetail={(p: CreditPackage) => `${p.credits} credits`}
+        onRestored={mutate}
+      />
+
+      <RecordViewDialog
+        open={!!viewTarget}
+        onOpenChange={(open) => !open && setViewTarget(null)}
+        title={viewTarget?.name ?? ""}
+        subtitle="Credit package"
+        status={viewTarget ? creditPackageStatus(viewTarget) : null}
+        onDelete={() => {
+          setDeleteTarget(viewTarget);
+          setViewTarget(null);
+        }}
+        fields={viewTarget ? creditPackageFields(viewTarget) : []}
+      />
+    </div>
+  );
+}
+
+function creditPackageFields(p: CreditPackage): ViewField[] {
+  return [
+    { label: "Name", value: p.name },
+    { label: "Badge", value: p.badge },
+    { label: "Credits", value: p.credits, section: "Pricing" },
+    { label: "Price", value: `$${p.price}`, section: "Pricing" },
+    { label: "Internal Note", value: p.internalNote, wide: true },
+    { label: "Created by", value: `${p.createdByName ?? "—"} · ${dateToShortDate(p.createdAt)}`, meta: true },
+    { label: "Updated by", value: `${p.updatedByName ?? "—"} · ${dateToShortDate(p.updatedAt)}`, meta: true },
+  ];
+}
+
+function creditPackageStatus(p: CreditPackage): ViewStatus {
+  return p.active ? { label: "On sale", tone: "positive" } : { label: "Hidden", tone: "neutral" };
+}

@@ -1,0 +1,85 @@
+"use client";
+
+import Link from "next/link";
+import Image from "next/image";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  CalendarDays,
+  LayoutGrid,
+  Ticket,
+  Users,
+  Settings,
+  LogOut,
+  BarChart3,
+} from "lucide-react";
+import { filter, includes, map, some } from "lodash-es";
+import { cn } from "@/lib/utils";
+import type { AdminSession } from "@/lib/auth/admin-auth";
+import { createClient } from "@/lib/supabase/client";
+
+const NAV_ITEMS = [
+  { href: "/admin/live-courts", label: "Live Courts", icon: LayoutGrid, permissions: ["bookings.manage"] },
+  { href: "/admin/bookings", label: "Bookings", icon: CalendarDays, permissions: ["bookings.manage"] },
+  { href: "/admin/customers", label: "Customers", icon: Users, permissions: ["customers.manage"] },
+  { href: "/admin/coupons", label: "Coupons", icon: Ticket, permissions: ["coupons.manage"] },
+  { href: "/admin/reports", label: "Reports", icon: BarChart3, permissions: ["reports.view"] },
+  { href: "/admin/settings", label: "Settings", icon: Settings, permissions: ["settings.manage", "users.manage"] },
+];
+
+export function DashboardNav({ session }: { session: AdminSession }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const visibleItems = filter(NAV_ITEMS, (item) => some(item.permissions, (p) => includes(session.permissions, p)));
+
+  async function handleLogout() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push("/admin/login");
+    router.refresh();
+  }
+
+  return (
+    <aside className="flex w-[200px] shrink-0 flex-col border-r border-[#E4E1DA] bg-white px-4 py-5">
+      <div className="mb-7 flex items-center gap-2.5 px-1">
+        <div className="h-[30px] w-[30px] shrink-0 overflow-hidden rounded-[8px]">
+          <Image src="/brand/logo-mark.png" alt="" width={30} height={30} className="h-full w-full object-cover" />
+        </div>
+        <span className="text-[13px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
+          GSC Admin
+        </span>
+      </div>
+
+      <nav className="flex-1 space-y-1">
+        {map(visibleItems, (item) => {
+          const active = pathname === item.href || pathname.startsWith(item.href + "/");
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                "flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-semibold uppercase tracking-[0.2px] text-[#6B685F]",
+                active && "brand-gradient-bg text-white",
+              )}
+            >
+              <Icon className="h-4 w-4" strokeWidth={2.25} />
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      <div className="mt-6 border-t border-[#E4E1DA] pt-4">
+        <div className="mb-2 truncate px-1 text-[12px] font-semibold text-[#16151F]">{session.displayName}</div>
+        <div className="mb-3 truncate px-1 text-[11px] text-[#8A8598]">{session.roleName}</div>
+        <button
+          onClick={handleLogout}
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8]"
+        >
+          <LogOut className="h-4 w-4" strokeWidth={2.25} />
+          Sign Out
+        </button>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,323 @@
+"use client";
+
+import { useState } from "react";
+import { map } from "lodash-es";
+import useSWR from "swr";
+import { toast } from "sonner";
+import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetFooter,
+  SheetClose,
+} from "@/components/ui/sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { fetcher } from "@/lib/fetcher";
+import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { ActorCell } from "../../_components/actor-cell";
+import { InternalNoteField } from "../../_components/internal-note-field";
+import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
+
+type Branch = {
+  id: string;
+  name: string;
+  address: string | null;
+  openHour: string;
+  closeHour: string;
+  isActive: boolean;
+  internalNote: string | null;
+  deletedAt: string | null;
+  createdByName: string | null;
+  updatedByName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  _count: { courts: number };
+};
+
+const EMPTY_FORM = { name: "", address: "", openHour: "06:00", closeHour: "23:00", internalNote: "" };
+
+export function BranchesClient() {
+  const { data, isLoading, mutate } = useSWR<{ branches: Branch[] }>(
+    "/api/admin/branches",
+    fetcher,
+    { onError: () => toast.error("Failed to load branches.") },
+  );
+  const branches = data?.branches ?? [];
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editing, setEditing] = useState<Branch | null>(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Branch | null>(null);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<Branch | null>(null);
+
+  function openCreate() {
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setDrawerOpen(true);
+  }
+
+  function openEdit(branch: Branch) {
+    setEditing(branch);
+    setForm({
+      internalNote: branch.internalNote ?? "",
+      name: branch.name,
+      address: branch.address ?? "",
+      openHour: dateToHHMM(branch.openHour),
+      closeHour: dateToHHMM(branch.closeHour),
+    });
+    setDrawerOpen(true);
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    const url = editing ? `/api/admin/branches/${editing.id}` : "/api/admin/branches";
+    const method = editing ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...form, address: form.address || null }),
+    });
+    setSaving(false);
+
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to save.");
+      return;
+    }
+
+    toast.success(editing ? "Branch updated." : "Branch created.");
+    setDrawerOpen(false);
+    mutate();
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/admin/branches/${deleteTarget.id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to delete.");
+      setDeleteTarget(null);
+      return;
+    }
+    toast.success("Branch deleted.");
+    setDeleteTarget(null);
+    mutate();
+  }
+
+  return (
+    <div>
+      <div className="mb-4 flex items-center justify-between">
+        <p className="text-[13px] text-[#6B685F]">
+          {isLoading ? <ListCountSkeleton /> : `${branches.length} branch${branches.length === 1 ? "" : "es"}`}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
+            <Trash className="h-4 w-4" />
+            Deleted Items
+          </Button>
+          <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
+            <Plus className="h-4 w-4" />
+            Add Branch
+          </Button>
+        </div>
+      </div>
+
+      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Address</TableHead>
+              <TableHead>Hours</TableHead>
+              <TableHead>Courts</TableHead>
+              <TableHead>Created By</TableHead>
+              <TableHead>Updated By</TableHead>
+              <TableHead className="w-[100px]" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {map(branches, (b) => (
+              <TableRow key={b.id} className="cursor-pointer" onClick={() => setViewTarget(b)}>
+                <TableCell className="font-medium">{b.name}</TableCell>
+                <TableCell className="text-[#6B685F]">{b.address ?? "—"}</TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {dateToHHMM(b.openHour)} – {dateToHHMM(b.closeHour)}
+                </TableCell>
+                <TableCell className="text-[#6B685F]">{b._count.courts}</TableCell>
+                <ActorCell name={b.createdByName} at={b.createdAt} />
+                <ActorCell name={b.updatedByName} at={b.updatedAt} />
+                <TableCell className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewTarget(b);
+                    }}
+                    aria-label={`View ${b.name}`}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={(e) => {
+   e.stopPropagation();
+   openEdit(b);
+ }} aria-label={`Edit ${b.name}`}>
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+            {!isLoading && branches.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  No branches yet — add the first one.
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </div>
+
+      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{editing ? "Edit Branch" : "Add Branch"}</SheetTitle>
+          </SheetHeader>
+          <div className="space-y-4 px-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="branch-name">Name</Label>
+              <Input id="branch-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="branch-address">Address</Label>
+              <Textarea
+                id="branch-address"
+                value={form.address}
+                onChange={(e) => setForm({ ...form, address: e.target.value })}
+                rows={2}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="branch-open">Opens</Label>
+                <Input
+                  id="branch-open"
+                  type="time"
+                  value={form.openHour}
+                  onChange={(e) => setForm({ ...form, openHour: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="branch-close">Closes</Label>
+                <Input
+                  id="branch-close"
+                  type="time"
+                  value={form.closeHour}
+                  onChange={(e) => setForm({ ...form, closeHour: e.target.value })}
+                />
+              </div>
+            </div>
+            <InternalNoteField
+              id="branch-internal-note"
+              value={form.internalNote}
+              onChange={(internalNote) => setForm({ ...form, internalNote })}
+            />
+          </div>
+          <SheetFooter>
+            <Button onClick={handleSave} disabled={saving || !form.name.trim()} variant="gradient">
+              {saving ? "Saving…" : "Save"}
+            </Button>
+            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.name}&rdquo;?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget && deleteTarget._count.courts > 0
+                ? `This branch has ${deleteTarget._count.courts} court(s) and can't be deleted until they're reassigned.`
+                : "You can restore it later from Deleted Items."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDelete} disabled={!!deleteTarget && deleteTarget._count.courts > 0}>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <DeletedItemsSheet
+        open={deletedOpen}
+        onOpenChange={setDeletedOpen}
+        apiBase="/api/admin/branches"
+        dataKey="branches"
+        title="Deleted Branches"
+        getLabel={(b: Branch) => b.name}
+        getDetail={(b: Branch) => b.address}
+        onRestored={mutate}
+      />
+
+      <RecordViewDialog
+        open={!!viewTarget}
+        onOpenChange={(open) => !open && setViewTarget(null)}
+        title={viewTarget?.name ?? ""}
+        subtitle="Branch"
+        status={viewTarget ? branchStatus(viewTarget) : null}
+        onDelete={() => {
+          setDeleteTarget(viewTarget);
+          setViewTarget(null);
+        }}
+        fields={viewTarget ? branchFields(viewTarget) : []}
+      />
+    </div>
+  );
+}
+
+function branchFields(b: Branch): ViewField[] {
+  return [
+    { label: "Name", value: b.name },
+    { label: "Courts", value: b._count.courts },
+    { label: "Opens", value: hhmmTo12Hour(dateToHHMM(b.openHour)), section: "Opening Hours" },
+    { label: "Closes", value: hhmmTo12Hour(dateToHHMM(b.closeHour)), section: "Opening Hours" },
+    { label: "Address", value: b.address, wide: true, section: "Location" },
+    { label: "Internal Note", value: b.internalNote, wide: true },
+    { label: "Created by", value: `${b.createdByName ?? "—"} · ${dateToShortDate(b.createdAt)}`, meta: true },
+    { label: "Updated by", value: `${b.updatedByName ?? "—"} · ${dateToShortDate(b.updatedAt)}`, meta: true },
+  ];
+}
+
+function branchStatus(b: Branch): ViewStatus {
+  return b.isActive ? { label: "Active", tone: "positive" } : { label: "Inactive", tone: "neutral" };
+}

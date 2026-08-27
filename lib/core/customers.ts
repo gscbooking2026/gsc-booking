@@ -1,0 +1,152 @@
+import { z } from "zod";
+import { find } from "lodash-es";
+import { prisma } from "@/lib/prisma";
+import { withActorNames } from "@/lib/core/actors";
+import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+
+export const CUSTOMER_STATUSES = ["active", "inactive", "blocked"] as const;
+export const CUSTOMER_GENDERS = ["male", "female", "other"] as const;
+
+export async function searchCustomers(query: string) {
+  const customers = await prisma.customer.findMany({
+    where: query ? { name: { contains: query, mode: "insensitive" } } : undefined,
+    orderBy: { name: "asc" },
+    take: 20,
+  });
+  // The walk-in placeholder is the default pick in the walk-in drawer, so an
+  // unfiltered list must carry it even when 20 names sort ahead of it.
+  if (query || find(customers, (c) => c.uuid === WALKIN_CUSTOMER_UUID)) return customers;
+  const walkin = await prisma.customer.findFirst({ where: { uuid: WALKIN_CUSTOMER_UUID } });
+  return walkin ? [walkin, ...customers] : customers;
+}
+
+export async function listCustomers() {
+  const customers = await prisma.customer.findMany({
+    orderBy: { updatedAt: "desc" },
+    include: { _count: { select: { bookings: true } } },
+  });
+  return withActorNames(customers);
+}
+
+/** Blank optional text fields arrive from the form as "" — store null, so
+ *  "never filled in" and "cleared" are the same absent value in the database. */
+const optionalText = (max = 255) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .nullable()
+    .transform((v) => v || null);
+
+export const customerInputSchema = z.object({
+  name: z.string().trim().min(1, "Name is required").max(255),
+  telegramId: optionalText(),
+  phone: optionalText(),
+  email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().nullable(),
+  dateOfBirth: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  gender: z.enum(CUSTOMER_GENDERS).optional().nullable().or(z.literal("")),
+  address: optionalText(1000),
+  emergencyContactName: optionalText(),
+  emergencyContactPhone: optionalText(),
+  internalNote: optionalText(1000),
+  status: z.enum(CUSTOMER_STATUSES).optional(),
+});
+
+export type CustomerInput = z.infer<typeof customerInputSchema>;
+
+/** Date-only column: anchor at UTC midnight so a birthday never shifts a day
+ *  when the server and the counter sit in different timezones. */
+function toDateOnly(value: string | null | undefined) {
+  return value ? new Date(`${value}T00:00:00.000Z`) : null;
+}
+
+function toData(input: CustomerInput) {
+  return {
+    name: input.name,
+    telegramId: input.telegramId ?? null,
+    phone: input.phone ?? null,
+    email: input.email || null,
+    dateOfBirth: toDateOnly(input.dateOfBirth),
+    gender: input.gender || null,
+    address: input.address ?? null,
+    emergencyContactName: input.emergencyContactName ?? null,
+    emergencyContactPhone: input.emergencyContactPhone ?? null,
+    internalNote: input.internalNote || null,
+    status: input.status ?? "active",
+  };
+}
+
+export function createCustomer(input: CustomerInput, createdBy: bigint) {
+  return prisma.customer.create({
+    data: { ...toData(input), creditBalance: 0, isActive: true, createdBy },
+  });
+}
+
+/** Credit balance is deliberately absent — it only ever moves through the
+ *  ledger in adjustCustomerCredit, never by editing the profile. */
+export function updateCustomer(id: bigint, input: CustomerInput, updatedBy: bigint) {
+  return prisma.customer.update({ where: { id }, data: { ...toData(input), updatedBy } });
+}
+
+export async function getCustomerLedger(customerId: bigint) {
+  const [customer, entries] = await Promise.all([
+    prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      include: { _count: { select: { bookings: true } } },
+    }),
+    prisma.creditHistoryLog.findMany({
+      where: { customerId },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
+  ]);
+  return { customer, entries };
+}
+
+export const creditAdjustmentInputSchema = z.object({
+  adjustmentTypeId: z.string().min(1, "Reason is required"),
+  amount: z.coerce.number().refine((n) => n !== 0, "Amount can't be zero"),
+});
+
+/**
+ * Manual admin adjustment — the append-only ledger is the source of truth
+ * (per premise #1); customers.credit_balance is a materialized cache kept in
+ * sync inside the same transaction so it can never drift from the log.
+ */
+export async function adjustCustomerCredit(
+  customerId: bigint,
+  input: z.infer<typeof creditAdjustmentInputSchema>,
+) {
+  return prisma.$transaction(async (tx) => {
+    const adjustmentType = await tx.taxonomy.findUniqueOrThrow({ where: { id: BigInt(input.adjustmentTypeId) } });
+
+    if (input.amount < 0) {
+      const debited = await tx.customer.updateMany({
+        where: { id: customerId, creditBalance: { gte: -input.amount } },
+        data: { creditBalance: { increment: input.amount } },
+      });
+      if (debited.count === 0) {
+        throw new Error("Insufficient credit balance for this deduction.");
+      }
+    } else {
+      await tx.customer.update({ where: { id: customerId }, data: { creditBalance: { increment: input.amount } } });
+    }
+
+    const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+    return tx.creditHistoryLog.create({
+      data: {
+        customerId,
+        amount: input.amount,
+        balanceAfter: updated.creditBalance,
+        action: adjustmentType.name,
+      },
+    });
+  });
+}
