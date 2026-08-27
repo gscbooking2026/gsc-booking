@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, ShieldCheck } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -22,7 +23,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
@@ -52,6 +52,7 @@ export function RolesClient() {
   const groupedPermissions = groupBy(permissions, (p) => p.groupName ?? "Other");
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<RoleRow | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -100,6 +101,7 @@ export function RolesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Description</TableHead>
               <TableHead>Permissions</TableHead>
@@ -107,9 +109,10 @@ export function RolesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={4} /> : null}
+            {isLoading ? <TableSkeletonRows columns={5} /> : null}
             {map(roles, (r) => (
               <TableRow key={r.id} className="cursor-pointer" onClick={() => setViewTarget(r)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{r.id}</TableCell>
                 <TableCell className="font-medium">{r.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.description ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">
@@ -138,7 +141,7 @@ export function RolesClient() {
             ))}
             {!isLoading && roles.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={5} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No roles yet.
                 </TableCell>
               </TableRow>
@@ -147,7 +150,7 @@ export function RolesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing?.name} Permissions</SheetTitle>
@@ -199,8 +202,8 @@ export function RolesClient() {
             <Button onClick={handleSave} disabled={saving || permissionsLoading} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

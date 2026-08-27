@@ -41,7 +41,15 @@ export async function listCourtTypes() {
       _count: { select: { courts: true } },
       slots: {
         where: { status: "open" },
-        select: { hour: true, weekdayFullCourtRate: true, weekdayPerPersonRate: true },
+        select: {
+          hour: true,
+          weekdayFullCourtRate: true,
+          weekdayPerPersonRate: true,
+          weekendFullCourtRate: true,
+          weekendPerPersonRate: true,
+          holidayFullCourtRate: true,
+          holidayPerPersonRate: true,
+        },
       },
     },
   });
@@ -55,12 +63,45 @@ export async function listCourtTypes() {
       ...ct,
       openHours: slots.length,
       availableHours: hours.length > 0 ? { from: hours[0], to: hours[hours.length - 1] } : null,
-      weekdayFullCourtRate: rateRange(map(slots, (s) => s.weekdayFullCourtRate)),
-      weekdayPerPersonRate: rateRange(map(slots, (s) => s.weekdayPerPersonRate)),
+      weekdayRates: {
+        fullCourt: rateRange(map(slots, (s) => s.weekdayFullCourtRate)),
+        perPerson: rateRange(map(slots, (s) => s.weekdayPerPersonRate)),
+        inherited: false,
+      },
+      weekendRates: tierRates(slots, "weekend"),
+      holidayRates: tierRates(slots, "holiday"),
     };
   });
 
   return withActorNames(summarized);
+}
+
+type RateSlot = {
+  weekdayFullCourtRate: Prisma.Decimal | null;
+  weekdayPerPersonRate: Prisma.Decimal | null;
+  weekendFullCourtRate: Prisma.Decimal | null;
+  weekendPerPersonRate: Prisma.Decimal | null;
+  holidayFullCourtRate: Prisma.Decimal | null;
+  holidayPerPersonRate: Prisma.Decimal | null;
+};
+
+/**
+ * Weekend and holiday rates fall back to the weekday rate when left blank (see
+ * `rateForTier` in lib/core/court-slots.ts), so the summary has to resolve that
+ * fallback — reporting a blank weekend tier as unpriced would misstate what a
+ * booking on that day actually costs. `inherited` is true when NO hour sets an
+ * explicit rate for the tier, which is what lets the UI say "same as weekday"
+ * rather than implying the price was configured separately.
+ */
+function tierRates(slots: RateSlot[], tier: "weekend" | "holiday") {
+  const fullKey = `${tier}FullCourtRate` as const;
+  const perKey = `${tier}PerPersonRate` as const;
+  const explicit = filter(slots, (s) => s[fullKey] != null || s[perKey] != null);
+  return {
+    fullCourt: rateRange(map(slots, (s) => s[fullKey] ?? s.weekdayFullCourtRate)),
+    perPerson: rateRange(map(slots, (s) => s[perKey] ?? s.weekdayPerPersonRate)),
+    inherited: slots.length > 0 && explicit.length === 0,
+  };
 }
 
 export function countCourtTypes() {

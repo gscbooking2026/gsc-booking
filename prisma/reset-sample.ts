@@ -36,7 +36,7 @@ async function main() {
   await prisma.creditHistoryLog.deleteMany({ where: { customerId: { in: sampleCustomerIds } } });
   await prisma.customer.deleteMany({ where: { id: { in: sampleCustomerIds } } });
 
-  const sampleCoupons = await prisma.coupon.findMany({ where: { code: { in: ["SUMMER25", "WELCOME10", "NEWYEAR5"] } } });
+  const sampleCoupons = await prisma.coupon.findMany({ where: { redeemCode: { in: ["SUMMER25", "WELCOME10", "NEWYEAR5"] } } });
   await prisma.couponBranch.deleteMany({ where: { couponId: { in: map(sampleCoupons, (c) => c.id) } } });
   await prisma.coupon.deleteMany({ where: { id: { in: map(sampleCoupons, (c) => c.id) } } });
 

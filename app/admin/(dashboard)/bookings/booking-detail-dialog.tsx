@@ -10,7 +10,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -34,7 +33,7 @@ type BookingDetail = {
   customer: { id: string; name: string; telegramId: string | null };
   court: { code: string; branch: { name: string }; courtType: { name: string } };
   trainer: { name: string } | null;
-  coupon: { code: string; name: string } | null;
+  coupon: { redeemCode: string; name: string } | null;
   bookingSlots: { id: string; slotDate: string; hour: string; rate: string; amount: string }[];
   payments: { id: string; paymentMethod: { name: string }; amount: string; status: string; createdAt: string | null }[];
   creditHistoryLogs: { id: string; action: string; amount: string; balanceAfter: string; createdAt: string | null }[];
@@ -108,7 +107,7 @@ export function BookingDetailDialog({
                 <Row label="Subtotal" value={`$${booking.subTotal}`} />
                 {Number(booking.discountTotal) > 0 ? (
                   <Row
-                    label={booking.coupon ? `Discount (${booking.coupon.code})` : "Discount"}
+                    label={booking.coupon ? `Discount (${booking.coupon.redeemCode})` : "Discount"}
                     value={`-$${booking.discountTotal}`}
                   />
                 ) : null}
@@ -157,7 +156,6 @@ export function BookingDetailDialog({
           </p>
         ) : null}
 
-        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

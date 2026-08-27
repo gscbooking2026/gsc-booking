@@ -43,13 +43,21 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  nested = false,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  /** Set on a dialog opened from inside another dialog or sheet. Base UI skips a
+   *  nested backdrop by default, which leaves a stacked modal sitting on the same
+   *  pale scrim as the layer below it. */
+  nested?: boolean
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay
+        forceRender={nested}
+        className={nested ? "bg-black/35 supports-backdrop-filter:backdrop-blur-sm" : undefined}
+      />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

@@ -138,6 +138,7 @@ export function BookingsClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>No.</TableHead>
               <TableHead>Customer</TableHead>
               <TableHead>Court</TableHead>
@@ -148,9 +149,10 @@ export function BookingsClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(bookings, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setDetailId(b.id)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.no}</TableCell>
                 <TableCell>{b.customer.name}</TableCell>
                 <TableCell className="text-[#6B685F]">
@@ -194,7 +196,7 @@ export function BookingsClient() {
             ))}
             {!isLoading && bookings.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
                   {filtered ? "No bookings match these filters." : "No bookings yet."}
                 </TableCell>
               </TableRow>

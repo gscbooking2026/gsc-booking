@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -67,6 +67,7 @@ export function CreditPackagesClient() {
   );
   const creditPackages = data?.creditPackages ?? [];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditPackage | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -150,6 +151,7 @@ export function CreditPackagesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Credits</TableHead>
               <TableHead>Price (USD)</TableHead>
@@ -160,9 +162,10 @@ export function CreditPackagesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(creditPackages, (p) => (
               <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                 <TableCell className="font-medium">{p.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
                 <TableCell className="text-[#6B685F]">${p.price}</TableCell>
@@ -192,7 +195,7 @@ export function CreditPackagesClient() {
             ))}
             {!isLoading && creditPackages.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No credit packages yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -201,18 +204,18 @@ export function CreditPackagesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Credit Package" : "Add Credit Package"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="pkg-name">Name</Label>
+              <Label htmlFor="pkg-name" required>Name</Label>
               <Input id="pkg-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pkg-credits">Credits</Label>
+              <Label htmlFor="pkg-credits" required>Credits</Label>
               <Input
                 id="pkg-credits"
                 type="number"
@@ -223,7 +226,7 @@ export function CreditPackagesClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pkg-price">Price (USD)</Label>
+              <Label htmlFor="pkg-price" required>Price (USD)</Label>
               <Input
                 id="pkg-price"
                 type="number"
@@ -252,8 +255,8 @@ export function CreditPackagesClient() {
             <Button onClick={handleSave} disabled={saving || !form.name.trim() || !form.credits || !form.price} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

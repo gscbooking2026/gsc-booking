@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +26,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -69,6 +69,7 @@ export function BranchesClient() {
   );
   const branches = data?.branches ?? [];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Branch | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -152,6 +153,7 @@ export function BranchesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Address</TableHead>
               <TableHead>Hours</TableHead>
@@ -162,9 +164,10 @@ export function BranchesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(branches, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setViewTarget(b)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{b.address ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">
@@ -196,7 +199,7 @@ export function BranchesClient() {
             ))}
             {!isLoading && branches.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No branches yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -205,14 +208,14 @@ export function BranchesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Branch" : "Add Branch"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="branch-name">Name</Label>
+              <Label htmlFor="branch-name" required>Name</Label>
               <Input id="branch-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="space-y-1.5">
@@ -226,7 +229,7 @@ export function BranchesClient() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="branch-open">Opens</Label>
+                <Label htmlFor="branch-open" required>Opens</Label>
                 <Input
                   id="branch-open"
                   type="time"
@@ -235,7 +238,7 @@ export function BranchesClient() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="branch-close">Closes</Label>
+                <Label htmlFor="branch-close" required>Closes</Label>
                 <Input
                   id="branch-close"
                   type="time"
@@ -251,11 +254,11 @@ export function BranchesClient() {
             />
           </div>
           <SheetFooter>
-            <Button onClick={handleSave} disabled={saving || !form.name.trim()} variant="gradient">
+            <Button onClick={handleSave} disabled={saving || !form.name.trim() || !form.openHour || !form.closeHour} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

@@ -28,12 +28,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { cn } from "@/lib/utils";
 import { WalkInDrawer } from "../_components/walkin-drawer";
+import { useConfirmClose } from "../_components/confirm-close";
 import { AvailabilityGrid } from "./availability-grid";
-import { type Branch, type CourtSnapshot, type SlotHour, type Snapshot, SlotButton, formatHour } from "./shared";
+import {
+  type Branch,
+  type CourtSnapshot,
+  type SlotHour,
+  type Snapshot,
+  SlotButton,
+  formatHour,
+  groupByBranch,
+} from "./shared";
 
 const ALL_BRANCHES = "__all__";
 
-type View = "cards" | "grid";
+type View = "court" | "branch";
 
 function shiftDate(dateStr: string, days: number) {
   const d = new Date(`${dateStr}T00:00:00.000Z`);
@@ -49,11 +58,12 @@ function formatDateLabel(dateStr: string) {
 export function LiveCourtsClient() {
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [branchId, setBranchId] = useState(ALL_BRANCHES);
-  const [view, setView] = useState<View>("cards");
+  const [view, setView] = useState<View>("court");
   const [blockMode, setBlockMode] = useState(false);
   const [bookSlot, setBookSlot] = useState<{ branchId: string; courtId: string; hour: string } | null>(null);
   const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; hour: string } | null>(null);
   const [blockReason, setBlockReason] = useState("");
+  const blockCloseGuard = useConfirmClose(() => setBlockTarget(null));
   const [saving, setSaving] = useState(false);
 
   const { data: branchData } = useSWR<{ branches: Branch[] }>("/api/admin/branches", fetcher);
@@ -74,6 +84,7 @@ export function LiveCourtsClient() {
   const showingStale = loadedKey !== null && loadedKey !== snapshotKey;
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
+  const courtGroups = useMemo(() => groupByBranch(courts), [courts]);
   const summary = data?.summary;
   const availableNow = summary?.availableSlotsToday;
 
@@ -157,12 +168,9 @@ export function LiveCourtsClient() {
           <h1 className="text-[21px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
             Live Courts
           </h1>
-          <p className="mt-1 text-[12.5px] text-muted-foreground">
-            {formatDateLabel(date)} ·{" "}
-            {blockMode
-              ? "click a slot to block or unblock it for maintenance"
-              : "click an open slot to book, a booked slot to inspect"}
-          </p>
+          {/* Just the date — what a click does is spelled out by the legend hint
+              that sits directly above the slots. */}
+          <p className="mt-1 text-[12.5px] text-muted-foreground">{formatDateLabel(date)}</p>
           {showingStale ? (
             <p className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
               <span className="size-2.5 animate-spin rounded-full border border-current border-t-transparent" />
@@ -196,13 +204,6 @@ export function LiveCourtsClient() {
               ))}
             </SelectContent>
           </Select>
-
-          <ViewToggle view={view} onChange={setView} />
-
-          <Button variant={blockMode ? "default" : "outline"} onClick={() => setBlockMode((v) => !v)}>
-            <Wrench />
-            Block mode
-          </Button>
         </div>
       </div>
 
@@ -220,8 +221,16 @@ export function LiveCourtsClient() {
         <StatCard label="Today's Revenue" value={summary ? `$${summary.revenueToday.toFixed(0)}` : undefined} accent />
       </div>
 
+      <SlotsToolbar
+        view={view}
+        onViewChange={setView}
+        blockMode={blockMode}
+        onToggleBlockMode={() => setBlockMode((v) => !v)}
+        className="mb-3.5"
+      />
+
       {isLoading && courts.length === 0 ? (
-        view === "cards" ? (
+        view === "court" ? (
           <div className="grid grid-cols-3 gap-3.5">
             {map([0, 1, 2], (i) => (
               <div key={i} className="h-40 animate-pulse rounded-[14px] border border-border bg-card" />
@@ -234,46 +243,47 @@ export function LiveCourtsClient() {
         <div className="rounded-[14px] border border-dashed border-border bg-card p-10 text-center text-[13px] text-muted-foreground">
           No courts configured yet — add one under Settings → Courts.
         </div>
-      ) : view === "cards" ? (
-        <>
-          <div className="grid grid-cols-3 gap-3.5">
-            {map(courts, (court) => (
-              <div key={court.id} className="rounded-[14px] border border-border bg-card p-3.5">
-                <div className="mb-2.5 flex items-center justify-between">
-                  <div className="text-[13px] font-bold uppercase">
-                    {court.branch.name} — {court.code}
+      ) : view === "court" ? (
+        <div className="space-y-5">
+          {map(courtGroups, (branch) => (
+            <div key={branch.id}>
+              <h2 className="mb-2 text-[10px] font-bold uppercase tracking-wide text-brand-violet">{branch.name}</h2>
+              <div className="grid grid-cols-3 gap-3.5">
+                {map(branch.courts, (court) => (
+                  <div key={court.id} className="rounded-[14px] border border-border bg-card p-3.5">
+                    <div className="mb-2.5 flex items-center justify-between">
+                      {/* The branch heading above carries the venue, so the card
+                          only needs the court code. */}
+                      <div className="text-[13px] font-bold uppercase">{court.code}</div>
+                      <span className="rounded-full bg-[#EDE8FB] px-2 py-[3px] text-[10px] font-bold uppercase text-brand-violet">
+                        {court.courtType.name}
+                      </span>
+                    </div>
+                    {court.status !== "active" ? (
+                      <p className="mb-2 text-[11px] font-semibold uppercase text-pending-text">Under maintenance</p>
+                    ) : null}
+                    {court.hours.length === 0 ? (
+                      <p className="text-[12px] text-muted-foreground">No hours configured for this date.</p>
+                    ) : (
+                      <div className="grid grid-cols-4 gap-[5px]">
+                        {map(court.hours, (h) => (
+                          <SlotButton
+                            key={h.hour}
+                            slot={h}
+                            disabled={court.status !== "active"}
+                            onClick={() => handleSlotClick(court, h)}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <span className="rounded-full bg-[#EDE8FB] px-2 py-[3px] text-[10px] font-bold uppercase text-brand-violet">
-                    {court.courtType.name}
-                  </span>
-                </div>
-                {court.status !== "active" ? (
-                  <p className="mb-2 text-[11px] font-semibold uppercase text-pending-text">Under maintenance</p>
-                ) : null}
-                {court.hours.length === 0 ? (
-                  <p className="text-[12px] text-muted-foreground">No hours configured for this date.</p>
-                ) : (
-                  <div className="grid grid-cols-4 gap-[5px]">
-                    {map(court.hours, (h) => (
-                      <SlotButton
-                        key={h.hour}
-                        slot={h}
-                        disabled={court.status !== "active"}
-                        onClick={() => handleSlotClick(court, h)}
-                      />
-                    ))}
-                  </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
-          <SlotLegend className="mt-3.5" />
-        </>
-      ) : (
-        <div className="rounded-[14px] border border-border bg-card p-3.5">
-          <AvailabilityGrid courts={courts} onSlotClick={handleSlotClick} />
-          <SlotLegend className="mt-3" />
+            </div>
+          ))}
         </div>
+      ) : (
+        <AvailabilityGrid courts={courts} onSlotClick={handleSlotClick} />
       )}
 
       <WalkInDrawer
@@ -285,7 +295,7 @@ export function LiveCourtsClient() {
         }
       />
 
-      <Dialog open={!!blockTarget} onOpenChange={(open) => !open && setBlockTarget(null)}>
+      <Dialog open={!!blockTarget} onOpenChange={blockCloseGuard.handleOpenChange}>
         <DialogContent className="sm:max-w-[420px]">
           <DialogHeader>
             <DialogTitle>Block slot for maintenance</DialogTitle>
@@ -305,13 +315,12 @@ export function LiveCourtsClient() {
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setBlockTarget(null)} disabled={saving}>
-              Cancel
-            </Button>
             <Button onClick={submitBlock} disabled={saving}>
-              {saving ? "Blocking…" : "Block slot"}
+              {saving ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>
+
+          {blockCloseGuard.confirmDialog}
         </DialogContent>
       </Dialog>
     </div>
@@ -320,8 +329,8 @@ export function LiveCourtsClient() {
 
 function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => void }) {
   const options: { value: View; label: string; icon: typeof LayoutGrid }[] = [
-    { value: "cards", label: "Cards", icon: LayoutGrid },
-    { value: "grid", label: "Grid", icon: Rows3 },
+    { value: "court", label: "Court", icon: LayoutGrid },
+    { value: "branch", label: "Branch", icon: Rows3 },
   ];
 
   return (
@@ -349,14 +358,54 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => voi
   );
 }
 
-function SlotLegend({ className = "" }: { className?: string }) {
+/** Caps the slots section: what the colours mean on the left, the controls that
+ *  change how the slots are shown or acted on over on the right. */
+function SlotsToolbar({
+  view,
+  onViewChange,
+  blockMode,
+  onToggleBlockMode,
+  className = "",
+}: {
+  view: View;
+  onViewChange: (view: View) => void;
+  blockMode: boolean;
+  onToggleBlockMode: () => void;
+  className?: string;
+}) {
   return (
     <div
-      className={`flex flex-wrap items-center gap-4 border-t border-border pt-3 text-[11px] text-muted-foreground ${className}`}
+      className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-b border-border pb-3 text-[11px] text-muted-foreground ${className}`}
     >
-      <LegendSwatch className="bg-court-green" label="Booked" />
-      <LegendSwatch className="border border-border bg-muted" label="Open" />
-      <LegendSwatch className="bg-pending-bg" label="Blocked for maintenance" />
+      <div className="min-w-[280px] flex-1">
+        <div className="flex flex-wrap items-center gap-4">
+          <LegendSwatch className="bg-court-green" label="Booked" />
+          <LegendSwatch className="border border-border bg-muted" label="Open" />
+          <LegendSwatch className="bg-pending-bg" label="Blocked for maintenance" />
+        </div>
+        <p className="mt-1.5 leading-snug">
+          {blockMode ? (
+            <>
+              <span className="font-semibold text-pending-text">Block mode is on</span> — click an open slot to block
+              it for maintenance, or a blocked slot to release it. Booked slots have to be cancelled first.
+            </>
+          ) : (
+            <>
+              Each square is one hour on that court. Click an open slot to start a walk-in booking, or a booked slot
+              to see who reserved it. Use <span className="font-semibold text-foreground">Block mode</span> to take
+              slots offline for maintenance.
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <ViewToggle view={view} onChange={onViewChange} />
+        <Button variant={blockMode ? "default" : "outline"} onClick={onToggleBlockMode}>
+          <Wrench />
+          Block mode
+        </Button>
+      </div>
     </div>
   );
 }

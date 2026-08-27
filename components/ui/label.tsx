@@ -4,7 +4,14 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-function Label({ className, ...props }: React.ComponentProps<"label">) {
+/** `required` renders the asterisk every form in the admin uses to flag a field
+ *  the save button won't accept as empty. */
+function Label({
+  className,
+  required,
+  children,
+  ...props
+}: React.ComponentProps<"label"> & { required?: boolean }) {
   return (
     <label
       data-slot="label"
@@ -13,7 +20,14 @@ function Label({ className, ...props }: React.ComponentProps<"label">) {
         className
       )}
       {...props}
-    />
+    >
+      {children}
+      {required ? (
+        <span aria-hidden="true" className="-ml-1.5 text-[#C0392B]">
+          *
+        </span>
+      ) : null}
+    </label>
   )
 }
 

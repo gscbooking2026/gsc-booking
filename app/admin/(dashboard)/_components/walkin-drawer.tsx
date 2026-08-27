@@ -41,10 +41,10 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { useConfirmClose } from "./confirm-close";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { HourGridSkeleton, OptionsSkeleton } from "./table-skeleton";
 
@@ -157,6 +157,8 @@ export function WalkInDrawer({
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => onOpenChange(false));
+  const newCustomerCloseGuard = useConfirmClose(() => setNewCustomerOpen(false));
   const [newCustomer, setNewCustomer] = useState({ name: "", telegramId: "" });
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -303,14 +305,14 @@ export function WalkInDrawer({
     !hoursLoading;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={closeGuard.handleOpenChange}>
       <SheetContent>
         <SheetHeader>
           <SheetTitle>New Walk-in Booking</SheetTitle>
         </SheetHeader>
         <div className="space-y-4 px-4">
           <div className="space-y-1.5">
-            <Label>Customer</Label>
+            <Label required>Customer</Label>
             <div className="flex items-center gap-2">
               <Popover open={customerPickerOpen} onOpenChange={setCustomerPickerOpen}>
                 <PopoverTrigger
@@ -395,7 +397,7 @@ export function WalkInDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Branch</Label>
+            <Label required>Branch</Label>
             {branchesLoading ? (
               <OptionsSkeleton className="rounded-lg border border-[#E4E1DA] p-1.5" />
             ) : (
@@ -408,7 +410,7 @@ export function WalkInDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Court</Label>
+            <Label required>Court</Label>
             <Select
               value={form.courtId}
               onValueChange={(v) => v && setForm({ ...form, courtId: v })}
@@ -432,7 +434,7 @@ export function WalkInDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <Label>Pricing Mode</Label>
+            <Label required>Pricing Mode</Label>
             <ButtonGroup
               value={form.pricingMode}
               onChange={setPricingMode}
@@ -444,7 +446,7 @@ export function WalkInDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="wi-date">Date</Label>
+            <Label htmlFor="wi-date" required>Date</Label>
             <DatePicker
               value={form.date}
               onChange={(date) => setForm({ ...form, date, rateTier: defaultRateTierForDate(date) })}
@@ -467,7 +469,7 @@ export function WalkInDrawer({
 
           {form.pricingMode === "per_person" ? (
             <div className="space-y-1.5">
-              <Label htmlFor="wi-people">People</Label>
+              <Label htmlFor="wi-people" required>People</Label>
               <Input
                 id="wi-people"
                 type="number"
@@ -480,7 +482,7 @@ export function WalkInDrawer({
           ) : null}
 
           <div className="space-y-1.5">
-            <Label>Time</Label>
+            <Label required>Time</Label>
             <p className="text-[11.5px] text-[#8A8598]">
               Hours shown grayed out don&apos;t offer {form.pricingMode === "per_person" ? "per-person" : "full-court"} pricing.
             </p>
@@ -564,19 +566,20 @@ export function WalkInDrawer({
         </div>
         <SheetFooter>
           <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
-            {saving ? "Creating…" : "Create Booking"}
+            {saving ? "Saving…" : "Save"}
           </Button>
-          <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
         </SheetFooter>
 
-        <Dialog open={newCustomerOpen} onOpenChange={setNewCustomerOpen}>
-          <DialogContent className="sm:max-w-[420px]">
+        {closeGuard.confirmDialog}
+
+        <Dialog open={newCustomerOpen} onOpenChange={newCustomerCloseGuard.handleOpenChange}>
+          <DialogContent nested className="sm:max-w-[420px]">
             <DialogHeader className="pr-8">
               <DialogTitle className="text-[15px]">New Customer</DialogTitle>
             </DialogHeader>
             <div className="space-y-3">
               <div className="space-y-1.5">
-                <Label htmlFor="wi-nc-name">Name</Label>
+                <Label htmlFor="wi-nc-name" required>Name</Label>
                 <Input
                   id="wi-nc-name"
                   value={newCustomer.name}
@@ -593,15 +596,17 @@ export function WalkInDrawer({
                 />
               </div>
             </div>
-            <DialogFooter showCloseButton>
+            <DialogFooter>
               <Button
                 onClick={handleCreateCustomer}
                 disabled={creatingCustomer || !newCustomer.name.trim()}
                 variant="gradient"
               >
-                {creatingCustomer ? "Creating…" : "Create Customer"}
+                {creatingCustomer ? "Saving…" : "Save"}
               </Button>
             </DialogFooter>
+
+            {newCustomerCloseGuard.confirmDialog}
           </DialogContent>
         </Dialog>
       </SheetContent>

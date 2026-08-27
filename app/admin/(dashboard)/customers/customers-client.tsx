@@ -32,13 +32,13 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import { fetcher } from "@/lib/fetcher";
 import { CUSTOMER_GENDERS, CUSTOMER_STATUSES } from "@/lib/core/customers";
 import { dateToShortDate } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
+import { useConfirmClose } from "../_components/confirm-close";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
 import { LedgerDialog } from "./ledger-dialog";
@@ -121,6 +121,7 @@ export function CustomersClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -206,6 +207,7 @@ export function CustomersClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Customer</TableHead>
               <TableHead>Phone</TableHead>
               <TableHead>Telegram</TableHead>
@@ -216,9 +218,10 @@ export function CustomersClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(customers, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">
                   <div>{c.name}</div>
                   {c.email ? <div className="text-[11.5px] text-[#8A8598]">{c.email}</div> : null}
@@ -269,7 +272,7 @@ export function CustomersClient() {
             ))}
             {!isLoading && customers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
                   {filtered ? "No customers match these filters." : "No customers yet."}
                 </TableCell>
               </TableRow>
@@ -278,14 +281,14 @@ export function CustomersClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.name}` : "Add Customer"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="cust-name">Name</Label>
+              <Label htmlFor="cust-name" required>Name</Label>
               <Input id="cust-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
 
@@ -424,10 +427,10 @@ export function CustomersClient() {
           </div>
           <SheetFooter>
             <Button onClick={handleSave} disabled={saving || !form.name.trim()} variant="gradient">
-              {saving ? "Saving…" : editing ? "Save Changes" : "Add Customer"}
+              {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

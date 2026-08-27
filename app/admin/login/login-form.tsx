@@ -44,7 +44,7 @@ export function LoginForm({ next }: { next: string }) {
       <div className="mb-6 mt-1 text-[12px] text-[#8A8598]">The Grand Sports Center — Admin</div>
 
       <div className="mb-4 space-y-1.5">
-        <Label htmlFor="email" className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+        <Label htmlFor="email" required className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
           Email
         </Label>
         <Input
@@ -61,7 +61,7 @@ export function LoginForm({ next }: { next: string }) {
       </div>
 
       <div className="mb-1.5 space-y-1.5">
-        <Label htmlFor="password" className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+        <Label htmlFor="password" required className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
           Password
         </Label>
         <Input

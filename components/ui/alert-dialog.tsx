@@ -41,13 +41,20 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  nested = false,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
   size?: "default" | "sm"
+  /** Set on an alert raised from inside another dialog or sheet — see the note on
+   *  `DialogContent`'s `nested`. */
+  nested?: boolean
 }) {
   return (
     <AlertDialogPortal>
-      <AlertDialogOverlay />
+      <AlertDialogOverlay
+        forceRender={nested}
+        className={nested ? "bg-black/35 supports-backdrop-filter:backdrop-blur-sm" : undefined}
+      />
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
         data-size={size}

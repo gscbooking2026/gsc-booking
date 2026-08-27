@@ -17,12 +17,12 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { useConfirmClose } from "../_components/confirm-close";
 import { TextSkeleton } from "../_components/table-skeleton";
 
 type LedgerEntry = {
@@ -63,6 +63,7 @@ export function LedgerDialog({
   const [adjustmentTypeId, setAdjustmentTypeId] = useState("");
   const [amount, setAmount] = useState("");
   const [saving, setSaving] = useState(false);
+  const closeGuard = useConfirmClose(() => onOpenChange(false));
 
   // Signed input: "+10" adds credits, "-10" deducts. A bare number adds.
   const signedAmount = /^[+-]?\d*\.?\d+$/.test(amount.trim()) ? Number(amount) : NaN;
@@ -92,7 +93,7 @@ export function LedgerDialog({
   }
 
   return (
-    <Dialog open={!!customerId} onOpenChange={onOpenChange}>
+    <Dialog open={!!customerId} onOpenChange={closeGuard.handleOpenChange}>
       <DialogContent className="sm:max-w-[640px]">
         <DialogHeader className="gap-1 pr-8">
           <DialogTitle className="text-[15px]">
@@ -152,7 +153,7 @@ export function LedgerDialog({
               className="w-full"
               variant="gradient"
             >
-              {saving ? "Applying…" : "Apply"}
+              {saving ? "Saving…" : "Save"}
             </Button>
           </div>
         </div>
@@ -201,7 +202,7 @@ export function LedgerDialog({
           </div>
         </div>
 
-        <DialogFooter showCloseButton />
+        {closeGuard.confirmDialog}
       </DialogContent>
     </Dialog>
   );

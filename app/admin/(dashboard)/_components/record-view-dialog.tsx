@@ -118,14 +118,14 @@ export function RecordViewDialog({
           </p>
         ) : null}
 
-        <DialogFooter showCloseButton>
-          {onDelete ? (
+        {onDelete ? (
+          <DialogFooter>
             <Button variant="destructive" onClick={onDelete} className="sm:mr-auto">
               <Trash2 className="h-4 w-4" />
               Delete
             </Button>
-          ) : null}
-        </DialogFooter>
+          </DialogFooter>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

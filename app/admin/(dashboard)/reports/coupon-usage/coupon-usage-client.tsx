@@ -20,7 +20,7 @@ import { downloadCsv } from "@/lib/csv";
 
 type Row = {
   id: string;
-  code: string;
+  redeemCode: string;
   name: string;
   discountType: string;
   discountValue: string;
@@ -52,7 +52,7 @@ export function CouponUsageReportClient() {
             downloadCsv(
               "coupon-usage-report.csv",
               map(rows, (r) => ({
-                code: r.code,
+                redeem_code: r.redeemCode,
                 name: r.name,
                 discount: r.discountType === "percent" ? `${r.discountValue}%` : `$${r.discountValue}`,
                 status: r.status,
@@ -72,7 +72,7 @@ export function CouponUsageReportClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Code</TableHead>
+              <TableHead>Redeem Code</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Discount</TableHead>
               <TableHead>Branches</TableHead>
@@ -85,7 +85,7 @@ export function CouponUsageReportClient() {
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
             {map(rows, (r) => (
               <TableRow key={r.id}>
-                <TableCell className="font-medium">{r.code}</TableCell>
+                <TableCell className="font-medium">{r.redeemCode}</TableCell>
                 <TableCell>{r.name}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {r.discountType === "percent" ? `${r.discountValue}%` : `$${r.discountValue}`}

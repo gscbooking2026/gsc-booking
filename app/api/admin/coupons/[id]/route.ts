@@ -21,7 +21,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
     return NextResponse.json({ coupon });
   } catch (e) {
     if (isUniqueConstraintError(e)) {
-      return NextResponse.json({ error: "A coupon with that code already exists." }, { status: 409 });
+      return NextResponse.json({ error: "A coupon with that redeem code already exists." }, { status: 409 });
     }
     throw e;
   }

@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -61,6 +61,7 @@ export function CreditAdjustmentTypesClient() {
   );
   const items = data?.creditAdjustmentTypes ?? [];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditAdjustmentType | null>(null);
   const [name, setName] = useState("");
   const [internalNote, setInternalNote] = useState("");
@@ -141,6 +142,7 @@ export function CreditAdjustmentTypesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Created By</TableHead>
               <TableHead>Updated By</TableHead>
@@ -148,9 +150,10 @@ export function CreditAdjustmentTypesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={4} /> : null}
+            {isLoading ? <TableSkeletonRows columns={5} /> : null}
             {map(items, (item) => (
               <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                 <TableCell className="font-medium">{item.name}</TableCell>
                 <ActorCell name={item.createdByName} at={item.createdAt} />
                 <ActorCell name={item.updatedByName} at={item.updatedAt} />
@@ -177,7 +180,7 @@ export function CreditAdjustmentTypesClient() {
             ))}
             {!isLoading && items.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={6} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No adjustment types yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -186,14 +189,14 @@ export function CreditAdjustmentTypesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Adjustment Type" : "Add Adjustment Type"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="adj-type-name">Name</Label>
+              <Label htmlFor="adj-type-name" required>Name</Label>
               <Input
                 id="adj-type-name"
                 value={name}
@@ -207,8 +210,8 @@ export function CreditAdjustmentTypesClient() {
             <Button onClick={handleSave} disabled={saving || !name.trim()} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

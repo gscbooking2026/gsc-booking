@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,7 +34,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -79,6 +79,7 @@ export function UsersClient() {
   const roles = roleData?.roles ?? [];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<UserRow | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -181,6 +182,7 @@ export function UsersClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Role</TableHead>
@@ -191,9 +193,10 @@ export function UsersClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
+            {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(users, (u) => (
               <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
                 <TableCell className="font-medium">{u.name}</TableCell>
                 <TableCell>{u.email}</TableCell>
                 <TableCell className="text-[#6B685F]">{u.role.name}</TableCell>
@@ -229,7 +232,7 @@ export function UsersClient() {
             ))}
             {!isLoading && users.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No users yet.
                 </TableCell>
               </TableRow>
@@ -238,18 +241,18 @@ export function UsersClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit User" : "Add User"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="user-name">Name</Label>
+              <Label htmlFor="user-name" required>Name</Label>
               <Input id="user-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="user-email">Email</Label>
+              <Label htmlFor="user-email" required>Email</Label>
               <Input
                 id="user-email"
                 type="email"
@@ -259,7 +262,7 @@ export function UsersClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="user-password">{editing ? "New Password (optional)" : "Password"}</Label>
+              <Label htmlFor="user-password" required={!editing}>{editing ? "New Password (optional)" : "Password"}</Label>
               <Input
                 id="user-password"
                 type="password"
@@ -270,7 +273,7 @@ export function UsersClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Role</Label>
+              <Label required>Role</Label>
               <Select
                 value={form.roleId}
                 onValueChange={(v) => v && setForm({ ...form, roleId: v })}
@@ -308,8 +311,8 @@ export function UsersClient() {
             <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

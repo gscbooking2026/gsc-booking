@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,7 +34,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -119,6 +119,7 @@ export function CourtsClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Court | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -246,6 +247,7 @@ export function CourtsClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Code</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead>Type</TableHead>
@@ -258,9 +260,10 @@ export function CourtsClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={9} /> : null}
+            {isLoading ? <TableSkeletonRows columns={10} /> : null}
             {map(courts, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">{c.code}</TableCell>
                 <TableCell className="text-[#6B685F]">{c.branch.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{c.courtType.name}</TableCell>
@@ -312,7 +315,7 @@ export function CourtsClient() {
             ))}
             {!isLoading && courts.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
                   {filtered ? "No courts match these filters." : "No courts yet — add the first one."}
                 </TableCell>
               </TableRow>
@@ -321,14 +324,14 @@ export function CourtsClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Court" : "Add Court"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label>Branch</Label>
+              <Label required>Branch</Label>
               <Select
                 value={form.branchId}
                 onValueChange={(v) => v && setForm({ ...form, branchId: v })}
@@ -347,7 +350,7 @@ export function CourtsClient() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Court Type</Label>
+              <Label required>Court Type</Label>
               <Select
                 value={form.courtTypeId}
                 onValueChange={(v) => v && setForm({ ...form, courtTypeId: v })}
@@ -366,7 +369,7 @@ export function CourtsClient() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="court-code">Code</Label>
+              <Label htmlFor="court-code" required>Code</Label>
               <Input id="court-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="C1" />
             </div>
             <div className="flex items-center justify-between rounded-lg border border-[#E4E1DA] px-3 py-2.5">
@@ -380,7 +383,7 @@ export function CourtsClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Game</Label>
+              <Label required>Game</Label>
               {games.length === 0 ? (
                 <p className="rounded-lg border border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
                   Add at least one Game first.
@@ -414,8 +417,8 @@ export function CourtsClient() {
             <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

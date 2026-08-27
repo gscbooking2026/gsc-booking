@@ -13,7 +13,7 @@ export async function getCouponUsageReport() {
 
   return map(coupons, (c) => ({
     id: c.id.toString(),
-    code: c.code,
+    redeemCode: c.redeemCode,
     name: c.name,
     discountType: c.discountType,
     discountValue: c.discountValue.toString(),

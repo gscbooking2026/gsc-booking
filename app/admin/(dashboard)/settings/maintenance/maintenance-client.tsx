@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, TriangleAlert, Power } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -32,7 +33,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -133,6 +133,7 @@ export function MaintenanceClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [endTarget, setEndTarget] = useState<MaintenanceWindow | null>(null);
@@ -233,6 +234,7 @@ export function MaintenanceClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Court</TableHead>
               <TableHead>Reason</TableHead>
               <TableHead>Window</TableHead>
@@ -242,11 +244,12 @@ export function MaintenanceClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={6} /> : null}
+            {isLoading ? <TableSkeletonRows columns={7} /> : null}
             {map(windows, (w) => {
               const active = isWindowActive(w);
               return (
                 <TableRow key={w.id} className="cursor-pointer" onClick={() => setViewTarget(w)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{w.id}</TableCell>
                   <TableCell className="font-medium">
                     {w.court.branch.name} — {w.court.code}
                   </TableCell>
@@ -293,7 +296,7 @@ export function MaintenanceClient() {
             })}
             {!isLoading && windows.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={7} className="py-10 text-center text-[13px] text-[#8A8598]">
                   {filtered
                     ? "No maintenance windows match these filters."
                     : "No maintenance windows — every court is active."}
@@ -304,14 +307,14 @@ export function MaintenanceClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>Take Court Offline</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label>Court</Label>
+              <Label required>Court</Label>
               <Select
                 value={form.courtId}
                 onValueChange={(v) => v && setForm({ ...form, courtId: v })}
@@ -331,7 +334,7 @@ export function MaintenanceClient() {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="maint-reason">Reason</Label>
+              <Label htmlFor="maint-reason" required>Reason</Label>
               <Textarea
                 id="maint-reason"
                 value={form.reason}
@@ -343,7 +346,7 @@ export function MaintenanceClient() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Starts</Label>
+                <Label required>Starts</Label>
                 <DatePicker value={form.startsAt} onChange={(startsAt) => setForm({ ...form, startsAt })} className="w-full" />
               </div>
               <div className="space-y-1.5">
@@ -419,10 +422,10 @@ export function MaintenanceClient() {
           </div>
           <SheetFooter>
             <Button onClick={handleSave} disabled={saving || previewLoading || !canSave} variant="gradient">
-              {saving ? "Saving…" : "Confirm & Take Offline"}
+              {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

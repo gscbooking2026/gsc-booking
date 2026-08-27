@@ -58,23 +58,27 @@ function SheetContent({
         )}
         {...props}
       >
-        {children}
+        {/* The close button is now the only way out of a sheet besides Esc, so it
+            rides along in a sticky zero-height strip instead of scrolling off the
+            top of a long form. z-20 keeps it above the sticky header. */}
         {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
-            />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
+          <div className="pointer-events-none sticky top-0 z-20 h-0">
+            <SheetPrimitive.Close
+              data-slot="sheet-close"
+              render={
+                <Button
+                  variant="ghost"
+                  className="pointer-events-auto absolute top-3 right-3"
+                  size="icon-sm"
+                />
+              }
+            >
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </SheetPrimitive.Close>
+          </div>
         )}
+        {children}
       </SheetPrimitive.Popup>
     </SheetPortal>
   )

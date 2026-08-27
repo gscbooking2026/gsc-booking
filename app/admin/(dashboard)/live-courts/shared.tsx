@@ -29,6 +29,24 @@ export type Snapshot = {
   };
 };
 
+export type BranchGroup = { id: string; name: string; courts: CourtSnapshot[] };
+
+/**
+ * Splits the snapshot into branch groups. A court is labelled by its code alone,
+ * so without a branch heading two courts from different venues read as
+ * neighbours. The snapshot already arrives ordered by branch name then code — a
+ * Map keeps that order, where groupBy's numeric-ish keys would re-sort it.
+ */
+export function groupByBranch(courts: CourtSnapshot[]): BranchGroup[] {
+  const groups = new Map<string, BranchGroup>();
+  for (const court of courts) {
+    const group = groups.get(court.branch.id);
+    if (group) group.courts.push(court);
+    else groups.set(court.branch.id, { id: court.branch.id, name: court.branch.name, courts: [court] });
+  }
+  return [...groups.values()];
+}
+
 /** "13:00" → { display: "1", meridiem: "PM", full: "1:00 PM" }. A bare 24h number reads
  *  ambiguously in a dense header, so the grid shows the 12h number over its meridiem. */
 export function formatHour(hour: string) {

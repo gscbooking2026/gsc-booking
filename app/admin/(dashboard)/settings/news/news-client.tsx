@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,7 +35,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -86,6 +86,7 @@ export function NewsClient() {
   const branches = branchData?.branches ?? [];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<NewsBanner | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -177,6 +178,7 @@ export function NewsClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Title</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead>Status</TableHead>
@@ -186,9 +188,10 @@ export function NewsClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={6} /> : null}
+            {isLoading ? <TableSkeletonRows columns={7} /> : null}
             {map(newsBanners, (item) => (
               <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                 <TableCell className="font-medium">{item.title}</TableCell>
                 <TableCell className="text-[#6B685F]">{item.branch?.name ?? "All branches"}</TableCell>
                 <TableCell>
@@ -223,7 +226,7 @@ export function NewsClient() {
             ))}
             {!isLoading && newsBanners.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No news banners yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -232,14 +235,14 @@ export function NewsClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit News Banner" : "Add News Banner"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="news-title">Title</Label>
+              <Label htmlFor="news-title" required>Title</Label>
               <Input id="news-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
             <div className="space-y-1.5">
@@ -310,8 +313,8 @@ export function NewsClient() {
             <Button onClick={handleSave} disabled={saving || !form.title.trim()} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

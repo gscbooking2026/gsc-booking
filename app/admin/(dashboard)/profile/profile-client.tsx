@@ -99,12 +99,12 @@ export function ProfileClient({ profile }: { profile: Profile }) {
 
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="profile-name">Name</Label>
+            <Label htmlFor="profile-name" required>Name</Label>
             <Input id="profile-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="profile-email">Email</Label>
+            <Label htmlFor="profile-email" required>Email</Label>
             <Input
               id="profile-email"
               type="email"
@@ -148,7 +148,7 @@ export function ProfileClient({ profile }: { profile: Profile }) {
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="profile-confirm-password">Confirm new password</Label>
+            <Label htmlFor="profile-confirm-password" required={changingPassword}>Confirm new password</Label>
             <Input
               id="profile-confirm-password"
               type="password"
@@ -178,7 +178,7 @@ export function ProfileClient({ profile }: { profile: Profile }) {
                 : "Changing your email requires your current password."}
           </p>
           <div className="space-y-1.5">
-            <Label htmlFor="profile-current-password">Current password</Label>
+            <Label htmlFor="profile-current-password" required>Current password</Label>
             <Input
               id="profile-current-password"
               type="password"
@@ -192,7 +192,7 @@ export function ProfileClient({ profile }: { profile: Profile }) {
 
       <div className="flex items-center gap-2">
         <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
-          {saving ? "Saving…" : "Save Changes"}
+          {saving ? "Saving…" : "Save"}
         </Button>
         <Button
           variant="outline"

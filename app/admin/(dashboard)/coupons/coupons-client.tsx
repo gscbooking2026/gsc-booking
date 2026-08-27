@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
+import { useConfirmClose } from "../_components/confirm-close";
 import { DeletedItemsSheet } from "../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -57,7 +57,7 @@ import { dateToShortDate } from "@/lib/time";
 
 type Coupon = {
   id: string;
-  code: string;
+  redeemCode: string;
   name: string;
   description: string | null;
   discountType: "percent" | "fixed";
@@ -89,14 +89,15 @@ function toDateInputValue(iso: string) {
 
 const EMPTY_FORM = {
   internalNote: "",
-  code: "",
+  redeemCode: "",
   name: "",
   description: "",
   discountType: "percent" as "percent" | "fixed",
   discountValue: "",
+  // Each limit is kept alongside its value so clearing the checkbox doesn't need a
+  // separate "unlimited" sentinel — an unchecked box always saves null.
+  limitTotalUse: false,
   maxUse: "",
-  // Kept alongside `usePerUser` so clearing the checkbox doesn't need a separate
-  // "unlimited" sentinel — an unchecked box always saves null.
   limitPerCustomer: false,
   usePerUser: "",
   validFrom: "",
@@ -119,12 +120,13 @@ export function CouponsClient() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const matchesChip = (c: Coupon, chip: string) => chip === "all" || c.status === chip;
-  const searched = filter(allCoupons, (c) => matchesQuery(search, c.code, c.name, c.description));
+  const searched = filter(allCoupons, (c) => matchesQuery(search, c.redeemCode, c.name, c.description));
   const coupons = filter(searched, (c) => matchesChip(c, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Coupon | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -142,11 +144,12 @@ export function CouponsClient() {
     setEditing(coupon);
     setForm({
     internalNote: coupon.internalNote ?? "",
-      code: coupon.code,
+      redeemCode: coupon.redeemCode,
       name: coupon.name,
       description: coupon.description ?? "",
       discountType: coupon.discountType,
       discountValue: coupon.discountValue,
+      limitTotalUse: coupon.maxUse != null,
       maxUse: coupon.maxUse?.toString() ?? "",
       limitPerCustomer: coupon.usePerUser != null,
       usePerUser: coupon.usePerUser?.toString() ?? "",
@@ -181,12 +184,12 @@ export function CouponsClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         internalNote: form.internalNote || null,
-        code: form.code,
+        redeemCode: form.redeemCode,
         name: form.name,
         description: form.description || null,
         discountType: form.discountType,
         discountValue: form.discountValue,
-        maxUse: form.maxUse || null,
+        maxUse: form.limitTotalUse ? form.maxUse || null : null,
         usePerUser: form.limitPerCustomer ? form.usePerUser || null : null,
         validFrom: form.validFrom,
         validTo: form.validTo,
@@ -222,12 +225,13 @@ export function CouponsClient() {
   }
 
   const canSave =
-    form.code.trim() &&
+    form.redeemCode.trim() &&
     form.name.trim() &&
     form.discountValue &&
     form.validFrom &&
     form.validTo &&
     form.branchIds.length > 0 &&
+    (!form.limitTotalUse || Number(form.maxUse) > 0) &&
     (!form.limitPerCustomer || Number(form.usePerUser) > 0);
 
   return (
@@ -271,7 +275,7 @@ export function CouponsClient() {
         counts={counts}
         search={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Search code, name…"
+        searchPlaceholder="Search redeem code, name…"
         meta="Sorted by newest"
       />
 
@@ -279,7 +283,7 @@ export function CouponsClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Code</TableHead>
+              <TableHead>Redeem Code</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Discount</TableHead>
               <TableHead>Valid Through</TableHead>
@@ -293,7 +297,7 @@ export function CouponsClient() {
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(coupons, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
-                <TableCell className="font-medium">{c.code}</TableCell>
+                <TableCell className="font-medium">{c.redeemCode}</TableCell>
                 <TableCell>{c.name}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`}
@@ -316,14 +320,14 @@ export function CouponsClient() {
                       e.stopPropagation();
                       setViewTarget(c);
                     }}
-                    aria-label={`View ${c.code}`}
+                    aria-label={`View ${c.redeemCode}`}
                   >
                     <Eye className="h-4 w-4" />
                   </Button>
                   <Button variant="ghost" size="icon" onClick={(e) => {
    e.stopPropagation();
    openEdit(c);
- }} aria-label={`Edit ${c.code}`}>
+ }} aria-label={`Edit ${c.redeemCode}`}>
                     <Pencil className="h-4 w-4" />
                   </Button>
                 </TableCell>
@@ -340,7 +344,7 @@ export function CouponsClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Coupon" : "Add Coupon"}</SheetTitle>
@@ -348,16 +352,16 @@ export function CouponsClient() {
           <div className="space-y-4 px-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="coupon-code">Code</Label>
+                <Label htmlFor="coupon-redeem-code" required>Redeem Code</Label>
                 <Input
-                  id="coupon-code"
-                  value={form.code}
-                  onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })}
+                  id="coupon-redeem-code"
+                  value={form.redeemCode}
+                  onChange={(e) => setForm({ ...form, redeemCode: e.target.value.toUpperCase() })}
                   placeholder="SUMMER25"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="coupon-name">Name</Label>
+                <Label htmlFor="coupon-name" required>Name</Label>
                 <Input id="coupon-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </div>
             </div>
@@ -374,7 +378,7 @@ export function CouponsClient() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Discount Type</Label>
+                <Label required>Discount Type</Label>
                 <Select
                   value={form.discountType}
                   onValueChange={(v) => v && setForm({ ...form, discountType: v as "percent" | "fixed" })}
@@ -390,7 +394,7 @@ export function CouponsClient() {
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="coupon-value">Value {form.discountType === "percent" ? "(%)" : "($)"}</Label>
+                <Label htmlFor="coupon-value" required>Value {form.discountType === "percent" ? "(%)" : "($)"}</Label>
                 <Input
                   id="coupon-value"
                   type="number"
@@ -404,7 +408,7 @@ export function CouponsClient() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="coupon-valid-from">Valid From</Label>
+                <Label htmlFor="coupon-valid-from" required>Valid From</Label>
                 <DatePicker
                   value={form.validFrom}
                   onChange={(validFrom) => setForm({ ...form, validFrom })}
@@ -412,7 +416,7 @@ export function CouponsClient() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="coupon-valid-to">Expires</Label>
+                <Label htmlFor="coupon-valid-to" required>Expires</Label>
                 <DatePicker
                   value={form.validTo}
                   onChange={(validTo) => setForm({ ...form, validTo })}
@@ -421,17 +425,30 @@ export function CouponsClient() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="coupon-max-use">Usage Limit (total)</Label>
-              <Input
-                id="coupon-max-use"
-                type="number"
-                min="1"
-                step="1"
-                value={form.maxUse}
-                onChange={(e) => setForm({ ...form, maxUse: e.target.value })}
-                placeholder="Unlimited"
-              />
+            <div className="space-y-3 rounded-lg border border-[#E4E1DA] px-3 py-2.5">
+              <label className="flex cursor-pointer items-center gap-2.5 text-[13px]">
+                <Checkbox
+                  checked={form.limitTotalUse}
+                  onCheckedChange={(checked) =>
+                    setForm({ ...form, limitTotalUse: checked, maxUse: checked ? form.maxUse : "" })
+                  }
+                />
+                Limit total uses
+              </label>
+              {form.limitTotalUse ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="coupon-max-use" required>Usage Limit (total)</Label>
+                  <Input
+                    id="coupon-max-use"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={form.maxUse}
+                    onChange={(e) => setForm({ ...form, maxUse: e.target.value })}
+                    placeholder="e.g. 100"
+                  />
+                </div>
+              ) : null}
             </div>
 
             <div className="space-y-3 rounded-lg border border-[#E4E1DA] px-3 py-2.5">
@@ -446,7 +463,7 @@ export function CouponsClient() {
               </label>
               {form.limitPerCustomer ? (
                 <div className="space-y-1.5">
-                  <Label htmlFor="coupon-use-per-user">Uses per Customer</Label>
+                  <Label htmlFor="coupon-use-per-user" required>Uses per Customer</Label>
                   <Input
                     id="coupon-use-per-user"
                     type="number"
@@ -462,7 +479,7 @@ export function CouponsClient() {
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <Label>Applicable Branches</Label>
+                <Label required>Applicable Branches</Label>
                 <button
                   type="button"
                   onClick={toggleAllBranches}
@@ -505,17 +522,17 @@ export function CouponsClient() {
           </div>
           <SheetFooter>
             <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
-              {saving ? "Saving…" : editing ? "Save Changes" : "Save"}
+              {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.code}&rdquo;?</AlertDialogTitle>
+            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.redeemCode}&rdquo;?</AlertDialogTitle>
             <AlertDialogDescription>You can restore it later from Deleted Items.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -531,7 +548,7 @@ export function CouponsClient() {
         apiBase="/api/admin/coupons"
         dataKey="coupons"
         title="Deleted Coupons"
-        getLabel={(c: Coupon) => c.code}
+        getLabel={(c: Coupon) => c.redeemCode}
         getDetail={(c: Coupon) => c.name}
         onRestored={mutate}
       />
@@ -539,7 +556,7 @@ export function CouponsClient() {
       <RecordViewDialog
         open={!!viewTarget}
         onOpenChange={(open) => !open && setViewTarget(null)}
-        title={viewTarget?.code ?? ""}
+        title={viewTarget?.redeemCode ?? ""}
         subtitle={viewTarget?.name}
         status={viewTarget ? couponStatus(viewTarget) : null}
         onDelete={() => {
@@ -554,7 +571,7 @@ export function CouponsClient() {
 
 function couponFields(c: Coupon): ViewField[] {
   return [
-    { label: "Code", value: c.code },
+    { label: "Redeem Code", value: c.redeemCode },
     { label: "Name", value: c.name },
     { label: "Description", value: c.description, wide: true },
     {

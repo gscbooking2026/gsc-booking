@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,7 +34,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -109,6 +109,7 @@ export function TrainersClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Trainer | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -226,6 +227,7 @@ export function TrainersClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead>Contact</TableHead>
@@ -237,9 +239,10 @@ export function TrainersClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={8} /> : null}
+            {isLoading ? <TableSkeletonRows columns={9} /> : null}
             {map(trainers, (t) => (
               <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
                 <TableCell className="font-medium">{t.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{t.branch?.name ?? "Any branch"}</TableCell>
                 <TableCell className="text-[#6B685F]">{t.contact ?? "—"}</TableCell>
@@ -284,7 +287,7 @@ export function TrainersClient() {
             ))}
             {!isLoading && trainers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
                   {filtered ? "No trainers match these filters." : "No trainers yet — add the first one."}
                 </TableCell>
               </TableRow>
@@ -293,14 +296,14 @@ export function TrainersClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Trainer" : "Add Trainer"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="trainer-name">Name</Label>
+              <Label htmlFor="trainer-name" required>Name</Label>
               <Input id="trainer-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="space-y-1.5">
@@ -389,8 +392,8 @@ export function TrainersClient() {
             <Button onClick={handleSave} disabled={saving || !form.name.trim()} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

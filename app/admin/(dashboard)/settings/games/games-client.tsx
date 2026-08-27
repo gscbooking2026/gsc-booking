@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Trash } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,7 +25,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -63,6 +63,7 @@ export function GamesClient() {
   });
   const games = data?.games ?? [];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Game | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -140,6 +141,7 @@ export function GamesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Code</TableHead>
               <TableHead>Courts</TableHead>
@@ -149,9 +151,10 @@ export function GamesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={6} /> : null}
+            {isLoading ? <TableSkeletonRows columns={7} /> : null}
             {map(games, (g) => (
               <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
                 <TableCell className="font-medium">{g.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{g.code}</TableCell>
                 <TableCell className="text-[#6B685F]">{g._count.courts}</TableCell>
@@ -180,7 +183,7 @@ export function GamesClient() {
             ))}
             {!isLoading && games.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No games yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -189,14 +192,14 @@ export function GamesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Game" : "Add Game"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="game-name">Name</Label>
+              <Label htmlFor="game-name" required>Name</Label>
               <Input
                 id="game-name"
                 value={form.name}
@@ -205,7 +208,7 @@ export function GamesClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="game-code">Code</Label>
+              <Label htmlFor="game-code" required>Code</Label>
               <Input
                 id="game-code"
                 value={form.code}
@@ -223,8 +226,8 @@ export function GamesClient() {
             <Button onClick={handleSave} disabled={saving || !form.name.trim() || !form.code.trim()} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 

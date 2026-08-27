@@ -176,7 +176,7 @@ async function main() {
   // ── Coupons ───────────────────────────────────────────────────────────
   await prisma.coupon.create({
     data: {
-      code: "SUMMER25", name: "Summer Splash", description: "25% off any booking, all branches.",
+      redeemCode: "SUMMER25", name: "Summer Splash", description: "25% off any booking, all branches.",
       discountType: "percent", discountValue: 25, status: "live", isActive: true,
       validFrom: new Date(daysFromNow(-5)), validTo: new Date(daysFromNow(30)),
       branches: { create: [{ branchId: branchPP.id, isActive: true }, { branchId: branchTK.id, isActive: true }] },
@@ -184,7 +184,7 @@ async function main() {
   });
   await prisma.coupon.create({
     data: {
-      code: "WELCOME10", name: "Welcome Bonus", description: "$10 off a customer's first booking.",
+      redeemCode: "WELCOME10", name: "Welcome Bonus", description: "$10 off a customer's first booking.",
       discountType: "fixed", discountValue: 10, usePerUser: 1, status: "live", isActive: true,
       validFrom: new Date(daysFromNow(-30)), validTo: new Date(daysFromNow(60)),
       branches: { create: [{ branchId: branchPP.id, isActive: true }] },
@@ -192,7 +192,7 @@ async function main() {
   });
   await prisma.coupon.create({
     data: {
-      code: "NEWYEAR5", name: "New Year Special", description: "Expired promo, kept for the Coupons list.",
+      redeemCode: "NEWYEAR5", name: "New Year Special", description: "Expired promo, kept for the Coupons list.",
       discountType: "percent", discountValue: 5, status: "paused", isActive: true,
       validFrom: new Date(daysFromNow(-60)), validTo: new Date(daysFromNow(-30)),
       branches: { create: [{ branchId: branchTK.id, isActive: true }] },

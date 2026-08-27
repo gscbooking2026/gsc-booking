@@ -8,7 +8,7 @@ export const COUPON_STATUSES = ["live", "paused"] as const;
 
 export const couponInputSchema = z
   .object({
-    code: z.string().trim().min(1, "Code is required").max(255).toUpperCase(),
+    redeemCode: z.string().trim().min(1, "Redeem code is required").max(255).toUpperCase(),
     name: z.string().trim().min(1, "Name is required").max(255),
     description: z.string().trim().max(500).optional().nullable(),
     discountType: z.enum(DISCOUNT_TYPES),

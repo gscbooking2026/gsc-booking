@@ -6,10 +6,11 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
 import { Eye, Plus, Pencil, Trash, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
-import { CourtTypeSlotsSheet } from "./court-type-slots-sheet";
+import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +30,6 @@ import {
   SheetHeader,
   SheetTitle,
   SheetFooter,
-  SheetClose,
 } from "@/components/ui/sheet";
 import {
   AlertDialog,
@@ -45,6 +45,10 @@ import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 
 type RateRange = { min: string; max: string } | null;
 
+/** `inherited` marks a tier where no hour sets its own rate, so it falls back to
+ *  the weekday price rather than being unpriced. */
+type TierRates = { fullCourt: RateRange; perPerson: RateRange; inherited: boolean };
+
 type CourtType = {
   id: string;
   name: string;
@@ -53,8 +57,9 @@ type CourtType = {
   openHours: number;
   /** Earliest and latest open hour, as "HH:MM". */
   availableHours: { from: string; to: string } | null;
-  weekdayFullCourtRate: RateRange;
-  weekdayPerPersonRate: RateRange;
+  weekdayRates: TierRates;
+  weekendRates: TierRates;
+  holidayRates: TierRates;
   deletedAt: string | null;
   createdByName: string | null;
   updatedByName: string | null;
@@ -71,6 +76,7 @@ export function CourtTypesClient() {
   );
   const courtTypes = data?.courtTypes ?? [];
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CourtType | null>(null);
   const [name, setName] = useState("");
   const [internalNote, setInternalNote] = useState("");
@@ -154,10 +160,13 @@ export function CourtTypesClient() {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-[70px]">ID</TableHead>
               <TableHead>Name</TableHead>
               <TableHead>Available Hours</TableHead>
               <TableHead>Open Hours</TableHead>
               <TableHead>Weekday Rates</TableHead>
+              <TableHead>Weekend Rates</TableHead>
+              <TableHead>Holiday Rates</TableHead>
               <TableHead>Courts</TableHead>
               <TableHead>Created By</TableHead>
               <TableHead>Updated By</TableHead>
@@ -165,9 +174,10 @@ export function CourtTypesClient() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading ? <TableSkeletonRows columns={8} /> : null}
+            {isLoading ? <TableSkeletonRows columns={11} /> : null}
             {map(courtTypes, (ct) => (
               <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
+                <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
                 <TableCell className="font-medium">{ct.name}</TableCell>
                 <TableCell className="whitespace-nowrap text-[#6B685F]">
                   {ct.availableHours ? (
@@ -180,7 +190,13 @@ export function CourtTypesClient() {
                   {ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : <span className="text-[#8A8598]">None open</span>}
                 </TableCell>
                 <TableCell className="text-[#6B685F]">
-                  <RateCell fullCourtRate={ct.weekdayFullCourtRate} perPersonRate={ct.weekdayPerPersonRate} />
+                  <RateCell rates={ct.weekdayRates} />
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  <RateCell rates={ct.weekendRates} />
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  <RateCell rates={ct.holidayRates} />
                 </TableCell>
                 <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
                 <ActorCell name={ct.createdByName} at={ct.createdAt} />
@@ -219,7 +235,7 @@ export function CourtTypesClient() {
             ))}
             {!isLoading && courtTypes.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
                   No court types yet — add the first one.
                 </TableCell>
               </TableRow>
@@ -228,14 +244,14 @@ export function CourtTypesClient() {
         </Table>
       </div>
 
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
             <SheetTitle>{editing ? "Edit Court Type" : "Add Court Type"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="court-type-name">Name</Label>
+              <Label htmlFor="court-type-name" required>Name</Label>
               <Input
                 id="court-type-name"
                 value={name}
@@ -271,8 +287,8 @@ export function CourtTypesClient() {
             <Button onClick={handleSave} disabled={canSave} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
-            <SheetClose render={<Button variant="outline" />}>Cancel</SheetClose>
           </SheetFooter>
+          {closeGuard.confirmDialog}
         </SheetContent>
       </Sheet>
 
@@ -295,7 +311,7 @@ export function CourtTypesClient() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <CourtTypeSlotsSheet
+      <CourtTypeSlotsDialog
         courtType={slotsTarget}
         onOpenChange={(open) => !open && setSlotsTarget(null)}
         onSaved={mutate}
@@ -331,20 +347,28 @@ export function CourtTypesClient() {
  *  priced the same (e.g. "$25–$32 full court" for cheaper mornings, pricier evenings). */
 function formatRange(range: RateRange) {
   if (!range) return null;
-  return range.min === range.max ? `$${range.min}` : `$${range.min}–$${range.max}`;
+  return range.min === range.max ? `$${range.min}` : `$${range.min} – $${range.max}`;
 }
 
-function RateCell({ fullCourtRate, perPersonRate }: { fullCourtRate: RateRange; perPersonRate: RateRange }) {
-  const full = formatRange(fullCourtRate);
-  const perPerson = formatRange(perPersonRate);
+/** Same as `formatRange`, but flags a tier that merely inherits the weekday price. */
+function tierValue(rates: TierRates, mode: "fullCourt" | "perPerson") {
+  const range = formatRange(rates[mode]);
+  if (!range) return null;
+  return rates.inherited ? `${range} (same as weekday)` : range;
+}
+
+function RateCell({ rates }: { rates: TierRates }) {
+  const full = formatRange(rates.fullCourt);
+  const perPerson = formatRange(rates.perPerson);
 
   if (!full && !perPerson) {
     return <span className="text-[#8A8598]">Not priced</span>;
   }
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5 whitespace-nowrap">
       {full ? <span>{full} full court</span> : null}
       {perPerson ? <span>{perPerson}/person</span> : null}
+      {rates.inherited ? <span className="text-[11px] text-[#8A8598]">Same as weekday</span> : null}
     </div>
   );
 }
@@ -365,8 +389,12 @@ function courtTypeFields(ct: CourtType): ViewField[] {
       value: ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : null,
       section: "Hours & Rates",
     },
-    { label: "Weekday full court", value: formatRange(ct.weekdayFullCourtRate), section: "Hours & Rates" },
-    { label: "Weekday per person", value: formatRange(ct.weekdayPerPersonRate), section: "Hours & Rates" },
+    { label: "Weekday full court", value: formatRange(ct.weekdayRates.fullCourt), section: "Hours & Rates" },
+    { label: "Weekday per person", value: formatRange(ct.weekdayRates.perPerson), section: "Hours & Rates" },
+    { label: "Weekend full court", value: tierValue(ct.weekendRates, "fullCourt"), section: "Hours & Rates" },
+    { label: "Weekend per person", value: tierValue(ct.weekendRates, "perPerson"), section: "Hours & Rates" },
+    { label: "Holiday full court", value: tierValue(ct.holidayRates, "fullCourt"), section: "Hours & Rates" },
+    { label: "Holiday per person", value: tierValue(ct.holidayRates, "perPerson"), section: "Hours & Rates" },
     { label: "Internal Note", value: ct.internalNote, wide: true },
     { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
     { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
