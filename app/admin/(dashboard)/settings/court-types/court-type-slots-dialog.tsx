@@ -153,8 +153,11 @@ export function CourtTypeSlotsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[60vh] overflow-y-auto rounded-lg border border-[#E4E1DA]">
-          <table className="w-full border-collapse text-[12px]">
+        {/* Eight rate columns don't compress: below ~820px the dialog is capped by the
+            viewport, so the table scrolls sideways rather than squeezing the inputs
+            down to unreadable stubs. */}
+        <div className="max-h-[60vh] overflow-auto rounded-lg border border-[#E4E1DA]">
+          <table className="w-full min-w-[820px] border-collapse text-[12px]">
             {/* Sticky so the tier grouping stays readable through 24 rows of scrolling. */}
             <thead className="sticky top-0 z-10 bg-muted">
               <tr>
