@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { createClient } from "@supabase/supabase-js";
 import * as dotenv from "dotenv";
-import { map } from "lodash-es";
+import { map, times } from "lodash-es";
 import { createWalkInBooking, cancelBooking } from "../lib/core/bookings";
 import { adjustCustomerCredit } from "../lib/core/customers";
 
@@ -14,6 +14,9 @@ const supabaseAdmin = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, proces
 });
 
 const MARKER_BRANCH_NAME = "Grand Sports — Phnom Penh";
+
+const BADMINTON_COURT_COUNT = 8;
+const PICKLEBALL_COURT_COUNT = 4;
 
 function daysFromNow(n: number) {
   const d = new Date();
@@ -32,63 +35,66 @@ async function main() {
   const adminUser = await prisma.user.findUniqueOrThrow({ where: { email: "admin@grandsports.local" } });
   const staffRole = await prisma.role.findUniqueOrThrow({ where: { code: "staff" } });
 
-  // ── Branches ──────────────────────────────────────────────────────────
-  const [branchPP, branchTK] = await Promise.all([
-    prisma.branch.create({
-      data: { name: MARKER_BRANCH_NAME, address: "St 271, Phnom Penh", openHour: hm("06:00"), closeHour: hm("23:00"), isActive: true },
-    }),
-    prisma.branch.create({
-      data: { name: "Grand Sports — Toul Kork", address: "St 289, Toul Kork", openHour: hm("06:00"), closeHour: hm("22:00"), isActive: true },
-    }),
-  ]);
-  console.log("✓ Branches");
+  // ── Branch ────────────────────────────────────────────────────────────
+  // A single venue. Doors open 06:00 and close 23:00, which is what the
+  // hourly court slots below mirror: 06:00 through 22:00 are bookable.
+  const branchPP = await prisma.branch.create({
+    data: { name: MARKER_BRANCH_NAME, address: "St 271, Phnom Penh", openHour: hm("06:00"), closeHour: hm("23:00"), isActive: true },
+  });
+  console.log("✓ Branch");
 
   // ── Court Types & Games ──────────────────────────────────────────────
   // Court types are size categories, independent of the sport(s) a given
-  // court supports (that's Games/CourtGame, below).
+  // court supports (that's Games/CourtGame, below). The venue runs two
+  // sizes: Medium for the badminton halls, Large for the pickleball courts.
   // Rates aren't set here — they live on each court type's hourly slots, seeded below.
-  const [ctLarge, ctMedium, ctSmall] = await Promise.all([
+  const [ctMedium, ctLarge] = await Promise.all([
     prisma.courtType.create({
-      data: { name: "Large Court", internalNote: "Full-size court, fits larger group sports", isActive: true },
+      data: { name: "Medium Court", internalNote: "Mid-size indoor court — the badminton halls", isActive: true },
     }),
     prisma.courtType.create({
-      data: { name: "Medium Court", internalNote: "Mid-size indoor court", isActive: true },
-    }),
-    prisma.courtType.create({
-      data: { name: "Small Court", internalNote: "Compact indoor court", isActive: true },
+      data: { name: "Large Court", internalNote: "Full-size indoor court — the pickleball courts", isActive: true },
     }),
   ]);
-  const [gamePickleball, gameBadminton, gameFutsal] = await Promise.all([
-    prisma.game.create({ data: { name: "Pickleball", code: "pickleball", isActive: true } }),
+  const [gameBadminton, gamePickleball] = await Promise.all([
     prisma.game.create({ data: { name: "Badminton", code: "badminton", isActive: true } }),
-    prisma.game.create({ data: { name: "Futsal", code: "futsal", isActive: true } }),
+    prisma.game.create({ data: { name: "Pickleball", code: "pickleball", isActive: true } }),
   ]);
   console.log("✓ Court Types & Games");
 
   // ── Courts ────────────────────────────────────────────────────────────
-  const courtPPPickle = await prisma.court.create({
-    data: { branchId: branchPP.id, courtTypeId: ctMedium.id, code: "PP-C1", maxPeople: 4, status: "active", isActive: true,
-      games: { create: [{ gameId: gamePickleball.id, isActive: true }] } },
-  });
-  const courtPPBad = await prisma.court.create({
-    data: { branchId: branchPP.id, courtTypeId: ctSmall.id, code: "PP-B1", maxPeople: 4, status: "active", isActive: true,
-      games: { create: [{ gameId: gameBadminton.id, isActive: true }] } },
-  });
-  const courtTKPickle = await prisma.court.create({
-    data: { branchId: branchTK.id, courtTypeId: ctMedium.id, code: "TK-C1", maxPeople: 4, status: "active", isActive: true,
-      games: { create: [{ gameId: gamePickleball.id, isActive: true }] } },
-  });
-  const courtTKFutsal = await prisma.court.create({
-    data: { branchId: branchTK.id, courtTypeId: ctLarge.id, code: "TK-F1", maxPeople: 10, status: "maintenance", isActive: true,
-      games: { create: [{ gameId: gameFutsal.id, isActive: true }] } },
-  });
-  console.log("✓ Courts");
+  // 8 badminton + 4 pickleball, all active. The code doubles as the label
+  // shown on the Live Courts board, so it reads as a court name.
+  async function createCourt(code: string, courtTypeId: bigint, gameId: bigint, maxPeople: number) {
+    return prisma.court.create({
+      data: {
+        branchId: branchPP.id,
+        courtTypeId,
+        code,
+        maxPeople,
+        status: "active",
+        isActive: true,
+        games: { create: [{ gameId, isActive: true }] },
+      },
+    });
+  }
+
+  const badmintonCourts = [];
+  for (const n of times(BADMINTON_COURT_COUNT, (i) => i + 1)) {
+    badmintonCourts.push(await createCourt(`Badminton Court ${n}`, ctMedium.id, gameBadminton.id, 4));
+  }
+  const pickleballCourts = [];
+  for (const n of times(PICKLEBALL_COURT_COUNT, (i) => i + 1)) {
+    pickleballCourts.push(await createCourt(`Pickleball Court ${n}`, ctLarge.id, gamePickleball.id, 4));
+  }
+  console.log(`✓ Courts (${badmintonCourts.length} badminton, ${pickleballCourts.length} pickleball)`);
 
   // ── Court Slots (24 hourly rows per court type — every court of that type
   // shares the same open/closed hours, and each open hour carries its own price,
   // so evening peak hours can cost more than the morning) ──────────────────
-  const OPEN_HOURS = ["08:00", "09:00", "18:00", "19:00", "20:00"];
-  const PEAK_HOURS = ["18:00", "19:00", "20:00"];
+  // Open 06:00–22:00 inclusive (17 bookable hours), matching the branch hours.
+  const OPEN_HOURS = times(17, (i) => `${(i + 6).toString().padStart(2, "0")}:00`);
+  const PEAK_HOURS = ["17:00", "18:00", "19:00", "20:00", "21:00"];
 
   type SlotRates = {
     weekdayFullCourtRate?: number;
@@ -116,25 +122,19 @@ async function main() {
     }
   }
 
-  // Large demonstrates per-person-only pricing, with a holiday override.
-  await seedCourtTypeSlots(
-    ctLarge.id,
-    { weekdayPerPersonRate: 8, holidayPerPersonRate: 12 },
-    { weekdayPerPersonRate: 11, holidayPerPersonRate: 15 },
-  );
-  // Medium demonstrates a weekend override on top of the weekday base rate.
+  // Medium (badminton) carries dual pricing — one hour offers both a full-court
+  // rate and a per-person rate, and staff pick the mode per booking.
   await seedCourtTypeSlots(
     ctMedium.id,
-    { weekdayFullCourtRate: 25, weekendFullCourtRate: 30, holidayFullCourtRate: 35 },
-    { weekdayFullCourtRate: 32, weekendFullCourtRate: 38, holidayFullCourtRate: 42 },
+    { weekdayFullCourtRate: 12, weekdayPerPersonRate: 4, weekendFullCourtRate: 15, weekendPerPersonRate: 5, holidayFullCourtRate: 18, holidayPerPersonRate: 6 },
+    { weekdayFullCourtRate: 18, weekdayPerPersonRate: 5, weekendFullCourtRate: 22, weekendPerPersonRate: 6, holidayFullCourtRate: 25, holidayPerPersonRate: 7 },
   );
-  // Small demonstrates dual pricing — one hour can carry both a full-court rate and
-  // a per-person rate, and staff pick the mode per booking. Weekend/holiday are left
-  // blank, so bookings on those days fall back to the weekday rate.
+  // Large (pickleball) is full-court only. Holiday is left blank off-peak, so
+  // those bookings fall back to the weekday rate.
   await seedCourtTypeSlots(
-    ctSmall.id,
-    { weekdayFullCourtRate: 18, weekdayPerPersonRate: 5 },
-    { weekdayFullCourtRate: 24, weekdayPerPersonRate: 7 },
+    ctLarge.id,
+    { weekdayFullCourtRate: 20, weekendFullCourtRate: 24 },
+    { weekdayFullCourtRate: 28, weekendFullCourtRate: 32, holidayFullCourtRate: 36 },
   );
   console.log("✓ Court Slots");
 
@@ -142,15 +142,15 @@ async function main() {
   await Promise.all([
     prisma.trainer.create({
       data: { name: "Sok Dara", contact: "012 345 678", branchId: branchPP.id, hourlyRate: 15, status: "available", isActive: true,
-        games: { create: [{ gameId: gamePickleball.id, isActive: true }, { gameId: gameBadminton.id, isActive: true }] } },
+        games: { create: [{ gameId: gameBadminton.id, isActive: true }, { gameId: gamePickleball.id, isActive: true }] } },
     }),
     prisma.trainer.create({
-      data: { name: "Chan Sophea", contact: "012 456 789", branchId: branchTK.id, hourlyRate: 12, status: "available", isActive: true,
+      data: { name: "Chan Sophea", contact: "012 456 789", branchId: branchPP.id, hourlyRate: 12, status: "available", isActive: true,
         games: { create: [{ gameId: gameBadminton.id, isActive: true }] } },
     }),
     prisma.trainer.create({
       data: { name: "Ly Vannak", contact: "012 567 890", branchId: null, hourlyRate: 18, status: "on_leave", isActive: true,
-        games: { create: [{ gameId: gameFutsal.id, isActive: true }] } },
+        games: { create: [{ gameId: gamePickleball.id, isActive: true }] } },
     }),
   ]);
   console.log("✓ Trainers");
@@ -176,10 +176,10 @@ async function main() {
   // ── Coupons ───────────────────────────────────────────────────────────
   await prisma.coupon.create({
     data: {
-      redeemCode: "SUMMER25", name: "Summer Splash", description: "25% off any booking, all branches.",
+      redeemCode: "SUMMER25", name: "Summer Splash", description: "25% off any booking.",
       discountType: "percent", discountValue: 25, status: "live", isActive: true,
       validFrom: new Date(daysFromNow(-5)), validTo: new Date(daysFromNow(30)),
-      branches: { create: [{ branchId: branchPP.id, isActive: true }, { branchId: branchTK.id, isActive: true }] },
+      branches: { create: [{ branchId: branchPP.id, isActive: true }] },
     },
   });
   await prisma.coupon.create({
@@ -195,7 +195,7 @@ async function main() {
       redeemCode: "NEWYEAR5", name: "New Year Special", description: "Expired promo, kept for the Coupons list.",
       discountType: "percent", discountValue: 5, status: "paused", isActive: true,
       validFrom: new Date(daysFromNow(-60)), validTo: new Date(daysFromNow(-30)),
-      branches: { create: [{ branchId: branchTK.id, isActive: true }] },
+      branches: { create: [{ branchId: branchPP.id, isActive: true }] },
     },
   });
   console.log("✓ Coupons");
@@ -203,8 +203,8 @@ async function main() {
   // ── News Banners ──────────────────────────────────────────────────────
   await prisma.newsBanner.createMany({
     data: [
-      { title: "Grand Opening — Toul Kork!", body: "Our second branch is now open. Book your first session today.", branchId: null, colorStyle: "green", isLive: true, isActive: true },
-      { title: "Court Maintenance Notice", body: "TK-F1 is closed for resurfacing this week.", branchId: branchTK.id, colorStyle: "amber", isLive: true, isActive: true },
+      { title: "Now Open — 12 Courts!", body: "8 badminton and 4 pickleball courts, open daily 06:00–23:00.", branchId: null, colorStyle: "green", isLive: true, isActive: true },
+      { title: "Evening Peak Rates", body: "Courts booked 17:00–21:00 are charged at the peak rate.", branchId: branchPP.id, colorStyle: "amber", isLive: true, isActive: true },
       { title: "Holiday Hours (Draft)", body: "Not published yet — Khmer New Year hours TBD.", branchId: null, colorStyle: "dark", isLive: false, isActive: true },
     ],
   });
@@ -235,7 +235,7 @@ async function main() {
 
   const b1 = await createWalkInBooking(
     {
-      courtId: courtPPPickle.id.toString(), date: daysFromNow(1), hours: ["08:00"],
+      courtId: badmintonCourts[0].id.toString(), date: daysFromNow(1), hours: ["08:00"],
       pricingMode: "full_court",
       customerId: customers[0].id.toString(),
       peopleCount: 1,
@@ -243,10 +243,10 @@ async function main() {
     adminUser.id,
   );
 
-  // Demonstrates the dual-pricing capability: PP-B1 also supports per-person booking.
+  // Demonstrates the dual-pricing capability: the badminton courts also support per-person booking.
   await createWalkInBooking(
     {
-      courtId: courtPPBad.id.toString(), date: daysFromNow(2), hours: ["18:00", "19:00"],
+      courtId: badmintonCourts[3].id.toString(), date: daysFromNow(2), hours: ["18:00", "19:00"],
       pricingMode: "per_person",
       customerId: customers[3].id.toString(),
       peopleCount: 2,
@@ -256,7 +256,7 @@ async function main() {
 
   await createWalkInBooking(
     {
-      courtId: courtTKPickle.id.toString(), date: daysFromNow(0), hours: ["09:00"],
+      courtId: pickleballCourts[0].id.toString(), date: daysFromNow(0), hours: ["09:00"],
       pricingMode: "full_court",
       customerId: customers[2].id.toString(),
       peopleCount: 1,
@@ -266,7 +266,7 @@ async function main() {
 
   await createWalkInBooking(
     {
-      courtId: courtPPPickle.id.toString(), date: daysFromNow(0), hours: ["20:00"],
+      courtId: pickleballCourts[2].id.toString(), date: daysFromNow(0), hours: ["20:00"],
       pricingMode: "full_court",
       customerId: walkin.id.toString(), peopleCount: 1,
     },
@@ -276,7 +276,7 @@ async function main() {
   // A cancelled booking, exercised through the real cancel path.
   const toCancel = await createWalkInBooking(
     {
-      courtId: courtTKPickle.id.toString(), date: daysFromNow(3), hours: ["18:00"],
+      courtId: badmintonCourts[6].id.toString(), date: daysFromNow(3), hours: ["18:00"],
       pricingMode: "full_court",
       customerId: customers[5].id.toString(),
       peopleCount: 1,
@@ -288,7 +288,7 @@ async function main() {
   // Two past bookings marked completed directly — no "session ended" flow exists yet to do this via the API.
   const past1 = await createWalkInBooking(
     {
-      courtId: courtPPPickle.id.toString(), date: daysFromNow(-2), hours: ["09:00"],
+      courtId: badmintonCourts[1].id.toString(), date: daysFromNow(-2), hours: ["09:00"],
       pricingMode: "full_court",
       customerId: customers[0].id.toString(),
       peopleCount: 1,
@@ -297,7 +297,7 @@ async function main() {
   );
   const past2 = await createWalkInBooking(
     {
-      courtId: courtPPBad.id.toString(), date: daysFromNow(-1), hours: ["19:00"],
+      courtId: pickleballCourts[1].id.toString(), date: daysFromNow(-1), hours: ["19:00"],
       pricingMode: "full_court",
       customerId: customers[1].id.toString(),
       peopleCount: 2,

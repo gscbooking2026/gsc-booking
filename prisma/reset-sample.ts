@@ -41,23 +41,26 @@ async function main() {
   await prisma.coupon.deleteMany({ where: { id: { in: map(sampleCoupons, (c) => c.id) } } });
 
   await prisma.newsBanner.deleteMany({
-    where: { title: { in: ["Grand Opening — Toul Kork!", "Court Maintenance Notice", "Holiday Hours (Draft)"] } },
+    where: { title: { in: ["Now Open — 12 Courts!", "Evening Peak Rates", "Holiday Hours (Draft)"] } },
   });
   await prisma.taxonomy.deleteMany({
     where: { name: { in: ["Goodwill credit", "Data correction", "Loyalty bonus"] }, type: "credit_adjustment" },
   });
   await prisma.creditPackage.deleteMany({ where: { name: { in: ["Starter", "Popular", "Value Pack"] } } });
-  await prisma.trainer.deleteMany({ where: { name: { in: ["Sok Dara", "Chan Sophea", "Ly Vannak"] } } });
+  const sampleTrainers = await prisma.trainer.findMany({ where: { name: { in: ["Sok Dara", "Chan Sophea", "Ly Vannak"] } } });
+  await prisma.trainerGame.deleteMany({ where: { trainerId: { in: map(sampleTrainers, (t) => t.id) } } });
+  await prisma.trainer.deleteMany({ where: { id: { in: map(sampleTrainers, (t) => t.id) } } });
 
   await prisma.courtMaintenance.deleteMany({ where: { courtId: { in: courtIds } } });
+  await prisma.courtSlotBlock.deleteMany({ where: { courtId: { in: courtIds } } });
   await prisma.courtGame.deleteMany({ where: { courtId: { in: courtIds } } });
   await prisma.court.deleteMany({ where: { id: { in: courtIds } } });
 
-  const sampleCourtTypes = await prisma.courtType.findMany({ where: { name: { in: ["Large Court", "Medium Court", "Small Court"] } } });
+  const sampleCourtTypes = await prisma.courtType.findMany({ where: { name: { in: ["Medium Court", "Large Court"] } } });
   const sampleCourtTypeIds = map(sampleCourtTypes, (ct) => ct.id);
   await prisma.courtSlot.deleteMany({ where: { courtTypeId: { in: sampleCourtTypeIds } } });
   await prisma.courtType.deleteMany({ where: { id: { in: sampleCourtTypeIds } } });
-  await prisma.game.deleteMany({ where: { code: { in: ["pickleball", "badminton", "futsal"] } } });
+  await prisma.game.deleteMany({ where: { code: { in: ["badminton", "pickleball"] } } });
 
   await prisma.branch.deleteMany({ where: { id: { in: branchIds } } });
 
