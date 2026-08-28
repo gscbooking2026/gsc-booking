@@ -195,7 +195,6 @@ model Court {
   courtTypeId  BigInt    @map("court_type_id")
   courtType    CourtType @relation(fields: [courtTypeId], references: [id])
   code         String    @unique @db.VarChar(255)
-  maxPeople    Int?      @map("max_people") @db.SmallInt
   status       String    @db.VarChar(255) // active | maintenance
   isActive     Boolean   @map("is_active")
   internalNote String?   @map("internal_note") // staff-only, never shown to the customer

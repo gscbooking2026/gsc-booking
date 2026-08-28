@@ -57,7 +57,6 @@ import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 type Court = {
   id: string;
   code: string;
-  maxPeople: number | null;
   status: (typeof COURT_STATUSES)[number];
   isActive: boolean;
   branch: { id: string; name: string };

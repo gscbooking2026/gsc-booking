@@ -124,6 +124,28 @@ Sign in with:
 Both are dev placeholders defined in the seed scripts — change the Admin
 password before this database holds anything real.
 
+## Deploying to Vercel
+
+The build script applies migrations, so a deploy migrates before the app is
+built:
+
+```
+build: prisma generate && prisma migrate deploy && next build
+```
+
+Note this is the same `pnpm build` you'd run locally — it migrates whichever
+database `.env` points at, so don't run it against a `.env` you don't want
+migrated.
+
+Two things this depends on:
+
+- **`DIRECT_URL` must be set in the Vercel project's environment variables**,
+  alongside the other four. `migrate deploy` can't run through the pooler,
+  and the build fails if it's missing.
+- A migration that fails **fails the deploy**, so the old deployment keeps
+  serving. Write migrations that the currently-running version can survive —
+  a deploy applies them before the new code is live.
+
 ## Quick reference
 
 ```bash
@@ -136,7 +158,7 @@ pnpm run db:seed:sample          # demo data (optional)
 pnpm run db:reset:sample         # wipe demo data only
 pnpm exec prisma studio          # browse the DB in a GUI
 pnpm dev                         # dev server
-pnpm build && pnpm start         # production build + serve
+pnpm build && pnpm start         # production build + serve (applies migrations)
 pnpm lint                        # ESLint
 pnpm exec tsc --noEmit           # typecheck
 ```
