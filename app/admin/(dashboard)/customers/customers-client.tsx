@@ -6,18 +6,7 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Pencil, Plus, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { DatePicker } from "@/components/ui/date-picker";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -34,7 +23,7 @@ import {
   SheetFooter,
 } from "@/components/ui/sheet";
 import { fetcher } from "@/lib/fetcher";
-import { CUSTOMER_GENDERS, CUSTOMER_STATUSES } from "@/lib/core/customers";
+import { CUSTOMER_STATUSES } from "@/lib/core/customers";
 import { dateToShortDate } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
@@ -43,6 +32,14 @@ import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
 import { LedgerDialog } from "./ledger-dialog";
+import {
+  CustomerFormFields,
+  EMPTY_CUSTOMER_FORM,
+  GENDER_LABELS,
+  customerFormPayload,
+  customerFormValues,
+  isCustomerFormValid,
+} from "../_components/customer-form";
 
 type Customer = {
   id: string;
@@ -51,11 +48,11 @@ type Customer = {
   phone: string | null;
   email: string | null;
   dateOfBirth: string | null;
-  gender: (typeof CUSTOMER_GENDERS)[number] | null;
+  gender: string | null;
   address: string | null;
   emergencyContactName: string | null;
   emergencyContactPhone: string | null;
-  note: string | null;
+  internalNote: string | null;
   creditBalance: string;
   status: (typeof CUSTOMER_STATUSES)[number];
   _count: { bookings: number };
@@ -75,23 +72,6 @@ const STATUS_STYLES: Record<string, string> = {
   active: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   inactive: "bg-[#EFEDE7] text-[#6B685F] hover:bg-[#EFEDE7]",
   blocked: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
-};
-
-const GENDER_LABELS: Record<string, string> = { male: "Male", female: "Female", other: "Other" };
-const NO_GENDER = "__none__";
-
-const EMPTY_FORM = {
-  name: "",
-  telegramId: "",
-  phone: "",
-  email: "",
-  dateOfBirth: "",
-  gender: NO_GENDER,
-  address: "",
-  emergencyContactName: "",
-  emergencyContactPhone: "",
-  note: "",
-  status: "active" as (typeof CUSTOMER_STATUSES)[number],
 };
 
 /** Birthdays are the one date staff read as an age, so show both. */
@@ -134,7 +114,7 @@ export function CustomersClient() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Customer | null>(null);
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_CUSTOMER_FORM);
   const [saving, setSaving] = useState(false);
 
   const [ledgerCustomerId, setLedgerCustomerId] = useState<string | null>(null);
@@ -142,25 +122,13 @@ export function CustomersClient() {
 
   function openCreate() {
     setEditing(null);
-    setForm(EMPTY_FORM);
+    setForm(EMPTY_CUSTOMER_FORM);
     setDrawerOpen(true);
   }
 
   function openEdit(c: Customer) {
     setEditing(c);
-    setForm({
-      name: c.name,
-      telegramId: c.telegramId ?? "",
-      phone: c.phone ?? "",
-      email: c.email ?? "",
-      dateOfBirth: c.dateOfBirth ? c.dateOfBirth.slice(0, 10) : "",
-      gender: c.gender ?? NO_GENDER,
-      address: c.address ?? "",
-      emergencyContactName: c.emergencyContactName ?? "",
-      emergencyContactPhone: c.emergencyContactPhone ?? "",
-      note: c.note ?? "",
-      status: c.status,
-    });
+    setForm(customerFormValues(c));
     setDrawerOpen(true);
   }
 
@@ -170,7 +138,7 @@ export function CustomersClient() {
     const res = await fetch(url, {
       method: editing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, gender: form.gender === NO_GENDER ? null : form.gender }),
+      body: JSON.stringify(customerFormPayload(form)),
     });
     setSaving(false);
 
@@ -297,147 +265,11 @@ export function CustomersClient() {
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.name}` : "Add Customer"}</SheetTitle>
           </SheetHeader>
-          <div className="space-y-4 px-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-name" required>Name</Label>
-              <Input id="cust-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-phone">Phone</Label>
-                <Input
-                  id="cust-phone"
-                  inputMode="tel"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="012 345 678"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-telegram">Telegram ID</Label>
-                <Input
-                  id="cust-telegram"
-                  value={form.telegramId}
-                  onChange={(e) => setForm({ ...form, telegramId: e.target.value })}
-                  placeholder="Optional"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-email">Email</Label>
-              <Input
-                id="cust-email"
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="Optional"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-dob">Date of Birth</Label>
-                <DatePicker
-                  value={form.dateOfBirth}
-                  onChange={(dateOfBirth) => setForm({ ...form, dateOfBirth })}
-                  className="w-full"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Gender</Label>
-                <Select
-                  value={form.gender}
-                  onValueChange={(v) => v && setForm({ ...form, gender: v })}
-                  items={{ [NO_GENDER]: "Not set", ...GENDER_LABELS }}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_GENDER}>Not set</SelectItem>
-                    {map(CUSTOMER_GENDERS, (g) => (
-                      <SelectItem key={g} value={g}>
-                        {GENDER_LABELS[g]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-address">Address</Label>
-              <Textarea
-                id="cust-address"
-                value={form.address}
-                onChange={(e) => setForm({ ...form, address: e.target.value })}
-                rows={2}
-                placeholder="Optional"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-ec-name">Emergency Contact</Label>
-                <Input
-                  id="cust-ec-name"
-                  value={form.emergencyContactName}
-                  onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })}
-                  placeholder="Name"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="cust-ec-phone">Emergency Phone</Label>
-                <Input
-                  id="cust-ec-phone"
-                  inputMode="tel"
-                  value={form.emergencyContactPhone}
-                  onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })}
-                  placeholder="Number to call"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Status</Label>
-              <Select
-                value={form.status}
-                onValueChange={(v) =>
-                  v && setForm({ ...form, status: v as (typeof CUSTOMER_STATUSES)[number] })
-                }
-                items={{ active: "Active", inactive: "Inactive", blocked: "Blocked" }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {map(CUSTOMER_STATUSES, (s) => (
-                    <SelectItem key={s} value={s}>
-                      {formatEnum(s)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[11.5px] text-[#8A8598]">
-                Blocked customers stay in the records but shouldn&apos;t be given new bookings.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cust-note">Internal Note</Label>
-              <Textarea
-                id="cust-note"
-                value={form.note}
-                onChange={(e) => setForm({ ...form, note: e.target.value })}
-                rows={2}
-                placeholder="Staff-only, never shown to the customer"
-              />
-            </div>
+          <div className="px-4">
+            <CustomerFormFields idPrefix="cust" value={form} onChange={setForm} />
           </div>
           <SheetFooter>
-            <Button onClick={handleSave} disabled={saving || !form.name.trim()} variant="gradient">
+            <Button onClick={handleSave} disabled={saving || !isCustomerFormValid(form)} variant="gradient">
               {saving ? "Saving…" : "Save"}
             </Button>
           </SheetFooter>
@@ -475,7 +307,7 @@ function customerFields(c: Customer): ViewField[] {
     { label: "Phone", value: c.emergencyContactPhone, section: "Emergency Contact" },
     { label: "Credit Balance", value: `$${c.creditBalance}`, section: "Activity" },
     { label: "Total Bookings", value: c._count.bookings.toString(), section: "Activity" },
-    { label: "Internal Note", value: c.note, wide: true, section: "Activity" },
+    { label: "Internal Note", value: c.internalNote, wide: true, section: "Activity" },
     { label: "Created", value: `${dateToShortDate(c.createdAt)}${c.createdByName ? ` by ${c.createdByName}` : ""}`, meta: true },
     { label: "Updated", value: `${dateToShortDate(c.updatedAt)}${c.updatedByName ? ` by ${c.updatedByName}` : ""}`, meta: true },
   ];
