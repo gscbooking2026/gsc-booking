@@ -289,7 +289,7 @@ export function LiveCourtsClient() {
       <WalkInDrawer
         open={!!bookSlot}
         onOpenChange={(open) => !open && setBookSlot(null)}
-        onCreated={mutate}
+        onSaved={mutate}
         prefill={
           bookSlot ? { branchId: bookSlot.branchId, courtId: bookSlot.courtId, date, hour: bookSlot.hour } : undefined
         }

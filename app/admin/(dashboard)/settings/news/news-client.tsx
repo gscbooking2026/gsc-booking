@@ -50,6 +50,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { COLOR_STYLES } from "@/lib/core/news";
 import { dateToShortDate } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
@@ -83,6 +84,8 @@ export function NewsClient() {
   );
   const { data: branchData } = useSWR<{ branches: Branch[] }>("/api/admin/branches", fetcher);
   const newsBanners = data?.newsBanners ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedBanners = sort.apply(newsBanners, bannerSortValue);
   const branches = branchData?.branches ?? [];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -178,18 +181,18 @@ export function NewsClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Title</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="title">Title</SortableHead>
+              <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(newsBanners, (item) => (
+            {map(sortedBanners, (item) => (
               <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                 <TableCell className="font-medium">{item.title}</TableCell>
@@ -372,4 +375,21 @@ function newsFields(item: NewsBanner): ViewField[] {
 
 function newsStatus(item: NewsBanner): ViewStatus {
   return item.isLive ? { label: "Live", tone: "positive" } : { label: "Draft", tone: "neutral" };
+}
+
+function bannerSortValue(n: NewsBanner, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(n.id);
+    case "branch":
+      return n.branch?.name;
+    case "status":
+      return n.isLive;
+    case "createdAt":
+      return new Date(n.createdAt);
+    case "updatedAt":
+      return new Date(n.updatedAt);
+    default:
+      return n.title;
+  }
 }

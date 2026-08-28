@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { map, sumBy, filter, find } from "lodash-es";
+import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { hhmmToDate, dateToHHMM } from "@/lib/time";
 import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
@@ -40,19 +40,16 @@ function isHourOpen(tx: Prisma.TransactionClient, courtTypeId: bigint, hour: str
   });
 }
 
+type PricedCourt = { id: bigint; courtTypeId: bigint; branchId: bigint; status: string };
+
 /**
- * The shared write path for both a customer's Mini App booking and a staff
- * walk-in booking — the exact logic ARCHITECTURE.md calls out as needing to
- * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
- * validation strictness, and `source` differ between callers.
+ * Resolves a court + date + hours into the slot rows and subtotal a booking is
+ * made of, and refuses anything the schedule doesn't allow. Create and edit both
+ * go through here: an edited booking has to clear exactly the checks a new one
+ * does, and a second copy of these rules is how the two surfaces drift apart.
  */
-export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint) {
-  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
-  if (!court) throw new BookingError("Court not found.", 404);
-  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
-
+async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
   const date = new Date(`${input.date}T00:00:00.000Z`);
-
   const pricingMode = input.pricingMode;
   const rateTier = input.rateTier ?? defaultRateTierForDate(date);
   const modeLabel = pricingMode === "per_person" ? "per-person" : "full-court";
@@ -70,8 +67,8 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
   );
 
   // Individual hours can be taken out of service from the Court Availability grid
-  // without the whole court going to `maintenance` status, so that check above
-  // doesn't cover them.
+  // without the whole court going to `maintenance` status, so the court's own
+  // status check doesn't cover them.
   const blocked = await prisma.courtSlotBlock.findFirst({
     where: { courtId: court.id, slotDate: date, hour: { in: map(input.hours, hhmmToDate) } },
   });
@@ -81,7 +78,34 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
 
   const perSlotAmount = (rate: Prisma.Decimal) =>
     pricingMode === "per_person" ? Number(rate) * input.peopleCount : Number(rate);
-  const subTotal = sumBy(resolved, (r) => perSlotAmount(r.rate));
+
+  return {
+    rateTier,
+    pricingMode,
+    subTotal: sumBy(resolved, (r) => perSlotAmount(r.rate)),
+    slots: map(resolved, ({ hour, slot, rate }) => ({
+      courtSlotId: slot.id,
+      courtId: court.id,
+      slotDate: date,
+      hour: hhmmToDate(hour),
+      rate,
+      amount: perSlotAmount(rate),
+    })),
+  };
+}
+
+/**
+ * The shared write path for both a customer's Mini App booking and a staff
+ * walk-in booking — the exact logic ARCHITECTURE.md calls out as needing to
+ * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
+ * validation strictness, and `source` differ between callers.
+ */
+export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint) {
+  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  if (!court) throw new BookingError("Court not found.", 404);
+  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
   const total = subTotal;
 
   const bookingNo = `WI-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
@@ -106,16 +130,7 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
           status: "confirmed",
           internalNote: input.internalNote || null,
           createdBy: createdById,
-          bookingSlots: {
-            create: map(resolved, ({ hour, slot, rate }) => ({
-              courtSlotId: slot.id,
-              courtId: court.id,
-              slotDate: date,
-              hour: hhmmToDate(hour),
-              rate,
-              amount: perSlotAmount(rate),
-            })),
-          },
+          bookingSlots: { create: slots },
         },
         include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
       });
@@ -174,6 +189,75 @@ export async function getBooking(id: bigint) {
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
   };
+}
+
+/** A booking is only re-slottable while it still holds its slots. Cancelled and
+ *  expired bookings have already given theirs up (see `cancelBooking`), and a
+ *  completed one is history — reopening either would silently re-claim a court
+ *  someone else may have booked since. */
+export const EDITABLE_BOOKING_STATUSES = ["pending", "confirmed"] as const;
+
+/**
+ * Staff edit of an existing booking: customer, court, date, hours, pricing and
+ * people count are all changeable, and the slot rows plus totals are rebuilt from
+ * scratch rather than patched. The old rows are dropped inside the same
+ * transaction that writes the new ones, so re-saving a booking on its own hours
+ * doesn't collide with itself, while `booking_slots_slot` still rejects an hour
+ * another booking took in the meantime.
+ *
+ * Money already collected is deliberately left alone — payments and coupon
+ * redemptions keep pointing at this booking, and any difference between what was
+ * paid and the new total is settled by staff the same way an unpaid walk-in is.
+ */
+export async function updateBooking(id: bigint, input: WalkInBookingInput, updatedById: bigint) {
+  const existing = await prisma.booking.findUnique({ where: { id } });
+  if (!existing) throw new BookingError("Booking not found.", 404);
+  if (!includes(EDITABLE_BOOKING_STATUSES, existing.status)) {
+    throw new BookingError(`A ${existing.status} booking can't be edited.`, 409);
+  }
+
+  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  if (!court) throw new BookingError("Court not found.", 404);
+  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
+  // The discount is whatever was already granted — this edit doesn't re-run coupon
+  // rules, so a re-priced booking keeps its discount rather than losing it. A
+  // discount larger than the new subtotal would otherwise make the total negative.
+  const discountTotal = Math.min(Number(existing.discountTotal), subTotal);
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+
+      await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+      return tx.booking.update({
+        where: { id },
+        data: {
+          branchId: court.branchId,
+          customerId: customer.id,
+          courtId: court.id,
+          pricingMode,
+          rateTier,
+          peopleCount: input.peopleCount,
+          billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
+          subTotal,
+          discountTotal,
+          total: subTotal - discountTotal,
+          internalNote: input.internalNote || null,
+          updatedBy: updatedById,
+          bookingSlots: { create: slots },
+        },
+        include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+      });
+    });
+  } catch (e) {
+    if (isUniqueConstraintError(e)) {
+      throw new BookingError("That slot was just taken — pick another.", 409);
+    }
+    throw e;
+  }
 }
 
 /**

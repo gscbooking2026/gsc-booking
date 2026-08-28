@@ -51,6 +51,7 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
+import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { ActorCell } from "../_components/actor-cell";
 import { InternalNoteField } from "../_components/internal-note-field";
 import { dateToShortDate } from "@/lib/time";
@@ -124,6 +125,16 @@ export function CouponsClient() {
   const coupons = filter(searched, (c) => matchesChip(c, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
+  const sort = useTableSort({ key: "createdAt", dir: "desc" }, {
+    redeemCode: "redeem code",
+    name: "name",
+    discount: "discount",
+    validTo: "valid through",
+    status: "status",
+    createdAt: "created",
+    updatedAt: "updated",
+  });
+  const sortedCoupons = sort.apply(coupons, couponSortValue);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -276,26 +287,26 @@ export function CouponsClient() {
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search redeem code, name…"
-        meta="Sorted by newest"
+        meta={sort.summary}
       />
 
       <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Redeem Code</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Discount</TableHead>
-              <TableHead>Valid Through</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+              <SortableHead sort={sort} sortKey="validTo" defaultDir="desc">Valid Through</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(coupons, (c) => (
+            {map(sortedCoupons, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="font-medium">{c.redeemCode}</TableCell>
                 <TableCell>{c.name}</TableCell>
@@ -597,4 +608,25 @@ function couponFields(c: Coupon): ViewField[] {
 
 function couponStatus(c: Coupon): ViewStatus {
   return c.status === "live" ? { label: "Live", tone: "positive" } : { label: "Paused", tone: "neutral" };
+}
+
+function couponSortValue(c: Coupon, key: string): SortValue {
+  switch (key) {
+    case "redeemCode":
+      return c.redeemCode;
+    case "name":
+      return c.name;
+    case "discount":
+      // Percent and fixed aren't comparable as raw numbers, so the two kinds are
+      // kept apart: every percent coupon sorts above every fixed one.
+      return (c.discountType === "percent" ? 1_000_000 : 0) + Number(c.discountValue);
+    case "validTo":
+      return new Date(c.validTo);
+    case "status":
+      return c.status;
+    case "updatedAt":
+      return new Date(c.updatedAt);
+    default:
+      return new Date(c.createdAt);
+  }
 }

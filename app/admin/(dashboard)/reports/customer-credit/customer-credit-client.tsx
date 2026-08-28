@@ -9,12 +9,12 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { downloadCsv } from "@/lib/csv";
 
 type Row = {
@@ -32,6 +32,8 @@ export function CustomerCreditReportClient() {
     onError: () => toast.error("Failed to load report."),
   });
   const rows = data?.rows ?? [];
+  const sort = useTableSort({ key: "currentBalance", dir: "desc" });
+  const sortedRows = sort.apply(rows, rowSortValue);
 
   return (
     <div>
@@ -66,17 +68,17 @@ export function CustomerCreditReportClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>Current Balance</TableHead>
-              <TableHead>Total In</TableHead>
-              <TableHead>Total Out</TableHead>
-              <TableHead>Entries</TableHead>
-              <TableHead>Last Activity</TableHead>
+              <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
+              <SortableHead sort={sort} sortKey="currentBalance" defaultDir="desc">Current Balance</SortableHead>
+              <SortableHead sort={sort} sortKey="totalIn" defaultDir="desc">Total In</SortableHead>
+              <SortableHead sort={sort} sortKey="totalOut" defaultDir="desc">Total Out</SortableHead>
+              <SortableHead sort={sort} sortKey="entryCount" defaultDir="desc">Entries</SortableHead>
+              <SortableHead sort={sort} sortKey="lastActivityAt" defaultDir="desc">Last Activity</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={6} /> : null}
-            {map(rows, (r) => (
+            {map(sortedRows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.name}</TableCell>
                 <TableCell className="font-semibold">${r.currentBalance}</TableCell>
@@ -100,4 +102,21 @@ export function CustomerCreditReportClient() {
       </div>
     </div>
   );
+}
+
+function rowSortValue(r: Row, key: string): SortValue {
+  switch (key) {
+    case "name":
+      return r.name;
+    case "totalIn":
+      return r.totalIn;
+    case "totalOut":
+      return r.totalOut;
+    case "entryCount":
+      return r.entryCount;
+    case "lastActivityAt":
+      return r.lastActivityAt ? new Date(r.lastActivityAt) : null;
+    default:
+      return Number(r.currentBalance);
+  }
 }

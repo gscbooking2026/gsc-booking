@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { filter, map, some } from "lodash-es";
+import { filter, includes, map, some } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus } from "lucide-react";
+import { Eye, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -28,9 +28,11 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
+import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { dateToHHMM } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
+import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingDetailDialog } from "./booking-detail-dialog";
 
 type Booking = {
@@ -71,6 +73,7 @@ export function BookingsClient() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
@@ -86,6 +89,16 @@ export function BookingsClient() {
   const bookings = filter(searched, (b) => matchesChip(b, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
+  const sort = useTableSort({ key: "id", dir: "desc" }, {
+    id: "ID",
+    no: "booking no.",
+    customer: "customer",
+    court: "court",
+    slot: "date / time",
+    total: "total",
+    status: "status",
+  });
+  const sortedBookings = sort.apply(bookings, bookingSortValue);
 
   async function handleCancel() {
     if (!cancelTarget) return;
@@ -131,26 +144,26 @@ export function BookingsClient() {
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search booking ID, customer…"
-        meta="Sorted by newest"
+        meta={sort.summary}
       />
 
       <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>No.</TableHead>
-              <TableHead>Customer</TableHead>
-              <TableHead>Court</TableHead>
-              <TableHead>Date / Time</TableHead>
-              <TableHead>Total</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="w-[120px]" />
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="no">No.</SortableHead>
+              <SortableHead sort={sort} sortKey="customer">Customer</SortableHead>
+              <SortableHead sort={sort} sortKey="court">Court</SortableHead>
+              <SortableHead sort={sort} sortKey="slot" defaultDir="desc">Date / Time</SortableHead>
+              <SortableHead sort={sort} sortKey="total" defaultDir="desc">Total</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <TableHead className="w-[160px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(bookings, (b) => (
+            {map(sortedBookings, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setDetailId(b.id)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.no}</TableCell>
@@ -179,6 +192,19 @@ export function BookingsClient() {
                   >
                     <Eye className="h-4 w-4" />
                   </Button>
+                  {isEditable(b.status) ? (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditId(b.id);
+                      }}
+                      aria-label={`Edit ${b.no}`}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  ) : null}
                   {b.status === "confirmed" ? (
                     <Button
                       variant="ghost"
@@ -205,9 +231,23 @@ export function BookingsClient() {
         </Table>
       </div>
 
-      <WalkInDrawer open={drawerOpen} onOpenChange={setDrawerOpen} onCreated={mutate} />
+      <WalkInDrawer open={drawerOpen} onOpenChange={setDrawerOpen} onSaved={mutate} />
 
-      <BookingDetailDialog bookingId={detailId} onOpenChange={(open) => !open && setDetailId(null)} />
+      <WalkInDrawer
+        open={!!editId}
+        onOpenChange={(open) => !open && setEditId(null)}
+        onSaved={mutate}
+        editBookingId={editId}
+      />
+
+      <BookingDetailDialog
+        bookingId={detailId}
+        onOpenChange={(open) => !open && setDetailId(null)}
+        onEdit={(id) => {
+          setDetailId(null);
+          setEditId(id);
+        }}
+      />
 
       <AlertDialog open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>
         <AlertDialogContent>
@@ -226,4 +266,31 @@ export function BookingsClient() {
       </AlertDialog>
     </div>
   );
+}
+
+function bookingSortValue(b: Booking, key: string): SortValue {
+  switch (key) {
+    case "no":
+      return b.no;
+    case "customer":
+      return b.customer.name;
+    case "court":
+      return `${b.court.branch.name} ${b.court.code}`;
+    case "slot":
+      // The first slot is the booking's start — the row's date column reads from
+      // it too, so sorting and display agree on a multi-hour booking.
+      return b.bookingSlots[0]?.slotDate;
+    case "total":
+      return Number(b.total);
+    case "status":
+      return b.status;
+    default:
+      return Number(b.id);
+  }
+}
+
+/** Mirrors the server rule in `updateBooking` — a cancelled or completed booking
+ *  has no slots left to move, so it offers no edit. */
+function isEditable(status: string) {
+  return includes(EDITABLE_BOOKING_STATUSES, status);
 }

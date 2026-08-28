@@ -9,12 +9,12 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { downloadCsv } from "@/lib/csv";
 
 type Row = {
@@ -32,6 +32,8 @@ export function CustomerBookingsReportClient() {
     onError: () => toast.error("Failed to load report."),
   });
   const rows = data?.rows ?? [];
+  const sort = useTableSort({ key: "totalBookings", dir: "desc" });
+  const sortedRows = sort.apply(rows, rowSortValue);
 
   return (
     <div>
@@ -66,17 +68,17 @@ export function CustomerBookingsReportClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>Total Bookings</TableHead>
-              <TableHead>Confirmed</TableHead>
-              <TableHead>Completed</TableHead>
-              <TableHead>Cancelled</TableHead>
-              <TableHead>Total Spent</TableHead>
+              <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
+              <SortableHead sort={sort} sortKey="totalBookings" defaultDir="desc">Total Bookings</SortableHead>
+              <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Confirmed</SortableHead>
+              <SortableHead sort={sort} sortKey="completed" defaultDir="desc">Completed</SortableHead>
+              <SortableHead sort={sort} sortKey="cancelled" defaultDir="desc">Cancelled</SortableHead>
+              <SortableHead sort={sort} sortKey="totalSpent" defaultDir="desc">Total Spent</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={6} /> : null}
-            {map(rows, (r) => (
+            {map(sortedRows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.totalBookings}</TableCell>
@@ -98,4 +100,21 @@ export function CustomerBookingsReportClient() {
       </div>
     </div>
   );
+}
+
+function rowSortValue(r: Row, key: string): SortValue {
+  switch (key) {
+    case "name":
+      return r.name;
+    case "confirmed":
+      return r.confirmed;
+    case "completed":
+      return r.completed;
+    case "cancelled":
+      return r.cancelled;
+    case "totalSpent":
+      return r.totalSpent;
+    default:
+      return r.totalBookings;
+  }
 }

@@ -40,6 +40,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { dateToShortDate } from "@/lib/time";
 
 type CreditPackage = {
@@ -66,6 +67,8 @@ export function CreditPackagesClient() {
     { onError: () => toast.error("Failed to load credit packages.") },
   );
   const creditPackages = data?.creditPackages ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedPackages = sort.apply(creditPackages, packageSortValue);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditPackage | null>(null);
@@ -151,19 +154,19 @@ export function CreditPackagesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Credits</TableHead>
-              <TableHead>Price (USD)</TableHead>
-              <TableHead>Badge</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="credits" defaultDir="desc">Credits</SortableHead>
+              <SortableHead sort={sort} sortKey="price" defaultDir="desc">Price (USD)</SortableHead>
+              <SortableHead sort={sort} sortKey="badge">Badge</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(creditPackages, (p) => (
+            {map(sortedPackages, (p) => (
               <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                 <TableCell className="font-medium">{p.name}</TableCell>
@@ -314,4 +317,23 @@ function creditPackageFields(p: CreditPackage): ViewField[] {
 
 function creditPackageStatus(p: CreditPackage): ViewStatus {
   return p.active ? { label: "On sale", tone: "positive" } : { label: "Hidden", tone: "neutral" };
+}
+
+function packageSortValue(p: CreditPackage, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(p.id);
+    case "credits":
+      return Number(p.credits);
+    case "price":
+      return Number(p.price);
+    case "badge":
+      return p.badge;
+    case "createdAt":
+      return new Date(p.createdAt);
+    case "updatedAt":
+      return new Date(p.updatedAt);
+    default:
+      return p.name;
+  }
 }

@@ -10,13 +10,13 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows } from "./table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "./table-sort";
 
 type DeletedRecord = { id: string; deletedAt: string | null };
 
@@ -51,6 +51,10 @@ export function DeletedItemsSheet<T extends DeletedRecord>({
   );
   const items = data?.[dataKey] ?? [];
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const sort = useTableSort({ key: "deletedAt", dir: "desc" });
+  const sortedItems = sort.apply(items, (item, key): SortValue =>
+    key === "name" ? getLabel(item) : item.deletedAt ? new Date(item.deletedAt) : null,
+  );
 
   async function handleRestore(id: string) {
     setRestoringId(id);
@@ -77,13 +81,15 @@ export function DeletedItemsSheet<T extends DeletedRecord>({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="w-[120px]" />
+                  <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                  <SortableHead sort={sort} sortKey="deletedAt" defaultDir="desc" align="right" className="w-[120px]">
+                    Deleted
+                  </SortableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {isLoading ? <TableSkeletonRows columns={2} /> : null}
-                {map(items, (item) => {
+                {map(sortedItems, (item) => {
                   const detail = getDetail?.(item);
                   return (
                     <TableRow key={item.id}>

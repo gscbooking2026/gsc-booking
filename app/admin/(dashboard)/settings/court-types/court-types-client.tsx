@@ -8,6 +8,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { Eye, Plus, Pencil, Trash, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
 import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
@@ -75,6 +76,8 @@ export function CourtTypesClient() {
     { onError: () => toast.error("Failed to load court types.") },
   );
   const courtTypes = data?.courtTypes ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedCourtTypes = sort.apply(courtTypes, courtTypeSortValue);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CourtType | null>(null);
@@ -160,22 +163,22 @@ export function CourtTypesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Available Hours</TableHead>
-              <TableHead>Open Hours</TableHead>
-              <TableHead>Weekday Rates</TableHead>
-              <TableHead>Weekend Rates</TableHead>
-              <TableHead>Holiday Rates</TableHead>
-              <TableHead>Courts</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
+              <SortableHead sort={sort} sortKey="openHours" defaultDir="desc">Open Hours</SortableHead>
+              <SortableHead sort={sort} sortKey="weekdayRates" defaultDir="desc">Weekday Rates</SortableHead>
+              <SortableHead sort={sort} sortKey="weekendRates" defaultDir="desc">Weekend Rates</SortableHead>
+              <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead>
+              <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={11} /> : null}
-            {map(courtTypes, (ct) => (
+            {map(sortedCourtTypes, (ct) => (
               <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
                 <TableCell className="font-medium">{ct.name}</TableCell>
@@ -399,4 +402,36 @@ function courtTypeFields(ct: CourtType): ViewField[] {
     { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
     { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
   ];
+}
+
+/** Rate columns show a range; they sort on its floor, which is what "cheapest
+ *  first" means to whoever clicked. */
+function rateFloor(rates: TierRates): SortValue {
+  const range = rates.fullCourt ?? rates.perPerson;
+  return range ? Number(range.min) : null;
+}
+
+function courtTypeSortValue(ct: CourtType, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(ct.id);
+    case "availableHours":
+      return ct.availableHours?.from;
+    case "openHours":
+      return ct.openHours;
+    case "weekdayRates":
+      return rateFloor(ct.weekdayRates);
+    case "weekendRates":
+      return rateFloor(ct.weekendRates);
+    case "holidayRates":
+      return rateFloor(ct.holidayRates);
+    case "courts":
+      return ct._count.courts;
+    case "createdAt":
+      return new Date(ct.createdAt);
+    case "updatedAt":
+      return new Date(ct.updatedAt);
+    default:
+      return ct.name;
+  }
 }

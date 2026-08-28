@@ -647,6 +647,7 @@ model CreditHistoryLog {
   amount       Decimal   @db.Decimal(8, 2)
   balanceAfter Decimal   @map("balance_after") @db.Decimal(8, 2)
   action       String    @db.VarChar(255)
+  internalNote String?   @map("internal_note") // staff-only, never shown to the customer
   createdAt    DateTime? @default(now()) @map("created_at")
   updatedAt    DateTime? @updatedAt @map("updated_at")
 

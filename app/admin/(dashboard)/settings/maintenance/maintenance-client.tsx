@@ -49,6 +49,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 
 type Court = { id: string; code: string; branch: { id: string; name: string } };
 
@@ -131,6 +132,8 @@ export function MaintenanceClient() {
   const windows = filter(searched, (w) => matchesChip(w, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
+  const sort = useTableSort({ key: "startsAt", dir: "desc" });
+  const sortedWindows = sort.apply(windows, windowSortValue);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -234,18 +237,18 @@ export function MaintenanceClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Court</TableHead>
-              <TableHead>Reason</TableHead>
-              <TableHead>Window</TableHead>
-              <TableHead>Policy</TableHead>
-              <TableHead>Status</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="court">Court</SortableHead>
+              <SortableHead sort={sort} sortKey="reason">Reason</SortableHead>
+              <SortableHead sort={sort} sortKey="startsAt" defaultDir="desc">Window</SortableHead>
+              <SortableHead sort={sort} sortKey="policy">Policy</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(windows, (w) => {
+            {map(sortedWindows, (w) => {
               const active = isWindowActive(w);
               return (
                 <TableRow key={w.id} className="cursor-pointer" onClick={() => setViewTarget(w)}>
@@ -470,4 +473,21 @@ function maintenanceFields(w: MaintenanceWindow): ViewField[] {
 
 function maintenanceStatus(w: MaintenanceWindow): ViewStatus {
   return isWindowActive(w) ? { label: "Active", tone: "warning" } : { label: "Ended", tone: "neutral" };
+}
+
+function windowSortValue(w: MaintenanceWindow, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(w.id);
+    case "court":
+      return `${w.court.branch.name} ${w.court.code}`;
+    case "reason":
+      return w.reason;
+    case "policy":
+      return POLICY_LABELS[w.existingBookingsPolicy];
+    case "status":
+      return isWindowActive(w);
+    default:
+      return new Date(w.startsAt);
+  }
 }

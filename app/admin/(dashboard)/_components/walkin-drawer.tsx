@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import { ChevronsUpDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { dateToHHMM } from "@/lib/time";
 import { useConfirmClose } from "./confirm-close";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { HourGridSkeleton, OptionsSkeleton } from "./table-skeleton";
@@ -69,6 +70,20 @@ type HourSlot = {
 type LiveCourtsSnapshot = { courts: { id: string; hours: HourSlot[] }[] };
 
 type Prefill = { branchId?: string; courtId?: string; date?: string; hour?: string };
+
+/** Just the slice of the booking detail this form re-seeds itself from. */
+type EditableBooking = {
+  id: string;
+  no: string;
+  status: string;
+  pricingMode: "full_court" | "per_person";
+  rateTier: RateTier;
+  peopleCount: number;
+  internalNote: string | null;
+  customer: Customer;
+  court: { id: string; branch: { id: string } };
+  bookingSlots: { slotDate: string; hour: string }[];
+};
 type RateTier = "weekday" | "weekend" | "holiday";
 
 /** Saturday/Sunday default to "weekend"; staff pick "holiday" manually — it can't
@@ -136,13 +151,18 @@ function ButtonGroup<T extends string>({
 export function WalkInDrawer({
   open,
   onOpenChange,
-  onCreated,
+  onSaved,
   prefill,
+  editBookingId,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  onCreated: () => void;
+  onSaved: () => void;
   prefill?: Prefill;
+  /** Set to edit an existing booking instead of creating one. The form re-seeds
+   *  itself from that booking; everything else about the drawer is identical,
+   *  because "change this booking" is the same set of decisions as making it. */
+  editBookingId?: string | null;
 }) {
   const { data: branchData, isLoading: branchesLoading } = useSWR<{ branches: Branch[] }>(
     "/api/admin/branches",
@@ -162,6 +182,8 @@ export function WalkInDrawer({
   const [newCustomer, setNewCustomer] = useState({ name: "", telegramId: "" });
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [seededBookingId, setSeededBookingId] = useState<string | null>(null);
+  const { mutate: revalidate } = useSWRConfig();
 
   // Re-seed the form with the latest prefill each time the drawer opens. This is the
   // React-endorsed "adjust state during render" pattern (plain useState comparison,
@@ -176,8 +198,35 @@ export function WalkInDrawer({
       setCustomerQuery("");
       setSelectedCustomer(null);
       setNewCustomer({ name: "", telegramId: "" });
+      setSeededBookingId(null);
     }
   }
+
+  // In edit mode the real starting values only arrive with the fetch, so the form
+  // is seeded a second time when they land — same adjust-during-render pattern,
+  // keyed on the booking so reopening the drawer re-seeds from fresh data rather
+  // than from whatever the last edit left behind.
+  const { data: editData, isLoading: editLoading } = useSWR<{ booking: EditableBooking }>(
+    open && editBookingId ? `/api/admin/bookings/${editBookingId}` : null,
+    fetcher,
+    { onError: () => toast.error("Failed to load booking.") },
+  );
+  const editBooking = editData?.booking;
+  if (editBooking && seededBookingId !== editBooking.id) {
+    setSeededBookingId(editBooking.id);
+    setSelectedCustomer(editBooking.customer);
+    setForm({
+      branchId: editBooking.court.branch.id,
+      courtId: editBooking.court.id,
+      date: editBooking.bookingSlots[0]?.slotDate.slice(0, 10) ?? new Date().toISOString().slice(0, 10),
+      rateTier: editBooking.rateTier,
+      hours: sortBy(map(editBooking.bookingSlots, (s) => dateToHHMM(s.hour))),
+      pricingMode: editBooking.pricingMode,
+      peopleCount: String(editBooking.peopleCount),
+      internalNote: editBooking.internalNote ?? "",
+    });
+  }
+  const seeded = !editBookingId || seededBookingId === editBookingId;
 
   const { data: customerData, isLoading: customersLoading, mutate: mutateCustomers } = useSWR<{
     customers: Customer[];
@@ -188,7 +237,7 @@ export function WalkInDrawer({
   const walkinCustomer = find(customers, (c) => c.uuid === WALKIN_CUSTOMER_UUID);
   // Pin the default once the list arrives; holding the whole record (not just an
   // id) keeps the trigger labelled even when a search filters that row away.
-  if (!selectedCustomer && walkinCustomer) {
+  if (!selectedCustomer && walkinCustomer && !editBookingId) {
     setSelectedCustomer(walkinCustomer);
   }
 
@@ -270,8 +319,8 @@ export function WalkInDrawer({
 
   async function handleSave() {
     setSaving(true);
-    const res = await fetch("/api/admin/bookings", {
-      method: "POST",
+    const res = await fetch(editBookingId ? `/api/admin/bookings/${editBookingId}` : "/api/admin/bookings", {
+      method: editBookingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         courtId: form.courtId,
@@ -288,13 +337,18 @@ export function WalkInDrawer({
 
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to create booking.");
+      toast.error(body.error ?? (editBookingId ? "Failed to update booking." : "Failed to create booking."));
       return;
     }
 
-    toast.success("Booking created.");
+    if (editBookingId) {
+      // The detail dialog and a second pass through this drawer both read this
+      // key; without dropping it they'd re-seed from the pre-edit copy.
+      revalidate(`/api/admin/bookings/${editBookingId}`);
+    }
+    toast.success(editBookingId ? "Booking updated." : "Booking created.");
     onOpenChange(false);
-    onCreated();
+    onSaved();
   }
 
   const canSave =
@@ -302,13 +356,14 @@ export function WalkInDrawer({
     form.date &&
     form.hours.length > 0 &&
     selectedCustomer &&
-    !hoursLoading;
+    !hoursLoading &&
+    seeded;
 
   return (
     <Sheet open={open} onOpenChange={closeGuard.handleOpenChange}>
       <SheetContent>
         <SheetHeader>
-          <SheetTitle>New Walk-in Booking</SheetTitle>
+          <SheetTitle>{editBookingId ? `Edit Booking ${editBooking?.no ?? ""}`.trim() : "New Walk-in Booking"}</SheetTitle>
         </SheetHeader>
         <div className="space-y-4 px-4">
           <div className="space-y-1.5">
@@ -488,7 +543,9 @@ export function WalkInDrawer({
             </p>
             <div className="grid max-h-52 grid-cols-2 gap-2 overflow-y-auto rounded-lg border border-[#E4E1DA] p-3">
               {hoursLoading ? <HourGridSkeleton /> : map(hourSlots, (h) => {
-                const booked = !!h.booking;
+                // The hours this very booking holds read as "booked" in the
+                // snapshot; while editing it, they're the current selection.
+                const booked = !!h.booking && h.booking.id !== editBookingId;
                 // Blocked for maintenance from the Live Courts board. Without this the
                 // hour looked open and priced here, and the booking only failed on save.
                 const blocked = !!h.block;
@@ -566,7 +623,7 @@ export function WalkInDrawer({
         </div>
         <SheetFooter>
           <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
-            {saving ? "Saving…" : "Save"}
+            {saving ? "Saving…" : editLoading ? "Loading…" : "Save"}
           </Button>
         </SheetFooter>
 

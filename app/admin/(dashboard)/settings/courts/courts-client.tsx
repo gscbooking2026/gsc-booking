@@ -49,6 +49,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
 import { ActorCell } from "../../_components/actor-cell";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { COURT_STATUSES } from "@/lib/core/courts";
 import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
@@ -117,6 +118,8 @@ export function CourtsClient() {
   const courts = filter(searched, (c) => matchesChip(c, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedCourts = sort.apply(courts, courtSortValue);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -247,21 +250,21 @@ export function CourtsClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Code</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Available Hours</TableHead>
-              <TableHead>Game</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="code">Code</SortableHead>
+              <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
+              <SortableHead sort={sort} sortKey="type">Type</SortableHead>
+              <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
+              <SortableHead sort={sort} sortKey="game">Game</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={10} /> : null}
-            {map(courts, (c) => (
+            {map(sortedCourts, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">{c.code}</TableCell>
@@ -486,4 +489,27 @@ function courtStatus(c: Court): ViewStatus {
   return c.status === "active"
     ? { label: "Active", tone: "positive" }
     : { label: "Maintenance", tone: "warning" };
+}
+
+function courtSortValue(c: Court, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(c.id);
+    case "branch":
+      return c.branch.name;
+    case "type":
+      return c.courtType.name;
+    case "availableHours":
+      return c.availableHours?.from;
+    case "game":
+      return c.games[0]?.game.name;
+    case "status":
+      return c.status;
+    case "createdAt":
+      return new Date(c.createdAt);
+    case "updatedAt":
+      return new Date(c.updatedAt);
+    default:
+      return c.code;
+  }
 }

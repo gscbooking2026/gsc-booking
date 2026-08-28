@@ -40,6 +40,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { dateToShortDate } from "@/lib/time";
 
 type Game = {
@@ -62,6 +63,8 @@ export function GamesClient() {
     onError: () => toast.error("Failed to load games."),
   });
   const games = data?.games ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedGames = sort.apply(games, gameSortValue);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Game | null>(null);
@@ -141,18 +144,18 @@ export function GamesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Code</TableHead>
-              <TableHead>Courts</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="code">Code</SortableHead>
+              <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(games, (g) => (
+            {map(sortedGames, (g) => (
               <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
                 <TableCell className="font-medium">{g.name}</TableCell>
@@ -285,4 +288,21 @@ function gameFields(g: Game): ViewField[] {
     { label: "Created by", value: `${g.createdByName ?? "—"} · ${dateToShortDate(g.createdAt)}`, meta: true },
     { label: "Updated by", value: `${g.updatedByName ?? "—"} · ${dateToShortDate(g.updatedAt)}`, meta: true },
   ];
+}
+
+function gameSortValue(g: Game, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(g.id);
+    case "code":
+      return g.code;
+    case "courts":
+      return g._count.courts;
+    case "createdAt":
+      return new Date(g.createdAt);
+    case "updatedAt":
+      return new Date(g.updatedAt);
+    default:
+      return g.name;
+  }
 }

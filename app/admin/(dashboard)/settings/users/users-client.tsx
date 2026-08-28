@@ -49,6 +49,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { dateToShortDate } from "@/lib/time";
 
 type UserRow = {
@@ -77,6 +78,8 @@ export function UsersClient() {
   const { data: roleData, isLoading: rolesLoading } = useSWR<{ roles: Role[] }>("/api/admin/roles", fetcher);
   const users = data?.users ?? [];
   const roles = roleData?.roles ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedUsers = sort.apply(users, userSortValue);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -182,19 +185,19 @@ export function UsersClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Email</TableHead>
-              <TableHead>Role</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="email">Email</SortableHead>
+              <SortableHead sort={sort} sortKey="role">Role</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(users, (u) => (
+            {map(sortedUsers, (u) => (
               <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
                 <TableCell className="font-medium">{u.name}</TableCell>
@@ -371,4 +374,23 @@ function userFields(u: UserRow): ViewField[] {
 
 function userStatus(u: UserRow): ViewStatus {
   return u.isActive ? { label: "Active", tone: "positive" } : { label: "Suspended", tone: "neutral" };
+}
+
+function userSortValue(u: UserRow, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(u.id);
+    case "email":
+      return u.email;
+    case "role":
+      return u.role.name;
+    case "status":
+      return u.isActive;
+    case "createdAt":
+      return new Date(u.createdAt);
+    case "updatedAt":
+      return new Date(u.updatedAt);
+    default:
+      return u.name;
+  }
 }

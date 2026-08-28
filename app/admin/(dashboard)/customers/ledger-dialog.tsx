@@ -23,6 +23,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { useConfirmClose } from "../_components/confirm-close";
+import { InternalNoteField } from "../_components/internal-note-field";
 import { TextSkeleton } from "../_components/table-skeleton";
 
 type LedgerEntry = {
@@ -30,6 +31,7 @@ type LedgerEntry = {
   amount: string;
   balanceAfter: string;
   action: string;
+  internalNote: string | null;
   createdAt: string;
 };
 
@@ -62,6 +64,7 @@ export function LedgerDialog({
 
   const [adjustmentTypeId, setAdjustmentTypeId] = useState("");
   const [amount, setAmount] = useState("");
+  const [internalNote, setInternalNote] = useState("");
   const [saving, setSaving] = useState(false);
   const closeGuard = useConfirmClose(() => onOpenChange(false));
 
@@ -75,7 +78,7 @@ export function LedgerDialog({
     const res = await fetch(`/api/admin/customers/${customerId}/adjust`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ adjustmentTypeId, amount: signedAmount }),
+      body: JSON.stringify({ adjustmentTypeId, amount: signedAmount, internalNote: internalNote.trim() || null }),
     });
     setSaving(false);
 
@@ -88,6 +91,7 @@ export function LedgerDialog({
     toast.success("Credit adjusted.");
     setAmount("");
     setAdjustmentTypeId("");
+    setInternalNote("");
     mutate();
     onAdjusted();
   }
@@ -147,6 +151,7 @@ export function LedgerDialog({
                 ))}
               </SelectContent>
             </Select>
+            <InternalNoteField id="credit-adjust-internal-note" value={internalNote} onChange={setInternalNote} />
             <Button
               onClick={handleApply}
               disabled={saving || isLoading || !canApply}
@@ -182,10 +187,13 @@ export function LedgerDialog({
                 ))
               : null}
             {map(data?.entries ?? [], (e) => (
-              <div key={e.id} className="flex items-center justify-between rounded-lg border border-[#E4E1DA] px-3 py-2">
+              <div key={e.id} className="flex items-start justify-between gap-3 rounded-lg border border-[#E4E1DA] px-3 py-2">
                 <div>
                   <div className="text-[13px] font-semibold">{e.action}</div>
                   <div className="text-[11px] text-[#8A8598]">{new Date(e.createdAt).toLocaleString()}</div>
+                  {e.internalNote ? (
+                    <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-[#6B6678]">{e.internalNote}</p>
+                  ) : null}
                 </div>
                 <div className="text-right">
                   <div className={`text-[13px] font-bold ${Number(e.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}`}>

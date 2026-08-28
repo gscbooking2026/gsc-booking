@@ -50,6 +50,7 @@ import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../../_co
 import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TRAINER_STATUSES } from "@/lib/core/trainers";
 import { dateToShortDate } from "@/lib/time";
 
@@ -106,6 +107,8 @@ export function TrainersClient() {
   const searched = filter(allTrainers, (t) => matchesQuery(search, t.name, t.contact, t.branch?.name));
   const trainers = filter(searched, (t) => matchesChip(t, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedTrainers = sort.apply(trainers, trainerSortValue);
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -227,20 +230,20 @@ export function TrainersClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Branch</TableHead>
-              <TableHead>Contact</TableHead>
-              <TableHead>Games</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
+              <SortableHead sort={sort} sortKey="contact">Contact</SortableHead>
+              <SortableHead sort={sort} sortKey="games" defaultDir="desc">Games</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={9} /> : null}
-            {map(trainers, (t) => (
+            {map(sortedTrainers, (t) => (
               <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
                 <TableCell className="font-medium">{t.name}</TableCell>
@@ -454,4 +457,25 @@ function trainerStatus(t: Trainer): ViewStatus {
   return t.status === "available"
     ? { label: "Available", tone: "positive" }
     : { label: "On leave", tone: "neutral" };
+}
+
+function trainerSortValue(t: Trainer, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(t.id);
+    case "branch":
+      return t.branch?.name;
+    case "contact":
+      return t.contact;
+    case "games":
+      return t.games.length;
+    case "status":
+      return t.status;
+    case "createdAt":
+      return new Date(t.createdAt);
+    case "updatedAt":
+      return new Date(t.updatedAt);
+    default:
+      return t.name;
+  }
 }

@@ -41,6 +41,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 
 type Branch = {
@@ -68,6 +69,8 @@ export function BranchesClient() {
     { onError: () => toast.error("Failed to load branches.") },
   );
   const branches = data?.branches ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedBranches = sort.apply(branches, branchSortValue);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Branch | null>(null);
@@ -153,19 +156,19 @@ export function BranchesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Address</TableHead>
-              <TableHead>Hours</TableHead>
-              <TableHead>Courts</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="address">Address</SortableHead>
+              <SortableHead sort={sort} sortKey="openHour">Hours</SortableHead>
+              <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(branches, (b) => (
+            {map(sortedBranches, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setViewTarget(b)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.name}</TableCell>
@@ -323,4 +326,23 @@ function branchFields(b: Branch): ViewField[] {
 
 function branchStatus(b: Branch): ViewStatus {
   return b.isActive ? { label: "Active", tone: "positive" } : { label: "Inactive", tone: "neutral" };
+}
+
+function branchSortValue(b: Branch, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(b.id);
+    case "address":
+      return b.address;
+    case "openHour":
+      return dateToHHMM(b.openHour);
+    case "courts":
+      return b._count.courts;
+    case "createdAt":
+      return new Date(b.createdAt);
+    case "updatedAt":
+      return new Date(b.updatedAt);
+    default:
+      return b.name;
+  }
 }

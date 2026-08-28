@@ -1,21 +1,25 @@
 "use client";
 
 import useSWR from "swr";
-import { map } from "lodash-es";
+import { includes, map } from "lodash-es";
 import { toast } from "sonner";
+import { Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fetcher } from "@/lib/fetcher";
 import { dateToHHMM } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
+import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 
 type BookingDetail = {
   id: string;
@@ -30,6 +34,7 @@ type BookingDetail = {
   internalNote: string | null;
   createdAt: string;
   createdByName: string | null;
+  updatedByName: string | null;
   customer: { id: string; name: string; telegramId: string | null };
   court: { code: string; branch: { name: string }; courtType: { name: string } };
   trainer: { name: string } | null;
@@ -51,9 +56,12 @@ const STATUS_STYLES: Record<string, string> = {
 export function BookingDetailDialog({
   bookingId,
   onOpenChange,
+  onEdit,
 }: {
   bookingId: string | null;
   onOpenChange: (open: boolean) => void;
+  /** Hands the booking back to the list, which owns the edit drawer. */
+  onEdit?: (bookingId: string) => void;
 }) {
   const { data, isLoading } = useSWR<{ booking: BookingDetail }>(
     bookingId ? `/api/admin/bookings/${bookingId}` : null,
@@ -150,10 +158,19 @@ export function BookingDetailDialog({
         )}
 
         {booking ? (
-          <p className="text-[11.5px] text-[#8A8598]">
-            Created {new Date(booking.createdAt).toLocaleString()}
-            {booking.createdByName ? ` by ${booking.createdByName}` : ""}
-          </p>
+          <DialogFooter className="items-center sm:justify-between">
+            <p className="text-[11.5px] text-[#8A8598]">
+              Created {new Date(booking.createdAt).toLocaleString()}
+              {booking.createdByName ? ` by ${booking.createdByName}` : ""}
+              {booking.updatedByName ? ` · edited by ${booking.updatedByName}` : ""}
+            </p>
+            {onEdit && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
+              <Button variant="outline" size="sm" onClick={() => onEdit(booking.id)}>
+                <Pencil className="h-3.5 w-3.5" />
+                Edit Booking
+              </Button>
+            ) : null}
+          </DialogFooter>
         ) : null}
 
       </DialogContent>

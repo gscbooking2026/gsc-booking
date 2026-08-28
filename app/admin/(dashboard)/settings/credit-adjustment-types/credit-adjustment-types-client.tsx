@@ -40,6 +40,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { dateToShortDate } from "@/lib/time";
 
 type CreditAdjustmentType = {
@@ -60,6 +61,8 @@ export function CreditAdjustmentTypesClient() {
     { onError: () => toast.error("Failed to load adjustment types.") },
   );
   const items = data?.creditAdjustmentTypes ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedItems = sort.apply(items, adjustmentTypeSortValue);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditAdjustmentType | null>(null);
@@ -142,16 +145,16 @@ export function CreditAdjustmentTypesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Created By</TableHead>
-              <TableHead>Updated By</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={5} /> : null}
-            {map(items, (item) => (
+            {map(sortedItems, (item) => (
               <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                 <TableCell className="font-medium">{item.name}</TableCell>
@@ -260,4 +263,17 @@ function adjustmentTypeFields(item: CreditAdjustmentType): ViewField[] {
     { label: "Created by", value: `${item.createdByName ?? "—"} · ${dateToShortDate(item.createdAt)}`, meta: true },
     { label: "Updated by", value: `${item.updatedByName ?? "—"} · ${dateToShortDate(item.updatedAt)}`, meta: true },
   ];
+}
+
+function adjustmentTypeSortValue(t: CreditAdjustmentType, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(t.id);
+    case "createdAt":
+      return new Date(t.createdAt);
+    case "updatedAt":
+      return new Date(t.updatedAt);
+    default:
+      return t.name;
+  }
 }

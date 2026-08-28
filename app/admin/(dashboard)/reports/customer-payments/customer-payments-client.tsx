@@ -12,7 +12,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
@@ -21,6 +20,7 @@ import { fetcher } from "@/lib/fetcher";
 import { downloadCsv } from "@/lib/csv";
 import { formatEnum } from "@/lib/format";
 import { TableSkeletonRows } from "../../_components/table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 
 type PaymentRow = {
   id: string;
@@ -57,6 +57,8 @@ export function CustomerPaymentsReportClient() {
   );
   const payments = data?.payments ?? [];
   const byMethod = data?.byMethod ?? [];
+  const sort = useTableSort({ key: "createdAt", dir: "desc" });
+  const sortedPayments = sort.apply(payments, paymentSortValue);
 
   return (
     <div>
@@ -115,17 +117,17 @@ export function CustomerPaymentsReportClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead>Booking</TableHead>
-              <TableHead>Method</TableHead>
-              <TableHead>Amount</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Date</TableHead>
+              <SortableHead sort={sort} sortKey="customer">Customer</SortableHead>
+              <SortableHead sort={sort} sortKey="booking">Booking</SortableHead>
+              <SortableHead sort={sort} sortKey="method">Method</SortableHead>
+              <SortableHead sort={sort} sortKey="amount" defaultDir="desc">Amount</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Date</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={6} /> : null}
-            {map(payments, (p) => (
+            {map(sortedPayments, (p) => (
               <TableRow key={p.id}>
                 <TableCell className="font-medium">{p.customerName}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.bookingNo}</TableCell>
@@ -151,4 +153,21 @@ export function CustomerPaymentsReportClient() {
       </div>
     </div>
   );
+}
+
+function paymentSortValue(p: PaymentRow, key: string): SortValue {
+  switch (key) {
+    case "customer":
+      return p.customerName;
+    case "booking":
+      return p.bookingNo;
+    case "method":
+      return p.method;
+    case "amount":
+      return Number(p.amount);
+    case "status":
+      return p.status;
+    default:
+      return p.createdAt ? new Date(p.createdAt) : null;
+  }
 }

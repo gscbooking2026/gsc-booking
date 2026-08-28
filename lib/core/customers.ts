@@ -112,6 +112,7 @@ export async function getCustomerLedger(customerId: bigint) {
 export const creditAdjustmentInputSchema = z.object({
   adjustmentTypeId: z.string().min(1, "Reason is required"),
   amount: z.coerce.number().refine((n) => n !== 0, "Amount can't be zero"),
+  internalNote: z.string().trim().max(2000).nullish(),
 });
 
 /**
@@ -146,6 +147,7 @@ export async function adjustCustomerCredit(
         amount: input.amount,
         balanceAfter: updated.creditBalance,
         action: adjustmentType.name,
+        internalNote: input.internalNote || null,
       },
     });
   });

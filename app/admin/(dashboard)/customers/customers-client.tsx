@@ -40,6 +40,7 @@ import { formatEnum } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
 import { useConfirmClose } from "../_components/confirm-close";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
+import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
 import { LedgerDialog } from "./ledger-dialog";
 
@@ -119,6 +120,16 @@ export function CustomersClient() {
   const customers = filter(searched, (c) => matchesChip(c, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
+  const sort = useTableSort({ key: "id", dir: "desc" }, {
+    id: "ID",
+    name: "customer",
+    phone: "phone",
+    telegram: "telegram",
+    credit: "credit balance",
+    bookings: "total bookings",
+    status: "status",
+  });
+  const sortedCustomers = sort.apply(customers, customerSortValue);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -200,26 +211,26 @@ export function CustomersClient() {
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, phone, email…"
-        meta="Sorted by recent activity"
+        meta={sort.summary}
       />
 
       <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Customer</TableHead>
-              <TableHead>Phone</TableHead>
-              <TableHead>Telegram</TableHead>
-              <TableHead>Credit Balance</TableHead>
-              <TableHead>Total Bookings</TableHead>
-              <TableHead>Status</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
+              <SortableHead sort={sort} sortKey="phone">Phone</SortableHead>
+              <SortableHead sort={sort} sortKey="telegram">Telegram</SortableHead>
+              <SortableHead sort={sort} sortKey="credit" defaultDir="desc">Credit Balance</SortableHead>
+              <SortableHead sort={sort} sortKey="bookings" defaultDir="desc">Total Bookings</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
               <TableHead className="w-32.5" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(customers, (c) => (
+            {map(sortedCustomers, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">
@@ -474,4 +485,23 @@ function customerStatus(c: Customer): ViewStatus {
   if (c.status === "blocked") return { label: "Blocked", tone: "warning" };
   if (c.status === "inactive") return { label: "Inactive", tone: "neutral" };
   return { label: "Active", tone: "positive" };
+}
+
+function customerSortValue(c: Customer, key: string): SortValue {
+  switch (key) {
+    case "name":
+      return c.name;
+    case "phone":
+      return c.phone;
+    case "telegram":
+      return c.telegramId;
+    case "credit":
+      return Number(c.creditBalance);
+    case "bookings":
+      return c._count.bookings;
+    case "status":
+      return c.status;
+    default:
+      return Number(c.id);
+  }
 }

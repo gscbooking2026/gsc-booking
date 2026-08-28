@@ -27,6 +27,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 
 type RoleRow = {
   id: string;
@@ -48,6 +49,8 @@ export function RolesClient() {
     { onError: () => toast.error("Failed to load permissions.") },
   );
   const roles = data?.roles ?? [];
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const sortedRoles = sort.apply(roles, roleSortValue);
   const permissions = permissionData?.permissions ?? [];
   const groupedPermissions = groupBy(permissions, (p) => p.groupName ?? "Other");
 
@@ -101,16 +104,16 @@ export function RolesClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[70px]">ID</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Description</TableHead>
-              <TableHead>Permissions</TableHead>
+              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="description">Description</SortableHead>
+              <SortableHead sort={sort} sortKey="permissions" defaultDir="desc">Permissions</SortableHead>
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={5} /> : null}
-            {map(roles, (r) => (
+            {map(sortedRoles, (r) => (
               <TableRow key={r.id} className="cursor-pointer" onClick={() => setViewTarget(r)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{r.id}</TableCell>
                 <TableCell className="font-medium">{r.name}</TableCell>
@@ -232,4 +235,17 @@ function roleFields(r: RoleRow, permissions: Permission[]): ViewField[] {
 
 function roleStatus(r: RoleRow): ViewStatus {
   return r.isSystem ? { label: "System role", tone: "neutral" } : { label: "Custom role", tone: "positive" };
+}
+
+function roleSortValue(r: RoleRow, key: string): SortValue {
+  switch (key) {
+    case "id":
+      return Number(r.id);
+    case "description":
+      return r.description;
+    case "permissions":
+      return r.permissions.length;
+    default:
+      return r.name;
+  }
 }

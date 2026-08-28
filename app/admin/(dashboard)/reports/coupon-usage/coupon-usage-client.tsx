@@ -10,12 +10,12 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { downloadCsv } from "@/lib/csv";
 
 type Row = {
@@ -37,6 +37,8 @@ export function CouponUsageReportClient() {
     onError: () => toast.error("Failed to load report."),
   });
   const rows = data?.rows ?? [];
+  const sort = useTableSort({ key: "redemptions", dir: "desc" });
+  const sortedRows = sort.apply(rows, rowSortValue);
 
   return (
     <div>
@@ -72,18 +74,18 @@ export function CouponUsageReportClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Redeem Code</TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead>Discount</TableHead>
-              <TableHead>Branches</TableHead>
-              <TableHead>Redemptions</TableHead>
-              <TableHead>Total Discount Given</TableHead>
-              <TableHead>Status</TableHead>
+              <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
+              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+              <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+              <SortableHead sort={sort} sortKey="branches">Branches</SortableHead>
+              <SortableHead sort={sort} sortKey="redemptions" defaultDir="desc">Redemptions</SortableHead>
+              <SortableHead sort={sort} sortKey="totalDiscount" defaultDir="desc">Total Discount Given</SortableHead>
+              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(rows, (r) => (
+            {map(sortedRows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.redeemCode}</TableCell>
                 <TableCell>{r.name}</TableCell>
@@ -117,4 +119,25 @@ export function CouponUsageReportClient() {
       </div>
     </div>
   );
+}
+
+function rowSortValue(r: Row, key: string): SortValue {
+  switch (key) {
+    case "redeemCode":
+      return r.redeemCode;
+    case "name":
+      return r.name;
+    case "discount":
+      // Percent and fixed aren't comparable as raw numbers, so the two kinds are
+      // kept apart: every percent coupon sorts above every fixed one.
+      return (r.discountType === "percent" ? 1_000_000 : 0) + Number(r.discountValue);
+    case "branches":
+      return r.branches.join(", ");
+    case "totalDiscount":
+      return r.totalDiscountGiven;
+    case "status":
+      return r.status;
+    default:
+      return r.redemptionCount;
+  }
 }

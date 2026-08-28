@@ -1,10 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { BookingError, cancelBooking, getBooking } from "@/lib/core/bookings";
+import {
+  BookingError,
+  cancelBooking,
+  getBooking,
+  updateBooking,
+  walkInBookingInputSchema,
+} from "@/lib/core/bookings";
 import { parseIdParam } from "@/lib/params";
 import { z } from "zod";
 
-const patchSchema = z.object({ status: z.literal("cancelled") });
+/** PATCH carries one of two bodies: the cancel command, or a full replacement of
+ *  the booking's details. The cancel shape is checked first — it's the narrower
+ *  of the two and can't be mistaken for an edit. */
+const cancelSchema = z.object({ status: z.literal("cancelled") });
 
 export async function GET(_req: NextRequest, { params }: RouteContext<"/api/admin/bookings/[id]">) {
   const { error } = await requireApiPermission("bookings.manage");
@@ -27,13 +36,20 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  const parsed = patchSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Only cancellation is supported here." }, { status: 400 });
-  }
+  const body = await req.json().catch(() => null);
 
   try {
-    const booking = await cancelBooking(id, BigInt(session.userId));
+    if (cancelSchema.safeParse(body).success) {
+      const booking = await cancelBooking(id, BigInt(session.userId));
+      return NextResponse.json({ booking });
+    }
+
+    const parsed = walkInBookingInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
+    }
+
+    const booking = await updateBooking(id, parsed.data, BigInt(session.userId));
     return NextResponse.json({ booking });
   } catch (e) {
     if (e instanceof BookingError) {
