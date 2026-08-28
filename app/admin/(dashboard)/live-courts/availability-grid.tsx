@@ -9,12 +9,15 @@ export function AvailabilityGrid({
   date,
   now,
   onSlotClick,
+  isSelected,
 }: {
   courts: CourtSnapshot[];
   /** The board's date, as "YYYY-MM-DD" — with `now` it decides which hours have gone. */
   date: string;
   now: Date;
   onSlotClick: (court: CourtSnapshot, slot: SlotHour) => void;
+  /** Whether a slot is part of the current multi-slot selection. */
+  isSelected?: (court: CourtSnapshot, slot: SlotHour) => boolean;
 }) {
   // Courts of different types can open different hours, so the column set is the
   // union across every visible court — a court simply has no cell for an hour it
@@ -88,6 +91,7 @@ export function AvailabilityGrid({
                               dense
                               offline={offline}
                               past={isPastHour(date, hour, now)}
+                              selected={isSelected?.(court, slot)}
                               onClick={() => onSlotClick(court, slot)}
                             />
                           </td>

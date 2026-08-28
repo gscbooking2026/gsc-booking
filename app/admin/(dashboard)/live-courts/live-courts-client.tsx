@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { filter, map, sumBy } from "lodash-es";
+import { filter, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
 import {
@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Grid2x2,
   LayoutGrid,
+  ListChecks,
   LockOpen,
   MapPin,
   RefreshCw,
@@ -81,6 +82,17 @@ function formatDateLabel(dateStr: string) {
   return d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
+/** The hours staff have picked out, always on one court. `branchId` and `code` ride
+ *  along so the action bar can label the selection without re-finding the court in a
+ *  snapshot that may have been refetched since. */
+type Selection = { courtId: string; code: string; branchId: string; hours: string[] };
+
+/** "6:00 PM, 7:00 PM, 8:00 PM" — the hours spelled out rather than counted, so staff
+ *  can check the selection against what the customer asked for before committing. */
+function formatHourList(hours: string[]) {
+  return map(hours, (h) => formatHour(h).full).join(", ");
+}
+
 export function LiveCourtsClient() {
   // The machine's calendar date, not the UTC one — east of UTC the small hours of a
   // shift would otherwise open the board on yesterday, with every hour reading as past.
@@ -89,15 +101,20 @@ export function LiveCourtsClient() {
   const [courtTypeId, setCourtTypeId] = useState(ALL_COURT_TYPES);
   const [gameId, setGameId] = useState(ALL_GAMES);
   const [view, setView] = useState<View>("court");
-  const [blockMode, setBlockMode] = useState(false);
-  const [bookSlot, setBookSlot] = useState<{ branchId: string; courtId: string; hour: string } | null>(null);
+  // Staff pick a run of hours before booking them as one reservation, so the pending
+  // booking is a set of hours on a single court — a booking can't span two courts.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [bookSlot, setBookSlot] = useState<{ branchId: string; courtId: string; hours: string[] } | null>(null);
   // What a plain click on a sellable slot opens: a small chooser, since the same
   // square is both the thing you sell and the thing you take offline. Block mode
   // stays as the shortcut for doing a run of them without the extra click.
   const [slotChoice, setSlotChoice] = useState<{ court: CourtSnapshot; slot: SlotHour } | null>(null);
   const [detailBookingId, setDetailBookingId] = useState<string | null>(null);
   const [editBookingId, setEditBookingId] = useState<string | null>(null);
-  const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; hour: string } | null>(null);
+  // Hours rather than one hour: the same dialog blocks a whole selection, with one
+  // reason covering the lot — a net being replaced takes the evening, not an hour.
+  const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; hours: string[] } | null>(null);
   const [blockReason, setBlockReason] = useState("");
   const blockCloseGuard = useConfirmClose(() => setBlockTarget(null));
   const [saving, setSaving] = useState(false);
@@ -157,32 +174,68 @@ export function LiveCourtsClient() {
     setBranchId(ALL_BRANCHES);
     setCourtTypeId(ALL_COURT_TYPES);
     setGameId(ALL_GAMES);
+    clearSelection();
   }
 
+  /** A selection belongs to one court on one date, so anything that redraws the
+   *  board out from under it — a new date, a filter that may hide the court —
+   *  drops it rather than leaving hours pending against a board you can't see. */
+  function changeDate(next: string) {
+    setDate(next);
+    clearSelection();
+  }
+
+  function changeFilter(set: (v: string) => void) {
+    return (v: string) => {
+      set(v);
+      clearSelection();
+    };
+  }
+
+  /**
+   * One POST per hour — the endpoint blocks a single slot — run in series so a
+   * failure part-way leaves the earlier hours blocked and says which one stopped it,
+   * rather than firing a burst and reporting an unattributable error.
+   */
   async function submitBlock() {
     if (!blockTarget) return;
     setSaving(true);
-    const res = await fetch("/api/admin/court-slot-blocks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        courtId: blockTarget.courtId,
-        slotDate: date,
-        hour: blockTarget.hour,
-        reason: blockReason.trim() || undefined,
-      }),
-    });
-    setSaving(false);
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => null);
-      toast.error(body?.error ?? "Failed to block slot.");
-      return;
+    const failures: string[] = [];
+    for (const hour of blockTarget.hours) {
+      const res = await fetch("/api/admin/court-slot-blocks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          courtId: blockTarget.courtId,
+          slotDate: date,
+          hour,
+          reason: blockReason.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        failures.push(`${formatHour(hour).full}${body?.error ? ` (${body.error})` : ""}`);
+      }
     }
-    toast.success(`${blockTarget.code} at ${formatHour(blockTarget.hour).full} blocked for maintenance.`);
+    setSaving(false);
+    mutate();
+
+    const blocked = blockTarget.hours.length - failures.length;
+    if (failures.length) {
+      toast.error(`Couldn't block ${failures.join(", ")}.`);
+      // Leave the dialog open on a total failure so the reason staff typed survives.
+      if (blocked === 0) return;
+    }
+    if (blocked > 0) {
+      toast.success(
+        blocked === 1
+          ? `${blockTarget.code} at ${formatHour(blockTarget.hours[0]).full} blocked for maintenance.`
+          : `${blocked} hours on ${blockTarget.code} blocked for maintenance.`,
+      );
+    }
     setBlockTarget(null);
     setBlockReason("");
-    mutate();
+    clearSelection();
   }
 
   async function unblock(court: CourtSnapshot, hour: string) {
@@ -197,13 +250,34 @@ export function LiveCourtsClient() {
     mutate();
   }
 
+  function clearSelection() {
+    setSelection(null);
+  }
+
+  function isSelected(court: CourtSnapshot, slot: SlotHour) {
+    return selection?.courtId === court.id && includes(selection.hours, slot.hour);
+  }
+
+  /** Adds or removes an hour. Picking an hour on another court starts a fresh
+   *  selection there — a booking covers one court, so the two can't be combined. */
+  function toggleSelected(court: CourtSnapshot, slot: SlotHour) {
+    setSelection((current) => {
+      if (!current || current.courtId !== court.id) {
+        return { courtId: court.id, code: court.code, branchId: court.branch.id, hours: [slot.hour] };
+      }
+      const hours = includes(current.hours, slot.hour)
+        ? filter(current.hours, (h) => h !== slot.hour)
+        : sortBy([...current.hours, slot.hour]);
+      return hours.length ? { ...current, hours } : null;
+    });
+  }
+
   function handleSlotClick(court: CourtSnapshot, slot: SlotHour) {
     const time = formatHour(slot.hour).full;
 
     // Opening a booking comes first and is never gated: an hour that has passed, or a
     // court since taken out of service, doesn't make its booking any less viewable.
-    // Block mode is the one exception — there a booked slot means "cancel it first".
-    if (slot.booking && !blockMode) {
+    if (slot.booking) {
       setDetailBookingId(slot.booking.id);
       return;
     }
@@ -220,32 +294,40 @@ export function LiveCourtsClient() {
       return;
     }
 
-    if (blockMode) {
-      if (slot.booking) {
-        toast.error(`${time} is booked by ${slot.booking.customerName} — cancel the booking first.`);
-        return;
-      }
+    if (selectMode) {
       if (slot.block) {
-        unblock(court, slot.hour);
+        toast.error(`${time} is blocked for maintenance — release it before selecting it.`);
         return;
       }
-      setBlockReason("");
-      setBlockTarget({ courtId: court.id, code: court.code, hour: slot.hour });
+      toggleSelected(court, slot);
       return;
     }
 
     setSlotChoice({ court, slot });
   }
 
-  function startBooking(court: CourtSnapshot, slot: SlotHour) {
+  function startBooking(court: CourtSnapshot, hours: string[]) {
     setSlotChoice(null);
-    setBookSlot({ branchId: court.branch.id, courtId: court.id, hour: slot.hour });
+    setBookSlot({ branchId: court.branch.id, courtId: court.id, hours });
   }
 
-  function startBlock(court: CourtSnapshot, slot: SlotHour) {
+  function startBlock(court: CourtSnapshot, hours: string[]) {
     setSlotChoice(null);
     setBlockReason("");
-    setBlockTarget({ courtId: court.id, code: court.code, hour: slot.hour });
+    setBlockTarget({ courtId: court.id, code: court.code, hours });
+  }
+
+  /** Books the whole selection as one reservation. The drawer opens with the hours
+   *  already ticked, so staff only fill in who it's for. */
+  function bookSelection() {
+    if (!selection) return;
+    setBookSlot({ branchId: selection.branchId, courtId: selection.courtId, hours: selection.hours });
+  }
+
+  function blockSelection() {
+    if (!selection) return;
+    setBlockReason("");
+    setBlockTarget({ courtId: selection.courtId, code: selection.code, hours: selection.hours });
   }
 
   return (
@@ -275,11 +357,11 @@ export function LiveCourtsClient() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="icon" onClick={() => setDate(shiftDate(date, -1))} aria-label="Previous day">
+          <Button variant="outline" size="icon" onClick={() => changeDate(shiftDate(date, -1))} aria-label="Previous day">
             <ChevronLeft />
           </Button>
-          <DatePicker value={date} onChange={(v) => v && setDate(v)} />
-          <Button variant="outline" size="icon" onClick={() => setDate(shiftDate(date, 1))} aria-label="Next day">
+          <DatePicker value={date} onChange={(v) => v && changeDate(v)} />
+          <Button variant="outline" size="icon" onClick={() => changeDate(shiftDate(date, 1))} aria-label="Next day">
             <ChevronRight />
           </Button>
           {/* The 30s poll covers the normal case; this is for the moment staff take a
@@ -318,14 +400,19 @@ export function LiveCourtsClient() {
       <SlotsToolbar
         view={view}
         onViewChange={setView}
-        blockMode={blockMode}
-        onToggleBlockMode={() => setBlockMode((v) => !v)}
+        selectMode={selectMode}
+        onToggleSelectMode={() => {
+          setSelectMode((v) => {
+            if (v) clearSelection();
+            return !v;
+          });
+        }}
         className="mb-3.5"
         filters={
           <>
             <FilterSelect
               value={branchId}
-              onChange={setBranchId}
+              onChange={changeFilter(setBranchId)}
               allValue={ALL_BRANCHES}
               allLabel="All branches"
               icon={MapPin}
@@ -333,7 +420,7 @@ export function LiveCourtsClient() {
             />
             <FilterSelect
               value={courtTypeId}
-              onChange={setCourtTypeId}
+              onChange={changeFilter(setCourtTypeId)}
               allValue={ALL_COURT_TYPES}
               allLabel="All court types"
               icon={Grid2x2}
@@ -341,7 +428,7 @@ export function LiveCourtsClient() {
             />
             <FilterSelect
               value={gameId}
-              onChange={setGameId}
+              onChange={changeFilter(setGameId)}
               allValue={ALL_GAMES}
               allLabel="All games"
               icon={Trophy}
@@ -415,6 +502,7 @@ export function LiveCourtsClient() {
                             slot={h}
                             offline={court.status !== "active"}
                             past={isPastHour(date, h.hour, now)}
+                            selected={isSelected(court, h)}
                             onClick={() => handleSlotClick(court, h)}
                           />
                         ))}
@@ -427,15 +515,58 @@ export function LiveCourtsClient() {
           ))}
         </div>
       ) : (
-        <AvailabilityGrid courts={courts} date={date} now={now} onSlotClick={handleSlotClick} />
+        <AvailabilityGrid
+          courts={courts}
+          date={date}
+          now={now}
+          onSlotClick={handleSlotClick}
+          isSelected={isSelected}
+        />
       )}
+
+      {/* Rides above the board rather than inside it: the selection is usually made
+          by scrolling down a long list of courts, and the action for it has to stay
+          reachable from wherever that ended up. */}
+      {selection ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+          {/* Sized well above the board's own type: it's a counter-height control staff
+              hit with a mouse in a hurry, and it has to read from a step back. */}
+          <div className="pointer-events-auto flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-border bg-card px-6 py-4 shadow-[0_16px_44px_-14px_rgba(0,0,0,0.4)]">
+            <div className="min-w-0">
+              <div className="text-[16px] font-bold leading-tight">
+                {selection.code} · {selection.hours.length} {selection.hours.length === 1 ? "hour" : "hours"} selected
+              </div>
+              <div className="mt-1 truncate text-[13px] leading-tight text-muted-foreground">
+                {formatHourList(selection.hours)}
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 text-[14px]">
+              <Button size="lg" className="h-11 px-5 text-[14px]" onClick={bookSelection}>
+                <CalendarPlus className="size-[18px]" />
+                Book together
+              </Button>
+              <Button size="lg" variant="outline" className="h-11 px-5 text-[14px]" onClick={blockSelection}>
+                <Wrench className="size-[18px]" />
+                Block
+              </Button>
+              <Button size="lg" variant="ghost" className="h-11 px-5 text-[14px]" onClick={clearSelection}>
+                <X className="size-[18px]" />
+                Clear
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <WalkInDrawer
         open={!!bookSlot}
         onOpenChange={(open) => !open && setBookSlot(null)}
-        onSaved={mutate}
+        onSaved={() => {
+          clearSelection();
+          mutate();
+        }}
         prefill={
-          bookSlot ? { branchId: bookSlot.branchId, courtId: bookSlot.courtId, date, hour: bookSlot.hour } : undefined
+          bookSlot ? { branchId: bookSlot.branchId, courtId: bookSlot.courtId, date, hours: bookSlot.hours } : undefined
         }
       />
 
@@ -499,13 +630,13 @@ export function LiveCourtsClient() {
                     icon={CalendarPlus}
                     title="Book this slot"
                     detail="Opens a walk-in booking for this court and hour."
-                    onClick={() => startBooking(slotChoice.court, slotChoice.slot)}
+                    onClick={() => startBooking(slotChoice.court, [slotChoice.slot.hour])}
                   />
                   <SlotChoiceButton
                     icon={Wrench}
                     title="Block slot for maintenance"
                     detail="Stops this hour taking bookings. The court stays open otherwise."
-                    onClick={() => startBlock(slotChoice.court, slotChoice.slot)}
+                    onClick={() => startBlock(slotChoice.court, [slotChoice.slot.hour])}
                   />
                 </>
               )}
@@ -519,8 +650,11 @@ export function LiveCourtsClient() {
           <DialogHeader>
             <DialogTitle>Block slot for maintenance</DialogTitle>
             <DialogDescription>
-              {blockTarget ? `${blockTarget.code} · ${formatDateLabel(date)} at ${formatHour(blockTarget.hour).full}` : ""}{" "}
-              — this hour stops accepting new bookings. It won&apos;t take the whole court offline.
+              {blockTarget
+                ? `${blockTarget.code} · ${formatDateLabel(date)} at ${formatHourList(blockTarget.hours)}`
+                : ""}{" "}
+              — {blockTarget && blockTarget.hours.length > 1 ? "these hours stop" : "this hour stops"} accepting new
+              bookings. It won&apos;t take the whole court offline.
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-2">
@@ -635,18 +769,19 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (v: View) => voi
 function SlotsToolbar({
   view,
   onViewChange,
-  blockMode,
-  onToggleBlockMode,
+  selectMode,
+  onToggleSelectMode,
   filters,
   className = "",
 }: {
   view: View;
   onViewChange: (view: View) => void;
-  blockMode: boolean;
-  onToggleBlockMode: () => void;
+  /** Multi-select: clicks gather hours instead of opening the chooser one at a time. */
+  selectMode: boolean;
+  onToggleSelectMode: () => void;
   /** The branch / court type / game dropdowns. They sit here rather than up by the
    *  date picker because they change which courts the board draws, same as the view
-   *  and block-mode controls beside them. */
+   *  and selection controls beside them. */
   filters: ReactNode;
   className?: string;
 }) {
@@ -662,18 +797,19 @@ function SlotsToolbar({
           <LegendSwatch className="border border-border bg-muted" label="Hour passed" />
         </div>
         <p className="mt-1.5 leading-snug">
-          {blockMode ? (
+          {selectMode ? (
             <>
-              <span className="font-semibold text-pending-text">Block mode is on</span> — click an open slot to block
-              it for maintenance, or a blocked slot to release it. Booked slots have to be cancelled first.
+              <span className="font-semibold text-brand-violet">Multi-select is on</span> — click the hours the
+              customer wants (one court at a time), then book them as a single reservation. Click a selected hour
+              again to drop it.
             </>
           ) : (
             <>
               Each square is one hour on that court. Click a free slot to book it or block it for maintenance, or a
               booked slot to open its booking — hours that have already passed can&apos;t be sold, but their bookings
-              still open. Turn on{" "}
-              <span className="font-semibold text-foreground">Block mode</span> to block and release slots in one
-              click.
+              still open. Use{" "}
+              <span className="font-semibold text-foreground">Multi-select</span> to book or block several hours at
+              once.
             </>
           )}
         </p>
@@ -682,9 +818,9 @@ function SlotsToolbar({
       <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
         {filters}
         <ViewToggle view={view} onChange={onViewChange} />
-        <Button variant={blockMode ? "default" : "outline"} onClick={onToggleBlockMode}>
-          <Wrench />
-          Block mode
+        <Button variant={selectMode ? "default" : "outline"} onClick={onToggleSelectMode}>
+          <ListChecks />
+          Multi-select
         </Button>
       </div>
     </div>

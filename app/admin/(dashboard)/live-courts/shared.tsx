@@ -163,10 +163,14 @@ export function SlotButton({
   dense,
   past,
   offline,
+  selected,
 }: {
   slot: SlotHour;
   onClick: () => void;
   dense?: boolean;
+  /** Picked out as part of a multi-slot selection. Drawn as a ring rather than a
+   *  fifth colour, so the slot still says whether it's open or blocked underneath. */
+  selected?: boolean;
   /** The hour has already elapsed — inert, since nothing can be sold into the past. */
   past?: boolean;
   /** Set when the whole court is out of service — the slot renders inert rather than
@@ -197,9 +201,12 @@ export function SlotButton({
       disabled={inert}
       title={slotTitle(slot, { past, offline })}
       onClick={onClick}
+      aria-pressed={selected}
       className={`flex w-full flex-col items-center justify-center rounded-md px-1 text-center font-semibold leading-tight transition ${
         inert ? "cursor-not-allowed" : "cursor-pointer hover:brightness-95"
       } ${state === "past" ? "opacity-60" : ""} ${
+        selected ? "ring-2 ring-brand-violet ring-offset-1 ring-offset-card" : ""
+      } ${
         dense ? "h-9 min-w-[46px]" : "py-1.5"
       } ${SLOT_COLORS[state]}`}
     >
