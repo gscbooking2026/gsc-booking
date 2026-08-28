@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Loader2, CheckCircle2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,8 +8,14 @@ import { createClient } from "@/lib/supabase/client";
 
 type Status = "idle" | "loading" | "success";
 
+const DEFAULT_NEXT = "/admin/live-courts";
+
+/** Only ever navigate to an in-app admin path — never an attacker-supplied absolute URL. */
+function safeNext(next: string) {
+  return /^\/admin(\/|$)/.test(next) ? next : DEFAULT_NEXT;
+}
+
 export function LoginForm({ next }: { next: string }) {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -33,8 +38,10 @@ export function LoginForm({ next }: { next: string }) {
     setStatus("success");
     // Brief settle so the success state is visible before navigating away.
     setTimeout(() => {
-      router.push(next || "/admin/live-courts");
-      router.refresh();
+      // A hard navigation, not router.push: the client router cache still holds
+      // the proxy's login redirect for `next` from before we had a session, so a
+      // soft push would replay it and bounce straight back here.
+      window.location.assign(safeNext(next));
     }, 450);
   }
 
