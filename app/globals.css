@@ -150,3 +150,17 @@
   -webkit-background-clip: text;
   color: transparent;
 }
+/* Indeterminate top bar for background refetches — the poll's duration isn't known
+   ahead of time, so the bar travels rather than filling to a percentage. */
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+.animate-progress-slide {
+  animation: progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}

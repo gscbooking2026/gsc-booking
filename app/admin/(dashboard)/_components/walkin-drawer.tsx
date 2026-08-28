@@ -75,7 +75,9 @@ type HourSlot = {
 };
 type LiveCourtsSnapshot = { courts: { id: string; hours: HourSlot[] }[] };
 
-type Prefill = { branchId?: string; courtId?: string; date?: string; hour?: string };
+/** `hours` arrives already sorted from the board — it can carry a run of slots the
+ *  staff picked out, not just the one they clicked. */
+type Prefill = { branchId?: string; courtId?: string; date?: string; hours?: string[] };
 
 /** Just the slice of the booking detail this form re-seeds itself from. */
 type EditableBooking = {
@@ -106,7 +108,7 @@ function emptyForm(prefill?: Prefill) {
     courtId: prefill?.courtId ?? "",
     date,
     rateTier: defaultRateTierForDate(date),
-    hours: prefill?.hour ? [prefill.hour] : ([] as string[]),
+    hours: prefill?.hours ? sortBy(prefill.hours) : ([] as string[]),
     pricingMode: "full_court" as "full_court" | "per_person",
     peopleCount: "1",
     internalNote: "",

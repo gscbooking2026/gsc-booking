@@ -289,8 +289,8 @@ function bookingSortValue(b: Booking, key: string): SortValue {
   }
 }
 
-/** Mirrors the server rule in `updateBooking` — a cancelled or completed booking
- *  has no slots left to move, so it offers no edit. */
+/** Mirrors the server rule in `updateBooking`. Every status is editable today; the
+ *  indirection stays so the list and the detail dialog can't disagree if it narrows. */
 function isEditable(status: string) {
   return includes(EDITABLE_BOOKING_STATUSES, status);
 }

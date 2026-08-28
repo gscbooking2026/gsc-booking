@@ -16,6 +16,10 @@ for the full architecture and design handoff.
   `/admin/*` — the rest of the app is public
 - **UI:** shadcn/ui + Tailwind CSS
 
+> Setting up for the first time? [`docs/RUNNING.md`](docs/RUNNING.md) walks
+> through install → env → migrations → seeding → dev server in order, with
+> troubleshooting.
+
 ## Prerequisites
 
 - Node.js 22+

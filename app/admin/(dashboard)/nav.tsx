@@ -26,6 +26,12 @@ const NAV_ITEMS = [
   { href: "/admin/settings", label: "Settings", icon: Settings, permissions: ["settings.manage", "users.manage"] },
 ];
 
+/** Two-letter monogram for the collapsed rail, where the name itself doesn't fit. */
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
 export function DashboardNav({ session }: { session: AdminSession }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -40,12 +46,15 @@ export function DashboardNav({ session }: { session: AdminSession }) {
   }
 
   return (
-    <aside className="flex w-[200px] shrink-0 flex-col border-r border-[#E4E1DA] bg-white px-4 py-5">
-      <div className="mb-7 flex items-center gap-2.5 px-1">
+    // Below 1024px — an iPad in portrait, and anything narrower — the sidebar drops
+    // its labels and becomes an icon rail, buying back 130px for the page itself.
+    // Everything stays reachable: the icons keep their tooltips.
+    <aside className="flex w-[64px] shrink-0 flex-col border-r border-[#E4E1DA] bg-white px-2 py-5 lg:w-[200px] lg:px-4">
+      <div className="mb-7 flex items-center justify-center gap-2.5 lg:justify-start lg:px-1">
         <div className="h-[30px] w-[30px] shrink-0 overflow-hidden rounded-[8px]">
           <Image src="/brand/logo-mark.png" alt="" width={30} height={30} className="h-full w-full object-cover" />
         </div>
-        <span className="text-[13px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
+        <span className="hidden text-[13px] uppercase lg:inline" style={{ fontFamily: "var(--font-display)" }}>
           GSC Admin
         </span>
       </div>
@@ -58,13 +67,14 @@ export function DashboardNav({ session }: { session: AdminSession }) {
             <Link
               key={item.href}
               href={item.href}
+              title={item.label}
               className={cn(
-                "flex items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-semibold uppercase tracking-[0.2px] text-[#6B685F]",
+                "flex items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold uppercase tracking-[0.2px] text-[#6B685F] lg:justify-start lg:px-3",
                 active && "brand-gradient-bg text-white",
               )}
             >
-              <Icon className="h-4 w-4" strokeWidth={2.25} />
-              {item.label}
+              <Icon className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+              <span className="hidden lg:inline">{item.label}</span>
             </Link>
           );
         })}
@@ -73,20 +83,27 @@ export function DashboardNav({ session }: { session: AdminSession }) {
       <div className="mt-6 border-t border-[#E4E1DA] pt-4">
         <Link
           href="/admin/profile"
+          title={`${session.displayName} · ${session.roleName}`}
           className={cn(
-            "mb-3 block rounded-[10px] px-1 py-1.5 hover:bg-[#F5F6F8]",
+            "mb-3 flex items-center justify-center rounded-[10px] px-1 py-1.5 hover:bg-[#F5F6F8] lg:block",
             profileActive && "bg-[#F5F6F8]",
           )}
         >
-          <div className="truncate text-[12px] font-semibold text-[#16151F]">{session.displayName}</div>
-          <div className="truncate text-[11px] text-[#8A8598]">{session.roleName}</div>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EDE8FB] text-[11px] font-bold text-[#1E3FBF] lg:hidden">
+            {initials(session.displayName)}
+          </span>
+          <span className="hidden min-w-0 lg:block">
+            <span className="block truncate text-[12px] font-semibold text-[#16151F]">{session.displayName}</span>
+            <span className="block truncate text-[11px] text-[#8A8598]">{session.roleName}</span>
+          </span>
         </Link>
         <button
           onClick={handleLogout}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-3 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8]"
+          title="Sign Out"
+          className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8] lg:justify-start lg:px-3"
         >
-          <LogOut className="h-4 w-4" strokeWidth={2.25} />
-          Sign Out
+          <LogOut className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+          <span className="hidden lg:inline">Sign Out</span>
         </button>
       </div>
     </aside>

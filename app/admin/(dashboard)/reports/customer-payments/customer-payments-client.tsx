@@ -92,7 +92,7 @@ export function CustomerPaymentsReportClient() {
       </div>
 
       {isLoading ? (
-        <div className="mb-5 grid grid-cols-4 gap-3">
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {map([0, 1, 2, 3], (i) => (
             <div key={i} className="rounded-xl border border-[#E4E1DA] bg-white p-3">
               <Skeleton className="h-3 w-16" />
@@ -102,7 +102,7 @@ export function CustomerPaymentsReportClient() {
           ))}
         </div>
       ) : byMethod.length > 0 ? (
-        <div className="mb-5 grid grid-cols-4 gap-3">
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {map(byMethod, (m) => (
             <div key={m.method} className="rounded-xl border border-[#E4E1DA] bg-white p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">{m.method}</div>

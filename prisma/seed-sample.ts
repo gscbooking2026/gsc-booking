@@ -65,13 +65,12 @@ async function main() {
   // ── Courts ────────────────────────────────────────────────────────────
   // 8 badminton + 4 pickleball, all active. The code doubles as the label
   // shown on the Live Courts board, so it reads as a court name.
-  async function createCourt(code: string, courtTypeId: bigint, gameId: bigint, maxPeople: number) {
+  async function createCourt(code: string, courtTypeId: bigint, gameId: bigint) {
     return prisma.court.create({
       data: {
         branchId: branchPP.id,
         courtTypeId,
         code,
-        maxPeople,
         status: "active",
         isActive: true,
         games: { create: [{ gameId, isActive: true }] },
@@ -81,11 +80,11 @@ async function main() {
 
   const badmintonCourts = [];
   for (const n of times(BADMINTON_COURT_COUNT, (i) => i + 1)) {
-    badmintonCourts.push(await createCourt(`Badminton Court ${n}`, ctMedium.id, gameBadminton.id, 4));
+    badmintonCourts.push(await createCourt(`Badminton Court ${n}`, ctMedium.id, gameBadminton.id));
   }
   const pickleballCourts = [];
   for (const n of times(PICKLEBALL_COURT_COUNT, (i) => i + 1)) {
-    pickleballCourts.push(await createCourt(`Pickleball Court ${n}`, ctLarge.id, gamePickleball.id, 4));
+    pickleballCourts.push(await createCourt(`Pickleball Court ${n}`, ctLarge.id, gamePickleball.id));
   }
   console.log(`✓ Courts (${badmintonCourts.length} badminton, ${pickleballCourts.length} pickleball)`);
 
