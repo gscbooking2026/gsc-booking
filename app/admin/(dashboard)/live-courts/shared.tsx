@@ -62,8 +62,21 @@ export function slotState(slot: SlotHour) {
   return "open" as const;
 }
 
+/** The rate a slot is sold at, preferring the full-court price and falling back to
+ *  the per-person one for courts that only price that way. Trailing cents are
+ *  dropped for whole amounts so the tiny slot label stays readable. */
+export function slotRate(slot: SlotHour) {
+  const raw = slot.fullCourtRate ?? slot.perPersonRate;
+  if (raw == null) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return null;
+  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+}
+
 export function slotTitle(slot: SlotHour) {
-  const time = formatHour(slot.hour).full;
+  const base = formatHour(slot.hour).full;
+  const rate = slotRate(slot);
+  const time = rate ? `${base} · ${rate}` : base;
   if (slot.booking) return `${time} · Booked — ${slot.booking.customerName} (${slot.booking.no})`;
   if (slot.block) return `${time} · Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`;
   return `${time} · Open`;
@@ -95,6 +108,7 @@ export function SlotButton({
   disabled?: boolean;
 }) {
   const state = slotState(slot);
+  const rate = slotRate(slot);
   const label = dense
     ? state === "booked"
       ? slot.booking!.customerName
@@ -116,6 +130,9 @@ export function SlotButton({
       }`}
     >
       {label}
+      {/* The card variant has room for a second line, so each hour carries its own
+          price; the dense grid cell doesn't, and its open slots render label-less. */}
+      {!dense && rate ? <span className="mt-[1px] block text-[9px] font-medium opacity-75">{rate}</span> : null}
     </button>
   );
 }

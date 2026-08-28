@@ -108,41 +108,88 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
   const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
   const total = subTotal;
 
-  const bookingNo = `WI-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
   try {
-    return await prisma.$transaction(async (tx) => {
-      const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+    return await withBookingNo((bookingNo) =>
+      prisma.$transaction(async (tx) => {
+        const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
 
-      const booking = await tx.booking.create({
-        data: {
-          no: bookingNo,
-          branchId: court.branchId,
-          customerId: customer.id,
-          courtId: court.id,
-          pricingMode,
-          rateTier,
-          peopleCount: input.peopleCount,
-          billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
-          subTotal,
-          discountTotal: 0,
-          total,
-          status: "confirmed",
-          internalNote: input.internalNote || null,
-          createdBy: createdById,
-          bookingSlots: { create: slots },
-        },
-        include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
-      });
+        const booking = await tx.booking.create({
+          data: {
+            no: bookingNo,
+            branchId: court.branchId,
+            customerId: customer.id,
+            courtId: court.id,
+            pricingMode,
+            rateTier,
+            peopleCount: input.peopleCount,
+            billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
+            subTotal,
+            discountTotal: 0,
+            total,
+            status: "confirmed",
+            internalNote: input.internalNote || null,
+            createdBy: createdById,
+            bookingSlots: { create: slots },
+          },
+          include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+        });
 
-      return booking;
-    });
+        return booking;
+      }),
+    );
   } catch (e) {
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
     }
     throw e;
   }
+}
+
+/** Bookings are identified to staff and customers as GSC-00000001, GSC-00000002, …
+ *  — one running series across every branch. The next number is read off the
+ *  highest one issued so far rather than a counter table, so it stays correct
+ *  through restores and manual inserts. */
+async function nextBookingNo() {
+  const latest = await prisma.booking.findFirst({
+    where: { no: { startsWith: `${BOOKING_NO_PREFIX}-` } },
+    // Numbers are handed out in insertion order, so the newest row holds the
+    // highest one. The padding makes a string sort agree with a numeric one, but
+    // only until the series outgrows it, so order by insertion instead.
+    orderBy: { id: "desc" },
+    select: { no: true },
+  });
+  const current = Number(latest?.no.slice(BOOKING_NO_PREFIX.length + 1)) || 0;
+  // A series past 99,999,999 keeps counting rather than wrapping — it just gets
+  // one digit wider.
+  return `${BOOKING_NO_PREFIX}-${String(current + 1).padStart(BOOKING_NO_DIGITS, "0")}`;
+}
+
+const BOOKING_NO_PREFIX = "GSC";
+const BOOKING_NO_DIGITS = 8;
+
+/**
+ * Reading the highest number and inserting it aren't atomic, so two bookings
+ * created at once can pick the same one; the unique index on booking.no catches
+ * that and this simply tries again with the number the winner didn't take.
+ * Only a collision on `no` is retried — a slot clash has to surface to the
+ * caller as the 409 it is.
+ */
+async function withBookingNo<T>(create: (no: string) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const no = await nextBookingNo();
+    try {
+      return await create(no);
+    } catch (e) {
+      if (attempt >= 4 || !isBookingNoConflict(e)) throw e;
+    }
+  }
+}
+
+function isBookingNoConflict(e: unknown) {
+  if (!isUniqueConstraintError(e)) return false;
+  const target = (e as { meta?: { target?: unknown } }).meta?.target;
+  const fields = Array.isArray(target) ? target : typeof target === "string" ? [target] : [];
+  return fields.some((f) => typeof f === "string" && f.includes("no"));
 }
 
 export function listBookings(filters: { branchId?: bigint; dateFrom?: Date; dateTo?: Date }) {
