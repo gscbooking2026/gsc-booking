@@ -48,6 +48,12 @@ import { dateToHHMM } from "@/lib/time";
 import { useConfirmClose } from "./confirm-close";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { HourGridSkeleton, OptionsSkeleton } from "./table-skeleton";
+import {
+  CustomerFormFields,
+  EMPTY_CUSTOMER_FORM,
+  customerFormPayload,
+  isCustomerFormValid,
+} from "./customer-form";
 
 /** Two-letter monogram for the picker rows — customers have no photos. */
 function initials(name: string) {
@@ -179,7 +185,7 @@ export function WalkInDrawer({
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => onOpenChange(false));
   const newCustomerCloseGuard = useConfirmClose(() => setNewCustomerOpen(false));
-  const [newCustomer, setNewCustomer] = useState({ name: "", telegramId: "" });
+  const [newCustomer, setNewCustomer] = useState(EMPTY_CUSTOMER_FORM);
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [seededBookingId, setSeededBookingId] = useState<string | null>(null);
@@ -197,7 +203,7 @@ export function WalkInDrawer({
       setForm(emptyForm(prefill));
       setCustomerQuery("");
       setSelectedCustomer(null);
-      setNewCustomer({ name: "", telegramId: "" });
+      setNewCustomer(EMPTY_CUSTOMER_FORM);
       setSeededBookingId(null);
     }
   }
@@ -298,7 +304,7 @@ export function WalkInDrawer({
     const res = await fetch("/api/admin/customers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newCustomer.name, telegramId: newCustomer.telegramId || null }),
+      body: JSON.stringify(customerFormPayload(newCustomer)),
     });
     setCreatingCustomer(false);
 
@@ -311,7 +317,7 @@ export function WalkInDrawer({
     const { customer } = await res.json();
     setSelectedCustomer(customer);
     setCustomerQuery("");
-    setNewCustomer({ name: "", telegramId: "" });
+    setNewCustomer(EMPTY_CUSTOMER_FORM);
     setNewCustomerOpen(false);
     mutateCustomers();
     toast.success("Customer created.");
@@ -630,33 +636,19 @@ export function WalkInDrawer({
         {closeGuard.confirmDialog}
 
         <Dialog open={newCustomerOpen} onOpenChange={newCustomerCloseGuard.handleOpenChange}>
-          <DialogContent nested className="sm:max-w-[420px]">
+          <DialogContent nested className="sm:max-w-[520px]">
             <DialogHeader className="pr-8">
               <DialogTitle className="text-[15px]">New Customer</DialogTitle>
             </DialogHeader>
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="wi-nc-name" required>Name</Label>
-                <Input
-                  id="wi-nc-name"
-                  value={newCustomer.name}
-                  onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="wi-nc-telegram">Telegram ID</Label>
-                <Input
-                  id="wi-nc-telegram"
-                  value={newCustomer.telegramId}
-                  onChange={(e) => setNewCustomer({ ...newCustomer, telegramId: e.target.value })}
-                  placeholder="Optional"
-                />
-              </div>
+            {/* The full profile the Customers page collects — a customer added mid-booking
+                shouldn't end up with a thinner record than one added from Customers. */}
+            <div className="max-h-[65vh] overflow-y-auto px-0.5">
+              <CustomerFormFields idPrefix="wi-nc" value={newCustomer} onChange={setNewCustomer} />
             </div>
             <DialogFooter>
               <Button
                 onClick={handleCreateCustomer}
-                disabled={creatingCustomer || !newCustomer.name.trim()}
+                disabled={creatingCustomer || !isCustomerFormValid(newCustomer)}
                 variant="gradient"
               >
                 {creatingCustomer ? "Saving…" : "Save"}
