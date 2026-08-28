@@ -2,13 +2,18 @@
 
 import { useMemo } from "react";
 import { map, sortBy, uniq } from "lodash-es";
-import { type CourtSnapshot, type SlotHour, SlotButton, formatHour, groupByBranch } from "./shared";
+import { type CourtSnapshot, type SlotHour, SlotButton, formatHour, groupByBranch, isPastHour } from "./shared";
 
 export function AvailabilityGrid({
   courts,
+  date,
+  now,
   onSlotClick,
 }: {
   courts: CourtSnapshot[];
+  /** The board's date, as "YYYY-MM-DD" — with `now` it decides which hours have gone. */
+  date: string;
+  now: Date;
   onSlotClick: (court: CourtSnapshot, slot: SlotHour) => void;
 }) {
   // Courts of different types can open different hours, so the column set is the
@@ -53,7 +58,9 @@ export function AvailabilityGrid({
               <tbody>
                 {map(branch.courts, (court) => {
                   const byHour = new Map(map(court.hours, (h) => [h.hour, h] as const));
-                  const rate = court.hours[0]?.fullCourtRate ?? court.hours[0]?.perPersonRate ?? null;
+                  // No per-row rate: every cell carries its own price now, and one
+                  // figure taken from the first hour would contradict the cells beside
+                  // it on a court whose peak and off-peak rates differ.
                   const offline = court.status !== "active";
                   return (
                     <tr key={court.id}>
@@ -65,7 +72,7 @@ export function AvailabilityGrid({
                           </div>
                         ) : (
                           <div className="text-[10.5px] leading-tight text-muted-foreground">
-                            {rate ? `$${Number(rate).toFixed(2)}/hr` : court.courtType.name}
+                            {court.courtType.name}
                           </div>
                         )}
                       </td>
@@ -76,7 +83,13 @@ export function AvailabilityGrid({
                         }
                         return (
                           <td key={hour} className="p-0">
-                            <SlotButton slot={slot} dense disabled={offline} onClick={() => onSlotClick(court, slot)} />
+                            <SlotButton
+                              slot={slot}
+                              dense
+                              offline={offline}
+                              past={isPastHour(date, hour, now)}
+                              onClick={() => onSlotClick(court, slot)}
+                            />
                           </td>
                         );
                       })}

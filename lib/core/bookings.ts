@@ -238,11 +238,20 @@ export async function getBooking(id: bigint) {
   };
 }
 
-/** A booking is only re-slottable while it still holds its slots. Cancelled and
- *  expired bookings have already given theirs up (see `cancelBooking`), and a
- *  completed one is history — reopening either would silently re-claim a court
- *  someone else may have booked since. */
-export const EDITABLE_BOOKING_STATUSES = ["pending", "confirmed"] as const;
+/** Every status is editable — staff correct old bookings (wrong customer, wrong
+ *  people count, a typo in the note) as a matter of course, and the board is where
+ *  they find them. Re-claiming a court someone else has taken since isn't a risk the
+ *  status gate was needed for: `booking_slots`' unique (court_slot_id, slot_date)
+ *  index rejects the collision, and `updateBooking` turns that into "That slot was
+ *  just taken — pick another." Kept as a named constant because both the list and the
+ *  detail dialog gate their Edit button on it. */
+export const EDITABLE_BOOKING_STATUSES = BOOKING_STATUSES;
+
+/** Statuses that have given up their slot rows (see `cancelBooking`). Editing one
+ *  necessarily re-creates them, so it can't stay in a status that means "holds no
+ *  slots" — a cancelled booking sitting on slot rows is a ghost that blocks the hour
+ *  while the board draws it as open. */
+const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed"] as const;
 
 /**
  * Staff edit of an existing booking: customer, court, date, hours, pricing and
@@ -259,9 +268,11 @@ export const EDITABLE_BOOKING_STATUSES = ["pending", "confirmed"] as const;
 export async function updateBooking(id: bigint, input: WalkInBookingInput, updatedById: bigint) {
   const existing = await prisma.booking.findUnique({ where: { id } });
   if (!existing) throw new BookingError("Booking not found.", 404);
-  if (!includes(EDITABLE_BOOKING_STATUSES, existing.status)) {
-    throw new BookingError(`A ${existing.status} booking can't be edited.`, 409);
-  }
+
+  // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
+  // as confirmed rather than staying in a status that claims it holds none. Staff can
+  // cancel it again; the alternative is a row that silently occupies an hour.
+  const reopened = includes(SLOTLESS_BOOKING_STATUSES, existing.status);
 
   const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
   if (!court) throw new BookingError("Court not found.", 404);
@@ -293,6 +304,7 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
           discountTotal,
           total: subTotal - discountTotal,
           internalNote: input.internalNote || null,
+          ...(reopened ? { status: "confirmed" as const } : {}),
           updatedBy: updatedById,
           bookingSlots: { create: slots },
         },

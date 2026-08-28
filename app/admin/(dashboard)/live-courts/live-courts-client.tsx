@@ -1,10 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { map } from "lodash-es";
+import { type ReactNode, useMemo, useState } from "react";
+import { filter, map, sumBy } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, LayoutGrid, Rows3, Wrench } from "lucide-react";
+import {
+  CalendarPlus,
+  ChevronLeft,
+  ChevronRight,
+  Grid2x2,
+  LayoutGrid,
+  LockOpen,
+  MapPin,
+  RefreshCw,
+  Rows3,
+  Trophy,
+  Wrench,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,20 +40,33 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { cn } from "@/lib/utils";
+import { BrandLoader } from "../_components/brand-loader";
+import { RefreshBar } from "../_components/refresh-bar";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { useConfirmClose } from "../_components/confirm-close";
+import { BookingDetailDialog } from "../bookings/booking-detail-dialog";
 import { AvailabilityGrid } from "./availability-grid";
 import {
   type Branch,
   type CourtSnapshot,
+  type FilterOption,
   type SlotHour,
   type Snapshot,
   SlotButton,
   formatHour,
   groupByBranch,
+  isPastHour,
+  localDateString,
+  useNow,
 } from "./shared";
 
+/** How often the board re-fetches on its own. Named so the poll and the hint that
+ *  tells staff about it can't drift apart. */
+const REFRESH_INTERVAL_MS = 30_000;
+
 const ALL_BRANCHES = "__all__";
+const ALL_COURT_TYPES = "__all__";
+const ALL_GAMES = "__all__";
 
 type View = "court" | "branch";
 
@@ -56,37 +82,82 @@ function formatDateLabel(dateStr: string) {
 }
 
 export function LiveCourtsClient() {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  // The machine's calendar date, not the UTC one — east of UTC the small hours of a
+  // shift would otherwise open the board on yesterday, with every hour reading as past.
+  const [date, setDate] = useState(() => localDateString());
   const [branchId, setBranchId] = useState(ALL_BRANCHES);
+  const [courtTypeId, setCourtTypeId] = useState(ALL_COURT_TYPES);
+  const [gameId, setGameId] = useState(ALL_GAMES);
   const [view, setView] = useState<View>("court");
   const [blockMode, setBlockMode] = useState(false);
   const [bookSlot, setBookSlot] = useState<{ branchId: string; courtId: string; hour: string } | null>(null);
+  // What a plain click on a sellable slot opens: a small chooser, since the same
+  // square is both the thing you sell and the thing you take offline. Block mode
+  // stays as the shortcut for doing a run of them without the extra click.
+  const [slotChoice, setSlotChoice] = useState<{ court: CourtSnapshot; slot: SlotHour } | null>(null);
+  const [detailBookingId, setDetailBookingId] = useState<string | null>(null);
+  const [editBookingId, setEditBookingId] = useState<string | null>(null);
   const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; hour: string } | null>(null);
   const [blockReason, setBlockReason] = useState("");
   const blockCloseGuard = useConfirmClose(() => setBlockTarget(null));
   const [saving, setSaving] = useState(false);
+  // Ticks every minute so hours grey out as the clock passes them.
+  const now = useNow();
 
   const { data: branchData } = useSWR<{ branches: Branch[] }>("/api/admin/branches", fetcher);
   const branches = branchData?.branches ?? [];
 
-  const query = new URLSearchParams({ date, ...(branchId !== ALL_BRANCHES ? { branchId } : {}) });
+  const query = new URLSearchParams({
+    date,
+    ...(branchId !== ALL_BRANCHES ? { branchId } : {}),
+    ...(courtTypeId !== ALL_COURT_TYPES ? { courtTypeId } : {}),
+    ...(gameId !== ALL_GAMES ? { gameId } : {}),
+  });
   const snapshotKey = `/api/admin/live-courts?${query.toString()}`;
   // `keepPreviousData` leaves the previous day's board on screen while the next one
   // loads, so tracking which key the visible data actually came from is the only way
   // to tell the user their date/branch change is still in flight.
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const { data, isLoading, mutate } = useSWR<Snapshot>(snapshotKey, fetcher, {
-    refreshInterval: 8000,
+  const { data, isLoading, isValidating, mutate } = useSWR<Snapshot>(snapshotKey, fetcher, {
+    refreshInterval: REFRESH_INTERVAL_MS,
     keepPreviousData: true,
     onSuccess: (_data, key) => setLoadedKey(key),
     onError: () => toast.error("Connection lost, retrying…"),
   });
   const showingStale = loadedKey !== null && loadedKey !== snapshotKey;
+  // The 30s background poll reuses the key, so it never trips this — only a date or
+  // filter change the user is waiting on does.
+  const loading = showingStale || (isLoading && !data);
+  // A poll (or a window refocus) refreshing the board in place: the hairline bar says
+  // so without taking the board away, which is what the full-screen loader is for.
+  const refreshing = isValidating && !loading;
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
   const courtGroups = useMemo(() => groupByBranch(courts), [courts]);
   const summary = data?.summary;
-  const availableNow = summary?.availableSlotsToday;
+  // The server counts every open hour on the date; "Available Now" means the ones
+  // staff can still sell, so elapsed hours come back off the total here — otherwise
+  // the figure disagrees with the green squares underneath it.
+  const availableNow = useMemo(() => {
+    if (!summary) return undefined;
+    const past = sumBy(courts, (court) =>
+      court.status !== "active"
+        ? 0
+        : filter(court.hours, (h) => !h.booking && !h.block && isPastHour(date, h.hour, now)).length,
+    );
+    return summary.availableSlotsToday - past;
+  }, [summary, courts, date, now]);
+  // Always the full set from the server — narrowing the board never removes the
+  // option you need to widen it again.
+  const courtTypeOptions = data?.filterOptions.courtTypes ?? [];
+  const gameOptions = data?.filterOptions.games ?? [];
+  const filtersActive = branchId !== ALL_BRANCHES || courtTypeId !== ALL_COURT_TYPES || gameId !== ALL_GAMES;
+
+  function clearFilters() {
+    setBranchId(ALL_BRANCHES);
+    setCourtTypeId(ALL_COURT_TYPES);
+    setGameId(ALL_GAMES);
+  }
 
   async function submitBlock() {
     if (!blockTarget) return;
@@ -129,10 +200,23 @@ export function LiveCourtsClient() {
   function handleSlotClick(court: CourtSnapshot, slot: SlotHour) {
     const time = formatHour(slot.hour).full;
 
+    // Opening a booking comes first and is never gated: an hour that has passed, or a
+    // court since taken out of service, doesn't make its booking any less viewable.
+    // Block mode is the one exception — there a booked slot means "cancel it first".
+    if (slot.booking && !blockMode) {
+      setDetailBookingId(slot.booking.id);
+      return;
+    }
+
     // The slot buttons already render inert for an offline court; this keeps the
     // invariant if some other caller ever reaches this handler.
     if (court.status !== "active") {
       toast.error(`${court.code} is under maintenance — end the maintenance window to take bookings.`);
+      return;
+    }
+
+    if (isPastHour(date, slot.hour, now)) {
+      toast.error(`${time} has already passed — pick a later hour.`);
       return;
     }
 
@@ -150,19 +234,24 @@ export function LiveCourtsClient() {
       return;
     }
 
-    if (slot.booking) {
-      toast.info(`${time} — booked by ${slot.booking.customerName} (${slot.booking.no})`);
-      return;
-    }
-    if (slot.block) {
-      toast.info(`${time} — blocked for maintenance${slot.block.reason ? `: ${slot.block.reason}` : ""}`);
-      return;
-    }
+    setSlotChoice({ court, slot });
+  }
+
+  function startBooking(court: CourtSnapshot, slot: SlotHour) {
+    setSlotChoice(null);
     setBookSlot({ branchId: court.branch.id, courtId: court.id, hour: slot.hour });
+  }
+
+  function startBlock(court: CourtSnapshot, slot: SlotHour) {
+    setSlotChoice(null);
+    setBlockReason("");
+    setBlockTarget({ courtId: court.id, code: court.code, hour: slot.hour });
   }
 
   return (
     <div>
+      <RefreshBar active={refreshing} />
+
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-[21px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
@@ -170,13 +259,19 @@ export function LiveCourtsClient() {
           </h1>
           {/* Just the date — what a click does is spelled out by the legend hint
               that sits directly above the slots. */}
-          <p className="mt-1 text-[12.5px] text-muted-foreground">{formatDateLabel(date)}</p>
-          {showingStale ? (
-            <p className="mt-1 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-              <span className="size-2.5 animate-spin rounded-full border border-current border-t-transparent" />
-              Loading {formatDateLabel(date)}…
-            </p>
-          ) : null}
+          <p className="mt-1 flex items-center gap-2 text-[12.5px] text-muted-foreground">
+            {formatDateLabel(date)}
+            {/* One slot doing two jobs: at rest it teaches staff the board keeps itself
+                current, and it turns into the live status the moment it does. */}
+            <span
+              aria-live="polite"
+              className={`text-[11px] font-semibold uppercase tracking-wide transition-colors duration-300 ${
+                refreshing ? "text-brand-violet" : "text-muted-foreground/70"
+              }`}
+            >
+              {refreshing ? "Updating…" : `Auto-refreshes every ${REFRESH_INTERVAL_MS / 1000}s`}
+            </span>
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -187,23 +282,22 @@ export function LiveCourtsClient() {
           <Button variant="outline" size="icon" onClick={() => setDate(shiftDate(date, 1))} aria-label="Next day">
             <ChevronRight />
           </Button>
-          <Select
-            value={branchId}
-            onValueChange={(v) => v && setBranchId(v)}
-            items={{ [ALL_BRANCHES]: "All branches", ...Object.fromEntries(map(branches, (b) => [b.id, b.name])) }}
+          {/* The 30s poll covers the normal case; this is for the moment staff take a
+              booking at the counter and want the board to agree with them now. */}
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => mutate()}
+            disabled={refreshing}
+            aria-label="Refresh board"
+            title={
+              refreshing
+                ? "Refreshing…"
+                : `Refresh now — the board also refreshes on its own every ${REFRESH_INTERVAL_MS / 1000} seconds`
+            }
           >
-            <SelectTrigger className="w-[170px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_BRANCHES}>All branches</SelectItem>
-              {map(branches, (b) => (
-                <SelectItem key={b.id} value={b.id}>
-                  {b.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            <RefreshCw className={refreshing ? "animate-spin" : ""} />
+          </Button>
         </div>
       </div>
 
@@ -227,21 +321,62 @@ export function LiveCourtsClient() {
         blockMode={blockMode}
         onToggleBlockMode={() => setBlockMode((v) => !v)}
         className="mb-3.5"
+        filters={
+          <>
+            <FilterSelect
+              value={branchId}
+              onChange={setBranchId}
+              allValue={ALL_BRANCHES}
+              allLabel="All branches"
+              icon={MapPin}
+              options={branches}
+            />
+            <FilterSelect
+              value={courtTypeId}
+              onChange={setCourtTypeId}
+              allValue={ALL_COURT_TYPES}
+              allLabel="All court types"
+              icon={Grid2x2}
+              options={courtTypeOptions}
+            />
+            <FilterSelect
+              value={gameId}
+              onChange={setGameId}
+              allValue={ALL_GAMES}
+              allLabel="All games"
+              icon={Trophy}
+              options={gameOptions}
+            />
+            {filtersActive ? (
+              <Button variant="ghost" onClick={clearFilters}>
+                <X />
+                Clear
+              </Button>
+            ) : null}
+          </>
+        }
       />
 
+      {/* Nothing to draw on the very first load — the page-wide loader below is
+          covering the screen until the first snapshot lands. */}
       {isLoading && courts.length === 0 ? (
-        view === "court" ? (
-          <div className="grid grid-cols-3 gap-3.5">
-            {map([0, 1, 2], (i) => (
-              <div key={i} className="h-40 animate-pulse rounded-[14px] border border-border bg-card" />
-            ))}
-          </div>
-        ) : (
-          <div className="h-80 animate-pulse rounded-[14px] border border-border bg-card" />
-        )
+        <div className="min-h-[40vh]" />
       ) : courts.length === 0 ? (
         <div className="rounded-[14px] border border-dashed border-border bg-card p-10 text-center text-[13px] text-muted-foreground">
-          No courts configured yet — add one under Settings → Courts.
+          {filtersActive ? (
+            <>
+              No courts match these filters.{" "}
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="cursor-pointer font-semibold text-foreground underline"
+              >
+                Clear filters
+              </button>
+            </>
+          ) : (
+            <>No courts configured yet — add one under Settings → Courts.</>
+          )}
         </div>
       ) : view === "court" ? (
         <div className="space-y-5">
@@ -252,9 +387,17 @@ export function LiveCourtsClient() {
                 {map(branch.courts, (court) => (
                   <div key={court.id} className="rounded-[14px] border border-border bg-card p-3.5">
                     <div className="mb-2.5 flex items-center justify-between">
-                      {/* The branch heading above carries the venue, so the card
-                          only needs the court code. */}
-                      <div className="text-[13px] font-bold uppercase">{court.code}</div>
+                      {/* The branch heading above carries the venue, so the card only
+                          needs the court code — plus the game it's set up for, which
+                          the code alone doesn't always spell out. */}
+                      <div className="min-w-0 truncate text-[13px] font-bold uppercase">
+                        {court.code}
+                        {court.game ? (
+                          <span className="ml-1.5 text-[11px] font-medium normal-case text-muted-foreground">
+                            {court.game.name}
+                          </span>
+                        ) : null}
+                      </div>
                       <span className="rounded-full bg-[#EDE8FB] px-2 py-[3px] text-[10px] font-bold uppercase text-brand-violet">
                         {court.courtType.name}
                       </span>
@@ -270,7 +413,8 @@ export function LiveCourtsClient() {
                           <SlotButton
                             key={h.hour}
                             slot={h}
-                            disabled={court.status !== "active"}
+                            offline={court.status !== "active"}
+                            past={isPastHour(date, h.hour, now)}
                             onClick={() => handleSlotClick(court, h)}
                           />
                         ))}
@@ -283,7 +427,7 @@ export function LiveCourtsClient() {
           ))}
         </div>
       ) : (
-        <AvailabilityGrid courts={courts} onSlotClick={handleSlotClick} />
+        <AvailabilityGrid courts={courts} date={date} now={now} onSlotClick={handleSlotClick} />
       )}
 
       <WalkInDrawer
@@ -294,6 +438,81 @@ export function LiveCourtsClient() {
           bookSlot ? { branchId: bookSlot.branchId, courtId: bookSlot.courtId, date, hour: bookSlot.hour } : undefined
         }
       />
+
+      {/* Editing an existing booking is the same drawer in its edit mode — kept
+          separate from the walk-in one above so neither re-seeds the other. */}
+      <WalkInDrawer
+        open={!!editBookingId}
+        onOpenChange={(open) => !open && setEditBookingId(null)}
+        onSaved={mutate}
+        editBookingId={editBookingId}
+      />
+
+      <BookingDetailDialog
+        bookingId={detailBookingId}
+        onOpenChange={(open) => !open && setDetailBookingId(null)}
+        onEdit={(id) => {
+          setDetailBookingId(null);
+          setEditBookingId(id);
+        }}
+      />
+
+      {/* Same full-screen splash the route-level loading.tsx shows, reused for the
+          client-side refetches it can't cover — changing the date or a filter reads
+          as loading the page, so it should look like it. */}
+      {loading ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#F5F6F8]/75 backdrop-blur-[2px]">
+          <BrandLoader />
+        </div>
+      ) : null}
+
+      {/* Both things you can do with a free hour, offered side by side — the square
+          itself can't say which one a click meant. A blocked hour swaps the block
+          option for its release. */}
+      <Dialog open={!!slotChoice} onOpenChange={(open) => !open && setSlotChoice(null)}>
+        <DialogContent className="sm:max-w-[420px]">
+          <DialogHeader>
+            <DialogTitle>{slotChoice?.slot.block ? "Slot blocked for maintenance" : "What would you like to do?"}</DialogTitle>
+            <DialogDescription>
+              {slotChoice
+                ? `${slotChoice.court.code} · ${formatDateLabel(date)} at ${formatHour(slotChoice.slot.hour).full}`
+                : ""}
+              {slotChoice?.slot.block?.reason ? ` — ${slotChoice.slot.block.reason}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {slotChoice ? (
+            <div className="grid gap-2">
+              {slotChoice.slot.block ? (
+                <SlotChoiceButton
+                  icon={LockOpen}
+                  title="Release maintenance block"
+                  detail="Opens the hour back up for bookings."
+                  onClick={() => {
+                    const { court, slot } = slotChoice;
+                    setSlotChoice(null);
+                    unblock(court, slot.hour);
+                  }}
+                />
+              ) : (
+                <>
+                  <SlotChoiceButton
+                    icon={CalendarPlus}
+                    title="Book this slot"
+                    detail="Opens a walk-in booking for this court and hour."
+                    onClick={() => startBooking(slotChoice.court, slotChoice.slot)}
+                  />
+                  <SlotChoiceButton
+                    icon={Wrench}
+                    title="Block slot for maintenance"
+                    detail="Stops this hour taking bookings. The court stays open otherwise."
+                    onClick={() => startBlock(slotChoice.court, slotChoice.slot)}
+                  />
+                </>
+              )}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!blockTarget} onOpenChange={blockCloseGuard.handleOpenChange}>
         <DialogContent className="sm:max-w-[420px]">
@@ -324,6 +543,59 @@ export function LiveCourtsClient() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+/**
+ * One "All X / a specific X" dropdown in the board's filter bar. The three of them are
+ * identical apart from their option list, so they share this. The leading icon tells
+ * them apart at a glance — three same-width grey pills in a row otherwise read as one
+ * undifferentiated control — and a narrowed filter picks up the brand accent so it's
+ * obvious the board is showing a subset.
+ */
+function FilterSelect({
+  value,
+  onChange,
+  allValue,
+  allLabel,
+  options,
+  icon: Icon,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  allValue: string;
+  allLabel: string;
+  options: FilterOption[];
+  icon: typeof MapPin;
+}) {
+  const active = value !== allValue;
+
+  return (
+    <Select
+      value={value}
+      onValueChange={(v) => v && onChange(v)}
+      items={{ [allValue]: allLabel, ...Object.fromEntries(map(options, (o) => [o.id, o.name])) }}
+    >
+      <SelectTrigger
+        className={cn(
+          "w-[170px] text-[12.5px] font-medium",
+          active
+            ? "border-brand-violet/45 bg-[#EDE8FB] text-brand-violet [&_svg]:text-brand-violet"
+            : "[&_svg]:text-muted-foreground",
+        )}
+      >
+        <Icon className="size-3.5" />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={allValue}>{allLabel}</SelectItem>
+        {map(options, (o) => (
+          <SelectItem key={o.id} value={o.id}>
+            {o.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -365,12 +637,17 @@ function SlotsToolbar({
   onViewChange,
   blockMode,
   onToggleBlockMode,
+  filters,
   className = "",
 }: {
   view: View;
   onViewChange: (view: View) => void;
   blockMode: boolean;
   onToggleBlockMode: () => void;
+  /** The branch / court type / game dropdowns. They sit here rather than up by the
+   *  date picker because they change which courts the board draws, same as the view
+   *  and block-mode controls beside them. */
+  filters: ReactNode;
   className?: string;
 }) {
   return (
@@ -379,9 +656,10 @@ function SlotsToolbar({
     >
       <div className="min-w-[280px] flex-1">
         <div className="flex flex-wrap items-center gap-4">
-          <LegendSwatch className="bg-court-green" label="Booked" />
-          <LegendSwatch className="border border-border bg-muted" label="Open" />
-          <LegendSwatch className="bg-pending-bg" label="Blocked for maintenance" />
+          <LegendSwatch className="border border-positive-text/30 bg-positive-bg" label="Open" />
+          <LegendSwatch className="border border-danger-text/30 bg-danger-bg" label="Booked" />
+          <LegendSwatch className="border border-pending-text/30 bg-pending-bg" label="Maintenance" />
+          <LegendSwatch className="border border-border bg-muted" label="Hour passed" />
         </div>
         <p className="mt-1.5 leading-snug">
           {blockMode ? (
@@ -391,15 +669,18 @@ function SlotsToolbar({
             </>
           ) : (
             <>
-              Each square is one hour on that court. Click an open slot to start a walk-in booking, or a booked slot
-              to see who reserved it. Use <span className="font-semibold text-foreground">Block mode</span> to take
-              slots offline for maintenance.
+              Each square is one hour on that court. Click a free slot to book it or block it for maintenance, or a
+              booked slot to open its booking — hours that have already passed can&apos;t be sold, but their bookings
+              still open. Turn on{" "}
+              <span className="font-semibold text-foreground">Block mode</span> to block and release slots in one
+              click.
             </>
           )}
         </p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        {filters}
         <ViewToggle view={view} onChange={onViewChange} />
         <Button variant={blockMode ? "default" : "outline"} onClick={onToggleBlockMode}>
           <Wrench />
@@ -432,5 +713,33 @@ function StatCard({ label, value, accent }: { label: string; value?: string; acc
       </div>
       <div className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
     </div>
+  );
+}
+
+/** One option in the slot chooser: a full-width target with its consequence spelled
+ *  out underneath, since "Book" and "Block" are a keystroke apart in a hurry. */
+function SlotChoiceButton({
+  icon: Icon,
+  title,
+  detail,
+  onClick,
+}: {
+  icon: typeof Wrench;
+  title: string;
+  detail: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full cursor-pointer items-start gap-3 rounded-lg border border-border bg-card p-3 text-left transition hover:border-brand-violet/45 hover:bg-muted"
+    >
+      <Icon className="mt-[2px] size-4 shrink-0 text-brand-violet" />
+      <span className="min-w-0">
+        <span className="block text-[13px] font-semibold leading-tight">{title}</span>
+        <span className="mt-0.5 block text-[11.5px] leading-snug text-muted-foreground">{detail}</span>
+      </span>
+    </button>
   );
 }

@@ -1,3 +1,7 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
 export type Branch = { id: string; name: string };
 
 export type SlotHour = {
@@ -14,11 +18,19 @@ export type CourtSnapshot = {
   status: string;
   branch: { id: string; name: string };
   courtType: { id: string; name: string };
+  /** Null only for a court whose game link was deactivated — every court is meant
+   *  to carry exactly one game (see lib/core/courts.ts). */
+  game: { id: string; name: string } | null;
   hours: SlotHour[];
 };
 
+export type FilterOption = { id: string; name: string };
+
 export type Snapshot = {
   courts: CourtSnapshot[];
+  /** Taken from every active court, not just the ones on screen, so a filter can
+   *  always be widened again. */
+  filterOptions: { courtTypes: FilterOption[]; games: FilterOption[] };
   summary: {
     totalSlotsToday: number;
     bookedSlotsToday: number;
@@ -56,10 +68,49 @@ export function formatHour(hour: string) {
   return { display: String(display), meridiem, full: `${display}:00 ${meridiem}` };
 }
 
-export function slotState(slot: SlotHour) {
-  if (slot.booking) return "booked" as const;
-  if (slot.block) return "blocked" as const;
-  return "open" as const;
+export type SlotState = "past" | "booked" | "blocked" | "open";
+
+/** The browser's calendar date as "YYYY-MM-DD" — the same shape the board's date
+ *  state uses, so the two compare as plain strings. Deliberately the machine's own
+ *  clock: the counter's PC is the venue's clock as far as the board is concerned. */
+export function localDateString(now: Date = new Date()) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Whether an hour on `dateStr` has already elapsed. The hour staff are currently in
+ * still counts as bookable — a walk-in at 18:20 is a booking for the 18:00 slot — so
+ * only strictly earlier hours are past.
+ */
+export function isPastHour(dateStr: string, hour: string, now: Date) {
+  const today = localDateString(now);
+  if (dateStr !== today) return dateStr < today;
+  return Number(hour.slice(0, 2)) < now.getHours();
+}
+
+/**
+ * Re-renders on the hour boundary's minute so a slot greys itself out as the clock
+ * passes it, without waiting for the next 8s snapshot poll to happen to land.
+ */
+export function useNow() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+/**
+ * An hour that has already gone by can't be booked whatever else is true of it, so
+ * `past` outranks the rest; a court that's wholly out of service makes every one of
+ * its remaining hours read as maintenance, same as an individually blocked one.
+ */
+export function slotState(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}): SlotState {
+  if (opts.past) return "past";
+  if (slot.booking) return "booked";
+  if (slot.block || opts.offline) return "blocked";
+  return "open";
 }
 
 /** The rate a slot is sold at, preferring the full-court price and falling back to
@@ -73,20 +124,32 @@ export function slotRate(slot: SlotHour) {
   return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
-export function slotTitle(slot: SlotHour) {
+export function slotTitle(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}) {
   const base = formatHour(slot.hour).full;
   const rate = slotRate(slot);
   const time = rate ? `${base} · ${rate}` : base;
-  if (slot.booking) return `${time} · Booked — ${slot.booking.customerName} (${slot.booking.no})`;
-  if (slot.block) return `${time} · Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`;
-  return `${time} · Open`;
+  // Even a past or offline hour still says who booked it — the tooltip is the only
+  // place that detail survives once the cell greys out.
+  const detail = slot.booking
+    ? `Booked — ${slot.booking.customerName} (${slot.booking.no})`
+    : slot.block
+      ? `Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`
+      : opts.offline
+        ? "Court under maintenance"
+        : "Open";
+  if (opts.past) return `${time} · Hour has passed — ${detail}`;
+  return `${time} · ${detail}`;
 }
 
-const SLOT_COLORS = {
-  booked: "bg-court-green text-white",
-  blocked: "bg-pending-bg text-pending-text",
-  open: "border border-border bg-muted",
-} as const;
+/** Green = free to sell, red = taken, yellow = maintenance, grey = the hour is gone.
+ *  Every state is a tinted chip of the same weight so no one colour shouts over the
+ *  others across a wall of slots. */
+const SLOT_COLORS: Record<SlotState, string> = {
+  open: "border border-positive-text/30 bg-positive-bg text-positive-text",
+  booked: "border border-danger-text/30 bg-danger-bg text-danger-text",
+  blocked: "border border-pending-text/30 bg-pending-bg text-pending-text",
+  past: "border border-border bg-muted text-muted-foreground",
+};
 
 /**
  * One clickable hour, shared by both views so the colour scheme can't drift between
@@ -98,41 +161,60 @@ export function SlotButton({
   slot,
   onClick,
   dense,
-  disabled,
+  past,
+  offline,
 }: {
   slot: SlotHour;
   onClick: () => void;
   dense?: boolean;
+  /** The hour has already elapsed — inert, since nothing can be sold into the past. */
+  past?: boolean;
   /** Set when the whole court is out of service — the slot renders inert rather than
    *  letting staff fill in a booking the API would reject anyway. */
-  disabled?: boolean;
+  offline?: boolean;
 }) {
-  const state = slotState(slot);
+  const state = slotState(slot, { past, offline });
   const rate = slotRate(slot);
+  // The dense cell's hour is already spelled out by the column header, so it spends
+  // its two lines on what the header can't say: who holds the slot, and what it costs.
+  // An unheld dense slot has no first line at all and shows the price on its own —
+  // where the card variant, whose chips sit under no header, always leads with the hour.
   const label = dense
-    ? state === "booked"
-      ? slot.booking!.customerName
+    ? slot.booking
+      ? slot.booking.customerName
       : state === "blocked"
         ? "×"
-        : formatHour(slot.hour).full
+        : null
     : slot.hour;
+  // Only *selling* an hour is gated. A booked slot always opens its booking, however
+  // grey it is — staff look up who reserved yesterday's 8am as often as today's — and
+  // block mode releases a maintenance hold by clicking the blocked slot itself.
+  const inert = !slot.booking && (state === "past" || !!offline);
 
   return (
     <button
       type="button"
-      disabled={disabled}
-      title={disabled ? `Court under maintenance · ${slotTitle(slot)}` : slotTitle(slot)}
+      disabled={inert}
+      title={slotTitle(slot, { past, offline })}
       onClick={onClick}
-      className={`truncate rounded-md text-center font-semibold transition ${
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:brightness-95"
-      } ${dense ? "h-9 w-full min-w-[46px] px-1 text-[10.5px]" : "py-1.5 text-[10.5px]"} ${SLOT_COLORS[state]} ${
-        dense && state === "open" ? "text-transparent" : ""
-      }`}
+      className={`flex w-full flex-col items-center justify-center rounded-md px-1 text-center font-semibold leading-tight transition ${
+        inert ? "cursor-not-allowed" : "cursor-pointer hover:brightness-95"
+      } ${state === "past" ? "opacity-60" : ""} ${
+        dense ? "h-9 min-w-[46px]" : "py-1.5"
+      } ${SLOT_COLORS[state]}`}
     >
-      {label}
-      {/* The card variant has room for a second line, so each hour carries its own
-          price; the dense grid cell doesn't, and its open slots render label-less. */}
-      {!dense && rate ? <span className="mt-[1px] block text-[9px] font-medium opacity-75">{rate}</span> : null}
+      {label ? <span className="max-w-full truncate text-[10.5px]">{label}</span> : null}
+      {/* Demoted to a second line whenever something above it names the slot, so the
+          price never competes with the customer for the cell. */}
+      {rate ? (
+        <span
+          className={`max-w-full truncate ${
+            label ? "mt-[1px] text-[9px] font-medium opacity-75" : "text-[10.5px]"
+          }`}
+        >
+          {rate}
+        </span>
+      ) : null}
     </button>
   );
 }

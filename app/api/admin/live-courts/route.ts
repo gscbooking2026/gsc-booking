@@ -14,12 +14,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid date" }, { status: 400 });
   }
 
-  let branchId: bigint | undefined;
-  const branchIdParam = params.get("branchId");
-  if (branchIdParam) {
-    const parsed = parseIdParam(branchIdParam);
-    if (parsed.error) return parsed.error;
-    branchId = parsed.id;
+  const ids: Record<"branchId" | "courtTypeId" | "gameId", bigint | undefined> = {
+    branchId: undefined,
+    courtTypeId: undefined,
+    gameId: undefined,
+  };
+  for (const key of ["branchId", "courtTypeId", "gameId"] as const) {
+    const raw = params.get(key);
+    if (!raw) continue;
+    const parsed = parseIdParam(raw);
+    if (parsed.error) return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+    ids[key] = parsed.id;
   }
 
   const rateTierParam = params.get("rateTier");
@@ -29,7 +34,7 @@ export async function GET(req: NextRequest) {
 
   const snapshot = await getLiveCourtsSnapshot(
     new Date(`${dateParam}T00:00:00.000Z`),
-    branchId,
+    ids,
     rateTierParam as (typeof RATE_TIERS)[number] | undefined,
   );
   return NextResponse.json(snapshot);
