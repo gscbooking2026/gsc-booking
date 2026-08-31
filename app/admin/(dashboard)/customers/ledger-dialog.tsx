@@ -25,6 +25,7 @@ import { fetcher } from "@/lib/fetcher";
 import { useConfirmClose } from "../_components/confirm-close";
 import { InternalNoteField } from "../_components/internal-note-field";
 import { TextSkeleton } from "../_components/table-skeleton";
+import { PAGE_SIZES, TablePagination, useTablePagination } from "../_components/table-pagination";
 
 type LedgerEntry = {
   id: string;
@@ -67,6 +68,10 @@ export function LedgerDialog({
   const [internalNote, setInternalNote] = useState("");
   const [saving, setSaving] = useState(false);
   const closeGuard = useConfirmClose(() => onOpenChange(false));
+  // The dialog is short, so the history pages ten at a time rather than the
+  // table default of twenty-five.
+  const entries = data?.entries ?? [];
+  const pagination = useTablePagination(entries, PAGE_SIZES[0]);
 
   // Signed input: "+10" adds credits, "-10" deducts. A bare number adds.
   const signedAmount = /^[+-]?\d*\.?\d+$/.test(amount.trim()) ? Number(amount) : NaN;
@@ -89,6 +94,7 @@ export function LedgerDialog({
     }
 
     toast.success("Credit adjusted.");
+    pagination.goTo(1);
     setAmount("");
     setAdjustmentTypeId("");
     setInternalNote("");
@@ -186,7 +192,7 @@ export function LedgerDialog({
                   </div>
                 ))
               : null}
-            {map(data?.entries ?? [], (e) => (
+            {map(pagination.rows, (e) => (
               <div key={e.id} className="flex items-start justify-between gap-3 rounded-lg border border-[#E4E1DA] px-3 py-2">
                 <div>
                   <div className="text-[13px] font-semibold">{e.action}</div>
@@ -208,6 +214,7 @@ export function LedgerDialog({
               <p className="py-6 text-center text-[12px] text-[#8A8598]">No ledger activity yet.</p>
             ) : null}
           </div>
+          <TablePagination pagination={pagination} label="entries" />
         </div>
 
         {closeGuard.confirmDialog}
