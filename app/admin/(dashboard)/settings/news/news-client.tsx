@@ -4,8 +4,9 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { COLOR_STYLES } from "@/lib/core/news";
 import { dateToShortDate } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
@@ -86,6 +88,7 @@ export function NewsClient() {
   const newsBanners = data?.newsBanners ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedBanners = sort.apply(newsBanners, bannerSortValue);
+  const pagination = useTablePagination(sortedBanners);
   const branches = branchData?.branches ?? [];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -161,15 +164,12 @@ export function NewsClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${newsBanners.length} banner${newsBanners.length === 1 ? "" : "s"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Banner
@@ -192,7 +192,7 @@ export function NewsClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(sortedBanners, (item) => (
+            {map(pagination.rows, (item) => (
               <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                 <TableCell className="font-medium">{item.title}</TableCell>
@@ -236,6 +236,7 @@ export function NewsClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="banners" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

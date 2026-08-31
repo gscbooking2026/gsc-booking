@@ -50,6 +50,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 
 type Court = { id: string; code: string; branch: { id: string; name: string } };
 
@@ -134,6 +135,7 @@ export function MaintenanceClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
   const sort = useTableSort({ key: "startsAt", dir: "desc" });
   const sortedWindows = sort.apply(windows, windowSortValue);
+  const pagination = useTablePagination(sortedWindows);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -248,7 +250,7 @@ export function MaintenanceClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(sortedWindows, (w) => {
+            {map(pagination.rows, (w) => {
               const active = isWindowActive(w);
               return (
                 <TableRow key={w.id} className="cursor-pointer" onClick={() => setViewTarget(w)}>
@@ -308,6 +310,7 @@ export function MaintenanceClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="windows" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

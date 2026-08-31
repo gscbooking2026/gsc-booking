@@ -4,8 +4,9 @@ import { useState } from "react";
 import { filter, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
 import { ActorCell } from "../../_components/actor-cell";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { COURT_STATUSES } from "@/lib/core/courts";
 import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
@@ -119,6 +121,7 @@ export function CourtsClient() {
   const filtered = statusFilter !== "all" || search.trim() !== "";
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedCourts = sort.apply(courts, courtSortValue);
+  const pagination = useTablePagination(sortedCourts);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -200,7 +203,7 @@ export function CourtsClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? (
             <ListCountSkeleton />
@@ -210,11 +213,8 @@ export function CourtsClient() {
             `${courts.length} court${courts.length === 1 ? "" : "s"}`
           )}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button
             onClick={openCreate}
             size="lg"
@@ -263,7 +263,7 @@ export function CourtsClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={10} /> : null}
-            {map(sortedCourts, (c) => (
+            {map(pagination.rows, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">{c.code}</TableCell>
@@ -324,6 +324,7 @@ export function CourtsClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="courts" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

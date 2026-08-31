@@ -4,8 +4,9 @@ import { useState } from "react";
 import { filter, includes, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
+import { DeletedItemsButton } from "../_components/deleted-items-button";
 import { useConfirmClose } from "../_components/confirm-close";
 import { DeletedItemsSheet } from "../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
+import { TablePagination, useTablePagination } from "../_components/table-pagination";
 import { ActorCell } from "../_components/actor-cell";
 import { InternalNoteField } from "../_components/internal-note-field";
 import { dateToShortDate } from "@/lib/time";
@@ -135,6 +137,7 @@ export function CouponsClient() {
     updatedAt: "updated",
   });
   const sortedCoupons = sort.apply(coupons, couponSortValue);
+  const pagination = useTablePagination(sortedCoupons);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -247,7 +250,7 @@ export function CouponsClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? (
             <ListCountSkeleton />
@@ -257,11 +260,8 @@ export function CouponsClient() {
             `${coupons.length} coupon${coupons.length === 1 ? "" : "s"}`
           )}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button
             onClick={openCreate}
             size="lg"
@@ -306,7 +306,7 @@ export function CouponsClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedCoupons, (c) => (
+            {map(pagination.rows, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="font-medium">{c.redeemCode}</TableCell>
                 <TableCell>{c.name}</TableCell>
@@ -353,6 +353,7 @@ export function CouponsClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="coupons" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

@@ -4,8 +4,9 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToShortDate } from "@/lib/time";
 
 type CreditPackage = {
@@ -69,6 +71,7 @@ export function CreditPackagesClient() {
   const creditPackages = data?.creditPackages ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedPackages = sort.apply(creditPackages, packageSortValue);
+  const pagination = useTablePagination(sortedPackages);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditPackage | null>(null);
@@ -134,15 +137,12 @@ export function CreditPackagesClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${creditPackages.length} package${creditPackages.length === 1 ? "" : "s"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Package
@@ -166,7 +166,7 @@ export function CreditPackagesClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedPackages, (p) => (
+            {map(pagination.rows, (p) => (
               <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                 <TableCell className="font-medium">{p.name}</TableCell>
@@ -205,6 +205,7 @@ export function CreditPackagesClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="packages" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

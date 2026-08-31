@@ -4,8 +4,9 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToShortDate } from "@/lib/time";
 
 type Game = {
@@ -65,6 +67,7 @@ export function GamesClient() {
   const games = data?.games ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedGames = sort.apply(games, gameSortValue);
+  const pagination = useTablePagination(sortedGames);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Game | null>(null);
@@ -124,15 +127,12 @@ export function GamesClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${games.length} game${games.length === 1 ? "" : "s"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Game
@@ -155,7 +155,7 @@ export function GamesClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(sortedGames, (g) => (
+            {map(pagination.rows, (g) => (
               <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
                 <TableCell className="font-medium">{g.name}</TableCell>
@@ -193,6 +193,7 @@ export function GamesClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="games" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

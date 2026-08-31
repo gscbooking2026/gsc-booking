@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 
 type RoleRow = {
   id: string;
@@ -51,6 +52,7 @@ export function RolesClient() {
   const roles = data?.roles ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedRoles = sort.apply(roles, roleSortValue);
+  const pagination = useTablePagination(sortedRoles);
   const permissions = permissionData?.permissions ?? [];
   const groupedPermissions = groupBy(permissions, (p) => p.groupName ?? "Other");
 
@@ -113,7 +115,7 @@ export function RolesClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={5} /> : null}
-            {map(sortedRoles, (r) => (
+            {map(pagination.rows, (r) => (
               <TableRow key={r.id} className="cursor-pointer" onClick={() => setViewTarget(r)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{r.id}</TableCell>
                 <TableCell className="font-medium">{r.name}</TableCell>
@@ -151,6 +153,7 @@ export function RolesClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="roles" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

@@ -4,8 +4,9 @@ import { useState } from "react";
 import { filter, includes, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,7 @@ import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/man
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { TRAINER_STATUSES } from "@/lib/core/trainers";
 import { dateToShortDate } from "@/lib/time";
 
@@ -109,6 +111,7 @@ export function TrainersClient() {
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedTrainers = sort.apply(trainers, trainerSortValue);
+  const pagination = useTablePagination(sortedTrainers);
   const filtered = statusFilter !== "all" || search.trim() !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -193,7 +196,7 @@ export function TrainersClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? (
             <ListCountSkeleton />
@@ -203,11 +206,8 @@ export function TrainersClient() {
             `${trainers.length} trainer${trainers.length === 1 ? "" : "s"}`
           )}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Trainer
@@ -243,7 +243,7 @@ export function TrainersClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={9} /> : null}
-            {map(sortedTrainers, (t) => (
+            {map(pagination.rows, (t) => (
               <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
                 <TableCell className="font-medium">{t.name}</TableCell>
@@ -297,6 +297,7 @@ export function TrainersClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="trainers" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
