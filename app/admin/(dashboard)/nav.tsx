@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -16,6 +17,16 @@ import { filter, includes, map, some } from "lodash-es";
 import { cn } from "@/lib/utils";
 import type { AdminSession } from "@/lib/auth/admin-auth";
 import { createClient } from "@/lib/supabase/client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const NAV_ITEMS = [
   { href: "/admin/live-courts", label: "Live Courts", icon: LayoutGrid, permissions: ["bookings.manage"] },
@@ -38,7 +49,11 @@ export function DashboardNav({ session }: { session: AdminSession }) {
   const visibleItems = filter(NAV_ITEMS, (item) => some(item.permissions, (p) => includes(session.permissions, p)));
   const profileActive = pathname === "/admin/profile";
 
+  const [confirmingLogout, setConfirmingLogout] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
   async function handleLogout() {
+    setSigningOut(true);
     const supabase = createClient();
     await supabase.auth.signOut();
     router.push("/admin/login");
@@ -102,7 +117,7 @@ export function DashboardNav({ session }: { session: AdminSession }) {
           </span>
         </Link>
         <button
-          onClick={handleLogout}
+          onClick={() => setConfirmingLogout(true)}
           title="Sign Out"
           className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8] lg:justify-start lg:px-3"
         >
@@ -110,6 +125,26 @@ export function DashboardNav({ session }: { session: AdminSession }) {
           <span className="hidden lg:inline">Sign Out</span>
         </button>
       </div>
+
+      {/* The rail is one click from Sign Out on every screen, so it's easy to hit
+          while reaching for Settings above it — and coming back means logging in
+          again. */}
+      <AlertDialog open={confirmingLogout} onOpenChange={(open) => !open && setConfirmingLogout(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign out?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You&apos;ll need to sign in again to get back to the admin.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={signingOut}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleLogout} disabled={signingOut}>
+              {signingOut ? "Signing out…" : "Sign Out"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </aside>
   );
 }
