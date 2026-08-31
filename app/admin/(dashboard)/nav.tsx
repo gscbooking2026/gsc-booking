@@ -49,7 +49,11 @@ export function DashboardNav({ session }: { session: AdminSession }) {
     // Below 1024px — an iPad in portrait, and anything narrower — the sidebar drops
     // its labels and becomes an icon rail, buying back 130px for the page itself.
     // Everything stays reachable: the icons keep their tooltips.
-    <aside className="flex w-[64px] shrink-0 flex-col border-r border-[#E4E1DA] bg-white px-2 py-5 lg:w-[200px] lg:px-4">
+    //
+    // Sticky at viewport height, and `self-start` so the flex row doesn't stretch it
+    // to the page's full height instead — otherwise a long page (Live Courts runs to
+    // several screens) scrolls Sign Out and the profile link off the top.
+    <aside className="sticky top-0 flex h-screen w-[64px] shrink-0 flex-col self-start border-r border-[#E4E1DA] bg-white px-2 py-5 lg:w-[200px] lg:px-4">
       <div className="mb-7 flex items-center justify-center gap-2.5 lg:justify-start lg:px-1">
         <div className="h-[30px] w-[30px] shrink-0 overflow-hidden rounded-[8px]">
           <Image src="/brand/logo-mark.png" alt="" width={30} height={30} className="h-full w-full object-cover" />
@@ -59,7 +63,7 @@ export function DashboardNav({ session }: { session: AdminSession }) {
         </span>
       </div>
 
-      <nav className="flex-1 space-y-1">
+      <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto">
         {map(visibleItems, (item) => {
           const active = pathname === item.href || pathname.startsWith(item.href + "/");
           const Icon = item.icon;
