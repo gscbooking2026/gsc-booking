@@ -204,7 +204,6 @@ model Court {
   updatedAt    DateTime? @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
 
-  maintenances CourtMaintenance[]
   slotBlocks   CourtSlotBlock[]
   games        CourtGame[]
   bookings     Booking[]
@@ -213,34 +212,9 @@ model Court {
   @@map("courts")
 }
 
-// A maintenance window blocks new bookings on `court` for [startsAt, endsAt] (endsAt
-// null = open-ended) and drives what happens to bookings already inside that window
-// via `existingBookingsPolicy`: block_new_only | flag_for_review | cancel. Refunds for
-// the `cancel` policy are handled manually by staff, not automated here.
-model CourtMaintenance {
-  id                     BigInt    @id @default(autoincrement())
-  uuid                   String    @unique @default(uuid()) @db.Uuid
-  courtId                BigInt    @map("court_id")
-  court                  Court     @relation(fields: [courtId], references: [id])
-  reason                 String    @db.VarChar(255)
-  startsAt               DateTime  @map("starts_at") @db.Date
-  endsAt                 DateTime? @map("ends_at") @db.Date
-  existingBookingsPolicy String    @map("existing_bookings_policy") @db.VarChar(255)
-  resolvedAt             DateTime? @map("resolved_at")
-  internalNote           String?   @map("internal_note") // staff-only, never shown to the customer
-  createdBy              BigInt?   @map("created_by")
-  updatedBy              BigInt?   @map("updated_by")
-  createdAt              DateTime? @default(now()) @map("created_at")
-  updatedAt              DateTime? @updatedAt @map("updated_at")
-
-  @@map("court_maintenances")
-}
-
 // A single hour of a single court, on a single date, taken out of availability for
-// maintenance — distinct from CourtMaintenance, which blocks an entire court across
-// a date range and flips Court.status. Blocking one slot here never touches the
-// court's overall status. Presence of a row means the slot is blocked; unblocking
-// deletes it.
+// maintenance, blocked from the Live Courts board. Presence of a row means the slot
+// is blocked; unblocking deletes it.
 model CourtSlotBlock {
   id        BigInt    @id @default(autoincrement())
   uuid      String    @unique @default(uuid()) @db.Uuid

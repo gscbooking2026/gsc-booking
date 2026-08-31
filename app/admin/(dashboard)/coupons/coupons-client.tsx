@@ -6,9 +6,8 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
-import { DeletedItemsButton } from "../_components/deleted-items-button";
 import { useConfirmClose } from "../_components/confirm-close";
-import { DeletedItemsSheet } from "../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../_components/deleted-items-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -145,7 +144,6 @@ export function CouponsClient() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Coupon | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
   const [viewTarget, setViewTarget] = useState<Coupon | null>(null);
 
   function openCreate() {
@@ -251,16 +249,17 @@ export function CouponsClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? (
-            <ListCountSkeleton />
-          ) : filtered ? (
-            `${coupons.length} of ${allCoupons.length} coupons`
-          ) : (
-            `${coupons.length} coupon${coupons.length === 1 ? "" : "s"}`
-          )}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? (
+              <ListCountSkeleton />
+            ) : filtered ? (
+              `${coupons.length} of ${allCoupons.length} coupons`
+            ) : (
+              `${coupons.length} coupon${coupons.length === 1 ? "" : "s"}`
+            )}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button
             onClick={openCreate}
@@ -280,6 +279,7 @@ export function CouponsClient() {
       ) : null}
 
       <ManageFilterBar
+        showDeleted
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
@@ -290,71 +290,81 @@ export function CouponsClient() {
         meta={sort.summary}
       />
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
-              <SortableHead sort={sort} sortKey="validTo" defaultDir="desc">Valid Through</SortableHead>
-              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(pagination.rows, (c) => (
-              <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
-                <TableCell className="font-medium">{c.redeemCode}</TableCell>
-                <TableCell>{c.name}</TableCell>
-                <TableCell className="text-[#6B685F]">
-                  {c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`}
-                </TableCell>
-                <TableCell className="text-[#6B685F]">{toDateInputValue(c.validTo)}</TableCell>
-                <TableCell>
-                  {c.status === "live" ? (
-                    <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Live</Badge>
-                  ) : (
-                    <Badge variant="secondary">Paused</Badge>
-                  )}
-                </TableCell>
-                <ActorCell name={c.createdByName} at={c.createdAt} />
-                <ActorCell name={c.updatedByName} at={c.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(c);
-                    }}
-                    aria-label={`View ${c.redeemCode}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(c);
- }} aria-label={`Edit ${c.redeemCode}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && coupons.length === 0 ? (
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/coupons"
+          dataKey="coupons"
+          getLabel={(c: Coupon) => c.redeemCode}
+          getDetail={(c: Coupon) => c.name}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  {filtered ? "No coupons match these filters." : "No coupons yet — add the first one."}
-                </TableCell>
+                <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+                <SortableHead sort={sort} sortKey="validTo" defaultDir="desc">Valid Through</SortableHead>
+                <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="coupons" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={8} /> : null}
+              {map(pagination.rows, (c) => (
+                <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
+                  <TableCell className="font-medium">{c.redeemCode}</TableCell>
+                  <TableCell>{c.name}</TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    {c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`}
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">{toDateInputValue(c.validTo)}</TableCell>
+                  <TableCell>
+                    {c.status === "live" ? (
+                      <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Live</Badge>
+                    ) : (
+                      <Badge variant="secondary">Paused</Badge>
+                    )}
+                  </TableCell>
+                  <ActorCell name={c.createdByName} at={c.createdAt} />
+                  <ActorCell name={c.updatedByName} at={c.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(c);
+                      }}
+                      aria-label={`View ${c.redeemCode}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(c);
+   }} aria-label={`Edit ${c.redeemCode}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && coupons.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    {filtered ? "No coupons match these filters." : "No coupons yet — add the first one."}
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="coupons" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -553,17 +563,6 @@ export function CouponsClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/coupons"
-        dataKey="coupons"
-        title="Deleted Coupons"
-        getLabel={(c: Coupon) => c.redeemCode}
-        getDetail={(c: Coupon) => c.name}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}

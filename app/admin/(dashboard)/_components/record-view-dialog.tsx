@@ -42,7 +42,7 @@ const TONE_CLASSES: Record<ViewStatus["tone"], string> = {
 /**
  * Detail view for a single record. Every manage list shows a trimmed set of
  * columns, so this is where the rest of a row lives — same shape everywhere
- * instead of a bespoke detail view per entity, the way DeletedItemsSheet covers
+ * instead of a bespoke detail view per entity, the way DeletedItemsPanel covers
  * restore for all of them.
  *
  * Deleting also lives here rather than on the row: it takes opening the record and

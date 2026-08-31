@@ -6,9 +6,8 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,7 +119,6 @@ export function TrainersClient() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Trainer | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
   const [viewTarget, setViewTarget] = useState<Trainer | null>(null);
 
   function openCreate() {
@@ -197,16 +195,17 @@ export function TrainersClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? (
-            <ListCountSkeleton />
-          ) : filtered ? (
-            `${trainers.length} of ${allTrainers.length} trainers`
-          ) : (
-            `${trainers.length} trainer${trainers.length === 1 ? "" : "s"}`
-          )}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? (
+              <ListCountSkeleton />
+            ) : filtered ? (
+              `${trainers.length} of ${allTrainers.length} trainers`
+            ) : (
+              `${trainers.length} trainer${trainers.length === 1 ? "" : "s"}`
+            )}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
@@ -216,6 +215,7 @@ export function TrainersClient() {
       </div>
 
       <ManageFilterBar
+        showDeleted
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
@@ -226,79 +226,89 @@ export function TrainersClient() {
         meta="Sorted by newest"
       />
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
-              <SortableHead sort={sort} sortKey="contact">Contact</SortableHead>
-              <SortableHead sort={sort} sortKey="games" defaultDir="desc">Games</SortableHead>
-              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={9} /> : null}
-            {map(pagination.rows, (t) => (
-              <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
-                <TableCell className="font-medium">{t.name}</TableCell>
-                <TableCell className="text-[#6B685F]">{t.branch?.name ?? "Any branch"}</TableCell>
-                <TableCell className="text-[#6B685F]">{t.contact ?? "—"}</TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    {map(t.games, (g) => (
-                      <Badge key={g.game.id} variant="secondary">
-                        {g.game.name}
-                      </Badge>
-                    ))}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  {t.status === "available" ? (
-                    <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Available</Badge>
-                  ) : (
-                    <Badge variant="secondary">On Leave</Badge>
-                  )}
-                </TableCell>
-                <ActorCell name={t.createdByName} at={t.createdAt} />
-                <ActorCell name={t.updatedByName} at={t.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(t);
-                    }}
-                    aria-label={`View ${t.name}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(t);
- }} aria-label={`Edit ${t.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && trainers.length === 0 ? (
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/trainers"
+          dataKey="trainers"
+          getLabel={(t: Trainer) => t.name}
+          getDetail={(t: Trainer) => t.branch?.name ?? null}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  {filtered ? "No trainers match these filters." : "No trainers yet — add the first one."}
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
+                <SortableHead sort={sort} sortKey="contact">Contact</SortableHead>
+                <SortableHead sort={sort} sortKey="games" defaultDir="desc">Games</SortableHead>
+                <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="trainers" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={9} /> : null}
+              {map(pagination.rows, (t) => (
+                <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
+                  <TableCell className="font-medium">{t.name}</TableCell>
+                  <TableCell className="text-[#6B685F]">{t.branch?.name ?? "Any branch"}</TableCell>
+                  <TableCell className="text-[#6B685F]">{t.contact ?? "—"}</TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      {map(t.games, (g) => (
+                        <Badge key={g.game.id} variant="secondary">
+                          {g.game.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    {t.status === "available" ? (
+                      <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Available</Badge>
+                    ) : (
+                      <Badge variant="secondary">On Leave</Badge>
+                    )}
+                  </TableCell>
+                  <ActorCell name={t.createdByName} at={t.createdAt} />
+                  <ActorCell name={t.updatedByName} at={t.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(t);
+                      }}
+                      aria-label={`View ${t.name}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(t);
+   }} aria-label={`Edit ${t.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && trainers.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    {filtered ? "No trainers match these filters." : "No trainers yet — add the first one."}
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="trainers" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -413,17 +423,6 @@ export function TrainersClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/trainers"
-        dataKey="trainers"
-        title="Deleted Trainers"
-        getLabel={(t: Trainer) => t.name}
-        getDetail={(t: Trainer) => t.branch?.name ?? null}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}

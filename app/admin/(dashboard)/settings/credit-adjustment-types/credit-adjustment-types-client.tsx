@@ -6,9 +6,9 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -73,7 +73,7 @@ export function CreditAdjustmentTypesClient() {
   const [internalNote, setInternalNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CreditAdjustmentType | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<CreditAdjustmentType | null>(null);
 
   function openCreate() {
@@ -129,10 +129,11 @@ export function CreditAdjustmentTypesClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${items.length} type${items.length === 1 ? "" : "s"}`}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? <ListCountSkeleton /> : `${items.length} type${items.length === 1 ? "" : "s"}`}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
@@ -141,57 +142,69 @@ export function CreditAdjustmentTypesClient() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={5} /> : null}
-            {map(pagination.rows, (item) => (
-              <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
-                <TableCell className="font-medium">{item.name}</TableCell>
-                <ActorCell name={item.createdByName} at={item.createdAt} />
-                <ActorCell name={item.updatedByName} at={item.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(item);
-                    }}
-                    aria-label={`View ${item.name}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(item);
- }} aria-label={`Edit ${item.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && items.length === 0 ? (
+      {/* No status enum on this list — the bar carries the All/Deleted pair. */}
+      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/credit-adjustment-types"
+          dataKey="creditAdjustmentTypes"
+          getLabel={(item: CreditAdjustmentType) => item.name}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={6} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  No adjustment types yet — add the first one.
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="types" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={5} /> : null}
+              {map(pagination.rows, (item) => (
+                <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
+                  <TableCell className="font-medium">{item.name}</TableCell>
+                  <ActorCell name={item.createdByName} at={item.createdAt} />
+                  <ActorCell name={item.updatedByName} at={item.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(item);
+                      }}
+                      aria-label={`View ${item.name}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(item);
+   }} aria-label={`Edit ${item.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && items.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    No adjustment types yet — add the first one.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="types" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -231,16 +244,6 @@ export function CreditAdjustmentTypesClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/credit-adjustment-types"
-        dataKey="creditAdjustmentTypes"
-        title="Deleted Adjustment Types"
-        getLabel={(item: CreditAdjustmentType) => item.name}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}

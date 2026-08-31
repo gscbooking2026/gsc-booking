@@ -6,9 +6,9 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -74,7 +74,7 @@ export function GamesClient() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Game | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<Game | null>(null);
 
   function openCreate() {
@@ -128,10 +128,11 @@ export function GamesClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${games.length} game${games.length === 1 ? "" : "s"}`}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? <ListCountSkeleton /> : `${games.length} game${games.length === 1 ? "" : "s"}`}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
@@ -140,61 +141,74 @@ export function GamesClient() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="code">Code</SortableHead>
-              <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(pagination.rows, (g) => (
-              <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
-                <TableCell className="font-medium">{g.name}</TableCell>
-                <TableCell className="text-[#6B685F]">{g.code}</TableCell>
-                <TableCell className="text-[#6B685F]">{g._count.courts}</TableCell>
-                <ActorCell name={g.createdByName} at={g.createdAt} />
-                <ActorCell name={g.updatedByName} at={g.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(g);
-                    }}
-                    aria-label={`View ${g.name}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(g);
- }} aria-label={`Edit ${g.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && games.length === 0 ? (
+      {/* No status enum on this list — the bar carries the All/Deleted pair. */}
+      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/games"
+          dataKey="games"
+          getLabel={(g: Game) => g.name}
+          getDetail={(g: Game) => g.code}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  No games yet — add the first one.
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="code">Code</SortableHead>
+                <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="games" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={7} /> : null}
+              {map(pagination.rows, (g) => (
+                <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
+                  <TableCell className="font-medium">{g.name}</TableCell>
+                  <TableCell className="text-[#6B685F]">{g.code}</TableCell>
+                  <TableCell className="text-[#6B685F]">{g._count.courts}</TableCell>
+                  <ActorCell name={g.createdByName} at={g.createdAt} />
+                  <ActorCell name={g.updatedByName} at={g.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(g);
+                      }}
+                      aria-label={`View ${g.name}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(g);
+   }} aria-label={`Edit ${g.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && games.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    No games yet — add the first one.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="games" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -253,17 +267,6 @@ export function GamesClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/games"
-        dataKey="games"
-        title="Deleted Games"
-        getLabel={(g: Game) => g.name}
-        getDetail={(g: Game) => g.code}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}

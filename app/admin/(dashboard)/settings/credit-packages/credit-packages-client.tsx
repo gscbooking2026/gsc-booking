@@ -6,9 +6,9 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -78,7 +78,7 @@ export function CreditPackagesClient() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CreditPackage | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<CreditPackage | null>(null);
 
   function openCreate() {
@@ -138,10 +138,11 @@ export function CreditPackagesClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${creditPackages.length} package${creditPackages.length === 1 ? "" : "s"}`}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? <ListCountSkeleton /> : `${creditPackages.length} package${creditPackages.length === 1 ? "" : "s"}`}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
@@ -150,63 +151,76 @@ export function CreditPackagesClient() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="credits" defaultDir="desc">Credits</SortableHead>
-              <SortableHead sort={sort} sortKey="price" defaultDir="desc">Price (USD)</SortableHead>
-              <SortableHead sort={sort} sortKey="badge">Badge</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(pagination.rows, (p) => (
-              <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
-                <TableCell className="font-medium">{p.name}</TableCell>
-                <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
-                <TableCell className="text-[#6B685F]">${p.price}</TableCell>
-                <TableCell className="text-[#6B685F]">{p.badge ?? "—"}</TableCell>
-                <ActorCell name={p.createdByName} at={p.createdAt} />
-                <ActorCell name={p.updatedByName} at={p.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(p);
-                    }}
-                    aria-label={`View ${p.name}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(p);
- }} aria-label={`Edit ${p.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && creditPackages.length === 0 ? (
+      {/* No status enum on this list — the bar carries the All/Deleted pair. */}
+      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/credit-packages"
+          dataKey="creditPackages"
+          getLabel={(p: CreditPackage) => p.name}
+          getDetail={(p: CreditPackage) => `${p.credits} credits`}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  No credit packages yet — add the first one.
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="credits" defaultDir="desc">Credits</SortableHead>
+                <SortableHead sort={sort} sortKey="price" defaultDir="desc">Price (USD)</SortableHead>
+                <SortableHead sort={sort} sortKey="badge">Badge</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="packages" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={8} /> : null}
+              {map(pagination.rows, (p) => (
+                <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
+                  <TableCell className="font-medium">{p.name}</TableCell>
+                  <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
+                  <TableCell className="text-[#6B685F]">${p.price}</TableCell>
+                  <TableCell className="text-[#6B685F]">{p.badge ?? "—"}</TableCell>
+                  <ActorCell name={p.createdByName} at={p.createdAt} />
+                  <ActorCell name={p.updatedByName} at={p.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(p);
+                      }}
+                      aria-label={`View ${p.name}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(p);
+   }} aria-label={`Edit ${p.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && creditPackages.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    No credit packages yet — add the first one.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="packages" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -276,17 +290,6 @@ export function CreditPackagesClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/credit-packages"
-        dataKey="creditPackages"
-        title="Deleted Credit Packages"
-        getLabel={(p: CreditPackage) => p.name}
-        getDetail={(p: CreditPackage) => `${p.credits} credits`}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}

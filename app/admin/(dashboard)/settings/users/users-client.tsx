@@ -6,9 +6,9 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -90,7 +90,7 @@ export function UsersClient() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<UserRow | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<UserRow | null>(null);
 
   function openCreate() {
@@ -163,10 +163,11 @@ export function UsersClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${users.length} user${users.length === 1 ? "" : "s"}`}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? <ListCountSkeleton /> : `${users.length} user${users.length === 1 ? "" : "s"}`}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button
             onClick={openCreate}
@@ -181,69 +182,82 @@ export function UsersClient() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="email">Email</SortableHead>
-              <SortableHead sort={sort} sortKey="role">Role</SortableHead>
-              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(pagination.rows, (u) => (
-              <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
-                <TableCell className="font-medium">{u.name}</TableCell>
-                <TableCell>{u.email}</TableCell>
-                <TableCell className="text-[#6B685F]">{u.role.name}</TableCell>
-                <TableCell>
-                  {u.isActive ? (
-                    <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Active</Badge>
-                  ) : (
-                    <Badge variant="secondary">Suspended</Badge>
-                  )}
-                </TableCell>
-                <ActorCell name={u.createdByName} at={u.createdAt} />
-                <ActorCell name={u.updatedByName} at={u.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(u);
-                    }}
-                    aria-label={`View ${u.email}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(u);
- }} aria-label={`Edit ${u.email}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && users.length === 0 ? (
+      {/* No status enum on this list — the bar carries the All/Deleted pair. */}
+      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/users"
+          dataKey="users"
+          getLabel={(u: UserRow) => u.name}
+          getDetail={(u: UserRow) => u.email}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  No users yet.
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="email">Email</SortableHead>
+                <SortableHead sort={sort} sortKey="role">Role</SortableHead>
+                <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="users" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={8} /> : null}
+              {map(pagination.rows, (u) => (
+                <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
+                  <TableCell className="font-medium">{u.name}</TableCell>
+                  <TableCell>{u.email}</TableCell>
+                  <TableCell className="text-[#6B685F]">{u.role.name}</TableCell>
+                  <TableCell>
+                    {u.isActive ? (
+                      <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Active</Badge>
+                    ) : (
+                      <Badge variant="secondary">Suspended</Badge>
+                    )}
+                  </TableCell>
+                  <ActorCell name={u.createdByName} at={u.createdAt} />
+                  <ActorCell name={u.updatedByName} at={u.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(u);
+                      }}
+                      aria-label={`View ${u.email}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(u);
+   }} aria-label={`Edit ${u.email}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && users.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    No users yet.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="users" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -334,17 +348,6 @@ export function UsersClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/users"
-        dataKey="users"
-        title="Deleted Users"
-        getLabel={(u: UserRow) => u.name}
-        getDetail={(u: UserRow) => u.email}
-        onRestored={mutate}
-      />
 
       <RecordViewDialog
         open={!!viewTarget}
