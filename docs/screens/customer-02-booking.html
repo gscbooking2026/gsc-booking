@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Kantumruy+Pro:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { width:390px; font-family:'Inter','Kantumruy Pro',sans-serif; background:#F5F6F8; color:#16151F; }
+  .topbar { display:flex; justify-content:space-between; padding:16px 20px 0; font-size:13px; color:#6B685F; }
+  .navbar { display:flex; align-items:center; gap:12px; padding:16px 20px; }
+  .back { width:34px; height:34px; border-radius:50%; background:#EFEDF5; display:flex; align-items:center; justify-content:center; }
+  .back svg { width:16px; height:16px; stroke:#16151F; }
+  .nav-title { font-family:'Archivo Black',sans-serif; font-size:12.5px; text-transform:uppercase; letter-spacing:0.3px; color:#6B685F; }
+  .headline { font-family:'Archivo Black',sans-serif; font-size:26px; text-transform:uppercase; padding:0 20px 20px; line-height:1.1; }
+  .headline .accent { background: linear-gradient(135deg, #1E3FBF, #9B4FE0); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .content { padding:0 16px 20px; }
+  .card-title { font-family:'Archivo Black',sans-serif; font-size:12px; text-transform:uppercase; letter-spacing:0.3px; color:#6B685F; margin-bottom:12px; }
+  .type-row { display:flex; gap:8px; margin-bottom:22px; }
+  .type-chip { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:12px 6px; border-radius:12px; background:#fff; border:1px solid #E4E1DA; font-size:12.5px; font-weight:700; text-transform:uppercase; }
+  .type-chip svg { width:15px; height:15px; stroke:#16151F; }
+  .type-chip.active { background:#1E3FBF; border-color:#1E3FBF; color:#fff; }
+  .type-chip.active svg { stroke:#fff; }
+  .date-strip { display:flex; gap:6px; overflow-x:auto; margin-bottom:16px; }
+  .date-chip { min-width:48px; text-align:center; padding:8px 0; border-radius:10px; background:#fff; border:1px solid #E4E1DA; font-size:11px; font-weight:700; color:#8A8598; }
+  .date-chip .num { font-size:15px; font-weight:800; display:block; margin-top:2px; color:#16151F; }
+  .date-chip.active { background:#1E3FBF; border-color:#1E3FBF; }
+  .date-chip.active, .date-chip.active .num { color:#fff; }
+  .time-row { display:flex; gap:8px; overflow-x:auto; margin-bottom:22px; }
+  .time-pill { white-space:nowrap; padding:9px 14px; border-radius:999px; background:#fff; border:1px solid #E4E1DA; font-size:13px; font-weight:600; }
+  .time-pill.active { background:#1E3FBF; border-color:#1E3FBF; color:#fff; }
+  .time-pill.disabled { color:#C7C3D1; }
+  .summary-card { background:#fff; border:1px solid #E4E1DA; border-radius:16px; padding:16px 18px; margin-bottom:16px; }
+  .summary-row { display:flex; justify-content:space-between; font-size:13px; margin-bottom:10px; color:#6B685F; }
+  .summary-row.total { font-weight:800; color:#16151F; font-size:15px; margin-top:6px; padding-top:12px; border-top:1px solid #E4E1DA; margin-bottom:0; }
+  .summary-row.total span:last-child { background: linear-gradient(135deg, #1E3FBF, #9B4FE0); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .cta { background: linear-gradient(135deg, #1E3FBF, #6B4CE0); color:#fff; text-align:center; padding:16px; border-radius:999px; font-weight:800; font-size:14px; text-transform:uppercase; }
+</style>
+</head>
+<body>
+  <div class="topbar"><span>9:41</span><span>••••  📶  🔋</span></div>
+  <div class="navbar">
+    <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg></div>
+    <div class="nav-title">Book a Court</div>
+  </div>
+  <div class="headline">Badminton <span class="accent">Court 2</span></div>
+  <div class="content">
+    <div class="card-title">Court Type</div>
+    <div class="type-row">
+      <div class="type-chip active"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>Badminton</div>
+      <div class="type-chip"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 12h16"/></svg>Pickleball</div>
+    </div>
+    <div class="card-title">Pick a Date</div>
+    <div class="date-strip">
+      <div class="date-chip active">TUE<span class="num">19</span></div>
+      <div class="date-chip">WED<span class="num">20</span></div>
+      <div class="date-chip">THU<span class="num">21</span></div>
+      <div class="date-chip">FRI<span class="num">22</span></div>
+      <div class="date-chip">SAT<span class="num">23</span></div>
+      <div class="date-chip">SUN<span class="num">24</span></div>
+    </div>
+    <div class="time-row">
+      <div class="time-pill disabled">6:00</div>
+      <div class="time-pill active">7:00</div>
+      <div class="time-pill">8:00</div>
+      <div class="time-pill">2:00</div>
+      <div class="time-pill">3:00</div>
+    </div>
+    <div class="card-title">Order Summary</div>
+    <div class="summary-card">
+      <div class="summary-row"><span>Badminton Court 2 · 1hr</span><span>$10.00</span></div>
+      <div class="summary-row"><span>Paid with</span><span>Credits</span></div>
+      <div class="summary-row total"><span>Total</span><span>$10.00</span></div>
+    </div>
+    <div class="cta">Confirm Booking</div>
+  </div>
+</body>
+</html>

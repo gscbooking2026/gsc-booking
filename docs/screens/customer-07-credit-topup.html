@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Kantumruy+Pro:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="gsc-system.css">
+<style>
+  body { width:390px; }
+  .balance-hero { background:var(--brand-gradient); border-radius:18px; padding:20px; margin:0 16px 20px; color:#fff; text-align:center; }
+  .balance-hero .num { font-family:'Archivo Black',sans-serif; font-size:32px; }
+  .balance-hero .label { font-size:11.5px; opacity:0.85; text-transform:uppercase; letter-spacing:0.3px; margin-top:4px; }
+  .pkg-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .pkg-card { position:relative; background:#fff; border:1px solid var(--border-default); border-radius:14px; padding:16px 12px; text-align:center; }
+  .pkg-card.selected { border-color:var(--brand-blue); background:#F3F5FF; }
+  .pkg-badge { position:absolute; top:-9px; left:50%; transform:translateX(-50%); background:var(--brand-gradient); color:#fff; font-size:9px; font-weight:800; padding:3px 10px; border-radius:999px; text-transform:uppercase; white-space:nowrap; }
+  .pkg-credits { font-family:'Archivo Black',sans-serif; font-size:20px; margin-top:6px; }
+  .pkg-price { font-size:12px; color:var(--text-secondary); margin-top:2px; }
+  .pkg-bonus { font-size:10.5px; color:var(--positive-text); font-weight:700; margin-top:4px; }
+</style>
+</head>
+<body>
+  <div class="m-topbar"><span>9:41</span><span>••••  📶  🔋</span></div>
+  <div class="m-navbar">
+    <div class="m-back"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg></div>
+    <div class="m-navtitle">Top Up Credits</div>
+  </div>
+  <div class="balance-hero">
+    <div class="num">48.00</div>
+    <div class="label">Current Balance</div>
+  </div>
+  <div class="m-content">
+    <div class="card-title">Choose a Package</div>
+    <div class="pkg-grid">
+      <div class="pkg-card"><div class="pkg-credits">15</div><div class="pkg-price">$14.00</div><div class="pkg-bonus">Save $1</div></div>
+      <div class="pkg-card"><div class="pkg-credits">25</div><div class="pkg-price">$23.00</div><div class="pkg-bonus">Save $2</div></div>
+      <div class="pkg-card selected"><div class="pkg-badge">Popular</div><div class="pkg-credits">50</div><div class="pkg-price">$46.00</div><div class="pkg-bonus">Save $4</div></div>
+      <div class="pkg-card"><div class="pkg-credits">75</div><div class="pkg-price">$68.00</div><div class="pkg-bonus">Save $7</div></div>
+      <div class="pkg-card"><div class="pkg-badge">Best Value</div><div class="pkg-credits">125</div><div class="pkg-price">$112.00</div><div class="pkg-bonus">Save $13</div></div>
+      <div class="pkg-card"><div class="pkg-credits">200</div><div class="pkg-price">$178.00</div><div class="pkg-bonus">Save $22</div></div>
+    </div>
+    <div class="summary-card" style="margin-top:20px;">
+      <div class="summary-row"><span>50 Credits</span><span>$46.00</span></div>
+      <div class="summary-row total"><span>Total</span><span class="gradient-text">$46.00</span></div>
+    </div>
+    <button class="cta">Pay with ABA / KHQR</button>
+  </div>
+</body></html>

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Kantumruy+Pro:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="gsc-system.css">
+<style>
+  body { display:flex; justify-content:center; padding:24px; }
+  .code-tag { font-family:monospace; font-weight:700; background:var(--surface-light); border:1px solid var(--border-default); padding:3px 8px; border-radius:6px; font-size:12px; }
+  .toggle { width:34px; height:20px; border-radius:999px; background:var(--positive-text); position:relative; display:inline-block; }
+  .toggle::after { content:""; position:absolute; width:16px; height:16px; border-radius:50%; background:#fff; top:2px; right:2px; }
+  .toggle.off { background:var(--border-default); }
+  .toggle.off::after { left:2px; right:auto; }
+</style>
+</head>
+<body>
+<div class="desktop">
+<div class="d-shell">
+  <div class="d-sidebar">
+    <div class="d-brand"><div class="d-brand-badge"><img src="logo-mark.png"></div><div class="d-brand-text">GSC Admin</div></div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Dashboard</div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 3v3M16 3v3"/></svg>Bookings</div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M17 11l2 2 4-4"/></svg>Customers</div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>Courts</div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M20 12V8H6a2 2 0 010-4h12v4M4 6v12a2 2 0 002 2h14v-4M18 12a2 2 0 000 4h4v-4h-4z"/></svg>Payments</div>
+    <div class="d-nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M20.59 13.41L13.42 20.58a2 2 0 01-2.83 0L2.59 12.59A2 2 0 012 11.17V4a2 2 0 012-2h7.17a2 2 0 011.42.59l7.99 8a2 2 0 010 2.82z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Coupons</div>
+    <div class="d-nav-item"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009.09 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9.09a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>Settings</div>
+  </div>
+  <div class="d-main">
+    <div class="d-topline">
+      <div><div class="d-page-title">Coupons</div><div class="d-page-sub">Discount codes across branches</div></div>
+      <button class="d-btn-primary"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>New Coupon</button>
+    </div>
+    <div class="d-table-card">
+      <div class="d-table-toolbar">
+        <input class="d-search" placeholder="Search code...">
+        <span class="d-page-sub" style="margin:0;">6 active, 2 expired</span>
+      </div>
+      <table class="d-table">
+        <thead><tr><th>Code</th><th>Discount</th><th>Branches</th><th>Usage</th><th>Expires</th><th>Active</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><span class="code-tag">GRAND20</span></td><td>20% off</td><td>All branches</td><td>142 / 500</td><td>Sep 30, 2026</td><td><span class="toggle"></span></td><td><div class="d-icon-action"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></div></td></tr>
+          <tr><td><span class="code-tag">WEEKEND5</span></td><td>$5.00 off</td><td>Chamkarmon</td><td>38 / 200</td><td>Dec 31, 2026</td><td><span class="toggle"></span></td><td><div class="d-icon-action"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></div></td></tr>
+          <tr><td><span class="code-tag">NEWCUST</span></td><td>15% off</td><td>All branches</td><td>301 / unlimited</td><td>No expiry</td><td><span class="toggle"></span></td><td><div class="d-icon-action"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></div></td></tr>
+          <tr><td><span class="code-tag">LUNAR2026</span></td><td>10% off</td><td>All branches</td><td>500 / 500</td><td>Feb 20, 2026</td><td><span class="toggle off"></span></td><td><div class="d-icon-action"><svg viewBox="0 0 24 24" fill="none" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</div>
+</body></html>

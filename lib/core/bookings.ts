@@ -1,0 +1,437 @@
+import { z } from "zod";
+import { map, sumBy, filter, find, includes } from "lodash-es";
+import { prisma } from "@/lib/prisma";
+import { hhmmToDate, dateToHHMM } from "@/lib/time";
+import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
+import type { Prisma } from "@prisma/client";
+
+export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled", "expired", "failed"] as const;
+
+/** Staff walk-in booking — speed over completeness (per design review, Pass 3):
+ * only customer + court/time are required. Payment is not collected here; the
+ * booking is recorded unpaid and settled separately. A court slot can support
+ * full-court pricing, per-person pricing, or both — which mode this particular
+ * booking uses is the staff's explicit choice, not implied by the slot. */
+export const walkInBookingInputSchema = z.object({
+  courtId: z.string().min(1, "Court is required"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
+  hours: z.array(z.string().regex(/^\d{2}:\d{2}$/)).min(1, "Select at least one hour"),
+  pricingMode: z.enum(PRICING_MODES),
+  rateTier: z.enum(RATE_TIERS).optional(),
+  customerId: z.string().min(1, "Select a customer"),
+  peopleCount: z.coerce.number().int().positive().default(1),
+  internalNote: z.string().trim().max(1000).optional().nullable(),
+});
+
+export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
+
+export class BookingError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Whether the court type is open at this hour — shared by every court of that type. */
+function isHourOpen(tx: Prisma.TransactionClient, courtTypeId: bigint, hour: string) {
+  return tx.courtSlot.findFirst({
+    where: { courtTypeId, isActive: true, status: "open", hour: hhmmToDate(hour) },
+  });
+}
+
+type PricedCourt = { id: bigint; courtTypeId: bigint; branchId: bigint; status: string };
+
+/**
+ * Resolves a court + date + hours into the slot rows and subtotal a booking is
+ * made of, and refuses anything the schedule doesn't allow. Create and edit both
+ * go through here: an edited booking has to clear exactly the checks a new one
+ * does, and a second copy of these rules is how the two surfaces drift apart.
+ */
+async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
+  const date = new Date(`${input.date}T00:00:00.000Z`);
+  const pricingMode = input.pricingMode;
+  const rateTier = input.rateTier ?? defaultRateTierForDate(date);
+  const modeLabel = pricingMode === "per_person" ? "per-person" : "full-court";
+
+  // Each hour carries its own price, so the rate is resolved per slot rather than
+  // once for the whole booking — peak and off-peak hours can differ.
+  const resolved = await Promise.all(
+    map(input.hours, async (hour) => {
+      const slot = await isHourOpen(prisma, court.courtTypeId, hour);
+      if (!slot) throw new BookingError(`${hour} isn't open for this court type.`, 422);
+      const rate = rateForTier(slot, rateTier, pricingMode);
+      if (rate == null) throw new BookingError(`${hour} doesn't offer ${modeLabel} pricing.`, 422);
+      return { hour, slot, rate };
+    }),
+  );
+
+  // Individual hours can be taken out of service from the Court Availability grid
+  // without the whole court going to `maintenance` status, so the court's own
+  // status check doesn't cover them.
+  const blocked = await prisma.courtSlotBlock.findFirst({
+    where: { courtId: court.id, slotDate: date, hour: { in: map(input.hours, hhmmToDate) } },
+  });
+  if (blocked) {
+    throw new BookingError(`${dateToHHMM(blocked.hour)} is blocked for maintenance.`, 409);
+  }
+
+  const perSlotAmount = (rate: Prisma.Decimal) =>
+    pricingMode === "per_person" ? Number(rate) * input.peopleCount : Number(rate);
+
+  return {
+    rateTier,
+    pricingMode,
+    subTotal: sumBy(resolved, (r) => perSlotAmount(r.rate)),
+    slots: map(resolved, ({ hour, slot, rate }) => ({
+      courtSlotId: slot.id,
+      courtId: court.id,
+      slotDate: date,
+      hour: hhmmToDate(hour),
+      rate,
+      amount: perSlotAmount(rate),
+    })),
+  };
+}
+
+/**
+ * The shared write path for both a customer's Mini App booking and a staff
+ * walk-in booking — the exact logic ARCHITECTURE.md calls out as needing to
+ * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
+ * validation strictness, and `source` differ between callers.
+ */
+export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint | null) {
+  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  if (!court) throw new BookingError("Court not found.", 404);
+  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
+  const total = subTotal;
+
+  try {
+    return await withBookingNo((bookingNo) =>
+      prisma.$transaction(async (tx) => {
+        const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+
+        const booking = await tx.booking.create({
+          data: {
+            no: bookingNo,
+            branchId: court.branchId,
+            customerId: customer.id,
+            courtId: court.id,
+            pricingMode,
+            rateTier,
+            peopleCount: input.peopleCount,
+            billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
+            subTotal,
+            discountTotal: 0,
+            total,
+            status: "confirmed",
+            internalNote: input.internalNote || null,
+            createdBy: createdById,
+            bookingSlots: { create: slots },
+          },
+          include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+        });
+
+        return booking;
+      }),
+    );
+  } catch (e) {
+    if (isUniqueConstraintError(e)) {
+      throw new BookingError("That slot was just taken — pick another.", 409);
+    }
+    throw e;
+  }
+}
+
+/**
+ * Customer self-service booking from the Mini App. Same write path as a staff
+ * walk-in — ARCHITECTURE.md's rule is that this logic lives once — and differs
+ * only where the two surfaces genuinely differ:
+ *
+ * - the customer comes from the verified Telegram session, never the request body;
+ * - `internalNote` is staff-only and is not accepted here at all;
+ * - `rateTier` isn't accepted either: holiday pricing is a deliberate staff call,
+ *   so a customer's booking always takes the tier the date implies;
+ * - `createdBy` is null — no staff user created it.
+ */
+export const customerBookingInputSchema = walkInBookingInputSchema.omit({
+  customerId: true,
+  internalNote: true,
+  rateTier: true,
+});
+
+export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
+
+export function createCustomerBooking(input: CustomerBookingInput, customerId: bigint) {
+  return createWalkInBooking({ ...input, customerId: customerId.toString(), internalNote: null }, null);
+}
+
+/** A customer sees their own bookings and nothing else — the id comes from the
+ *  session, so there is no filter here a caller could widen. */
+export function listCustomerBookings(customerId: bigint) {
+  return prisma.booking.findMany({
+    where: { customerId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      court: { include: { branch: true, courtType: true } },
+      bookingSlots: { orderBy: { hour: "asc" } },
+    },
+  });
+}
+
+/** Bookings are identified to staff and customers as GSC-00000001, GSC-00000002, …
+ *  — one running series across every branch. The next number is read off the
+ *  highest one issued so far rather than a counter table, so it stays correct
+ *  through restores and manual inserts. */
+async function nextBookingNo() {
+  const latest = await prisma.booking.findFirst({
+    where: { no: { startsWith: `${BOOKING_NO_PREFIX}-` } },
+    // Numbers are handed out in insertion order, so the newest row holds the
+    // highest one. The padding makes a string sort agree with a numeric one, but
+    // only until the series outgrows it, so order by insertion instead.
+    orderBy: { id: "desc" },
+    select: { no: true },
+  });
+  const current = Number(latest?.no.slice(BOOKING_NO_PREFIX.length + 1)) || 0;
+  // A series past 99,999,999 keeps counting rather than wrapping — it just gets
+  // one digit wider.
+  return `${BOOKING_NO_PREFIX}-${String(current + 1).padStart(BOOKING_NO_DIGITS, "0")}`;
+}
+
+const BOOKING_NO_PREFIX = "GSC";
+const BOOKING_NO_DIGITS = 8;
+
+/**
+ * Reading the highest number and inserting it aren't atomic, so two bookings
+ * created at once can pick the same one; the unique index on booking.no catches
+ * that and this simply tries again with the number the winner didn't take.
+ * Only a collision on `no` is retried — a slot clash has to surface to the
+ * caller as the 409 it is.
+ */
+async function withBookingNo<T>(create: (no: string) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const no = await nextBookingNo();
+    try {
+      return await create(no);
+    } catch (e) {
+      if (attempt >= 4 || !isBookingNoConflict(e)) throw e;
+    }
+  }
+}
+
+function isBookingNoConflict(e: unknown) {
+  if (!isUniqueConstraintError(e)) return false;
+  const target = (e as { meta?: { target?: unknown } }).meta?.target;
+  const fields = Array.isArray(target) ? target : typeof target === "string" ? [target] : [];
+  return fields.some((f) => typeof f === "string" && f.includes("no"));
+}
+
+export function listBookings(filters: { branchId?: bigint; dateFrom?: Date; dateTo?: Date }) {
+  return prisma.booking.findMany({
+    where: {
+      branchId: filters.branchId,
+      bookingSlots: filters.dateFrom
+        ? { some: { slotDate: { gte: filters.dateFrom, ...(filters.dateTo ? { lte: filters.dateTo } : {}) } } }
+        : undefined,
+    },
+    orderBy: { createdAt: "desc" },
+    include: {
+      customer: true,
+      court: { include: { branch: true } },
+      trainer: true,
+      bookingSlots: true,
+    },
+  });
+}
+
+export async function getBooking(id: bigint) {
+  const booking = await prisma.booking.findUnique({
+    where: { id },
+    include: {
+      customer: true,
+      court: { include: { branch: true, courtType: true } },
+      trainer: true,
+      coupon: true,
+      bookingSlots: { orderBy: { hour: "asc" } },
+      payments: { include: { paymentMethod: true }, orderBy: { createdAt: "desc" } },
+      creditHistoryLogs: { orderBy: { createdAt: "desc" } },
+    },
+  });
+  if (!booking) return null;
+
+  const actorIds = [...new Set(filter([booking.createdBy, booking.updatedBy], (v): v is bigint => v != null))];
+  const actors = actorIds.length
+    ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+    : [];
+  const actorName = (id: bigint | null) => (id ? find(actors, (a) => a.id === id)?.name ?? null : null);
+
+  return {
+    ...booking,
+    createdByName: actorName(booking.createdBy),
+    updatedByName: actorName(booking.updatedBy),
+  };
+}
+
+/** Every status is editable — staff correct old bookings (wrong customer, wrong
+ *  people count, a typo in the note) as a matter of course, and the board is where
+ *  they find them. Re-claiming a court someone else has taken since isn't a risk the
+ *  status gate was needed for: `booking_slots`' unique (court_slot_id, slot_date)
+ *  index rejects the collision, and `updateBooking` turns that into "That slot was
+ *  just taken — pick another." Kept as a named constant because both the list and the
+ *  detail dialog gate their Edit button on it. */
+export const EDITABLE_BOOKING_STATUSES = BOOKING_STATUSES;
+
+/** Statuses that have given up their slot rows (see `cancelBooking`). Editing one
+ *  necessarily re-creates them, so it can't stay in a status that means "holds no
+ *  slots" — a cancelled booking sitting on slot rows is a ghost that blocks the hour
+ *  while the board draws it as open. */
+const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed"] as const;
+
+/**
+ * Staff edit of an existing booking: customer, court, date, hours, pricing and
+ * people count are all changeable, and the slot rows plus totals are rebuilt from
+ * scratch rather than patched. The old rows are dropped inside the same
+ * transaction that writes the new ones, so re-saving a booking on its own hours
+ * doesn't collide with itself, while `booking_slots_slot` still rejects an hour
+ * another booking took in the meantime.
+ *
+ * Money already collected is deliberately left alone — payments and coupon
+ * redemptions keep pointing at this booking, and any difference between what was
+ * paid and the new total is settled by staff the same way an unpaid walk-in is.
+ */
+export async function updateBooking(id: bigint, input: WalkInBookingInput, updatedById: bigint) {
+  const existing = await prisma.booking.findUnique({ where: { id } });
+  if (!existing) throw new BookingError("Booking not found.", 404);
+
+  // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
+  // as confirmed rather than staying in a status that claims it holds none. Staff can
+  // cancel it again; the alternative is a row that silently occupies an hour.
+  const reopened = includes(SLOTLESS_BOOKING_STATUSES, existing.status);
+
+  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  if (!court) throw new BookingError("Court not found.", 404);
+  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
+  // The discount is whatever was already granted — this edit doesn't re-run coupon
+  // rules, so a re-priced booking keeps its discount rather than losing it. A
+  // discount larger than the new subtotal would otherwise make the total negative.
+  const discountTotal = Math.min(Number(existing.discountTotal), subTotal);
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+
+      await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+      return tx.booking.update({
+        where: { id },
+        data: {
+          branchId: court.branchId,
+          customerId: customer.id,
+          courtId: court.id,
+          pricingMode,
+          rateTier,
+          peopleCount: input.peopleCount,
+          billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
+          subTotal,
+          discountTotal,
+          total: subTotal - discountTotal,
+          internalNote: input.internalNote || null,
+          ...(reopened ? { status: "confirmed" as const } : {}),
+          updatedBy: updatedById,
+          bookingSlots: { create: slots },
+        },
+        include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+      });
+    });
+  } catch (e) {
+    if (isUniqueConstraintError(e)) {
+      throw new BookingError("That slot was just taken — pick another.", 409);
+    }
+    throw e;
+  }
+}
+
+/**
+ * Staff/admin override cancellation — per ARCHITECTURE.md this is deliberately
+ * *not* auto-refunded ("cancels with no automatic refund... a manual credit
+ * adjustment via the ledger is available if the client wants to make an
+ * exception"). The ≥2h auto-refund-as-credit path belongs to customer
+ * self-service cancellation, which has no surface yet (no Mini App). Refunding
+ * automatically here would also violate the walk-in placeholder's
+ * always-zero-balance invariant, since most admin cancellations are against it.
+ *
+ * T12: idempotency — the confirmed→cancelled transition guard means a retried
+ * or racing cancel can't run this twice.
+ */
+export async function cancelBooking(id: bigint, updatedById: bigint | null) {
+  return prisma.$transaction(async (tx) => {
+    const result = await tx.booking.updateMany({
+      where: { id, status: "confirmed" },
+      data: { status: "cancelled", updatedBy: updatedById },
+    });
+    if (result.count === 0) {
+      throw new BookingError("Only a confirmed booking can be cancelled this way.", 409);
+    }
+
+    // Free the slot: booking_slots' unique (court_slot_id, slot_date) index is
+    // the only double-booking guarantee in this schema, so a cancelled
+    // booking must give up its rows or the slot stays blocked forever.
+    await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+    return tx.booking.findUniqueOrThrow({
+      where: { id },
+      include: { customer: true, court: { include: { branch: true } }, bookingSlots: true },
+    });
+  });
+}
+
+/** How long before the first booked hour a customer may still cancel themselves. */
+export const CUSTOMER_CANCELLATION_WINDOW_HOURS = 2;
+
+/**
+ * Customer self-service cancellation from the Mini App. Ownership is checked
+ * against the session's customer id — a booking that isn't theirs reads as
+ * "not found" rather than confirming it exists — and the >=2h window is
+ * enforced here, which is the one rule staff cancellation deliberately has no
+ * equivalent of (staff override any deadline).
+ *
+ * Deliberately *not* refunded: the auto-refund-as-credit half of this policy
+ * needs a ledger write inside `cancelBooking`'s transaction and is left to the
+ * credits work (see `adjustCustomerCredit`), so a cancellation today frees the
+ * court without touching money — same as the staff path.
+ */
+export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
+  const booking = await prisma.booking.findFirst({
+    where: { id, customerId },
+    include: { bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] } },
+  });
+  if (!booking) throw new BookingError("Booking not found.", 404);
+
+  const first = booking.bookingSlots[0];
+  if (first) {
+    const startsAt = bookingSlotStartsAt(first.slotDate, first.hour);
+    const hoursAway = (startsAt.getTime() - Date.now()) / 3_600_000;
+    if (hoursAway < CUSTOMER_CANCELLATION_WINDOW_HOURS) {
+      throw new BookingError(
+        `Bookings can only be cancelled at least ${CUSTOMER_CANCELLATION_WINDOW_HOURS} hours before they start. Call the front desk.`,
+        409,
+      );
+    }
+  }
+
+  return cancelBooking(id, null);
+}
+
+/** `slotDate` is a date column and `hour` a time column; a booking's real start
+ *  is the two put back together. Both are stored UTC-normalised. */
+export function bookingSlotStartsAt(slotDate: Date, hour: Date): Date {
+  return new Date(`${slotDate.toISOString().slice(0, 10)}T${dateToHHMM(hour)}:00.000Z`);
+}
+
+function isUniqueConstraintError(e: unknown) {
+  return typeof e === "object" && e !== null && "code" in e && (e as { code?: string }).code === "P2002";
+}

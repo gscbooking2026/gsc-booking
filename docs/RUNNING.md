@@ -1,0 +1,195 @@
+# Running the project
+
+Start-to-finish setup for a local dev machine: install, configure, migrate,
+seed, run. For what the app *is* and how it's put together, see
+[`../README.md`](../README.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+Everything below is run from the repo root.
+
+## 1. Prerequisites
+
+| Requirement | Notes |
+|---|---|
+| Node.js 22+ | `node -v` |
+| pnpm 11.23.0 | pinned by `packageManager` in `package.json` — `corepack enable pnpm` picks up the right version automatically |
+| A Supabase project | Postgres + Auth. Either the team's shared instance (ask for the `.env` values) or a fresh free-tier one of your own |
+
+The seed scripts create staff **Supabase Auth** users, not just database rows,
+so a reachable Supabase project is required before you can seed — a Postgres
+URL on its own isn't enough.
+
+## 2. Install packages
+
+```bash
+pnpm install
+```
+
+Then generate the Prisma client (there's no `postinstall` hook — `pnpm build`
+generates it, but `pnpm dev` expects it to already exist):
+
+```bash
+pnpm exec prisma generate
+```
+
+Re-run `prisma generate` any time `prisma/schema.prisma` changes.
+`prisma migrate dev` (step 4) does it for you.
+
+## 3. Configure the environment
+
+```bash
+cp .env.example .env
+```
+
+Fill in all five values — the app and the seeds both fail without them:
+
+| Variable | Where to find it |
+|---|---|
+| `DATABASE_URL` | Supabase → Settings → Database → **pooled** connection string (port 6543, `?pgbouncer=true`). Used by the running app. |
+| `DIRECT_URL` | Supabase → Settings → Database → **direct** connection string (port 5432). Used for migrations, which can't run through the pooler. |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase → Settings → API |
+| `SUPABASE_SECRET_KEY` | Supabase → Settings → API — server-only, never expose it to the browser |
+
+`.env` is gitignored. Next.js loads it for the app; the seed scripts load it
+themselves via `dotenv`.
+
+## 4. Run migrations
+
+Applying the existing migration history to a database (the normal case — new
+machine, fresh Supabase project, CI, deploy):
+
+```bash
+pnpm exec prisma migrate deploy
+```
+
+Only when you've **changed `prisma/schema.prisma`** and want a new migration
+written for it:
+
+```bash
+pnpm exec prisma migrate dev --name what_changed   # or: pnpm run prisma:migrate
+```
+
+That writes a folder under `prisma/migrations/`, applies it, and regenerates
+the Prisma client. Commit the migration folder with the schema change.
+
+## 5. Seed data
+
+### Base seed — required
+
+```bash
+pnpm run db:seed
+```
+
+Creates the data the app can't run without: permissions, the `admin` and
+`staff` roles, the Admin user (in both Postgres and Supabase Auth), the
+walk-in customer placeholder, and payment methods. It upserts, so it's safe
+to re-run.
+
+### Sample seed — optional, but do it
+
+```bash
+pnpm run db:seed:sample
+```
+
+Fills the app with realistic data to click through: branches, court types,
+courts and their hourly slots with rates, games, trainers, coupons,
+customers, credit history, and bookings across past/present/future dates —
+plus the Staff user, for checking permission boundaries.
+
+It's guarded: if the branch `Grand Sports — Phnom Penh` already exists it
+prints a message and exits without touching anything. To start the sample
+data over:
+
+```bash
+pnpm run db:reset:sample   # deletes only sample data — never the base seed
+pnpm run db:seed:sample
+```
+
+## 6. Run the app
+
+```bash
+pnpm dev
+```
+
+- Customer-facing site (placeholder): <http://localhost:3000>
+- Staff dashboard: <http://localhost:3000/admin> → redirects to `/admin/login`
+
+Sign in with:
+
+| Role | Email | Password | From |
+|---|---|---|---|
+| Admin | `admin@grandsports.local` | `changeme123` | `db:seed` |
+| Staff | `frontdesk@grandsports.local` | `frontdesk123` | `db:seed:sample` |
+
+Both are dev placeholders defined in the seed scripts — change the Admin
+password before this database holds anything real.
+
+## Deploying to Vercel
+
+The build script applies migrations, so a deploy migrates before the app is
+built:
+
+```
+build: prisma generate && prisma migrate deploy && next build
+```
+
+Note this is the same `pnpm build` you'd run locally — it migrates whichever
+database `.env` points at, so don't run it against a `.env` you don't want
+migrated.
+
+Two things this depends on:
+
+- **`DIRECT_URL` must be set in the Vercel project's environment variables**,
+  alongside the other four. `migrate deploy` can't run through the pooler,
+  and the build fails if it's missing.
+- A migration that fails **fails the deploy**, so the old deployment keeps
+  serving. Write migrations that the currently-running version can survive —
+  a deploy applies them before the new code is live.
+
+## Quick reference
+
+```bash
+pnpm install                     # install packages
+pnpm exec prisma generate        # regenerate the Prisma client
+pnpm exec prisma migrate deploy  # apply existing migrations
+pnpm exec prisma migrate dev     # create + apply a new migration
+pnpm run db:seed                 # base data (required)
+pnpm run db:seed:sample          # demo data (optional)
+pnpm run db:reset:sample         # wipe demo data only
+pnpm exec prisma studio          # browse the DB in a GUI
+pnpm dev                         # dev server
+pnpm build && pnpm start         # production build + serve (applies migrations)
+pnpm lint                        # ESLint
+pnpm exec tsc --noEmit           # typecheck
+```
+
+## From scratch, in order
+
+```bash
+pnpm install
+pnpm exec prisma generate
+cp .env.example .env             # then fill it in
+pnpm exec prisma migrate deploy
+pnpm run db:seed
+pnpm run db:seed:sample
+pnpm dev
+```
+
+## Troubleshooting
+
+**`@prisma/client did not initialize yet`** — run `pnpm exec prisma generate`.
+
+**Migrations hang or fail against the pooler** — `DIRECT_URL` is missing or
+points at port 6543. Migrations need the direct (5432) connection.
+
+**Seeds throw on `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_SECRET_KEY`** — those
+are non-null-asserted in the seed scripts, so an absent value fails at the
+Supabase client rather than with a friendly message. Check `.env`.
+
+**Login rejects the seeded credentials** — the Supabase Auth user lives in the
+Supabase project, the role assignment in Postgres. If you switched one and not
+the other, they've drifted apart; re-run `pnpm run db:seed` against the pair
+you're actually pointed at.
+
+**`Sample data already present — skipping`** — that's the guard in
+`db:seed:sample`. Use `pnpm run db:reset:sample` first if you want it fresh.

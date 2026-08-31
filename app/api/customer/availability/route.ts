@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from "next/server";
+import { map, filter } from "lodash-es";
+import { requireCustomer } from "@/lib/auth/customer-auth";
+import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
+
+/**
+ * What's bookable on one date, for the Mini App's court/time picker.
+ *
+ * Reuses the admin Live Courts snapshot rather than re-deriving open hours: the
+ * two screens are asking the same question of the same tables, and a second
+ * copy of "is this hour open" is how the board and the booking form come to
+ * disagree. The projection below is the difference — a customer gets hours and
+ * prices, never who booked the ones that are taken.
+ */
+export async function GET(req: NextRequest) {
+  const { error } = await requireCustomer();
+  if (error) return error;
+
+  const dateParam = req.nextUrl.searchParams.get("date");
+  if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+    return NextResponse.json({ error: "Pass a date as YYYY-MM-DD." }, { status: 400 });
+  }
+  const courtTypeId = req.nextUrl.searchParams.get("courtTypeId");
+
+  const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), {
+    courtTypeId: courtTypeId ? BigInt(courtTypeId) : undefined,
+  });
+
+  const courts = map(
+    // A court under maintenance still appears on the staff board; there is
+    // nothing a customer can do with it, so it doesn't appear here at all.
+    filter(snapshot.courts, (court) => court.status === "active"),
+    (court) => ({
+      id: court.id,
+      code: court.code,
+      branch: court.branch,
+      courtType: court.courtType,
+      game: court.game,
+      hours: map(court.hours, (hour) => ({
+        hour: hour.hour,
+        fullCourtRate: hour.fullCourtRate,
+        perPersonRate: hour.perPersonRate,
+        available: hour.booking == null && hour.block == null,
+      })),
+    }),
+  );
+
+  return NextResponse.json({ date: dateParam, courts, courtTypes: snapshot.filterOptions.courtTypes });
+}
