@@ -6,10 +6,12 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { Eye, Plus, Pencil, Trash, Clock } from "lucide-react";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { Eye, Plus, Pencil, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
 import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
@@ -78,6 +80,7 @@ export function CourtTypesClient() {
   const courtTypes = data?.courtTypes ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedCourtTypes = sort.apply(courtTypes, courtTypeSortValue);
+  const pagination = useTablePagination(sortedCourtTypes);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CourtType | null>(null);
@@ -143,15 +146,12 @@ export function CourtTypesClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Court Type
@@ -178,7 +178,7 @@ export function CourtTypesClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={11} /> : null}
-            {map(sortedCourtTypes, (ct) => (
+            {map(pagination.rows, (ct) => (
               <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
                 <TableCell className="font-medium">{ct.name}</TableCell>
@@ -245,6 +245,7 @@ export function CourtTypesClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="court types" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

@@ -21,6 +21,7 @@ import { downloadCsv } from "@/lib/csv";
 import { formatEnum } from "@/lib/format";
 import { TableSkeletonRows } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 
 type PaymentRow = {
   id: string;
@@ -59,6 +60,7 @@ export function CustomerPaymentsReportClient() {
   const byMethod = data?.byMethod ?? [];
   const sort = useTableSort({ key: "createdAt", dir: "desc" });
   const sortedPayments = sort.apply(payments, paymentSortValue);
+  const pagination = useTablePagination(sortedPayments);
 
   return (
     <div>
@@ -127,7 +129,7 @@ export function CustomerPaymentsReportClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={6} /> : null}
-            {map(sortedPayments, (p) => (
+            {map(pagination.rows, (p) => (
               <TableRow key={p.id}>
                 <TableCell className="font-medium">{p.customerName}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.bookingNo}</TableCell>
@@ -150,6 +152,7 @@ export function CustomerPaymentsReportClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="payments" />
       </div>
     </div>
   );

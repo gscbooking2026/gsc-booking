@@ -4,8 +4,9 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 
 type Branch = {
@@ -71,6 +73,7 @@ export function BranchesClient() {
   const branches = data?.branches ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedBranches = sort.apply(branches, branchSortValue);
+  const pagination = useTablePagination(sortedBranches);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Branch | null>(null);
@@ -136,15 +139,12 @@ export function BranchesClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${branches.length} branch${branches.length === 1 ? "" : "es"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
             Add Branch
@@ -168,7 +168,7 @@ export function BranchesClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedBranches, (b) => (
+            {map(pagination.rows, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setViewTarget(b)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.name}</TableCell>
@@ -209,6 +209,7 @@ export function BranchesClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="branches" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

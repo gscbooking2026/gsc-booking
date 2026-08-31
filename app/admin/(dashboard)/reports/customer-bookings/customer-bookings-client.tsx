@@ -15,6 +15,7 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { downloadCsv } from "@/lib/csv";
 
 type Row = {
@@ -34,6 +35,7 @@ export function CustomerBookingsReportClient() {
   const rows = data?.rows ?? [];
   const sort = useTableSort({ key: "totalBookings", dir: "desc" });
   const sortedRows = sort.apply(rows, rowSortValue);
+  const pagination = useTablePagination(sortedRows);
 
   return (
     <div>
@@ -78,7 +80,7 @@ export function CustomerBookingsReportClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={6} /> : null}
-            {map(sortedRows, (r) => (
+            {map(pagination.rows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.name}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.totalBookings}</TableCell>
@@ -97,6 +99,7 @@ export function CustomerBookingsReportClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="customers" />
       </div>
     </div>
   );

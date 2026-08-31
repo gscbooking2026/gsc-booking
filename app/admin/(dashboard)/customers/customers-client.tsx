@@ -30,6 +30,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skele
 import { useConfirmClose } from "../_components/confirm-close";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
+import { TablePagination, useTablePagination } from "../_components/table-pagination";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
 import { LedgerDialog } from "./ledger-dialog";
 import {
@@ -110,6 +111,7 @@ export function CustomersClient() {
     status: "status",
   });
   const sortedCustomers = sort.apply(customers, customerSortValue);
+  const pagination = useTablePagination(sortedCustomers);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -198,7 +200,7 @@ export function CustomersClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedCustomers, (c) => (
+            {map(pagination.rows, (c) => (
               <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                 <TableCell className="font-medium">
@@ -258,6 +260,7 @@ export function CustomersClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="customers" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

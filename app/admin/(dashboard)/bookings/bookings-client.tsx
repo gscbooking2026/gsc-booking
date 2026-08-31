@@ -29,6 +29,7 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
+import { TablePagination, useTablePagination } from "../_components/table-pagination";
 import { dateToHHMM } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
@@ -99,6 +100,7 @@ export function BookingsClient() {
     status: "status",
   });
   const sortedBookings = sort.apply(bookings, bookingSortValue);
+  const pagination = useTablePagination(sortedBookings);
 
   async function handleCancel() {
     if (!cancelTarget) return;
@@ -163,7 +165,7 @@ export function BookingsClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedBookings, (b) => (
+            {map(pagination.rows, (b) => (
               <TableRow key={b.id} className="cursor-pointer" onClick={() => setDetailId(b.id)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
                 <TableCell className="font-medium">{b.no}</TableCell>
@@ -229,6 +231,7 @@ export function BookingsClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="bookings" />
       </div>
 
       <WalkInDrawer open={drawerOpen} onOpenChange={setDrawerOpen} onSaved={mutate} />

@@ -4,8 +4,9 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil, Trash } from "lucide-react";
+import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-sk
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToShortDate } from "@/lib/time";
 
 type UserRow = {
@@ -80,6 +82,7 @@ export function UsersClient() {
   const roles = roleData?.roles ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
   const sortedUsers = sort.apply(users, userSortValue);
+  const pagination = useTablePagination(sortedUsers);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -159,15 +162,12 @@ export function UsersClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex items-center gap-3">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? <ListCountSkeleton /> : `${users.length} user${users.length === 1 ? "" : "s"}`}
         </p>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setDeletedOpen(true)} size="lg" variant="outline">
-            <Trash className="h-4 w-4" />
-            Deleted Items
-          </Button>
+        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        <div className="ml-auto flex items-center gap-2">
           <Button
             onClick={openCreate}
             size="lg"
@@ -197,7 +197,7 @@ export function UsersClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(sortedUsers, (u) => (
+            {map(pagination.rows, (u) => (
               <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
                 <TableCell className="font-medium">{u.name}</TableCell>
@@ -242,6 +242,7 @@ export function UsersClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="users" />
       </div>
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>

@@ -17,6 +17,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows } from "./table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "./table-sort";
+import { TablePagination, useTablePagination } from "./table-pagination";
 
 type DeletedRecord = { id: string; deletedAt: string | null };
 
@@ -55,6 +56,7 @@ export function DeletedItemsSheet<T extends DeletedRecord>({
   const sortedItems = sort.apply(items, (item, key): SortValue =>
     key === "name" ? getLabel(item) : item.deletedAt ? new Date(item.deletedAt) : null,
   );
+  const pagination = useTablePagination(sortedItems);
 
   async function handleRestore(id: string) {
     setRestoringId(id);
@@ -89,7 +91,7 @@ export function DeletedItemsSheet<T extends DeletedRecord>({
               </TableHeader>
               <TableBody>
                 {isLoading ? <TableSkeletonRows columns={2} /> : null}
-                {map(sortedItems, (item) => {
+                {map(pagination.rows, (item) => {
                   const detail = getDetail?.(item);
                   return (
                     <TableRow key={item.id}>
@@ -123,6 +125,7 @@ export function DeletedItemsSheet<T extends DeletedRecord>({
                 ) : null}
               </TableBody>
             </Table>
+            <TablePagination pagination={pagination} label="items" />
           </div>
         </div>
       </SheetContent>

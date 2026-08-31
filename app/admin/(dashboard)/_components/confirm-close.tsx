@@ -42,6 +42,9 @@ export function useConfirmClose(close: () => void, options?: { title?: string; d
             <AlertDialogCancel>Keep Editing</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
+              // Solid red rather than the variant's tint: this is the final,
+              // irreversible confirm, so it should read as the loud action.
+              className="bg-destructive text-white hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"
               onClick={() => {
                 setAsking(false);
                 close();

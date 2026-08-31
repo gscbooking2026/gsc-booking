@@ -16,6 +16,7 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
+import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { downloadCsv } from "@/lib/csv";
 
 type Row = {
@@ -39,6 +40,7 @@ export function CouponUsageReportClient() {
   const rows = data?.rows ?? [];
   const sort = useTableSort({ key: "redemptions", dir: "desc" });
   const sortedRows = sort.apply(rows, rowSortValue);
+  const pagination = useTablePagination(sortedRows);
 
   return (
     <div>
@@ -85,7 +87,7 @@ export function CouponUsageReportClient() {
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={7} /> : null}
-            {map(sortedRows, (r) => (
+            {map(pagination.rows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.redeemCode}</TableCell>
                 <TableCell>{r.name}</TableCell>
@@ -116,6 +118,7 @@ export function CouponUsageReportClient() {
             ) : null}
           </TableBody>
         </Table>
+        <TablePagination pagination={pagination} label="coupons" />
       </div>
     </div>
   );
