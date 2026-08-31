@@ -6,7 +6,6 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
-import { DeletedItemsButton } from "../../_components/deleted-items-button";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
@@ -14,7 +13,8 @@ import { TablePagination, useTablePagination } from "../../_components/table-pag
 import { Eye, Plus, Pencil, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
 import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
-import { DeletedItemsSheet } from "../../_components/deleted-items-sheet";
+import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -89,7 +89,7 @@ export function CourtTypesClient() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CourtType | null>(null);
   const [slotsTarget, setSlotsTarget] = useState<CourtType | null>(null);
-  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<CourtType | null>(null);
 
   function openCreate() {
@@ -147,10 +147,11 @@ export function CourtTypesClient() {
   return (
     <div>
       <div className="mb-4 flex items-center gap-3">
-        <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
-        </p>
-        <DeletedItemsButton onClick={() => setDeletedOpen(true)} />
+        {statusFilter === "deleted" ? null : (
+          <p className="text-[13px] text-[#6B685F]">
+            {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
+          </p>
+        )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
@@ -159,94 +160,107 @@ export function CourtTypesClient() {
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
-              <SortableHead sort={sort} sortKey="openHours" defaultDir="desc">Open Hours</SortableHead>
-              <SortableHead sort={sort} sortKey="weekdayRates" defaultDir="desc">Weekday Rates</SortableHead>
-              <SortableHead sort={sort} sortKey="weekendRates" defaultDir="desc">Weekend Rates</SortableHead>
-              <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead>
-              <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-              <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
-              <TableHead className="w-[100px]" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {isLoading ? <TableSkeletonRows columns={11} /> : null}
-            {map(pagination.rows, (ct) => (
-              <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
-                <TableCell className="font-medium">{ct.name}</TableCell>
-                <TableCell className="whitespace-nowrap text-[#6B685F]">
-                  {ct.availableHours ? (
-                    `${hhmmTo12Hour(ct.availableHours.from)} – ${hhmmTo12Hour(ct.availableHours.to)}`
-                  ) : (
-                    <span className="text-[#8A8598]">—</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  {ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : <span className="text-[#8A8598]">None open</span>}
-                </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  <RateCell rates={ct.weekdayRates} />
-                </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  <RateCell rates={ct.weekendRates} />
-                </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  <RateCell rates={ct.holidayRates} />
-                </TableCell>
-                <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
-                <ActorCell name={ct.createdByName} at={ct.createdAt} />
-                <ActorCell name={ct.updatedByName} at={ct.updatedAt} />
-                <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSlotsTarget(ct);
-                    }}
-                    aria-label={`Manage slot times for ${ct.name}`}
-                  >
-                    <Clock className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setViewTarget(ct);
-                    }}
-                    aria-label={`View ${ct.name}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
-                  <Button variant="ghost" size="icon" onClick={(e) => {
-   e.stopPropagation();
-   openEdit(ct);
- }} aria-label={`Edit ${ct.name}`}>
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!isLoading && courtTypes.length === 0 ? (
+      {/* No status enum on this list — the bar carries the All/Deleted pair. */}
+      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+
+      {statusFilter === "deleted" ? (
+        <DeletedItemsPanel
+          apiBase="/api/admin/court-types"
+          dataKey="courtTypes"
+          getLabel={(ct: CourtType) => ct.name}
+          getDetail={(ct: CourtType) => ct.internalNote}
+          onRestored={mutate}
+        />
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  No court types yet — add the first one.
-                </TableCell>
+                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
+                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
+                <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
+                <SortableHead sort={sort} sortKey="openHours" defaultDir="desc">Open Hours</SortableHead>
+                <SortableHead sort={sort} sortKey="weekdayRates" defaultDir="desc">Weekday Rates</SortableHead>
+                <SortableHead sort={sort} sortKey="weekendRates" defaultDir="desc">Weekend Rates</SortableHead>
+                <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead>
+                <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <TableHead className="w-[100px]" />
               </TableRow>
-            ) : null}
-          </TableBody>
-        </Table>
-        <TablePagination pagination={pagination} label="court types" />
-      </div>
+            </TableHeader>
+            <TableBody>
+              {isLoading ? <TableSkeletonRows columns={11} /> : null}
+              {map(pagination.rows, (ct) => (
+                <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
+                  <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
+                  <TableCell className="font-medium">{ct.name}</TableCell>
+                  <TableCell className="whitespace-nowrap text-[#6B685F]">
+                    {ct.availableHours ? (
+                      `${hhmmTo12Hour(ct.availableHours.from)} – ${hhmmTo12Hour(ct.availableHours.to)}`
+                    ) : (
+                      <span className="text-[#8A8598]">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    {ct.openHours > 0 ? `${ct.openHours} hr${ct.openHours === 1 ? "" : "s"}` : <span className="text-[#8A8598]">None open</span>}
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    <RateCell rates={ct.weekdayRates} />
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    <RateCell rates={ct.weekendRates} />
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    <RateCell rates={ct.holidayRates} />
+                  </TableCell>
+                  <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
+                  <ActorCell name={ct.createdByName} at={ct.createdAt} />
+                  <ActorCell name={ct.updatedByName} at={ct.updatedAt} />
+                  <TableCell className="text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlotsTarget(ct);
+                      }}
+                      aria-label={`Manage slot times for ${ct.name}`}
+                    >
+                      <Clock className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewTarget(ct);
+                      }}
+                      aria-label={`View ${ct.name}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Button>
+                    <Button variant="ghost" size="icon" onClick={(e) => {
+     e.stopPropagation();
+     openEdit(ct);
+   }} aria-label={`Edit ${ct.name}`}>
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!isLoading && courtTypes.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
+                    No court types yet — add the first one.
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+          <TablePagination pagination={pagination} label="court types" />
+        </div>
+      )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
@@ -319,17 +333,6 @@ export function CourtTypesClient() {
         courtType={slotsTarget}
         onOpenChange={(open) => !open && setSlotsTarget(null)}
         onSaved={mutate}
-      />
-
-      <DeletedItemsSheet
-        open={deletedOpen}
-        onOpenChange={setDeletedOpen}
-        apiBase="/api/admin/court-types"
-        dataKey="courtTypes"
-        title="Deleted Court Types"
-        getLabel={(ct: CourtType) => ct.name}
-        getDetail={(ct: CourtType) => ct.internalNote}
-        onRestored={mutate}
       />
 
       <RecordViewDialog

@@ -51,7 +51,6 @@ async function main() {
   await prisma.trainerGame.deleteMany({ where: { trainerId: { in: map(sampleTrainers, (t) => t.id) } } });
   await prisma.trainer.deleteMany({ where: { id: { in: map(sampleTrainers, (t) => t.id) } } });
 
-  await prisma.courtMaintenance.deleteMany({ where: { courtId: { in: courtIds } } });
   await prisma.courtSlotBlock.deleteMany({ where: { courtId: { in: courtIds } } });
   await prisma.courtGame.deleteMany({ where: { courtId: { in: courtIds } } });
   await prisma.court.deleteMany({ where: { id: { in: courtIds } } });
