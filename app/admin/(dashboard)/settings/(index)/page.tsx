@@ -5,7 +5,6 @@ import {
   Ruler,
   Trophy,
   Grid3x3,
-  Wrench,
   UserCog,
   Users,
   Wallet,
@@ -19,7 +18,6 @@ import { countBranches } from "@/lib/core/branches";
 import { countCourtTypes } from "@/lib/core/court-types";
 import { countGames } from "@/lib/core/games";
 import { countCourts } from "@/lib/core/courts";
-import { countOpenMaintenanceWindows } from "@/lib/core/court-maintenance";
 import { countTrainers } from "@/lib/core/trainers";
 import { countUsers } from "@/lib/core/users";
 import { countCreditPackages } from "@/lib/core/credit-packages";
@@ -34,7 +32,6 @@ const SETTINGS_GROUPS = [
       { href: "/admin/settings/court-types", label: "Court Types", description: "Sizes, pricing tiers, slot times", icon: Ruler, permission: "settings.manage", countFn: countCourtTypes },
       { href: "/admin/settings/games", label: "Games", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countGames },
       { href: "/admin/settings/courts", label: "Courts", description: "Physical courts, branch, type, capacity", icon: Grid3x3, permission: "settings.manage", countFn: countCourts },
-      { href: "/admin/settings/maintenance", label: "Court Maintenance", description: "Take courts offline and manage affected bookings", icon: Wrench, permission: "settings.manage", countFn: countOpenMaintenanceWindows },
     ],
   },
   {
