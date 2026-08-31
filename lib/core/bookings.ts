@@ -100,7 +100,7 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
  * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
  * validation strictness, and `source` differ between callers.
  */
-export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint) {
+export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint | null) {
   const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
   if (!court) throw new BookingError("Court not found.", 404);
   if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
@@ -143,6 +143,42 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
     }
     throw e;
   }
+}
+
+/**
+ * Customer self-service booking from the Mini App. Same write path as a staff
+ * walk-in — ARCHITECTURE.md's rule is that this logic lives once — and differs
+ * only where the two surfaces genuinely differ:
+ *
+ * - the customer comes from the verified Telegram session, never the request body;
+ * - `internalNote` is staff-only and is not accepted here at all;
+ * - `rateTier` isn't accepted either: holiday pricing is a deliberate staff call,
+ *   so a customer's booking always takes the tier the date implies;
+ * - `createdBy` is null — no staff user created it.
+ */
+export const customerBookingInputSchema = walkInBookingInputSchema.omit({
+  customerId: true,
+  internalNote: true,
+  rateTier: true,
+});
+
+export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
+
+export function createCustomerBooking(input: CustomerBookingInput, customerId: bigint) {
+  return createWalkInBooking({ ...input, customerId: customerId.toString(), internalNote: null }, null);
+}
+
+/** A customer sees their own bookings and nothing else — the id comes from the
+ *  session, so there is no filter here a caller could widen. */
+export function listCustomerBookings(customerId: bigint) {
+  return prisma.booking.findMany({
+    where: { customerId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      court: { include: { branch: true, courtType: true } },
+      bookingSlots: { orderBy: { hour: "asc" } },
+    },
+  });
 }
 
 /** Bookings are identified to staff and customers as GSC-00000001, GSC-00000002, …
@@ -331,7 +367,7 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
  * T12: idempotency — the confirmed→cancelled transition guard means a retried
  * or racing cancel can't run this twice.
  */
-export async function cancelBooking(id: bigint, updatedById: bigint) {
+export async function cancelBooking(id: bigint, updatedById: bigint | null) {
   return prisma.$transaction(async (tx) => {
     const result = await tx.booking.updateMany({
       where: { id, status: "confirmed" },
@@ -351,6 +387,49 @@ export async function cancelBooking(id: bigint, updatedById: bigint) {
       include: { customer: true, court: { include: { branch: true } }, bookingSlots: true },
     });
   });
+}
+
+/** How long before the first booked hour a customer may still cancel themselves. */
+export const CUSTOMER_CANCELLATION_WINDOW_HOURS = 2;
+
+/**
+ * Customer self-service cancellation from the Mini App. Ownership is checked
+ * against the session's customer id — a booking that isn't theirs reads as
+ * "not found" rather than confirming it exists — and the >=2h window is
+ * enforced here, which is the one rule staff cancellation deliberately has no
+ * equivalent of (staff override any deadline).
+ *
+ * Deliberately *not* refunded: the auto-refund-as-credit half of this policy
+ * needs a ledger write inside `cancelBooking`'s transaction and is left to the
+ * credits work (see `adjustCustomerCredit`), so a cancellation today frees the
+ * court without touching money — same as the staff path.
+ */
+export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
+  const booking = await prisma.booking.findFirst({
+    where: { id, customerId },
+    include: { bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] } },
+  });
+  if (!booking) throw new BookingError("Booking not found.", 404);
+
+  const first = booking.bookingSlots[0];
+  if (first) {
+    const startsAt = bookingSlotStartsAt(first.slotDate, first.hour);
+    const hoursAway = (startsAt.getTime() - Date.now()) / 3_600_000;
+    if (hoursAway < CUSTOMER_CANCELLATION_WINDOW_HOURS) {
+      throw new BookingError(
+        `Bookings can only be cancelled at least ${CUSTOMER_CANCELLATION_WINDOW_HOURS} hours before they start. Call the front desk.`,
+        409,
+      );
+    }
+  }
+
+  return cancelBooking(id, null);
+}
+
+/** `slotDate` is a date column and `hour` a time column; a booking's real start
+ *  is the two put back together. Both are stored UTC-normalised. */
+export function bookingSlotStartsAt(slotDate: Date, hour: Date): Date {
+  return new Date(`${slotDate.toISOString().slice(0, 10)}T${dateToHHMM(hour)}:00.000Z`);
 }
 
 function isUniqueConstraintError(e: unknown) {

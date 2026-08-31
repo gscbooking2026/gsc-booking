@@ -110,11 +110,15 @@ pnpm lint                       # ESLint
 app/
   admin/          # staff dashboard — app/admin/(dashboard)/* for the shell pages,
                    # app/admin/login/ for sign-in (the only public /admin route)
+  (mini-app)/     # Telegram Mini App (customers) — a route group, so these are
+                   # the site's root paths: / , /book , /bookings.
+                   # _components/ and _lib/ are colocated to the group
   api/admin/      # admin API routes (Route Handlers)
-  page.tsx        # customer-facing root — placeholder until the booking flow is built
+  api/customer/   # Mini App API routes — same lib/core/* functions, customer auth
 lib/
   core/           # shared business logic (bookings, credits, customers, reports…)
-  auth/           # admin session resolution (Supabase Auth → role/permissions)
+  auth/           # admin-auth.ts (Supabase Auth → role/permissions) and
+                   # customer-auth.ts (Telegram initData → customer session)
   supabase/       # Supabase client helpers (server, browser, middleware, admin)
 prisma/           # schema, migrations, seed scripts
 components/       # shadcn/ui components
@@ -122,6 +126,12 @@ proxy.ts          # gates /admin/* and /api/admin/* behind a Supabase session
 docs/             # architecture doc, design system, screen mockups
 ```
 
-The customer-facing booking flow isn't built yet — it'll live at the root
-paths of this same app (not a separate project), per the brief that both
-surfaces ship as one deployable app with `/admin` reserved for staff.
+Both surfaces ship as one deployable app: `/admin` for staff, `/mini-app` for
+customers inside Telegram, and one API where the write paths are shared. A
+customer booking and a staff walk-in both go through `createWalkInBooking` in
+`lib/core/bookings.ts` — they differ only in auth, validation strictness, and
+who is recorded as having created the row.
+
+To work on the Mini App in a browser (Telegram is the only thing that can mint
+a valid `initData`), set `MINI_APP_DEV_CUSTOMER_ID` to a `customers.id` and open
+http://localhost:3000 — it's ignored outside development.

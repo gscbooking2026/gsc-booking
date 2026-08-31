@@ -37,6 +37,16 @@ export async function listNewsBanners() {
   return withActorNames(newsBanners);
 }
 
+/** What the Mini App home screen shows: live, active, not soft-deleted, newest
+ *  first. The admin list above is deliberately unfiltered — staff need to see
+ *  drafts and paused banners; customers only ever see published ones. */
+export function listLiveNewsBanners() {
+  return prisma.newsBanner.findMany({
+    where: { deletedAt: null, isActive: true, isLive: true },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
 export function countNewsBanners() {
   return prisma.newsBanner.count({ where: { deletedAt: null } });
 }

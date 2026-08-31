@@ -30,6 +30,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       className={`${inter.variable} ${anton.variable} ${kantumruyPro.variable} h-full antialiased`}
+      // Telegram's WebApp SDK loads before hydration on the customer routes and
+      // writes --tg-viewport-height onto <html>, so the server's markup can
+      // never match. Suppression applies to this element's own attributes only.
+      suppressHydrationWarning
     >
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
         <TooltipProvider>{children}</TooltipProvider>
