@@ -38,6 +38,7 @@ export async function GET(req: NextRequest) {
       game: court.game,
       hours: map(court.hours, (hour) => ({
         hour: hour.hour,
+        durationMinutes: hour.durationMinutes,
         fullCourtRate: hour.fullCourtRate,
         perPersonRate: hour.perPersonRate,
         available: hour.booking == null && hour.block == null,

@@ -16,7 +16,8 @@ export type NewsItem = {
 };
 
 export type AvailableHour = {
-  hour: string; // "HH:MM"
+  hour: string; // "HH:MM" — the cell's own start mark, half-hour or hour
+  durationMinutes: 30 | 60;
   fullCourtRate: string | null;
   perPersonRate: string | null;
   available: boolean;

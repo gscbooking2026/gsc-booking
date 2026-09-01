@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -35,19 +34,26 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetFooter,
-} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
-import { dateToHHMM } from "@/lib/time";
+import {
+  SESSION_DURATIONS_MINUTES,
+  dateToHHMM,
+  formatDurationMinutes,
+  formatHourRanges,
+  halfHoursFromStart,
+} from "@/lib/time";
 import { useConfirmClose } from "./confirm-close";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
-import { HourGridSkeleton, OptionsSkeleton } from "./table-skeleton";
+import { OptionsSkeleton } from "./table-skeleton";
+import {
+  SlotButton,
+  cellHalfHours,
+  isPastHour,
+  mergeAdjacentCells,
+  useNow,
+  type SlotHour as LiveCourtsCell,
+} from "../live-courts/shared";
 import {
   CustomerFormFields,
   EMPTY_CUSTOMER_FORM,
@@ -61,18 +67,18 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-const FALLBACK_HOURS = Array.from({ length: 17 }, (_, i) => `${(i + 6).toString().padStart(2, "0")}:00`);
+const FALLBACK_HOURS = Array.from({ length: 34 }, (_, i) => {
+  const h = 6 + Math.floor(i / 2);
+  const m = i % 2 === 0 ? "00" : "30";
+  return `${h.toString().padStart(2, "0")}:${m}`;
+});
 
 type Branch = { id: string; name: string };
 type Court = { id: string; code: string; branch: { id: string; name: string } };
 type Customer = { id: string; uuid: string; name: string; telegramId: string | null; creditBalance: string };
-type HourSlot = {
-  hour: string;
-  fullCourtRate: string | null;
-  perPersonRate: string | null;
-  booking: { id: string; no: string; customerName: string } | null;
-  block: { id: string; reason: string | null } | null;
-};
+// The raw half-hour breakdown the Live Courts snapshot always returns — same
+// shape the board itself consumes, so `mergeAdjacentCells` works on it unchanged.
+type HourSlot = LiveCourtsCell;
 type LiveCourtsSnapshot = { courts: { id: string; hours: HourSlot[] }[] };
 
 /** `hours` arrives already sorted from the board — it can carry a run of slots the
@@ -178,6 +184,8 @@ export function WalkInDrawer({
   );
   const { data: courtData, isLoading: courtsLoading } = useSWR<{ courts: Court[] }>("/api/admin/courts", fetcher);
   const branches = branchData?.branches ?? [];
+  // Greys out an hour that's already elapsed today, same as the Live Courts board.
+  const now = useNow();
   const allCourts = courtData?.courts ?? [];
 
   const [form, setForm] = useState(() => emptyForm(prefill));
@@ -195,7 +203,7 @@ export function WalkInDrawer({
 
   // Re-seed the form with the latest prefill each time the drawer opens. This is the
   // React-endorsed "adjust state during render" pattern (plain useState comparison,
-  // not a ref or an effect) — the Sheet/SheetContent tree below must stay mounted for
+  // not a ref or an effect) — the Dialog/DialogContent tree below must stay mounted for
   // the whole open+close lifecycle, or Base UI's exit transition gets interrupted and
   // leaves a stale overlay blocking clicks across the page.
   const [wasOpen, setWasOpen] = useState(open);
@@ -266,7 +274,14 @@ export function WalkInDrawer({
   const hoursLoading = !!form.courtId && !!form.branchId && !!form.date && !resolvedHours;
   const hourSlots: HourSlot[] =
     resolvedHours ??
-    map(FALLBACK_HOURS, (hour) => ({ hour, fullCourtRate: null, perPersonRate: null, booking: null, block: null }));
+    map(FALLBACK_HOURS, (hour) => ({
+      hour,
+      durationMinutes: 30 as const,
+      fullCourtRate: null,
+      perPersonRate: null,
+      booking: null,
+      block: null,
+    }));
 
   function rateFor(h: HourSlot) {
     return form.pricingMode === "per_person" ? h.perPersonRate : h.fullCourtRate;
@@ -280,22 +295,98 @@ export function WalkInDrawer({
   });
   const total = sumBy(priceLines, "amount");
 
-  function toggleHour(hour: string) {
-    setForm((f) => ({
-      ...f,
-      hours: includes(f.hours, hour) ? filter(f.hours, (h) => h !== hour) : sortBy([...f.hours, hour]),
-    }));
+  // A session is a start time plus a duration — `form.hours` is just that run of
+  // half-hour marks, derived rather than tracked separately, so there is exactly
+  // one place a session's time lives.
+  const sessionStart = form.hours[0] ?? null;
+  const sessionDuration = form.hours.length * 30;
+
+  /** Whether every half-hour block a start+duration combination would occupy is
+   *  actually open, priced for the current pricing mode, and not already taken —
+   *  used to disable durations that would run into something unavailable. */
+  function sessionFits(start: string, durationMinutes: number) {
+    return halfHoursFromStart(start, durationMinutes).every((hour) => {
+      const slot = find(hourSlots, (h) => h.hour === hour);
+      if (!slot) return false;
+      const booked = !!slot.booking && slot.booking.id !== editBookingId;
+      return !booked && !slot.block && rateFor(slot) != null;
+    });
+  }
+
+  function setSessionStart(hour: string) {
+    // Keep the current duration if it still fits from the new start; a fresh pick
+    // (no duration chosen yet) defaults to a normal 1-hour session rather than
+    // whatever the longest available run happens to be. Either way, if the
+    // preferred length doesn't fit, fall back to the *shortest* duration that
+    // does — never silently expand a session further than what was asked for.
+    const preferred = sessionDuration > 0 ? sessionDuration : 60;
+    const duration = sessionFits(hour, preferred) ? preferred : SESSION_DURATIONS_MINUTES.find((d) => sessionFits(hour, d));
+    setForm((f) => ({ ...f, hours: duration ? halfHoursFromStart(hour, duration) : [hour] }));
+  }
+
+  function setSessionDuration(durationMinutes: number) {
+    if (!sessionStart) return;
+    setForm((f) => ({ ...f, hours: halfHoursFromStart(sessionStart, durationMinutes) }));
+  }
+
+  function halfSlotOk(hour: string) {
+    const slot = find(hourSlots, (h) => h.hour === hour);
+    if (!slot) return false;
+    const booked = !!slot.booking && slot.booking.id !== editBookingId;
+    return !booked && !slot.block && rateFor(slot) != null;
+  }
+
+  // Same cells the Live Courts board itself computes: adjacent same-status halves
+  // merge into one 60-minute cell, but a genuinely mixed hour (one half open, the
+  // other taken) splits into its two real halves instead of hiding the conflict
+  // behind a single "looks open" cell.
+  //
+  // SlotButton always shows `fullCourtRate`, falling back to `perPersonRate` only
+  // when it's null — that's the right default for the Live Courts board, which has
+  // no pricing-mode concept, but here it meant the price never changed when
+  // switching modes. Remapped so the grid always shows what the selected mode
+  // actually charges.
+  const displayCells = map(mergeAdjacentCells(hourSlots), (cell) => ({
+    ...cell,
+    fullCourtRate: form.pricingMode === "per_person" ? cell.perPersonRate : cell.fullCourtRate,
+  }));
+
+  const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
+  const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as "00" | "30";
+
+  function pickCell(cell: LiveCourtsCell) {
+    // A past hour stays pickable (staff make backdated/corrective bookings), it
+    // just reads as greyed out — only an actual booking or maintenance block
+    // stops the click.
+    if (cell.booking || cell.block) {
+      toast.error(`${cell.hour} isn't available.`);
+      return;
+    }
+    const halves = cellHalfHours(cell);
+    // A split (30-minute) cell only ever offers its own half; a merged
+    // 60-minute cell keeps the previously chosen half if it's one of the two.
+    const preferred = `${halves[0].slice(0, 2)}:${selectedHalfPart}`;
+    setSessionStart(halves.includes(preferred) ? preferred : halves[0]);
+  }
+
+  function pickSessionHalf(half: "00" | "30") {
+    if (!selectedHourPart) return;
+    setSessionStart(`${selectedHourPart}:${half}`);
   }
 
   function setPricingMode(mode: "full_court" | "per_person") {
     setForm((f) => ({
       ...f,
       pricingMode: mode,
-      // Drop any selected hour that doesn't support the new mode.
-      hours: filter(f.hours, (hour) => {
+      // A session that doesn't fully support the new mode is cleared rather than
+      // trimmed — trimming would leave a gap in the middle of what has to stay one
+      // contiguous run.
+      hours: f.hours.every((hour) => {
         const slot = find(hourSlots, (h) => h.hour === hour);
         return !!slot && !slot.block && (mode === "per_person" ? slot.perPersonRate : slot.fullCourtRate) != null;
-      }),
+      })
+        ? f.hours
+        : [],
     }));
   }
 
@@ -368,13 +459,16 @@ export function WalkInDrawer({
     seeded;
 
   return (
-    <Sheet open={open} onOpenChange={closeGuard.handleOpenChange}>
-      <SheetContent>
-        <SheetHeader>
-          <SheetTitle>{editBookingId ? `Edit Booking ${editBooking?.no ?? ""}`.trim() : "New Walk-in Booking"}</SheetTitle>
-        </SheetHeader>
-        <div className="space-y-4 px-4">
-          <div className="space-y-1.5">
+    <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
+      <DialogContent className="sm:max-w-[900px]">
+        <DialogHeader className="pr-8">
+          <DialogTitle className="text-[15px]">
+            {editBookingId ? `Edit Booking ${editBooking?.no ?? ""}`.trim() : "New Booking"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="space-y-1.5 sm:col-span-3">
             <Label required>Customer</Label>
             <div className="flex items-center gap-2">
               <Popover open={customerPickerOpen} onOpenChange={setCustomerPickerOpen}>
@@ -509,7 +603,9 @@ export function WalkInDrawer({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="wi-date" required>Date</Label>
+            <Label htmlFor="wi-date" required>
+              Date
+            </Label>
             <DatePicker
               value={form.date}
               onChange={(date) => setForm({ ...form, date, rateTier: defaultRateTierForDate(date) })}
@@ -544,61 +640,85 @@ export function WalkInDrawer({
             </div>
           ) : null}
 
-          <div className="space-y-1.5">
-            <Label required>Time</Label>
-            <p className="text-[11.5px] text-[#8A8598]">
-              Hours shown grayed out don&apos;t offer {form.pricingMode === "per_person" ? "per-person" : "full-court"} pricing.
-            </p>
-            <div className="grid max-h-52 grid-cols-2 gap-2 overflow-y-auto rounded-lg border border-[#E4E1DA] p-3">
-              {hoursLoading ? <HourGridSkeleton /> : map(hourSlots, (h) => {
-                // The hours this very booking holds read as "booked" in the
-                // snapshot; while editing it, they're the current selection.
-                const booked = !!h.booking && h.booking.id !== editBookingId;
-                // Blocked for maintenance from the Live Courts board. Without this the
-                // hour looked open and priced here, and the booking only failed on save.
-                const blocked = !!h.block;
-                const rate = rateFor(h);
-                const unsupported = rate == null;
-                const disabled = booked || blocked || unsupported;
-                const selected = includes(form.hours, h.hour);
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label required>Start Time</Label>
+            <p className="text-[11.5px] text-[#8A8598]">Same colours as Live Courts.</p>
+            {hoursLoading ? (
+              <OptionsSkeleton count={8} />
+            ) : displayCells.length === 0 ? (
+              <p className="text-[12px] text-[#8A8598]">No slot rules configured for this court.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {map(displayCells, (cell) => (
+                  <div key={cell.hour} className={cell.durationMinutes === 60 ? "w-[74px]" : "w-[35px]"}>
+                    <SlotButton
+                      slot={cell}
+                      past={isPastHour(form.date, cell.hour, now, cell.durationMinutes)}
+                      selected={cellHalfHours(cell).includes(sessionStart ?? "")}
+                      onClick={() => pickCell(cell)}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="inline-flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
+              {(["00", "30"] as const).map((half) => {
+                const ok = !!selectedHourPart && halfSlotOk(`${selectedHourPart}:${half}`);
+                const selected = selectedHalfPart === half;
+                // The real time, not a bare ":00"/":30" — on its own that read as
+                // unclear which hour it applied to.
+                const label = selectedHourPart ? `${selectedHourPart}:${half}` : `--:${half}`;
                 return (
-                  <label
-                    key={h.hour}
-                    className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[12.5px] ${
-                      disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
+                  <button
+                    key={half}
+                    type="button"
+                    disabled={!ok}
+                    onClick={() => pickSessionHalf(half)}
+                    title={!selectedHourPart ? "Pick an hour first" : !ok ? `${label} isn't available` : undefined}
+                    className={`w-20 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      selected ? "bg-[#1E3FBF] text-white" : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
                     }`}
-                    title={
-                      booked
-                        ? `Booked — ${h.booking!.customerName} (${h.booking!.no})`
-                        : blocked
-                          ? `Blocked for maintenance${h.block!.reason ? ` — ${h.block!.reason}` : ""}`
-                          : unsupported
-                            ? `${h.hour} doesn't offer ${form.pricingMode === "per_person" ? "per-person" : "full-court"} pricing`
-                            : undefined
-                    }
                   >
-                    <Checkbox checked={selected} disabled={disabled} onCheckedChange={() => toggleHour(h.hour)} />
-                    <span className="flex-1">{h.hour}</span>
-                    {blocked ? (
-                      <span className="text-[10.5px] font-semibold uppercase text-pending-text">Blocked</span>
-                    ) : rate ? (
-                      <span className="text-[10.5px] font-semibold uppercase text-[#8A8598]">
-                        ${rate}
-                        {form.pricingMode === "per_person" ? "/person" : " full court"}
-                      </span>
-                    ) : null}
-                  </label>
+                    {label}
+                  </button>
                 );
               })}
-              {!hoursLoading && hourSlots.length === 0 ? (
-                <p className="col-span-2 text-[12px] text-[#8A8598]">No slot rules configured for this court.</p>
-              ) : null}
             </div>
           </div>
 
-          <Separator />
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label required>Duration</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {map(SESSION_DURATIONS_MINUTES, (duration) => {
+                const fits = !!sessionStart && sessionFits(sessionStart, duration);
+                const selected = sessionDuration === duration;
+                return (
+                  <button
+                    key={duration}
+                    type="button"
+                    disabled={!fits}
+                    onClick={() => setSessionDuration(duration)}
+                    title={!sessionStart ? "Pick a start time first" : !fits ? "Runs into an unavailable time" : undefined}
+                    className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold ${
+                      !fits
+                        ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
+                        : selected
+                          ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
+                          : "cursor-pointer border-[#E4E1DA] text-[#16151F] hover:bg-[#F5F6F8]"
+                    }`}
+                  >
+                    {formatDurationMinutes(duration)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
-          <div className="space-y-1.5">
+        <Separator />
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className={`space-y-1.5 ${priceLines.length > 0 ? "sm:col-span-2" : "sm:col-span-3"}`}>
             <Label htmlFor="wi-note">Internal Note</Label>
             <Textarea
               id="wi-note"
@@ -611,16 +731,9 @@ export function WalkInDrawer({
 
           {priceLines.length > 0 ? (
             <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
-              <div className="space-y-1.5">
-                {map(priceLines, (line) => (
-                  <div key={line.hour} className="flex items-center justify-between text-[12.5px] text-[#6B685F]">
-                    <span>
-                      {line.hour}
-                      {form.pricingMode === "per_person" ? ` · $${line.rate} × ${people} people` : " · full court"}
-                    </span>
-                    <span className="font-medium text-[#16151F]">${line.amount.toFixed(2)}</span>
-                  </div>
-                ))}
+              <div className="text-[12.5px] text-[#6B685F]">
+                {formatHourRanges(form.hours)} · {formatDurationMinutes(sessionDuration)}
+                {form.pricingMode === "per_person" ? ` · ${people} people` : " · full court"}
               </div>
               <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
                 <span>Total</span>
@@ -629,11 +742,12 @@ export function WalkInDrawer({
             </div>
           ) : null}
         </div>
-        <SheetFooter>
+        </div>
+        <DialogFooter>
           <Button onClick={handleSave} disabled={saving || !canSave} variant="gradient">
             {saving ? "Saving…" : editLoading ? "Loading…" : "Save"}
           </Button>
-        </SheetFooter>
+        </DialogFooter>
 
         {closeGuard.confirmDialog}
 
@@ -660,7 +774,7 @@ export function WalkInDrawer({
             {newCustomerCloseGuard.confirmDialog}
           </DialogContent>
         </Dialog>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { filter, includes, map, some } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Pencil, Plus } from "lucide-react";
+import { Eye, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -30,7 +30,7 @@ import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skele
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { TablePagination, useTablePagination } from "../_components/table-pagination";
-import { dateToHHMM } from "@/lib/time";
+import { dateToHHMM, formatHourRanges } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
@@ -73,7 +73,6 @@ export function BookingsClient() {
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -122,7 +121,7 @@ export function BookingsClient() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4">
         <p className="text-[13px] text-[#6B685F]">
           {isLoading ? (
             <ListCountSkeleton />
@@ -132,10 +131,6 @@ export function BookingsClient() {
             `${bookings.length} booking${bookings.length === 1 ? "" : "s"}`
           )}
         </p>
-        <Button onClick={() => setDrawerOpen(true)} size="lg" variant="gradient" className="px-5">
-          <Plus className="h-4 w-4" />
-          New Walk-in Booking
-        </Button>
       </div>
 
       <ManageFilterBar
@@ -175,7 +170,7 @@ export function BookingsClient() {
                 </TableCell>
                 <TableCell className="text-[#6B685F]">
                   {b.bookingSlots.length > 0
-                    ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${map(b.bookingSlots, (s) => dateToHHMM(s.hour)).join(", ")}`
+                    ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
                     : "—"}
                 </TableCell>
                 <TableCell className="text-[#6B685F]">${b.total}</TableCell>
@@ -234,8 +229,6 @@ export function BookingsClient() {
         <TablePagination pagination={pagination} label="bookings" />
       </div>
 
-      <WalkInDrawer open={drawerOpen} onOpenChange={setDrawerOpen} onSaved={mutate} />
-
       <WalkInDrawer
         open={!!editId}
         onOpenChange={(open) => !open && setEditId(null)}
@@ -250,6 +243,7 @@ export function BookingsClient() {
           setDetailId(null);
           setEditId(id);
         }}
+        onCancelled={mutate}
       />
 
       <AlertDialog open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>

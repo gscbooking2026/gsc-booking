@@ -1,13 +1,24 @@
 "use client";
 
+import { useState } from "react";
 import useSWR from "swr";
-import { includes, map } from "lodash-es";
+import { includes, map, sortBy } from "lodash-es";
 import { toast } from "sonner";
 import { Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -17,7 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fetcher } from "@/lib/fetcher";
-import { dateToHHMM } from "@/lib/time";
+import { dateToHHMM, formatDurationMinutes, formatHourRanges } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 
@@ -26,6 +37,7 @@ type BookingDetail = {
   no: string;
   status: string;
   pricingMode: string;
+  rateTier: string;
   peopleCount: number;
   billedPeople: number;
   subTotal: string;
@@ -57,22 +69,55 @@ export function BookingDetailDialog({
   bookingId,
   onOpenChange,
   onEdit,
+  onCancelled,
 }: {
   bookingId: string | null;
   onOpenChange: (open: boolean) => void;
   /** Hands the booking back to the list, which owns the edit drawer. */
   onEdit?: (bookingId: string) => void;
+  /** Fires after a successful cancel, so whichever board opened this dialog
+   *  (Bookings list, Live Courts) can refresh its own data — the slot this
+   *  booking held is free again. */
+  onCancelled?: () => void;
 }) {
-  const { data, isLoading } = useSWR<{ booking: BookingDetail }>(
+  const { data, isLoading, mutate } = useSWR<{ booking: BookingDetail }>(
     bookingId ? `/api/admin/bookings/${bookingId}` : null,
     fetcher,
     { onError: () => toast.error("Failed to load booking.") },
   );
   const booking = data?.booking;
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+
+  // Same shape the booking form itself works from, so viewing a booking and
+  // editing it don't read as two different mental models of what it's made of.
+  const hours = booking ? sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour))) : [];
+  const firstSlotDate = booking?.bookingSlots[0]?.slotDate.slice(0, 10) ?? "—";
+
+  async function handleCancel() {
+    if (!booking) return;
+    setCancelling(true);
+    const res = await fetch(`/api/admin/bookings/${booking.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "cancelled" }),
+    });
+    setCancelling(false);
+    setConfirmingCancel(false);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to cancel booking.");
+      return;
+    }
+    toast.success("Booking cancelled — the slot is free again.");
+    mutate();
+    onCancelled?.();
+    onOpenChange(false);
+  }
 
   return (
     <Dialog open={!!bookingId} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[640px]">
+      <DialogContent className="sm:max-w-[900px]">
         <DialogHeader className="gap-1 pr-8">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle className="text-[15px]">{booking ? booking.no : "Booking"}</DialogTitle>
@@ -87,40 +132,46 @@ export function BookingDetailDialog({
           <DetailSkeleton />
         ) : (
           <div className="-mx-1 max-h-[65vh] space-y-4 overflow-y-auto px-1">
-            <div className="grid gap-x-6 sm:grid-cols-2">
-              <Fact label="Customer" value={booking.customer.name} hint={booking.customer.telegramId} />
+            <div className="grid gap-x-6 sm:grid-cols-3">
               <Fact
-                label="Court"
-                value={`${booking.court.branch.name} — ${booking.court.code}`}
-                hint={booking.court.courtType.name}
+                className="sm:col-span-3"
+                label="Customer"
+                value={booking.customer.name}
+                hint={booking.customer.telegramId ? `@${booking.customer.telegramId}` : undefined}
               />
+
+              <Fact label="Branch" value={booking.court.branch.name} />
+              <Fact label="Court" value={booking.court.code} hint={booking.court.courtType.name} />
               <Fact label="Trainer" value={booking.trainer?.name ?? "None"} />
+
               <Fact
-                label="People"
-                value={`${booking.peopleCount} (billed ${booking.billedPeople})`}
-                hint={booking.pricingMode === "full_court" ? "Full court" : "Per person"}
+                className={booking.pricingMode === "per_person" ? "" : "sm:col-span-2"}
+                label="Pricing Mode"
+                value={booking.pricingMode === "per_person" ? "Per Person" : "Full Court"}
               />
+              <Fact label="Rate Tier" value={formatEnum(booking.rateTier)} />
+              {booking.pricingMode === "per_person" ? (
+                <Fact label="People" value={`${booking.peopleCount} (billed ${booking.billedPeople})`} />
+              ) : null}
+
+              <Fact label="Date" value={firstSlotDate} />
+              <Fact label="Start Time" value={hours.length ? formatHourRanges(hours) : "—"} />
+              <Fact label="Duration" value={formatDurationMinutes(booking.bookingSlots.length * 30)} />
             </div>
 
-            <Section title="Schedule">
-              <div className="space-y-1.5">
-                {map(booking.bookingSlots, (s) => (
-                  <LineItem key={s.id} left={`${s.slotDate.slice(0, 10)} · ${dateToHHMM(s.hour)}`} right={`$${s.amount}`} />
-                ))}
-              </div>
-            </Section>
-
             <Section title="Pricing">
-              <div className="space-y-1 text-[13px]">
-                <Row label="Subtotal" value={`$${booking.subTotal}`} />
-                {Number(booking.discountTotal) > 0 ? (
-                  <Row
-                    label={booking.coupon ? `Discount (${booking.coupon.redeemCode})` : "Discount"}
-                    value={`-$${booking.discountTotal}`}
-                  />
-                ) : null}
-                <Separator className="my-1.5" />
-                <Row label="Total" value={`$${booking.total}`} bold />
+              <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
+                <div className="space-y-1 text-[13px]">
+                  <Row label="Subtotal" value={`$${booking.subTotal}`} />
+                  {Number(booking.discountTotal) > 0 ? (
+                    <Row
+                      label={booking.coupon ? `Discount (${booking.coupon.redeemCode})` : "Discount"}
+                      value={`-$${booking.discountTotal}`}
+                    />
+                  ) : null}
+                  <Separator className="my-1.5" />
+                  <Row label="Total" value={`$${booking.total}`} bold />
+                </div>
               </div>
             </Section>
 
@@ -164,15 +215,42 @@ export function BookingDetailDialog({
               {booking.createdByName ? ` by ${booking.createdByName}` : ""}
               {booking.updatedByName ? ` · edited by ${booking.updatedByName}` : ""}
             </p>
-            {onEdit && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
-              <Button variant="outline" size="sm" onClick={() => onEdit(booking.id)}>
-                <Pencil className="h-3.5 w-3.5" />
-                Edit Booking
-              </Button>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {booking.status === "confirmed" ? (
+                <Button variant="outline" size="sm" onClick={() => setConfirmingCancel(true)}>
+                  Cancel Booking
+                </Button>
+              ) : null}
+              {onEdit && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
+                <Button variant="outline" size="sm" onClick={() => onEdit(booking.id)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  Edit Booking
+                </Button>
+              ) : null}
+            </div>
           </DialogFooter>
         ) : null}
 
+        {/* Nested inside DialogContent, not a sibling of it — a sibling would sit
+            behind the open dialog's own focus trap (same rule confirm-close.tsx
+            documents for the discard-changes prompt). */}
+        <AlertDialog open={confirmingCancel} onOpenChange={setConfirmingCancel}>
+          <AlertDialogContent nested>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel booking {booking?.no}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This frees the slot for rebooking. No refund is issued automatically — use a manual credit
+                adjustment on the customer&apos;s ledger if one is owed.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep Booking</AlertDialogCancel>
+              <AlertDialogAction onClick={handleCancel} disabled={cancelling}>
+                {cancelling ? "Cancelling…" : "Cancel Booking"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>
   );
@@ -181,9 +259,9 @@ export function BookingDetailDialog({
 function DetailSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-        {map([0, 1, 2, 3], (i) => (
-          <div key={i} className="space-y-1.5 border-b border-[#F0EEE9] py-2">
+      <div className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
+        {map([0, 1, 2, 3, 5, 6], (i) => (
+          <div key={i} className={`space-y-1.5 border-b border-[#F0EEE9] py-2 ${i === 0 ? "sm:col-span-3" : ""}`}>
             <Skeleton className="h-3 w-16" />
             <Skeleton className="h-4 w-32" />
           </div>
@@ -208,9 +286,19 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Fact({ label, value, hint }: { label: string; value: string; hint?: string | null }) {
+function Fact({
+  label,
+  value,
+  hint,
+  className,
+}: {
+  label: string;
+  value: string;
+  hint?: string | null;
+  className?: string;
+}) {
   return (
-    <div className="border-b border-[#F0EEE9] py-2">
+    <div className={`border-b border-[#F0EEE9] py-2 ${className ?? ""}`}>
       <div className="text-[11.5px] text-[#8A8598]">{label}</div>
       <div className="mt-0.5 text-[13.5px] text-[#3A382F]">{value}</div>
       {hint ? <div className="text-[11.5px] text-[#8A8598]">{hint}</div> : null}

@@ -1,11 +1,19 @@
 import { z } from "zod";
 import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
-import { hhmmToDate, dateToHHMM } from "@/lib/time";
+import { hhmmToDate, dateToHHMM, floorToHour } from "@/lib/time";
 import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
 import type { Prisma } from "@prisma/client";
 
 export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled", "expired", "failed"] as const;
+
+/** Every entry in `hours` is a 30-minute reservation unit, not a full clock hour —
+ *  a booking for the 6:00 hour is `["18:00", "18:30"]`, not `["18:00"]`. This is what
+ *  lets a session start or end on the half hour and lets two different customers
+ *  split one clock hour between them. `CourtSlot` (the admin's rate/open-close
+ *  config) stays hourly; each half-hour entry is priced against its containing
+ *  hour's `CourtSlot` at half that hour's rate — see `priceBooking`. */
+const HALF_HOUR_FRACTION = 0.5;
 
 /** Staff walk-in booking — speed over completeness (per design review, Pass 3):
  * only customer + court/time are required. Payment is not collected here; the
@@ -15,7 +23,9 @@ export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled
 export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
-  hours: z.array(z.string().regex(/^\d{2}:\d{2}$/)).min(1, "Select at least one hour"),
+  hours: z
+    .array(z.string().regex(/^\d{2}:(00|30)$/, "Sessions start and end on the hour or half hour"))
+    .min(1, "Select at least one half-hour block"),
   pricingMode: z.enum(PRICING_MODES),
   rateTier: z.enum(RATE_TIERS).optional(),
   customerId: z.string().min(1, "Select a customer"),
@@ -33,10 +43,12 @@ export class BookingError extends Error {
   }
 }
 
-/** Whether the court type is open at this hour — shared by every court of that type. */
+/** Whether the court type is open during this half-hour block — `CourtSlot` stays
+ *  hourly, so a block's containing clock hour is what's actually looked up; both
+ *  halves of an hour share the same slot row. */
 function isHourOpen(tx: Prisma.TransactionClient, courtTypeId: bigint, hour: string) {
   return tx.courtSlot.findFirst({
-    where: { courtTypeId, isActive: true, status: "open", hour: hhmmToDate(hour) },
+    where: { courtTypeId, isActive: true, status: "open", hour: hhmmToDate(floorToHour(hour)) },
   });
 }
 
@@ -54,8 +66,9 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
   const rateTier = input.rateTier ?? defaultRateTierForDate(date);
   const modeLabel = pricingMode === "per_person" ? "per-person" : "full-court";
 
-  // Each hour carries its own price, so the rate is resolved per slot rather than
-  // once for the whole booking — peak and off-peak hours can differ.
+  // Each half-hour block carries its own price, resolved from its containing hour's
+  // slot rather than once for the whole booking — peak and off-peak hours can differ,
+  // and two half-hour blocks in the same hour resolve to the same slot/rate.
   const resolved = await Promise.all(
     map(input.hours, async (hour) => {
       const slot = await isHourOpen(prisma, court.courtTypeId, hour);
@@ -76,8 +89,11 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
     throw new BookingError(`${dateToHHMM(blocked.hour)} is blocked for maintenance.`, 409);
   }
 
+  // Each entry in `input.hours` is a 30-minute block, so it costs half its hour's
+  // rate — a full clock hour is two entries, each billed at half, summing to the
+  // hour's full rate.
   const perSlotAmount = (rate: Prisma.Decimal) =>
-    pricingMode === "per_person" ? Number(rate) * input.peopleCount : Number(rate);
+    (pricingMode === "per_person" ? Number(rate) * input.peopleCount : Number(rate)) * HALF_HOUR_FRACTION;
 
   return {
     rateTier,

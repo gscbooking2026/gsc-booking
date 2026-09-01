@@ -17,6 +17,71 @@ export function hhmmTo12Hour(hhmm: string): string {
   return `${display}:${m.toString().padStart(2, "0")} ${meridiem}`;
 }
 
+/** "HH:MM" → minutes since midnight. */
+export function hhmmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+}
+
+/** Minutes since midnight → "HH:MM". Wraps past 24:00 rather than throwing, since
+ *  callers use this to compute a session's end time before checking it's in range. */
+export function minutesToHHMM(minutes: number): string {
+  const wrapped = ((minutes % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
+  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+}
+
+/** The clock hour a half-hour mark belongs to — "18:30" → "18:00" — used to look up
+ *  the hourly `CourtSlot` a half-hour reservation is priced/opened against. */
+export function floorToHour(hhmm: string): string {
+  return `${hhmm.slice(0, 2)}:00`;
+}
+
+/** "90" → "1h 30m", "30" → "30m", "120" → "2h". Never shows "0m" alongside hours. */
+export function formatDurationMinutes(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h`;
+  return `${h}h ${m}m`;
+}
+
+/** The session lengths a booking can be made for, customer-facing and walk-in alike. */
+export const SESSION_DURATIONS_MINUTES = [30, 60, 90, 120, 150, 180] as const;
+export type SessionDurationMinutes = (typeof SESSION_DURATIONS_MINUTES)[number];
+
+/** Expands a start time + duration into the half-hour marks it occupies — e.g.
+ *  ("18:30", 90) → ["18:30", "19:00", "19:30"]. This is how a chosen session becomes
+ *  the `hours` array both booking surfaces submit; each mark is one `BookingSlot` row. */
+export function halfHoursFromStart(startTime: string, durationMinutes: number): string[] {
+  const start = hhmmToMinutes(startTime);
+  const count = durationMinutes / 30;
+  return Array.from({ length: count }, (_, i) => minutesToHHMM(start + i * 30));
+}
+
+/** Collapses a booking's half-hour marks into readable range(s) — contiguous marks
+ *  merge into "6:00 PM – 7:30 PM" instead of listing every half-hour individually,
+ *  which reads as broken once a session runs longer than an hour. A gap (a booking
+ *  holding two separate stretches of time) starts a new comma-separated range. */
+export function formatHourRanges(hours: string[]): string {
+  const sorted = [...hours].sort();
+  const ranges: { startMin: number; endMin: number }[] = [];
+  for (const hour of sorted) {
+    const startMin = hhmmToMinutes(hour);
+    const endMin = startMin + 30;
+    const last = ranges[ranges.length - 1];
+    if (last && last.endMin === startMin) {
+      last.endMin = endMin;
+    } else {
+      ranges.push({ startMin, endMin });
+    }
+  }
+  return ranges
+    .map((r) => `${hhmmTo12Hour(minutesToHHMM(r.startMin))} – ${hhmmTo12Hour(minutesToHHMM(r.endMin))}`)
+    .join(", ");
+}
+
 /** Formats a timestamp for a "Created At" / "Updated At" table column. */
 export function dateToShortDate(value: Date | string | null): string {
   if (!value) return "—";

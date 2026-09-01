@@ -1,7 +1,8 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { filter, includes, map, sortBy, sumBy } from "lodash-es";
+import { filter, includes, map, some, sortBy, sumBy, without } from "lodash-es";
+import { SESSION_DURATIONS_MINUTES, formatDurationMinutes, formatHourRanges, halfHoursFromStart } from "@/lib/time";
 import useSWR from "swr";
 import { toast } from "sonner";
 import {
@@ -53,10 +54,12 @@ import {
   type SlotHour,
   type Snapshot,
   SlotButton,
+  cellHalfHours,
   formatHour,
   groupByBranch,
   isPastHour,
   localDateString,
+  mergeAdjacentCells,
   useNow,
 } from "./shared";
 
@@ -94,10 +97,11 @@ type Selection = {
   hours: string[];
 };
 
-/** "6:00 PM, 7:00 PM, 8:00 PM" — the hours spelled out rather than counted, so staff
- *  can check the selection against what the customer asked for before committing. */
+/** "6:00 PM – 8:00 PM" — the range spelled out rather than every half-hour mark
+ *  listed individually, so staff can check the selection against what the customer
+ *  asked for before committing. */
 function formatHourList(hours: string[]) {
-  return map(hours, (h) => formatHour(h).full).join(", ");
+  return formatHourRanges(hours);
 }
 
 export function LiveCourtsClient() {
@@ -115,9 +119,13 @@ export function LiveCourtsClient() {
   const [bookSlot, setBookSlot] = useState<{ branchId: string; courtId: string; hours: string[] } | null>(null);
   const [detailBookingId, setDetailBookingId] = useState<string | null>(null);
   const [editBookingId, setEditBookingId] = useState<string | null>(null);
-  // Hours rather than one hour: the same dialog blocks a whole selection, with one
-  // reason covering the lot — a net being replaced takes the evening, not an hour.
-  const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; hours: string[] } | null>(null);
+  // Booking selection is a single start slot (duration lives in the walk-in
+  // drawer), but a maintenance block still needs to cover a whole evening in one
+  // action — a net being replaced takes hours, not one half-hour — so the block
+  // dialog gets its own duration picker starting from the clicked slot.
+  const [blockTarget, setBlockTarget] = useState<{ courtId: string; code: string; startHour: string } | null>(null);
+  const [blockDuration, setBlockDuration] = useState(60);
+  const blockHours = blockTarget ? halfHoursFromStart(blockTarget.startHour, blockDuration) : [];
   const [blockReason, setBlockReason] = useState("");
   const blockCloseGuard = useConfirmClose(() => setBlockTarget(null));
   const [saving, setSaving] = useState(false);
@@ -153,7 +161,14 @@ export function LiveCourtsClient() {
   const refreshing = isValidating && !loading;
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
-  const courtGroups = useMemo(() => groupByBranch(courts), [courts]);
+  // The snapshot itself is always the raw half-hour breakdown (every start mark,
+  // for the walk-in drawer's own picker); the board is the one place that wants
+  // adjacent same-status halves collapsed back into a single 60-minute cell.
+  const displayCourts = useMemo(
+    () => map(courts, (c) => ({ ...c, hours: mergeAdjacentCells(c.hours) })),
+    [courts],
+  );
+  const courtGroups = useMemo(() => groupByBranch(displayCourts), [displayCourts]);
   const summary = data?.summary;
   // The server counts every open hour on the date; "Available Now" means the ones
   // staff can still sell, so elapsed hours come back off the total here — otherwise
@@ -163,7 +178,10 @@ export function LiveCourtsClient() {
     const past = sumBy(courts, (court) =>
       court.status !== "active"
         ? 0
-        : filter(court.hours, (h) => !h.booking && !h.block && isPastHour(date, h.hour, now)).length,
+        : sumBy(
+            filter(court.hours, (h) => !h.booking && !h.block && isPastHour(date, h.hour, now, h.durationMinutes)),
+            (h) => h.durationMinutes / 30,
+          ),
     );
     return summary.availableSlotsToday - past;
   }, [summary, courts, date, now]);
@@ -204,7 +222,7 @@ export function LiveCourtsClient() {
     if (!blockTarget) return;
     setSaving(true);
     const failures: string[] = [];
-    for (const hour of blockTarget.hours) {
+    for (const hour of blockHours) {
       const res = await fetch("/api/admin/court-slot-blocks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -223,7 +241,7 @@ export function LiveCourtsClient() {
     setSaving(false);
     mutate();
 
-    const blocked = blockTarget.hours.length - failures.length;
+    const blocked = blockHours.length - failures.length;
     if (failures.length) {
       toast.error(`Couldn't block ${failures.join(", ")}.`);
       // Leave the dialog open on a total failure so the reason staff typed survives.
@@ -232,8 +250,8 @@ export function LiveCourtsClient() {
     if (blocked > 0) {
       toast.success(
         blocked === 1
-          ? `${blockTarget.code} at ${formatHour(blockTarget.hours[0]).full} blocked for maintenance.`
-          : `${blocked} hours on ${blockTarget.code} blocked for maintenance.`,
+          ? `${blockTarget.code} at ${formatHour(blockHours[0]).full} blocked for maintenance.`
+          : `${formatDurationMinutes(blocked * 30)} on ${blockTarget.code} blocked for maintenance.`,
       );
     }
     setBlockTarget(null);
@@ -264,7 +282,7 @@ export function LiveCourtsClient() {
       toast.success(
         released === 1
           ? `${selection.code} at ${formatHour(selection.hours[0]).full} is open again.`
-          : `${released} hours on ${selection.code} are open again.`,
+          : `${formatDurationMinutes(released * 30)} on ${selection.code} are open again.`,
       );
     }
     clearSelection();
@@ -274,29 +292,53 @@ export function LiveCourtsClient() {
     setSelection(null);
   }
 
+  /** A cell counts as selected only once every half-hour it represents is — a merged
+   *  60-minute cell is really two reservation units, and a click has to act on both
+   *  or the booking it produces would silently be missing half an hour. */
   function isSelected(court: CourtSnapshot, slot: SlotHour) {
-    return selection?.courtId === court.id && includes(selection.hours, slot.hour);
+    if (selection?.courtId !== court.id) return false;
+    return cellHalfHours(slot).every((h) => includes(selection.hours, h));
   }
 
-  /** Adds or removes an hour. Picking an hour on another court — or of the other kind
-   *  — starts a fresh selection there: a booking covers one court, and releasing a
-   *  block is not something you can do to a free hour. */
+  /**
+   * An open cell is a single start-slot pick, not a range: duration is now chosen
+   * in the walk-in drawer (and, for a maintenance block, in the dialog's own
+   * duration picker), so clicking a new open cell replaces the pick rather than
+   * building up a multi-hour selection — clicking the picked cell again clears it.
+   *
+   * A blocked cell (releasing an existing maintenance hold) has no downstream
+   * duration step, so it keeps the old multi-select-and-toggle behaviour: staff
+   * pick out exactly the rows they want to release, together, in one action.
+   * Picking a cell on another court — or of the other kind — starts a fresh
+   * selection there, same as before.
+   */
   function toggleSelected(court: CourtSnapshot, slot: SlotHour) {
     const kind = slot.block ? "blocked" : "open";
+    const cellHours = cellHalfHours(slot);
+
+    if (kind === "open") {
+      setSelection((current) => {
+        const alreadyPicked =
+          current?.courtId === court.id &&
+          current.kind === "open" &&
+          current.hours.length === cellHours.length &&
+          cellHours.every((h) => includes(current.hours, h));
+        return alreadyPicked ? null : { courtId: court.id, code: court.code, branchId: court.branch.id, kind, hours: cellHours };
+      });
+      return;
+    }
+
     setSelection((current) => {
       if (!current || current.courtId !== court.id || current.kind !== kind) {
-        return { courtId: court.id, code: court.code, branchId: court.branch.id, kind, hours: [slot.hour] };
+        return { courtId: court.id, code: court.code, branchId: court.branch.id, kind, hours: cellHours };
       }
-      const hours = includes(current.hours, slot.hour)
-        ? filter(current.hours, (h) => h !== slot.hour)
-        : sortBy([...current.hours, slot.hour]);
+      const anySelected = some(cellHours, (h) => includes(current.hours, h));
+      const hours = anySelected ? without(current.hours, ...cellHours) : sortBy([...current.hours, ...cellHours]);
       return hours.length ? { ...current, hours } : null;
     });
   }
 
   function handleSlotClick(court: CourtSnapshot, slot: SlotHour) {
-    const time = formatHour(slot.hour).full;
-
     // Opening a booking comes first and is never gated: an hour that has passed, or a
     // court since taken out of service, doesn't make its booking any less viewable.
     if (slot.booking) {
@@ -311,11 +353,9 @@ export function LiveCourtsClient() {
       return;
     }
 
-    if (isPastHour(date, slot.hour, now)) {
-      toast.error(`${time} has already passed — pick a later hour.`);
-      return;
-    }
-
+    // A past hour is still selectable — staff make backdated/corrective bookings
+    // against it often enough that blocking the click was more friction than
+    // protection. The board still greys it out so it reads as already elapsed.
     toggleSelected(court, slot);
   }
 
@@ -329,7 +369,10 @@ export function LiveCourtsClient() {
   function blockSelection() {
     if (!selection) return;
     setBlockReason("");
-    setBlockTarget({ courtId: selection.courtId, code: selection.code, hours: selection.hours });
+    // Start the dialog's duration at whatever the clicked cell itself spans (30 or
+    // 60 minutes) — staff extend it from there if the maintenance covers more.
+    setBlockDuration(selection.hours.length * 30);
+    setBlockTarget({ courtId: selection.courtId, code: selection.code, startHour: selection.hours[0] });
   }
 
   return (
@@ -492,16 +535,26 @@ export function LiveCourtsClient() {
                     {court.hours.length === 0 ? (
                       <p className="text-[12px] text-muted-foreground">No hours configured for this date.</p>
                     ) : (
-                      <div className="grid grid-cols-4 gap-[5px]">
+                      // flex-wrap rather than a fixed grid: a 60-minute cell takes a
+                      // quarter-row (4 across), a 30-minute cell takes an eighth — so
+                      // a split hour's two halves sit side by side under the same
+                      // column width a merged hour would take, and the row still wraps
+                      // every 4 hours' worth regardless of how many are split.
+                      <div className="flex flex-wrap gap-[5px]">
                         {map(court.hours, (h) => (
-                          <SlotButton
+                          <div
                             key={h.hour}
-                            slot={h}
-                            offline={court.status !== "active"}
-                            past={isPastHour(date, h.hour, now)}
-                            selected={isSelected(court, h)}
-                            onClick={() => handleSlotClick(court, h)}
-                          />
+                            style={{ flexBasis: h.durationMinutes === 60 ? "calc(25% - 3.75px)" : "calc(12.5% - 4.375px)" }}
+                            className="shrink-0 grow-0"
+                          >
+                            <SlotButton
+                              slot={h}
+                              offline={court.status !== "active"}
+                              past={isPastHour(date, h.hour, now, h.durationMinutes)}
+                              selected={isSelected(court, h)}
+                              onClick={() => handleSlotClick(court, h)}
+                            />
+                          </div>
                         ))}
                       </div>
                     )}
@@ -513,7 +566,7 @@ export function LiveCourtsClient() {
         </div>
       ) : (
         <AvailabilityGrid
-          courts={courts}
+          courts={displayCourts}
           date={date}
           now={now}
           onSlotClick={handleSlotClick}
@@ -531,7 +584,7 @@ export function LiveCourtsClient() {
           <div className="pointer-events-auto flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-x-6 gap-y-3 rounded-2xl border border-border bg-card px-6 py-4 shadow-[0_16px_44px_-14px_rgba(0,0,0,0.4)]">
             <div className="min-w-0">
               <div className="text-[16px] font-bold leading-tight">
-                {selection.code} · {selection.hours.length} {selection.hours.length === 1 ? "hour" : "hours"}{" "}
+                {selection.code} · {formatDurationMinutes(selection.hours.length * 30)}{" "}
                 {selection.kind === "blocked" ? "blocked" : "selected"}
               </div>
               <div className="mt-1 truncate text-[13px] leading-tight text-muted-foreground">
@@ -595,6 +648,7 @@ export function LiveCourtsClient() {
           setDetailBookingId(null);
           setEditBookingId(id);
         }}
+        onCancelled={mutate}
       />
 
       {/* Same full-screen splash the route-level loading.tsx shows, reused for the
@@ -611,13 +665,30 @@ export function LiveCourtsClient() {
           <DialogHeader>
             <DialogTitle>Block slot for maintenance</DialogTitle>
             <DialogDescription>
-              {blockTarget
-                ? `${blockTarget.code} · ${formatDateLabel(date)} at ${formatHourList(blockTarget.hours)}`
-                : ""}{" "}
-              — {blockTarget && blockTarget.hours.length > 1 ? "these hours stop" : "this hour stops"} accepting new
-              bookings. It won&apos;t take the whole court offline.
+              {blockTarget ? `${blockTarget.code} · ${formatDateLabel(date)} at ${formatHourList(blockHours)}` : ""}{" "}
+              — this window stops accepting new bookings. It won&apos;t take the whole court offline.
             </DialogDescription>
           </DialogHeader>
+          <div className="grid gap-2">
+            <Label>Duration</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {SESSION_DURATIONS_MINUTES.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setBlockDuration(d)}
+                  className={cn(
+                    "min-h-8 rounded-md border px-2.5 text-[12px] font-semibold",
+                    blockDuration === d
+                      ? "border-brand-blue bg-brand-blue text-white"
+                      : "border-border text-foreground hover:bg-muted",
+                  )}
+                >
+                  {formatDurationMinutes(d)}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="grid gap-2">
             <Label htmlFor="block-reason">Reason (optional)</Label>
             <Input
@@ -753,9 +824,10 @@ function SlotsToolbar({
           <LegendSwatch className="border border-border bg-muted" label="Hour passed" />
         </div>
         <p className="mt-1.5 leading-snug">
-          Each square is one hour on that court. Click the hours the customer wants — as many as you like on one
-          court — and the bar at the bottom books or blocks them together. Click a booked slot to open its booking;
-          hours that have already passed can&apos;t be sold, but their bookings still open.
+          Each square is one hour on that court — split into two half-hour squares whenever a session doesn&apos;t
+          fill the whole hour. Click the time the customer wants to start; the bar at the bottom books it (duration
+          comes next, in the booking form) or blocks it for maintenance. Click a booked slot to open its booking;
+          time that has already passed can&apos;t be sold, but its bookings still open.
         </p>
       </div>
 

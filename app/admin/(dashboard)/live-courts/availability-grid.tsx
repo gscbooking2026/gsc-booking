@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { map, sortBy, uniq } from "lodash-es";
+import { groupBy, map, sortBy, uniq } from "lodash-es";
+import { floorToHour } from "@/lib/time";
 import { type CourtSnapshot, type SlotHour, SlotButton, formatHour, groupByBranch, isPastHour } from "./shared";
 
 export function AvailabilityGrid({
@@ -25,8 +26,13 @@ export function AvailabilityGrid({
   // branch: each branch gets its own table below, and a shared column set (plus
   // table-fixed, so widths don't follow each table's own content) is what keeps
   // those tables reading as one timeline instead of drifting out of step.
+  //
+  // Columns are one per clock hour, not per cell — a hour split into two 30-minute
+  // cells on one court still gets a single column, with both halves rendered
+  // side by side inside it, so the table stays aligned across courts even when
+  // some have a split hour and others don't.
   const hourColumns = useMemo(
-    () => sortBy(uniq(courts.flatMap((c) => map(c.hours, (h) => h.hour)))),
+    () => sortBy(uniq(courts.flatMap((c) => map(c.hours, (h) => floorToHour(h.hour))))),
     [courts],
   );
 
@@ -60,7 +66,7 @@ export function AvailabilityGrid({
               </thead>
               <tbody>
                 {map(branch.courts, (court) => {
-                  const byHour = new Map(map(court.hours, (h) => [h.hour, h] as const));
+                  const cellsByHour = groupBy(court.hours, (h) => floorToHour(h.hour));
                   // No per-row rate: every cell carries its own price now, and one
                   // figure taken from the first hour would contradict the cells beside
                   // it on a court whose peak and off-peak rates differ.
@@ -80,20 +86,29 @@ export function AvailabilityGrid({
                         )}
                       </td>
                       {map(hourColumns, (hour) => {
-                        const slot = byHour.get(hour);
-                        if (!slot) {
+                        const cells = cellsByHour[hour];
+                        if (!cells) {
                           return <td key={hour} className="h-9 rounded-md" aria-hidden />;
                         }
+                        // A split hour renders both 30-minute halves side by side in
+                        // the one column, each independently clickable/selectable —
+                        // same mechanics as the Court view's flex-wrap cells.
                         return (
                           <td key={hour} className="p-0">
-                            <SlotButton
-                              slot={slot}
-                              dense
-                              offline={offline}
-                              past={isPastHour(date, hour, now)}
-                              selected={isSelected?.(court, slot)}
-                              onClick={() => onSlotClick(court, slot)}
-                            />
+                            <div className="flex h-9 gap-px">
+                              {map(cells, (slot) => (
+                                <div key={slot.hour} className="min-w-0 flex-1">
+                                  <SlotButton
+                                    slot={slot}
+                                    dense
+                                    offline={offline}
+                                    past={isPastHour(date, slot.hour, now, slot.durationMinutes)}
+                                    selected={isSelected?.(court, slot)}
+                                    onClick={() => onSlotClick(court, slot)}
+                                  />
+                                </div>
+                              ))}
+                            </div>
                           </td>
                         );
                       })}

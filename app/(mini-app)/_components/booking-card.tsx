@@ -1,7 +1,7 @@
 "use client";
 
 import { StatusPill } from "./status-pill";
-import { hhmmTo12Hour } from "@/lib/time";
+import { formatHourRanges } from "@/lib/time";
 import type { CustomerBooking } from "../_lib/types";
 
 /** Bordered, not shadowed — the Padel Pro component style Round 6 locked in. */
@@ -30,7 +30,7 @@ export function BookingCard({
             {booking.courtType} · {booking.courtCode}
           </p>
           <p className="mt-0.5 text-[12.5px] text-[#6B685F]">
-            {date} · {booking.hours.map(hhmmTo12Hour).join(", ")}
+            {date} · {formatHourRanges(booking.hours)}
           </p>
           <p className="mt-0.5 text-[12.5px] text-[#6B685F]">{booking.branchName}</p>
         </div>
