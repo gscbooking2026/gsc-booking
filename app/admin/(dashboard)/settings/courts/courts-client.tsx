@@ -228,7 +228,7 @@ export function CourtsClient() {
 
       {!isLoading && !optionsLoading && !readyToCreate ? (
         <p className="mb-4 text-[12.5px] text-[#B5731B]">
-          Add at least one Branch, Court Type and Game before creating a court.
+          Add at least one Branch, Court Type and Sport before creating a court.
         </p>
       ) : null}
 
@@ -262,7 +262,7 @@ export function CourtsClient() {
                 <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
                 <SortableHead sort={sort} sortKey="type">Type</SortableHead>
                 <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
-                <SortableHead sort={sort} sortKey="game">Game</SortableHead>
+                <SortableHead sort={sort} sortKey="game">Sport</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -395,10 +395,10 @@ export function CourtsClient() {
               />
             </div>
             <div className="space-y-1.5">
-              <Label required>Game</Label>
+              <Label required>Sport</Label>
               {games.length === 0 ? (
                 <p className="rounded-lg border border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
-                  Add at least one Game first.
+                  Add at least one Sport first.
                 </p>
               ) : (
                 <Select
@@ -407,7 +407,7 @@ export function CourtsClient() {
                   items={Object.fromEntries(map(games, (g) => [g.id, g.name]))}
                 >
                   <SelectTrigger className="w-full">
-                    <SelectValue placeholder="Select a game" />
+                    <SelectValue placeholder="Select a sport" />
                   </SelectTrigger>
                   <SelectContent>
                     {map(games, (g) => (
@@ -466,7 +466,7 @@ export function CourtsClient() {
 function courtFields(c: Court): ViewField[] {
   return [
     { label: "Code", value: c.code },
-    { label: "Game", value: map(c.games, (g) => g.game.name).join(", ") },
+    { label: "Sport", value: map(c.games, (g) => g.game.name).join(", ") },
     { label: "Branch", value: c.branch.name },
     { label: "Court type", value: c.courtType.name },
     {
