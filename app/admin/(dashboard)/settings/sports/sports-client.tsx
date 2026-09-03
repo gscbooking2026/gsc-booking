@@ -60,9 +60,9 @@ type Game = {
 
 const EMPTY_FORM = { name: "", code: "", internalNote: "" };
 
-export function GamesClient() {
+export function SportsClient() {
   const { data, isLoading, mutate } = useSWR<{ games: Game[] }>("/api/admin/games", fetcher, {
-    onError: () => toast.error("Failed to load games."),
+    onError: () => toast.error("Failed to load sports."),
   });
   const games = data?.games ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
@@ -106,7 +106,7 @@ export function GamesClient() {
       return;
     }
 
-    toast.success(editing ? "Game updated." : "Game created.");
+    toast.success(editing ? "Sport updated." : "Sport created.");
     setDrawerOpen(false);
     mutate();
   }
@@ -120,7 +120,7 @@ export function GamesClient() {
       setDeleteTarget(null);
       return;
     }
-    toast.success("Game deleted.");
+    toast.success("Sport deleted.");
     setDeleteTarget(null);
     mutate();
   }
@@ -130,13 +130,13 @@ export function GamesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${games.length} game${games.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${games.length} sport${games.length === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
           <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
             <Plus className="h-4 w-4" />
-            Add Game
+            Add Sport
           </Button>
         </div>
       </div>
@@ -200,20 +200,20 @@ export function GamesClient() {
               {!isLoading && games.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
-                    No games yet — add the first one.
+                    No sports yet — add the first one.
                   </TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
           </Table>
-          <TablePagination pagination={pagination} label="games" />
+          <TablePagination pagination={pagination} label="sports" />
         </div>
       )}
 
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
-            <SheetTitle>{editing ? "Edit Game" : "Add Game"}</SheetTitle>
+            <SheetTitle>{editing ? "Edit Sport" : "Add Sport"}</SheetTitle>
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
@@ -255,7 +255,7 @@ export function GamesClient() {
             <AlertDialogTitle>Delete &ldquo;{deleteTarget?.name}&rdquo;?</AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget && deleteTarget._count.courts > 0
-                ? `This game is used by ${deleteTarget._count.courts} court(s) and can't be deleted until they're reassigned.`
+                ? `This sport is used by ${deleteTarget._count.courts} court(s) and can't be deleted until they're reassigned.`
                 : "You can restore it later from Deleted Items."}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -272,7 +272,7 @@ export function GamesClient() {
         open={!!viewTarget}
         onOpenChange={(open) => !open && setViewTarget(null)}
         title={viewTarget?.name ?? ""}
-        subtitle="Game"
+        subtitle="Sport"
         onDelete={() => {
           setDeleteTarget(viewTarget);
           setViewTarget(null);
