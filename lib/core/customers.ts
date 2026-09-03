@@ -41,6 +41,7 @@ const optionalText = (max = 255) =>
 
 export const customerInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(255),
+  username: optionalText(),
   telegramId: optionalText(),
   phone: optionalText(),
   email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().nullable(),
@@ -69,6 +70,7 @@ function toDateOnly(value: string | null | undefined) {
 function toData(input: CustomerInput) {
   return {
     name: input.name,
+    username: input.username ?? null,
     telegramId: input.telegramId ?? null,
     phone: input.phone ?? null,
     email: input.email || null,
