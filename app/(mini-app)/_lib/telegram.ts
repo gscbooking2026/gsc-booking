@@ -7,15 +7,27 @@
  * lib/auth/customer-auth.ts verifies against the bot token. Everything else
  * here is chrome (viewport, haptics).
  */
-interface TelegramWebApp {
+export interface TelegramUser {
+  id: number;
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+  photo_url?: string;
+}
+
+export interface TelegramWebApp {
   initData: string;
-  initDataUnsafe?: { user?: { id: number; first_name?: string; username?: string } };
+  initDataUnsafe?: { user?: TelegramUser };
   colorScheme: "light" | "dark";
+  platform?: string;
+  version?: string;
   ready(): void;
   expand(): void;
   setHeaderColor(color: string): void;
   setBackgroundColor(color: string): void;
-  HapticFeedback?: { impactOccurred(style: "light" | "medium" | "heavy"): void };
+  HapticFeedback?: {
+    impactOccurred(style: "light" | "medium" | "heavy"): void;
+  };
 }
 
 declare global {
@@ -33,10 +45,18 @@ export function getInitData(): string | null {
   return getWebApp()?.initData || null;
 }
 
-export function getTelegramFirstName(): string | null {
-  return getWebApp()?.initDataUnsafe?.user?.first_name ?? null;
+/** initDataUnsafe is unsigned — fine for display (avatar, username), never for auth. */
+export function getTelegramUser(): TelegramUser | null {
+  return getWebApp()?.initDataUnsafe?.user ?? null;
 }
 
 export function haptic(style: "light" | "medium" | "heavy" = "light"): void {
   getWebApp()?.HapticFeedback?.impactOccurred(style);
 }
+
+/** Set by the <Script> tag's onLoad/onError in TelegramProvider, so a broken
+ *  launch context can be told apart from a broken script load if needed. */
+export const telegramScriptState: {
+  status: "pending" | "loaded" | "error";
+  error?: string;
+} = { status: "pending" };

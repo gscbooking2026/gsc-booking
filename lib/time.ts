@@ -48,13 +48,16 @@ export function formatDurationMinutes(totalMinutes: number): string {
 }
 
 /** The session lengths a booking can be made for, customer-facing and walk-in alike. */
-export const SESSION_DURATIONS_MINUTES = [30, 60, 90, 120, 150, 180] as const;
+export const SESSION_DURATIONS_MINUTES = [60, 90, 120, 150, 180] as const;
 export type SessionDurationMinutes = (typeof SESSION_DURATIONS_MINUTES)[number];
 
 /** Expands a start time + duration into the half-hour marks it occupies — e.g.
  *  ("18:30", 90) → ["18:30", "19:00", "19:30"]. This is how a chosen session becomes
  *  the `hours` array both booking surfaces submit; each mark is one `BookingSlot` row. */
-export function halfHoursFromStart(startTime: string, durationMinutes: number): string[] {
+export function halfHoursFromStart(
+  startTime: string,
+  durationMinutes: number,
+): string[] {
   const start = hhmmToMinutes(startTime);
   const count = durationMinutes / 30;
   return Array.from({ length: count }, (_, i) => minutesToHHMM(start + i * 30));
@@ -78,7 +81,10 @@ export function formatHourRanges(hours: string[]): string {
     }
   }
   return ranges
-    .map((r) => `${hhmmTo12Hour(minutesToHHMM(r.startMin))} – ${hhmmTo12Hour(minutesToHHMM(r.endMin))}`)
+    .map(
+      (r) =>
+        `${hhmmTo12Hour(minutesToHHMM(r.startMin))} – ${hhmmTo12Hour(minutesToHHMM(r.endMin))}`,
+    )
     .join(", ");
 }
 

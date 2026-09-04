@@ -29,6 +29,9 @@ export type AvailableCourt = {
   branch: { id: string; name: string };
   courtType: { id: string; name: string };
   game: { id: string; name: string } | null;
+  /** One-line location note ("Nearest the entrance") shown under the court
+   *  name in Duration & Courts — not modeled server-side yet. */
+  descriptor?: string;
   hours: AvailableHour[];
 };
 
@@ -36,6 +39,17 @@ export type AvailabilityResponse = {
   date: string;
   courts: AvailableCourt[];
   courtTypes: { id: string; name: string }[];
+};
+
+export type VenueSummary = {
+  branch: {
+    id: string;
+    name: string;
+    address: string | null;
+    openHour: string; // "HH:MM"
+    closeHour: string; // "HH:MM"
+  };
+  sports: { id: string; name: string; courtCount: number }[];
 };
 
 export type CustomerBooking = {
@@ -49,4 +63,6 @@ export type CustomerBooking = {
   branchName: string;
   hours: string[];
   startsAt: string | null;
+  /** Within the cancellation window (docs/DESIGN.md's "modify/cancel locked" state). */
+  locked: boolean;
 };
