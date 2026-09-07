@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import useSWR from "swr";
 import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
-import { MOCK_BOOKINGS, MOCK_CUSTOMER } from "../_lib/mock-data";
-import type { CustomerBooking } from "../_lib/types";
+import { customerFetcher, customerPost } from "../_lib/api";
+import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
 type Filter = "upcoming" | "past";
 
@@ -15,10 +16,14 @@ const OPEN_STATUSES = ["confirmed", "pending"];
 export function BookingsClient() {
   const [filter, setFilter] = useState<Filter>("upcoming");
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  // Mock-data pass (docs/DESIGN.md → Customer Design System) — local state
-  // standing in for /api/customer/bookings; cancel below mutates it directly
-  // instead of posting to the real endpoint. Swap back once wired for real.
-  const [bookings, setBookings] = useState<CustomerBooking[]>(MOCK_BOOKINGS);
+
+  const { data: me } = useSWR<{ customer: CustomerProfile }>("/api/customer/me", customerFetcher);
+  const { data, mutate } = useSWR<{ bookings: CustomerBooking[] }>(
+    "/api/customer/bookings",
+    customerFetcher,
+    { onError: () => toast.error("Failed to load bookings.") },
+  );
+  const bookings = data?.bookings ?? [];
 
   const isUpcoming = (booking: CustomerBooking) =>
     OPEN_STATUSES.includes(booking.status) &&
@@ -30,20 +35,24 @@ export function BookingsClient() {
 
   async function cancel(booking: CustomerBooking) {
     setCancellingId(booking.id);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    setBookings((prev) =>
-      prev.map((b) => (b.id === booking.id ? { ...b, status: "cancelled" } : b)),
-    );
-    setCancellingId(null);
+    try {
+      await customerPost(`/api/customer/bookings/${booking.id}/cancel`);
+      await mutate();
+      toast.success("Booking cancelled.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to cancel booking.");
+    } finally {
+      setCancellingId(null);
+    }
   }
+
+  if (!me) return null;
 
   return (
     <div>
       <ScreenHeader title="MY" accent="BOOKINGS" />
 
-      <div className="px-5">
-        <BalanceCard balance={MOCK_CUSTOMER.creditBalance} />
-      </div>
+      <BalanceCard balance={me.customer.creditBalance} />
 
       <div className="mt-4 flex gap-2 px-5">
         {(["upcoming", "past"] as Filter[]).map((id) => (
@@ -72,7 +81,11 @@ export function BookingsClient() {
               key={booking.id}
               booking={booking}
               onCancel={cancel}
-              onModify={() => toast("Modifying a booking is coming soon — call the front desk for now.")}
+              onModify={() =>
+                toast(
+                  "Modifying a booking is coming soon — call the front desk for now.",
+                )
+              }
               cancelling={cancellingId === booking.id}
             />
           ))

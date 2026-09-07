@@ -2,12 +2,18 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import useSWR from "swr";
 import { ChevronRight } from "lucide-react";
 import { HomeHeader } from "./_components/home-header";
 import { BookingCard } from "./_components/booking-card";
 import { haptic } from "./_lib/telegram";
 import { useTelegram } from "./_components/telegram-provider";
-import { MOCK_BOOKINGS, MOCK_CUSTOMER, MOCK_VENUE } from "./_lib/mock-data";
+import { customerFetcher } from "./_lib/api";
+import type {
+  CustomerBooking,
+  CustomerProfile,
+  VenueSummary,
+} from "./_lib/types";
 
 const SPORT_PHOTOS: Record<string, string> = {
   badminton: "/brand/photo-courts-interior.jpg",
@@ -15,25 +21,38 @@ const SPORT_PHOTOS: Record<string, string> = {
 };
 
 export function HomeClient() {
-  // Mock-data pass (docs/DESIGN.md → Customer Design System) — swap these
-  // back to the useSWR/customerFetcher calls once the visuals are settled.
-  const me = { customer: MOCK_CUSTOMER };
-  const venue = MOCK_VENUE;
-  const bookings = { bookings: MOCK_BOOKINGS };
+  const { data: me } = useSWR<{ customer: CustomerProfile }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+  const { data: venue } = useSWR<VenueSummary>(
+    "/api/customer/venue",
+    customerFetcher,
+  );
+  const { data: bookings } = useSWR<{ bookings: CustomerBooking[] }>(
+    "/api/customer/bookings",
+    customerFetcher,
+  );
 
   const { user: telegramUser } = useTelegram();
   const telegramFullName = telegramUser
-    ? [telegramUser.first_name, telegramUser.last_name].filter(Boolean).join(" ")
+    ? [telegramUser.first_name, telegramUser.last_name]
+        .filter(Boolean)
+        .join(" ")
     : null;
-  const name = telegramFullName || me.customer.name;
+  const name = telegramFullName || me?.customer.name;
 
-  const nextBooking = bookings.bookings
+  const nextBooking = (bookings?.bookings ?? [])
     .filter(
       (booking) =>
         booking.status === "confirmed" &&
         (!booking.startsAt || new Date(booking.startsAt) >= new Date()),
     )
     .sort((a, b) => (a.startsAt ?? "").localeCompare(b.startsAt ?? ""))[0];
+
+  // Home's header needs the branch + a resolved name before it can render
+  // anything meaningful — bookings can trail in after.
+  if (!venue || !name) return null;
 
   return (
     <div>
@@ -60,7 +79,7 @@ export function HomeClient() {
             {venue.sports.map((sport) => (
               <Link
                 key={sport.id}
-                href={`/book?courtTypeId=${sport.id}`}
+                href={`/book?gameId=${sport.id}`}
                 onClick={() => haptic()}
                 className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
               >

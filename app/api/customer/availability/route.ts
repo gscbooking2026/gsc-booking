@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { map, filter } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
+import { parseIdParam } from "@/lib/params";
 
 /**
  * What's bookable on one date, for the Mini App's court/time picker.
@@ -20,11 +21,19 @@ export async function GET(req: NextRequest) {
   if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
     return NextResponse.json({ error: "Pass a date as YYYY-MM-DD." }, { status: 400 });
   }
-  const courtTypeId = req.nextUrl.searchParams.get("courtTypeId");
+  const ids: Record<"courtTypeId" | "gameId", bigint | undefined> = {
+    courtTypeId: undefined,
+    gameId: undefined,
+  };
+  for (const key of ["courtTypeId", "gameId"] as const) {
+    const raw = req.nextUrl.searchParams.get(key);
+    if (!raw) continue;
+    const parsed = parseIdParam(raw);
+    if (parsed.error) return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+    ids[key] = parsed.id;
+  }
 
-  const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), {
-    courtTypeId: courtTypeId ? BigInt(courtTypeId) : undefined,
-  });
+  const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), ids);
 
   const courts = map(
     // A court under maintenance still appears on the staff board; there is

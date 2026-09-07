@@ -14,13 +14,18 @@ export async function getCustomerVenueSummary() {
   });
   if (!branch) return null;
 
-  const courtTypes = await prisma.courtType.findMany({
+  const games = await prisma.game.findMany({
     where: { deletedAt: null, isActive: true },
     orderBy: { name: "asc" },
     include: {
       _count: {
         select: {
-          courts: { where: { branchId: branch.id, isActive: true, deletedAt: null, status: "active" } },
+          courts: {
+            where: {
+              isActive: true,
+              court: { branchId: branch.id, isActive: true, deletedAt: null, status: "active" },
+            },
+          },
         },
       },
     },
@@ -34,12 +39,12 @@ export async function getCustomerVenueSummary() {
       openHour: dateToHHMM(branch.openHour),
       closeHour: dateToHHMM(branch.closeHour),
     },
-    sports: courtTypes
-      .filter((courtType) => courtType._count.courts > 0)
-      .map((courtType) => ({
-        id: courtType.id.toString(),
-        name: courtType.name,
-        courtCount: courtType._count.courts,
+    sports: games
+      .filter((game) => game._count.courts > 0)
+      .map((game) => ({
+        id: game.id.toString(),
+        name: game.name,
+        courtCount: game._count.courts,
       })),
   };
 }

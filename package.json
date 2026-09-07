@@ -8,6 +8,7 @@
     "build": "prisma generate && prisma migrate deploy && next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "vitest run",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:sample": "tsx prisma/seed-sample.ts",
     "db:reset:sample": "tsx prisma/reset-sample.ts",
@@ -27,6 +28,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
+    "jose": "^6.2.12",
     "lodash-es": "^4.18.1",
     "lucide-react": "^1.33.0",
     "next": "16.3.2",
@@ -53,6 +55,7 @@
     "prisma": "^6.19.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.12",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.0.0"
   }
 }

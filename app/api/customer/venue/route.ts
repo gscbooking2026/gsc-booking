@@ -9,7 +9,10 @@ export async function GET() {
 
   const venue = await getCustomerVenueSummary();
   if (!venue) {
-    return NextResponse.json({ error: "No active branch configured." }, { status: 404 });
+    return NextResponse.json(
+      { error: "No active branch configured." },
+      { status: 404 },
+    );
   }
   return NextResponse.json(venue);
 }
