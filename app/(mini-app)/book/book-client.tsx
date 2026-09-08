@@ -2,15 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import useSWR, { mutate as globalMutate } from "swr";
 import { Check, CreditCard, MapPin, QrCode } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
+import { LoadingSpinner } from "../_components/loading-spinner";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
-import {
-  getMockAvailability,
-  MOCK_CUSTOMER,
-  MOCK_VENUE,
-} from "../_lib/mock-data";
+import { customerFetcher, customerPost } from "../_lib/api";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
@@ -20,15 +18,14 @@ import {
   hhmmToMinutes,
   minutesToHHMM,
 } from "@/lib/time";
-import type { AvailableCourt } from "../_lib/types";
+import type {
+  AvailabilityResponse,
+  AvailableCourt,
+  CustomerProfile,
+  VenueSummary,
+} from "../_lib/types";
 
-type Step = "court" | "duration-courts" | "payment" | "processing" | "booked";
-
-// Client-side only — there is no customer-facing coupon endpoint yet, so this
-// mirrors the flow doc's own example code rather than validating against the
-// real Coupon table (docs/DESIGN.md → Customer Design System, mocking note).
-const DEMO_PROMO_CODE = "GSC2";
-const DEMO_PROMO_DISCOUNT = 2;
+type Step = "court" | "duration-courts" | "payment" | "booked";
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
  *  reused by both court and payment-method selection. */
@@ -53,6 +50,13 @@ function daysFrom(start: string, count: number): string[] {
   });
 }
 
+/** Wall-clock "now" in the viewer's own timezone, as "HH:MM" — same format
+ *  and same local-time basis as a booking hour mark. */
+function nowHHMM(): string {
+  const now = new Date();
+  return `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
+}
+
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-[13px]">
@@ -65,10 +69,10 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 /**
  * The booking wizard, in the 3-step structure docs/DESIGN.md's Customer
  * Design System locks in: Book a Court → Duration & Courts → Payment Method,
- * then Processing (KHQR only) → Booked. Mock-data pass (docs/DESIGN.md →
- * Customer Design System) — reads from `_lib/mock-data.ts` instead of
- * /api/customer/*, and booking submission is a local, simulated confirm.
- * Swap back to the real endpoints once the visuals are settled.
+ * then Booked. Reads real data from /api/customer/* and submits through
+ * POST /api/customer/bookings — one court per booking (the real API doesn't
+ * support multi-court), credits-only payment (KHQR/ABA has no backend yet),
+ * no promo codes (no customer-facing coupon endpoint yet).
  */
 export function BookClient() {
   const router = useRouter();
@@ -87,26 +91,30 @@ export function BookClient() {
   );
   const [startTime, setStartTime] = useState<string | null>(null);
   const [duration, setDuration] = useState(60);
-  const [courtIds, setCourtIds] = useState<string[]>([]);
-
-  const [paymentMethod, setPaymentMethod] = useState<"credits" | "khqr">(
-    "credits",
-  );
-  const [promoInput, setPromoInput] = useState("");
-  const [promoApplied, setPromoApplied] = useState(false);
-  const [promoError, setPromoError] = useState<string | null>(null);
+  const [courtId, setCourtId] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{
-    bookingNos: string[];
-    courts: string[];
+    bookingNo: string;
+    court: string;
     total: number;
   } | null>(null);
 
-  const venue = MOCK_VENUE;
-  const availability = useMemo(() => getMockAvailability(), []);
-  const courtTypes = availability.courtTypes;
+  const { data: me } = useSWR<{ customer: CustomerProfile }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+  const { data: venue } = useSWR<VenueSummary>(
+    "/api/customer/venue",
+    customerFetcher,
+  );
+  const { data: availability } = useSWR<AvailabilityResponse>(
+    date ? `/api/customer/availability?date=${date}` : null,
+    customerFetcher,
+  );
+
+  const courtTypes = availability?.courtTypes ?? [];
   // Nothing picked yet defaults to the first sport, derived during render
   // rather than an effect + setState (no state to "correct" here).
   const activeCourtTypeId = courtTypeId ?? courtTypes[0]?.id ?? null;
@@ -116,7 +124,9 @@ export function BookClient() {
   // Filtered to the chosen sport — the source for time/duration/court eligibility.
   const courts = useMemo(
     () =>
-      availability.courts.filter((c) => c.courtType.id === activeCourtTypeId),
+      (availability?.courts ?? []).filter(
+        (c) => c.courtType.id === activeCourtTypeId,
+      ),
     [availability, activeCourtTypeId],
   );
 
@@ -125,8 +135,16 @@ export function BookClient() {
     for (const court of courts) {
       for (const hour of court.hours) if (hour.available) set.add(hour.hour);
     }
+    // Only today's own marks can be in the past — a future date's hours are
+    // never affected by what time it is right now.
+    if (date === today) {
+      const nowMinutes = hhmmToMinutes(nowHHMM());
+      for (const mark of set) {
+        if (hhmmToMinutes(mark) < nowMinutes) set.delete(mark);
+      }
+    }
     return set;
-  }, [courts]);
+  }, [courts, date, today]);
 
   // Every hourly block in the day, available or not — unavailable ones render
   // muted/disabled rather than being hidden (docs/DESIGN.md → Booking flow).
@@ -160,7 +178,7 @@ export function BookClient() {
   const eligibleCourts = startTime
     ? courts.filter((c) => courtFits(c, startTime, duration))
     : [];
-  const selectedCourts = eligibleCourts.filter((c) => courtIds.includes(c.id));
+  const selectedCourt = eligibleCourts.find((c) => c.id === courtId) ?? null;
 
   function courtTotal(court: AvailableCourt) {
     if (!startTime) return 0;
@@ -172,11 +190,9 @@ export function BookClient() {
     );
   }
 
-  const subtotal = selectedCourts.reduce((sum, c) => sum + courtTotal(c), 0);
-  const discount = promoApplied ? Math.min(DEMO_PROMO_DISCOUNT, subtotal) : 0;
-  const total = subtotal - discount;
+  const total = selectedCourt ? courtTotal(selectedCourt) : 0;
 
-  const branchName = venue.branch.name;
+  const branchName = venue?.branch.name ?? "";
   const contextLine =
     date && startTime
       ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)} · ${branchName}`
@@ -186,14 +202,14 @@ export function BookClient() {
     haptic();
     setCourtTypeId(id);
     setStartTime(null);
-    setCourtIds([]);
+    setCourtId(null);
   }
 
   function pickDate(day: string) {
     haptic();
     setSelectedDate(day);
     setStartTime(null);
-    setCourtIds([]);
+    setCourtId(null);
   }
 
   function pickHourBlock(block: string) {
@@ -204,90 +220,53 @@ export function BookClient() {
       availableMarks.has(mark),
     );
     setStartTime(options[0] ?? null);
-    setCourtIds([]);
+    setCourtId(null);
   }
 
   function pickDuration(minutes: number) {
     haptic();
     setDuration(minutes);
-    setCourtIds([]);
+    setCourtId(null);
   }
 
-  function toggleCourt(id: string) {
+  function selectCourt(id: string) {
     haptic();
-    setCourtIds((prev) =>
-      prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id],
-    );
-  }
-
-  function applyPromo() {
-    haptic();
-    if (promoInput.trim().toUpperCase() === DEMO_PROMO_CODE) {
-      setPromoApplied(true);
-      setPromoError(null);
-    } else {
-      setPromoApplied(false);
-      setPromoError("That code isn't valid.");
-    }
+    setCourtId(id);
   }
 
   async function confirmBooking() {
-    if (!date || !startTime || selectedCourts.length === 0) return;
+    if (!date || !startTime || !selectedCourt) return;
     setSubmitting(true);
     setError(null);
-    // Mock-data pass — no network call, just a brief simulated delay so
-    // "Confirming…" reads as real before the receipt appears.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    const bookingNos = selectedCourts.map(
-      (_, i) => `CS-0007${(13 + i).toString().padStart(2, "0")}`,
-    );
-    setReceipt({
-      bookingNos,
-      courts: selectedCourts.map((c) => c.code),
-      total,
-    });
-    setSubmitting(false);
-    if (paymentMethod === "khqr") {
-      setStep("processing");
-      setTimeout(() => setStep("booked"), 2400);
-    } else {
+    try {
+      const { booking } = await customerPost<{
+        booking: { id: string; no: string };
+      }>("/api/customer/bookings", {
+        courtId: selectedCourt.id,
+        date,
+        hours: halfHoursFromStart(startTime, duration),
+        pricingMode: "full_court",
+      });
+      setReceipt({ bookingNo: booking.no, court: selectedCourt.code, total });
       setStep("booked");
+      globalMutate("/api/customer/bookings");
+      globalMutate("/api/customer/me");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to create booking.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
   function bookAnother() {
     setStep("court");
     setStartTime(null);
-    setCourtIds([]);
-    setPromoInput("");
-    setPromoApplied(false);
-    setPromoError(null);
+    setCourtId(null);
     setReceipt(null);
     setError(null);
   }
 
-  if (step === "processing") {
-    return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center px-8 text-center">
-        <div className="h-16 w-16 animate-spin rounded-full border-[5px] border-[#E5E3F5] border-t-brand-blue" />
-        <h1
-          className="mt-6 inline-block -skew-x-3 text-[22px] leading-tight uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
-        </h1>
-        <p className="mt-2 text-[13px] text-[#6B685F]">
-          Hang tight — we&apos;re verifying your ABA payment. This usually takes
-          a few seconds.
-        </p>
-        {receipt?.bookingNos[0] ? (
-          <p className="card-shadow mt-4 rounded-full border border-[#E1DDD3] bg-white px-4 py-2 text-[11px] text-[#8A8598]">
-            Ref: ABA-{receipt.bookingNos[0].replace("CS-", "")}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
+  if (!me || !venue) return <LoadingSpinner />;
 
   if (step === "booked" && receipt) {
     return (
@@ -308,12 +287,9 @@ export function BookClient() {
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow
-            label="Booking ID"
-            value={receipt.bookingNos.join(", ")}
-          />
+          <SummaryRow label="Booking ID" value={receipt.bookingNo} />
           <SummaryRow label="Branch" value={branchName} />
-          <SummaryRow label="Court" value={receipt.courts.join(", ")} />
+          <SummaryRow label="Court" value={receipt.court} />
           <SummaryRow
             label="Date & Time"
             value={
@@ -324,10 +300,7 @@ export function BookClient() {
             label="Duration"
             value={formatDurationMinutes(duration)}
           />
-          <SummaryRow
-            label="Paid"
-            value={`$${receipt.total.toFixed(2)} (${paymentMethod === "credits" ? "Credits" : "KHQR"})`}
-          />
+          <SummaryRow label="Paid" value={`$${receipt.total.toFixed(2)} (Credits)`} />
         </div>
 
         <div className="mt-6 flex gap-2 px-5 pb-4">
@@ -370,9 +343,7 @@ export function BookClient() {
             ? "BOOK A COURT"
             : step === "duration-courts"
               ? "STEP 2 OF 3"
-              : step === "payment"
-                ? "STEP 3 OF 3"
-                : undefined
+              : "STEP 3 OF 3"
         }
         eyebrow={step === "court" ? undefined : contextLine}
         onBack={
@@ -391,39 +362,43 @@ export function BookClient() {
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Court type
             </p>
-            <div className="flex gap-2">
-              {courtTypes.map((type) => {
-                return (
-                  <button
-                    key={type.id}
-                    onClick={() => pickCourtType(type.id)}
-                    className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[12.5px] font-bold uppercase ${
-                      activeCourtTypeId === type.id
-                        ? "border-brand-blue bg-brand-blue text-white"
-                        : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
-                    }`}
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      width="23"
-                      height="23"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className="lucide lucide-bat-ball-icon lucide-bat-ball"
+            {!availability ? (
+              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : (
+              <div className="flex gap-2">
+                {courtTypes.map((type) => {
+                  return (
+                    <button
+                      key={type.id}
+                      onClick={() => pickCourtType(type.id)}
+                      className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[12.5px] font-bold uppercase ${
+                        activeCourtTypeId === type.id
+                          ? "border-brand-blue bg-brand-blue text-white"
+                          : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
+                      }`}
                     >
-                      <circle cx="18" cy="18" r="4" />
-                      <path d="m4 8 10 10" />
-                      <path d="M20.8 15.2c1.9-3.4 1.4-7.7-1.4-10.6-3.5-3.5-9.1-3.5-12.5 0-4.7 4.7-5.1 6.9-1.4 11.1l-2.9 2.9c-.8.8-.8 2 0 2.8.8.8 2 .8 2.8 0l2.9-2.9c2.6 2.3 4.5 3 6.6 2.1" />
-                    </svg>
-                    {type.name}
-                  </button>
-                );
-              })}
-            </div>
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="23"
+                        height="23"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="lucide lucide-bat-ball-icon lucide-bat-ball"
+                      >
+                        <circle cx="18" cy="18" r="4" />
+                        <path d="m4 8 10 10" />
+                        <path d="M20.8 15.2c1.9-3.4 1.4-7.7-1.4-10.6-3.5-3.5-9.1-3.5-12.5 0-4.7 4.7-5.1 6.9-1.4 11.1l-2.9 2.9c-.8.8-.8 2 0 2.8.8.8 2 .8 2.8 0l2.9-2.9c2.6 2.3 4.5 3 6.6 2.1" />
+                      </svg>
+                      {type.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           <section className="mt-4 px-5">
@@ -473,7 +448,7 @@ export function BookClient() {
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Choose a time
             </p>
-            {!date || !activeCourtTypeId ? (
+            {!date || !activeCourtTypeId || !availability ? (
               <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
             ) : (
               <div className="grid grid-cols-3 gap-2">
@@ -513,7 +488,7 @@ export function BookClient() {
                     onClick={() => {
                       haptic();
                       setStartTime(mark);
-                      setCourtIds([]);
+                      setCourtId(null);
                     }}
                     className={`min-h-11 flex-1 rounded-2xl border text-[12.5px] font-bold ${
                       startTime === mark
@@ -602,12 +577,10 @@ export function BookClient() {
           <section className="mt-5 px-5">
             <div className="flex items-baseline justify-between">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-                Choose courts
+                Choose a court
               </p>
               <p className="text-[11.5px] font-bold text-brand-blue">
-                {selectedCourts.length === 0
-                  ? "None selected"
-                  : selectedCourts.map((c) => c.code).join(", ")}
+                {selectedCourt ? selectedCourt.code : "None selected"}
               </p>
             </div>
             {eligibleCourts.length === 0 ? (
@@ -617,11 +590,11 @@ export function BookClient() {
             ) : (
               <div className="mt-2 space-y-2">
                 {eligibleCourts.map((court) => {
-                  const isSelected = courtIds.includes(court.id);
+                  const isSelected = courtId === court.id;
                   return (
                     <button
                       key={court.id}
-                      onClick={() => toggleCourt(court.id)}
+                      onClick={() => selectCourt(court.id)}
                       className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left ${
                         isSelected
                           ? "border-brand-blue bg-[#F3F5FF]"
@@ -652,7 +625,7 @@ export function BookClient() {
           <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={() => setStep("payment")}
-              disabled={courtIds.length === 0}
+              disabled={!courtId}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               Continue to payment
@@ -669,12 +642,7 @@ export function BookClient() {
             </p>
             <div className="space-y-2">
               <button
-                onClick={() => setPaymentMethod("credits")}
-                className={`card-shadow w-full rounded-2xl border bg-white p-3.5 text-left ${
-                  paymentMethod === "credits"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3]"
-                }`}
+                className="card-shadow w-full rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5 text-left"
               >
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
@@ -685,33 +653,20 @@ export function BookClient() {
                       Credits
                     </span>
                     <p className="text-[11.5px] text-[#6B685F]">
-                      Balance: ${MOCK_CUSTOMER.creditBalance.toFixed(2)}
+                      Balance: ${me.customer.creditBalance.toFixed(2)}
                     </p>
                   </div>
-                  <RadioDot selected={paymentMethod === "credits"} />
+                  <RadioDot selected />
                 </div>
-                {paymentMethod === "credits" ? (
-                  <>
-                    <div className="my-2.5 border-t border-[#E1DDD3]" />
-                    <p className="text-[11px] text-[#8A8598]">
-                      Covers this ${total.toFixed(2)} booking — $
-                      {Math.max(0, MOCK_CUSTOMER.creditBalance - total).toFixed(
-                        2,
-                      )}{" "}
-                      left after
-                    </p>
-                  </>
-                ) : null}
+                <div className="my-2.5 border-t border-[#E1DDD3]" />
+                <p className="text-[11px] text-[#8A8598]">
+                  Covers this ${total.toFixed(2)} booking — $
+                  {Math.max(0, me.customer.creditBalance - total).toFixed(2)}{" "}
+                  left after
+                </p>
               </button>
 
-              <button
-                onClick={() => setPaymentMethod("khqr")}
-                className={`card-shadow w-full rounded-2xl border bg-white p-3.5 text-left ${
-                  paymentMethod === "khqr"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3]"
-                }`}
-              >
+              <div className="card-shadow w-full rounded-2xl border border-[#E1DDD3] bg-white p-3.5 text-left opacity-50">
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
                     <QrCode className="h-4.5 w-4.5 text-brand-blue" />
@@ -721,60 +676,20 @@ export function BookClient() {
                       KHQR / Bank
                     </span>
                     <p className="text-[11.5px] text-[#6B685F]">
-                      Pay via ABA PayWay
+                      Coming soon
                     </p>
                   </div>
-                  <RadioDot selected={paymentMethod === "khqr"} />
                 </div>
-              </button>
+              </div>
             </div>
-          </section>
-
-          <section className="mt-5 px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Promo code
-            </p>
-            <div className="flex gap-2">
-              <input
-                value={promoInput}
-                onChange={(e) => {
-                  setPromoInput(e.target.value);
-                  setPromoError(null);
-                }}
-                placeholder="Enter code (optional)"
-                className="card-shadow min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white px-4 text-[12.5px] text-[#16151F]"
-              />
-              <button
-                onClick={applyPromo}
-                className="min-h-11 shrink-0 rounded-full border border-[#E1DDD3] bg-white px-4 text-[12.5px] font-bold text-[#16151F]"
-              >
-                Apply
-              </button>
-            </div>
-            {promoError ? (
-              <p className="mt-1.5 text-[11.5px] text-danger-text">
-                {promoError}
-              </p>
-            ) : promoApplied ? (
-              <p className="mt-1.5 text-[11.5px] text-positive-text">
-                Code applied — ${discount.toFixed(2)} off.
-              </p>
-            ) : null}
           </section>
 
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-              {selectedCourts.map((court) => (
+              {selectedCourt ? (
                 <SummaryRow
-                  key={court.id}
-                  label={`${court.courtType.name} ${court.code} · ${formatDurationMinutes(duration)}`}
-                  value={`$${courtTotal(court).toFixed(2)}`}
-                />
-              ))}
-              {promoApplied ? (
-                <SummaryRow
-                  label="Promo discount"
-                  value={`-$${discount.toFixed(2)}`}
+                  label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
+                  value={`$${total.toFixed(2)}`}
                 />
               ) : null}
               <SummaryRow label="Branch" value={branchName} />
@@ -802,10 +717,7 @@ export function BookClient() {
             <button
               onClick={confirmBooking}
               disabled={
-                submitting ||
-                selectedCourts.length === 0 ||
-                (paymentMethod === "credits" &&
-                  MOCK_CUSTOMER.creditBalance < total)
+                submitting || !selectedCourt || me.customer.creditBalance < total
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >

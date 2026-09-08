@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
+import { LoadingSpinner } from "../_components/loading-spinner";
 import { customerFetcher, customerPost } from "../_lib/api";
 import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
@@ -46,7 +47,10 @@ export function BookingsClient() {
     }
   }
 
-  if (!me) return null;
+  // Waiting for both together avoids "Nothing here yet" flashing before the
+  // real list has actually arrived — `bookings` alone can't tell "empty" from
+  // "still loading" apart.
+  if (!me || !data) return <LoadingSpinner />;
 
   return (
     <div>

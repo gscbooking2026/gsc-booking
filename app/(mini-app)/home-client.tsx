@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { ChevronRight } from "lucide-react";
 import { HomeHeader } from "./_components/home-header";
 import { BookingCard } from "./_components/booking-card";
+import { LoadingSpinner } from "./_components/loading-spinner";
 import { haptic } from "./_lib/telegram";
 import { useTelegram } from "./_components/telegram-provider";
 import { customerFetcher } from "./_lib/api";
@@ -52,16 +53,12 @@ export function HomeClient() {
 
   // Home's header needs the branch + a resolved name before it can render
   // anything meaningful — bookings can trail in after.
-  if (!venue || !name) return null;
+  if (!venue || !name) return <LoadingSpinner />;
 
   return (
     <div>
       <div className="relative">
-        <HomeHeader
-          branch={venue.branch}
-          name={name}
-          photoUrl={telegramUser?.photo_url}
-        />
+        <HomeHeader branch={venue.branch} name={name} />
 
         <section className="relative -mt-8 px-5">
           <div className="card-shadow-lg rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -79,7 +76,7 @@ export function HomeClient() {
             {venue.sports.map((sport) => (
               <Link
                 key={sport.id}
-                href={`/book?gameId=${sport.id}`}
+                href={`/book?courtTypeId=${sport.id}`}
                 onClick={() => haptic()}
                 className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
               >

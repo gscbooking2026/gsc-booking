@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { hhmmTo12Hour } from "@/lib/time";
 import { haptic } from "../_lib/telegram";
 import { FlagIcon } from "./flag-icon";
@@ -20,7 +21,6 @@ const LANGUAGE_CODES = ["EN", "KH"] as const;
 export function HomeHeader({
   branch,
   name,
-  photoUrl,
 }: {
   branch: VenueSummary["branch"];
   name: string;
@@ -35,7 +35,7 @@ export function HomeHeader({
   return (
     <div className="relative h-72 w-full overflow-hidden">
       <Image
-        src="/brand/photo-courts-interior.jpg"
+        src="/brand/photo-exterior-night.jpg"
         alt=""
         fill
         sizes="430px"
@@ -100,7 +100,9 @@ export function HomeHeader({
                 </>
               ) : null}
             </div>
-            <UserAvatar name={name} photoUrl={photoUrl} />
+            <Link href="/me" onClick={() => haptic()} aria-label="My profile">
+              <UserAvatar name={name} />
+            </Link>
           </div>
         </div>
 
