@@ -3,6 +3,7 @@ import { find } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+import type { Prisma } from "@prisma/client";
 
 export const CUSTOMER_STATUSES = ["active", "inactive", "blocked"] as const;
 export const CUSTOMER_GENDERS = ["male", "female", "other"] as const;
@@ -41,6 +42,7 @@ const optionalText = (max = 255) =>
 
 export const customerInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(255),
+  username: optionalText(),
   telegramId: optionalText(),
   phone: optionalText(),
   email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().nullable(),
@@ -69,6 +71,7 @@ function toDateOnly(value: string | null | undefined) {
 function toData(input: CustomerInput) {
   return {
     name: input.name,
+    username: input.username ?? null,
     telegramId: input.telegramId ?? null,
     phone: input.phone ?? null,
     email: input.email || null,
@@ -114,6 +117,42 @@ export const creditAdjustmentInputSchema = z.object({
   amount: z.coerce.number().refine((n) => n !== 0, "Amount can't be zero"),
   internalNote: z.string().trim().max(2000).nullish(),
 });
+
+/**
+ * Debits credit inside a caller-owned transaction — the conditional-update
+ * guard `adjustCustomerCredit` uses for a manual deduction, factored out so a
+ * booking's payment debit can run in the same transaction as the booking
+ * insert itself (both commit or both roll back; a race can't leave a
+ * negative balance either way). Throws a plain `Error` on insufficient
+ * balance — callers map it to whatever status code fits their surface.
+ */
+export async function debitCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; bookingId?: bigint; internalNote?: string | null },
+) {
+  const debited = await tx.customer.updateMany({
+    where: { id: customerId, creditBalance: { gte: amount } },
+    data: { creditBalance: { decrement: amount } },
+  });
+  if (debited.count === 0) {
+    throw new Error("Insufficient credit balance.");
+  }
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      bookingId: info.bookingId,
+      amount: -amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
 
 /**
  * Manual admin adjustment — the append-only ledger is the source of truth

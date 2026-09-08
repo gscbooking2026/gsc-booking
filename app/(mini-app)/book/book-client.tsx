@@ -1,18 +1,45 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import useSWR from "swr";
+import { useRouter, useSearchParams } from "next/navigation";
+import useSWR, { mutate as globalMutate } from "swr";
+import { Check, CreditCard, MapPin, QrCode } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
-import { customerFetcher, customerPost } from "../_lib/api";
+import { LoadingSpinner } from "../_components/loading-spinner";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
+import { customerFetcher, customerPost } from "../_lib/api";
 import {
   SESSION_DURATIONS_MINUTES,
+  floorToHour,
   formatDurationMinutes,
   halfHoursFromStart,
   hhmmTo12Hour,
+  hhmmToMinutes,
+  minutesToHHMM,
 } from "@/lib/time";
-import type { AvailabilityResponse, AvailableCourt, AvailableHour } from "../_lib/types";
+import type {
+  AvailabilityResponse,
+  AvailableCourt,
+  CustomerProfile,
+  VenueSummary,
+} from "../_lib/types";
+
+type Step = "court" | "duration-courts" | "payment" | "booked";
+
+/** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
+ *  reused by both court and payment-method selection. */
+function RadioDot({ selected }: { selected: boolean }) {
+  return (
+    <span
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+        selected ? "border-brand-blue bg-brand-blue" : "border-[#E1DDD3]"
+      }`}
+    >
+      {selected ? <span className="h-2 w-2 rounded-full bg-white" /> : null}
+    </span>
+  );
+}
 
 /** The seven days from `start` (YYYY-MM-DD), as the date strip's range. */
 function daysFrom(start: string, count: number): string[] {
@@ -23,277 +50,681 @@ function daysFrom(start: string, count: number): string[] {
   });
 }
 
+/** Wall-clock "now" in the viewer's own timezone, as "HH:MM" — same format
+ *  and same local-time basis as a booking hour mark. */
+function nowHHMM(): string {
+  const now = new Date();
+  return `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
+}
+
+function SummaryRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-[13px]">
+      <span className="text-[#6B685F]">{label}</span>
+      <span className="text-right font-bold text-[#16151F]">{value}</span>
+    </div>
+  );
+}
+
 /**
- * The booking flow, in the density docs/DESIGN.md locked from Padel Pro:
- * court-type chips → date strip → court cards → time-slot pills → an order
- * summary with a gradient total → the gradient CTA.
+ * The booking wizard, in the 3-step structure docs/DESIGN.md's Customer
+ * Design System locks in: Book a Court → Duration & Courts → Payment Method,
+ * then Booked. Reads real data from /api/customer/* and submits through
+ * POST /api/customer/bookings — one court per booking (the real API doesn't
+ * support multi-court), credits-only payment (KHQR/ABA has no backend yet),
+ * no promo codes (no customer-facing coupon endpoint yet).
  */
 export function BookClient() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const presetCourtTypeId = searchParams.get("courtTypeId");
+
+  const [step, setStep] = useState<Step>("court");
+
   const today = useClientToday();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const days = useMemo(() => (today ? daysFrom(today, 7) : []), [today]);
   const date = selectedDate ?? today;
-  const [courtTypeId, setCourtTypeId] = useState<string | null>(null);
-  const [courtId, setCourtId] = useState<string | null>(null);
+
+  const [courtTypeId, setCourtTypeId] = useState<string | null>(
+    presetCourtTypeId,
+  );
   const [startTime, setStartTime] = useState<string | null>(null);
-  const [duration, setDuration] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const [duration, setDuration] = useState(60);
+  const [courtId, setCourtId] = useState<string | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<{
+    bookingNo: string;
+    court: string;
+    total: number;
+  } | null>(null);
 
-  const query = date
-    ? `/api/customer/availability?date=${date}${courtTypeId ? `&courtTypeId=${courtTypeId}` : ""}`
-    : null;
-  const { data, isLoading, mutate } = useSWR<AvailabilityResponse>(query, customerFetcher);
+  const { data: me } = useSWR<{ customer: CustomerProfile }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+  const { data: venue } = useSWR<VenueSummary>(
+    "/api/customer/venue",
+    customerFetcher,
+  );
+  const { data: availability } = useSWR<AvailabilityResponse>(
+    date ? `/api/customer/availability?date=${date}` : null,
+    customerFetcher,
+  );
 
-  const courts = data?.courts ?? [];
-  const court: AvailableCourt | undefined = courts.find((c) => c.id === courtId) ?? courts[0];
+  const courtTypes = availability?.courtTypes ?? [];
+  // Nothing picked yet defaults to the first sport, derived during render
+  // rather than an effect + setState (no state to "correct" here).
+  const activeCourtTypeId = courtTypeId ?? courtTypes[0]?.id ?? null;
+  const activeCourtTypeName =
+    courtTypes.find((t) => t.id === activeCourtTypeId)?.name ?? "";
 
-  // The session start+duration a customer has picked, as the half-hour marks it
-  // actually occupies — the same shape the API and the walk-in drawer both use.
-  const hours = startTime && duration ? halfHoursFromStart(startTime, duration) : [];
+  // Filtered to the chosen sport — the source for time/duration/court eligibility.
+  const courts = useMemo(
+    () =>
+      (availability?.courts ?? []).filter(
+        (c) => c.courtType.id === activeCourtTypeId,
+      ),
+    [availability, activeCourtTypeId],
+  );
 
-  /** Whether every half-hour block a start+duration combination would occupy is
-   *  actually open right now — used to disable durations that would run into an
-   *  already-booked or closed half-hour further along. */
-  function sessionFits(start: string, durationMinutes: number) {
+  const availableMarks = useMemo(() => {
+    const set = new Set<string>();
+    for (const court of courts) {
+      for (const hour of court.hours) if (hour.available) set.add(hour.hour);
+    }
+    // Only today's own marks can be in the past — a future date's hours are
+    // never affected by what time it is right now.
+    if (date === today) {
+      const nowMinutes = hhmmToMinutes(nowHHMM());
+      for (const mark of set) {
+        if (hhmmToMinutes(mark) < nowMinutes) set.delete(mark);
+      }
+    }
+    return set;
+  }, [courts, date, today]);
+
+  // Every hourly block in the day, available or not — unavailable ones render
+  // muted/disabled rather than being hidden (docs/DESIGN.md → Booking flow).
+  const allHourBlocks = useMemo(
+    () =>
+      [
+        ...new Set(
+          courts.flatMap((c) => c.hours.map((h) => floorToHour(h.hour))),
+        ),
+      ].sort(),
+    [courts],
+  );
+
+  const selectedBlock = startTime ? floorToHour(startTime) : null;
+  const subOptions = selectedBlock
+    ? [selectedBlock, minutesToHHMM(hhmmToMinutes(selectedBlock) + 30)].filter(
+        (mark) => availableMarks.has(mark),
+      )
+    : [];
+
+  function courtFits(
+    court: AvailableCourt,
+    start: string,
+    durationMinutes: number,
+  ) {
     return halfHoursFromStart(start, durationMinutes).every(
-      (hour) => court?.hours.find((h) => h.hour === hour)?.available,
+      (mark) => court.hours.find((h) => h.hour === mark)?.available,
     );
   }
 
-  // Every half-hour block carries its own rate — peak and off-peak differ — so
-  // the total is summed per block rather than multiplied out from one price.
-  const total = hours.reduce((sum, hour) => {
-    const rate = court?.hours.find((h) => h.hour === hour)?.fullCourtRate;
-    return sum + Number(rate ?? 0);
-  }, 0);
+  const eligibleCourts = startTime
+    ? courts.filter((c) => courtFits(c, startTime, duration))
+    : [];
+  const selectedCourt = eligibleCourts.find((c) => c.id === courtId) ?? null;
 
-  function reset() {
-    setCourtId(null);
+  function courtTotal(court: AvailableCourt) {
+    if (!startTime) return 0;
+    return halfHoursFromStart(startTime, duration).reduce(
+      (sum, mark) =>
+        sum +
+        Number(court.hours.find((h) => h.hour === mark)?.fullCourtRate ?? 0),
+      0,
+    );
+  }
+
+  const total = selectedCourt ? courtTotal(selectedCourt) : 0;
+
+  const branchName = venue?.branch.name ?? "";
+  const contextLine =
+    date && startTime
+      ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)} · ${branchName}`
+      : undefined;
+
+  function pickCourtType(id: string) {
+    haptic();
+    setCourtTypeId(id);
     setStartTime(null);
-    setDuration(null);
-    setError(null);
+    setCourtId(null);
   }
 
-  function pickStartTime(hour: string) {
+  function pickDate(day: string) {
     haptic();
-    // Keep the current duration if it still fits from the new start; a fresh pick
-    // defaults to a normal 1-hour session rather than the longest available run.
-    // If the preferred length doesn't fit, fall back to the *shortest* one that
-    // does — never silently expand past what was asked for.
-    const preferred = duration ?? 60;
-    const next = sessionFits(hour, preferred) ? preferred : SESSION_DURATIONS_MINUTES.find((d) => sessionFits(hour, d));
-    setStartTime(hour);
-    setDuration(next ?? null);
+    setSelectedDate(day);
+    setStartTime(null);
+    setCourtId(null);
   }
 
-  function pickDuration(durationMinutes: number) {
+  function pickHourBlock(block: string) {
+    if (!availableMarks.has(block)) return;
     haptic();
-    setDuration(durationMinutes);
+    const halfHour = minutesToHHMM(hhmmToMinutes(block) + 30);
+    const options = [block, halfHour].filter((mark) =>
+      availableMarks.has(mark),
+    );
+    setStartTime(options[0] ?? null);
+    setCourtId(null);
   }
 
-  async function submit() {
-    if (!court || !date || hours.length === 0) return;
+  function pickDuration(minutes: number) {
+    haptic();
+    setDuration(minutes);
+    setCourtId(null);
+  }
+
+  function selectCourt(id: string) {
+    haptic();
+    setCourtId(id);
+  }
+
+  async function confirmBooking() {
+    if (!date || !startTime || !selectedCourt) return;
     setSubmitting(true);
     setError(null);
     try {
-      const result = await customerPost<{ booking: { no: string } }>("/api/customer/bookings", {
-        courtId: court.id,
+      const { booking } = await customerPost<{
+        booking: { id: string; no: string };
+      }>("/api/customer/bookings", {
+        courtId: selectedCourt.id,
         date,
-        hours,
+        hours: halfHoursFromStart(startTime, duration),
         pricingMode: "full_court",
-        peopleCount: 1,
       });
-      setConfirmed(result.booking.no);
-      setStartTime(null);
-      setDuration(null);
-      // Someone else's booking may have landed while this screen sat open, so
-      // the grid is re-read rather than patched.
-      mutate();
+      setReceipt({ bookingNo: booking.no, court: selectedCourt.code, total });
+      setStep("booked");
+      globalMutate("/api/customer/bookings");
+      globalMutate("/api/customer/me");
     } catch (e) {
-      // 409 = the slot was taken between render and tap; shown inline here
-      // rather than as a toast (docs/TODOS.md D2).
-      setError((e as Error).message);
+      setError(e instanceof Error ? e.message : "Failed to create booking.");
     } finally {
       setSubmitting(false);
     }
   }
 
+  function bookAnother() {
+    setStep("court");
+    setStartTime(null);
+    setCourtId(null);
+    setReceipt(null);
+    setError(null);
+  }
+
+  if (!me || !venue) return <LoadingSpinner />;
+
+  if (step === "booked" && receipt) {
+    return (
+      <div>
+        <div className="flex flex-col items-center px-5 pt-10 text-center">
+          <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
+            <Check className="h-7 w-7 text-white" />
+          </div>
+          <h1
+            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            YOU&apos;RE <span className="brand-gradient-text">BOOKED!</span>
+          </h1>
+          <p className="mt-2 text-[13px] text-[#6B685F]">
+            A confirmation has been sent to your Telegram. See you on the court.
+          </p>
+        </div>
+
+        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+          <SummaryRow label="Booking ID" value={receipt.bookingNo} />
+          <SummaryRow label="Branch" value={branchName} />
+          <SummaryRow label="Court" value={receipt.court} />
+          <SummaryRow
+            label="Date & Time"
+            value={
+              date && startTime ? `${date} · ${hhmmTo12Hour(startTime)}` : "—"
+            }
+          />
+          <SummaryRow
+            label="Duration"
+            value={formatDurationMinutes(duration)}
+          />
+          <SummaryRow label="Paid" value={`$${receipt.total.toFixed(2)} (Credits)`} />
+        </div>
+
+        <div className="mt-6 flex gap-2 px-5 pb-4">
+          <button
+            onClick={() => router.push("/bookings")}
+            className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F]"
+          >
+            View booking
+          </button>
+          <button
+            onClick={bookAnother}
+            className="brand-gradient-bg min-h-11 flex-1 rounded-full text-[12.5px] font-bold uppercase text-white"
+          >
+            Book another
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div>
-      <ScreenHeader title="BOOK A" accent="COURT" />
+      <ScreenHeader
+        title={
+          step === "court"
+            ? activeCourtTypeName.toUpperCase()
+            : step === "duration-courts"
+              ? "DURATION &"
+              : "PAYMENT"
+        }
+        accent={
+          step === "court"
+            ? undefined
+            : step === "duration-courts"
+              ? "COURTS"
+              : "METHOD"
+        }
+        step={
+          step === "court"
+            ? "BOOK A COURT"
+            : step === "duration-courts"
+              ? "STEP 2 OF 3"
+              : "STEP 3 OF 3"
+        }
+        eyebrow={step === "court" ? undefined : contextLine}
+        onBack={
+          step === "court"
+            ? () => router.push("/")
+            : () =>
+                setStep(
+                  step === "duration-courts" ? "court" : "duration-courts",
+                )
+        }
+      />
 
-      <section className="flex gap-2 overflow-x-auto px-5 pb-1">
-        {[{ id: null, name: "All" }, ...(data?.courtTypes ?? [])].map((type) => (
-          <button
-            key={type.id ?? "all"}
-            onClick={() => {
-              setCourtTypeId(type.id);
-              reset();
-            }}
-            className={`min-h-11 shrink-0 rounded-full border px-4 text-[12.5px] font-bold ${
-              courtTypeId === type.id
-                ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                : "border-[#E4E1DA] bg-white text-[#16151F]"
-            }`}
-          >
-            {type.name}
-          </button>
-        ))}
-      </section>
+      {step === "court" ? (
+        <>
+          <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Court type
+            </p>
+            {!availability ? (
+              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : (
+              <div className="flex gap-2">
+                {courtTypes.map((type) => {
+                  return (
+                    <button
+                      key={type.id}
+                      onClick={() => pickCourtType(type.id)}
+                      className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[12.5px] font-bold uppercase ${
+                        activeCourtTypeId === type.id
+                          ? "border-brand-blue bg-brand-blue text-white"
+                          : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
+                      }`}
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="23"
+                        height="23"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="lucide lucide-bat-ball-icon lucide-bat-ball"
+                      >
+                        <circle cx="18" cy="18" r="4" />
+                        <path d="m4 8 10 10" />
+                        <path d="M20.8 15.2c1.9-3.4 1.4-7.7-1.4-10.6-3.5-3.5-9.1-3.5-12.5 0-4.7 4.7-5.1 6.9-1.4 11.1l-2.9 2.9c-.8.8-.8 2 0 2.8.8.8 2 .8 2.8 0l2.9-2.9c2.6 2.3 4.5 3 6.6 2.1" />
+                      </svg>
+                      {type.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
-      <section className="mt-3 flex gap-2 overflow-x-auto px-5 pb-1">
-        {days.map((day) => {
-          const parsed = new Date(`${day}T00:00:00`);
-          const isActive = day === date;
-          return (
-            <button
-              key={day}
-              onClick={() => {
-                setSelectedDate(day);
-                reset();
-              }}
-              className={`w-14 shrink-0 rounded-2xl border py-2 text-center ${
-                isActive ? "border-[#1E3FBF] bg-[#1E3FBF] text-white" : "border-[#E4E1DA] bg-white"
-              }`}
-            >
-              <span className="block text-[10.5px] uppercase opacity-70">
-                {parsed.toLocaleDateString("en-US", { weekday: "short" })}
-              </span>
-              <span className="block text-[17px]" style={{ fontFamily: "var(--font-display)" }}>
-                {parsed.getDate()}
-              </span>
-            </button>
-          );
-        })}
-      </section>
-
-      <section className="mt-4 px-5">
-        <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">Court</h2>
-        <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-          {courts.map((option) => (
-            <button
-              key={option.id}
-              onClick={() => {
-                setCourtId(option.id);
-                setStartTime(null);
-                setDuration(null);
-              }}
-              className={`min-h-11 shrink-0 rounded-full border px-4 text-[12.5px] font-bold ${
-                court?.id === option.id
-                  ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                  : "border-[#E4E1DA] bg-white text-[#16151F]"
-              }`}
-            >
-              {option.code}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="mt-4 px-5">
-        <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">Start time</h2>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {isLoading || !date ? (
-            <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
-          ) : !court || court.hours.length === 0 ? (
-            <p className="text-[12.5px] text-[#6B685F]">No open hours on this date.</p>
-          ) : (
-            court.hours.map((slot: AvailableHour) => {
-              const isSelected = startTime === slot.hour;
-              return (
-                <button
-                  key={slot.hour}
-                  disabled={!slot.available}
-                  onClick={() => pickStartTime(slot.hour)}
-                  className={`min-h-11 rounded-full border px-3.5 text-[12.5px] font-bold ${
-                    isSelected
-                      ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                      : slot.available
-                        ? "border-[#E4E1DA] bg-white text-[#16151F]"
-                        : "border-[#E4E1DA] bg-danger-bg text-danger-text opacity-60"
-                  }`}
-                >
-                  {hhmmTo12Hour(slot.hour)}
-                </button>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {startTime && court ? (
-        <section className="mt-4 px-5">
-          <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">Duration</h2>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {SESSION_DURATIONS_MINUTES.map((d) => {
-              const fits = sessionFits(startTime, d);
-              const isSelected = duration === d;
-              return (
-                <button
-                  key={d}
-                  disabled={!fits}
-                  onClick={() => pickDuration(d)}
-                  className={`min-h-11 rounded-full border px-3.5 text-[12.5px] font-bold ${
-                    isSelected
-                      ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                      : fits
-                        ? "border-[#E4E1DA] bg-white text-[#16151F]"
-                        : "border-[#E4E1DA] bg-danger-bg text-danger-text opacity-60"
-                  }`}
-                >
-                  {formatDurationMinutes(d)}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
-
-      {hours.length > 0 && court ? (
-        <section className="mt-5 px-5">
-          <div className="rounded-2xl border border-[#E4E1DA] bg-white p-4">
-            <div className="flex justify-between text-[12.5px]">
-              <span className="text-[#6B685F]">
-                {court.courtType.name} · {court.code}
-              </span>
-              <span className="text-[#16151F]">
-                {hhmmTo12Hour(hours[0])} · {formatDurationMinutes(hours.length * 30)}
-              </span>
+          <section className="mt-4 px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Pick a date
+            </p>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {days.map((day) => {
+                const parsed = new Date(`${day}T00:00:00`);
+                const isActive = day === date;
+                return (
+                  <button
+                    key={day}
+                    onClick={() => pickDate(day)}
+                    className={`w-14 shrink-0 rounded-2xl border py-2 text-center ${
+                      isActive
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "card-shadow border-[#E1DDD3] bg-white"
+                    }`}
+                  >
+                    <span className="block text-[10.5px] uppercase opacity-70">
+                      {parsed.toLocaleDateString("en-US", { weekday: "short" })}
+                    </span>
+                    <span
+                      className="block text-[17px]"
+                      style={{ fontFamily: "var(--font-display)" }}
+                    >
+                      {parsed.getDate()}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="mt-3 flex items-baseline justify-between border-t border-[#E4E1DA] pt-3">
-              <span className="text-[12.5px] font-bold">Total</span>
-              <span
-                className="brand-gradient-text text-[24px]"
-                style={{ fontFamily: "var(--font-display)" }}
-              >
-                ${total.toFixed(2)}
-              </span>
-            </div>
-          </div>
+          </section>
 
-          {error ? (
-            <p className="mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">{error}</p>
+          <section className="mt-4 px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Choose a branch
+            </p>
+            <div className="card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand-blue bg-brand-blue text-white px-4 text-[12.5px] font-bold ">
+              <MapPin className="h-3.5 w-3.5" />
+              {branchName}
+            </div>
+          </section>
+
+          <section className="mt-4 px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Choose a time
+            </p>
+            {!date || !activeCourtTypeId || !availability ? (
+              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {allHourBlocks.map((block) => {
+                  const isActive = selectedBlock === block;
+                  const isAvailable = availableMarks.has(block);
+                  return (
+                    <button
+                      key={block}
+                      onClick={() => pickHourBlock(block)}
+                      disabled={!isAvailable}
+                      className={`min-h-11 rounded-2xl border text-[12.5px] font-bold ${
+                        isActive
+                          ? "border-brand-blue bg-brand-blue text-white"
+                          : isAvailable
+                            ? "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
+                            : "border-[#E1DDD3] bg-white text-[#C9C6BD]"
+                      }`}
+                    >
+                      {hhmmTo12Hour(block)}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {subOptions.length > 1 ? (
+            <section className="mt-4 px-5">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+                Start time
+              </p>
+              <div className="flex gap-2">
+                {subOptions.map((mark) => (
+                  <button
+                    key={mark}
+                    onClick={() => {
+                      haptic();
+                      setStartTime(mark);
+                      setCourtId(null);
+                    }}
+                    className={`min-h-11 flex-1 rounded-2xl border text-[12.5px] font-bold ${
+                      startTime === mark
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
+                    }`}
+                  >
+                    {hhmmTo12Hour(mark)}
+                  </button>
+                ))}
+              </div>
+            </section>
           ) : null}
 
-          <button
-            onClick={submit}
-            disabled={submitting}
-            className="brand-gradient-bg mt-3 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
-          >
-            {submitting ? "Confirming…" : `Confirm · $${total.toFixed(2)}`}
-          </button>
-          <p className="mt-2 text-center text-[11.5px] text-[#6B685F]">
-            Pay at the front desk. In-app payment arrives with ABA PayWay.
-          </p>
-        </section>
+          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+            <button
+              onClick={() => setStep("duration-courts")}
+              disabled={!date || !activeCourtTypeId || !startTime}
+              className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              Continue
+            </button>
+          </div>
+        </>
       ) : null}
 
-      {confirmed ? (
-        <p className="mx-5 mt-5 rounded-2xl bg-positive-bg px-4 py-3 text-[12.5px] text-positive-text">
-          Booked. Your reference is {confirmed}.
-        </p>
+      {step === "duration-courts" ? (
+        <>
+          <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Select duration
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {SESSION_DURATIONS_MINUTES.map((minutes) => {
+                const fits = startTime
+                  ? courts.some((c) => courtFits(c, startTime, minutes))
+                  : false;
+                const referenceCourt = courts[0];
+                const price =
+                  fits && referenceCourt && startTime
+                    ? halfHoursFromStart(startTime, minutes).reduce(
+                        (sum, mark) =>
+                          sum +
+                          Number(
+                            referenceCourt.hours.find((h) => h.hour === mark)
+                              ?.fullCourtRate ?? 0,
+                          ),
+                        0,
+                      )
+                    : null;
+                const isSelected = duration === minutes;
+                return (
+                  <button
+                    key={minutes}
+                    disabled={!fits}
+                    onClick={() => pickDuration(minutes)}
+                    className={`min-h-11 rounded-2xl border px-3 text-center ${
+                      isSelected
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
+                    } disabled:opacity-40`}
+                  >
+                    <span className="block text-[12.5px] font-bold">
+                      {formatDurationMinutes(minutes)}
+                    </span>
+                    {price != null ? (
+                      <span className="block text-[11px] opacity-80">
+                        ${price.toFixed(2)}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+            {startTime ? (
+              <p className="mt-2 text-[11.5px] text-[#8A8598]">
+                Ends at{" "}
+                {hhmmTo12Hour(
+                  minutesToHHMM(hhmmToMinutes(startTime) + duration),
+                )}{" "}
+                — courts below show availability for the full block.
+              </p>
+            ) : null}
+          </section>
+
+          <section className="mt-5 px-5">
+            <div className="flex items-baseline justify-between">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+                Choose a court
+              </p>
+              <p className="text-[11.5px] font-bold text-brand-blue">
+                {selectedCourt ? selectedCourt.code : "None selected"}
+              </p>
+            </div>
+            {eligibleCourts.length === 0 ? (
+              <p className="mt-2 text-[12.5px] text-[#6B685F]">
+                No courts fit that duration — try a shorter block.
+              </p>
+            ) : (
+              <div className="mt-2 space-y-2">
+                {eligibleCourts.map((court) => {
+                  const isSelected = courtId === court.id;
+                  return (
+                    <button
+                      key={court.id}
+                      onClick={() => selectCourt(court.id)}
+                      className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left ${
+                        isSelected
+                          ? "border-brand-blue bg-[#F3F5FF]"
+                          : "border-[#E1DDD3]"
+                      }`}
+                    >
+                      <div>
+                        <p className="text-[13.5px] font-bold text-[#16151F]">
+                          {court.code}
+                        </p>
+                        <p className="text-[11.5px] text-[#6B685F]">
+                          {court.descriptor ?? court.courtType.name}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-[13px] font-bold text-[#16151F]">
+                          ${courtTotal(court).toFixed(2)}
+                        </span>
+                        <RadioDot selected={isSelected} />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+            <button
+              onClick={() => setStep("payment")}
+              disabled={!courtId}
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              Continue to payment
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {step === "payment" ? (
+        <>
+          <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Payment method
+            </p>
+            <div className="space-y-2">
+              <button
+                className="card-shadow w-full rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5 text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
+                    <CreditCard className="h-4.5 w-4.5 text-brand-blue" />
+                  </span>
+                  <div className="flex-1">
+                    <span className="text-[13.5px] font-bold text-[#16151F]">
+                      Credits
+                    </span>
+                    <p className="text-[11.5px] text-[#6B685F]">
+                      Balance: ${me.customer.creditBalance.toFixed(2)}
+                    </p>
+                  </div>
+                  <RadioDot selected />
+                </div>
+                <div className="my-2.5 border-t border-[#E1DDD3]" />
+                <p className="text-[11px] text-[#8A8598]">
+                  Covers this ${total.toFixed(2)} booking — $
+                  {Math.max(0, me.customer.creditBalance - total).toFixed(2)}{" "}
+                  left after
+                </p>
+              </button>
+
+              <div className="card-shadow w-full rounded-2xl border border-[#E1DDD3] bg-white p-3.5 text-left opacity-50">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
+                    <QrCode className="h-4.5 w-4.5 text-brand-blue" />
+                  </span>
+                  <div className="flex-1">
+                    <span className="text-[13.5px] font-bold text-[#16151F]">
+                      KHQR / Bank
+                    </span>
+                    <p className="text-[11.5px] text-[#6B685F]">
+                      Coming soon
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="mt-5 px-5">
+            <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+              {selectedCourt ? (
+                <SummaryRow
+                  label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
+                  value={`$${total.toFixed(2)}`}
+                />
+              ) : null}
+              <SummaryRow label="Branch" value={branchName} />
+              <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
+                <span className="text-[13px] font-bold text-[#16151F]">
+                  Total
+                </span>
+                <span
+                  className="text-[22px] text-brand-blue"
+                  style={{ fontFamily: "var(--font-display)" }}
+                >
+                  ${total.toFixed(2)}
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {error ? (
+            <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
+              {error}
+            </p>
+          ) : null}
+
+          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+            <button
+              onClick={confirmBooking}
+              disabled={
+                submitting || !selectedCourt || me.customer.creditBalance < total
+              }
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              {submitting ? "Confirming…" : "Confirm booking"}
+            </button>
+          </div>
+        </>
       ) : null}
     </div>
   );

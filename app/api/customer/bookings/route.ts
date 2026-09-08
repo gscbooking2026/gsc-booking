@@ -3,6 +3,7 @@ import { map } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
   BookingError,
+  CUSTOMER_CANCELLATION_WINDOW_HOURS,
   bookingSlotStartsAt,
   createCustomerBooking,
   customerBookingInputSchema,
@@ -16,21 +17,34 @@ export async function GET() {
 
   const bookings = await listCustomerBookings(BigInt(session.customerId));
 
+  const now = Date.now();
+
   return NextResponse.json({
-    bookings: map(bookings, (booking) => ({
-      id: booking.id.toString(),
-      no: booking.no,
-      status: booking.status,
-      total: Number(booking.total),
-      peopleCount: booking.peopleCount,
-      courtCode: booking.court.code,
-      courtType: booking.court.courtType.name,
-      branchName: booking.court.branch.name,
-      hours: map(booking.bookingSlots, (slot) => dateToHHMM(slot.hour)),
-      startsAt: booking.bookingSlots[0]
-        ? bookingSlotStartsAt(booking.bookingSlots[0].slotDate, booking.bookingSlots[0].hour).toISOString()
-        : null,
-    })),
+    bookings: map(bookings, (booking) => {
+      const startsAt = booking.bookingSlots[0]
+        ? bookingSlotStartsAt(booking.bookingSlots[0].slotDate, booking.bookingSlots[0].hour)
+        : null;
+      // Same rule cancelCustomerBooking enforces — computed here too so the
+      // list view can grey out Modify/Cancel before a customer taps and gets
+      // refused, rather than only finding out from the error.
+      const locked = startsAt
+        ? startsAt.getTime() - now < CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
+        : false;
+
+      return {
+        id: booking.id.toString(),
+        no: booking.no,
+        status: booking.status,
+        total: Number(booking.total),
+        peopleCount: booking.peopleCount,
+        courtCode: booking.court.code,
+        courtType: booking.court.courtType.name,
+        branchName: booking.court.branch.name,
+        hours: map(booking.bookingSlots, (slot) => dateToHHMM(slot.hour)),
+        startsAt: startsAt ? startsAt.toISOString() : null,
+        locked,
+      };
+    }),
   });
 }
 

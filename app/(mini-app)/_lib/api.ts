@@ -10,7 +10,10 @@ import { getInitData } from "./telegram";
 export async function customerFetcher<T>(url: string): Promise<T> {
   const initData = getInitData();
   const res = await fetch(url, {
-    headers: initData ? { "X-Telegram-Init-Data": initData } : {},
+    headers: {
+      "X-Mini-App-Request": "1",
+      ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
+    },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -26,11 +29,15 @@ export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "X-Mini-App-Request": "1",
       ...(initData ? { "X-Telegram-Init-Data": initData } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const payload = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(payload.error ?? `Request to ${url} failed (${res.status})`);
+  if (!res.ok)
+    throw new Error(
+      payload.error ?? `Request to ${url} failed (${res.status})`,
+    );
   return payload;
 }

@@ -2,10 +2,13 @@
 
 import { useState } from "react";
 import useSWR from "swr";
+import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
+import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
+import { LoadingSpinner } from "../_components/loading-spinner";
 import { customerFetcher, customerPost } from "../_lib/api";
-import type { CustomerBooking } from "../_lib/types";
+import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
 type Filter = "upcoming" | "past";
 
@@ -14,49 +17,56 @@ const OPEN_STATUSES = ["confirmed", "pending"];
 export function BookingsClient() {
   const [filter, setFilter] = useState<Filter>("upcoming");
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading, mutate } = useSWR<{ bookings: CustomerBooking[] }>(
+  const { data: me } = useSWR<{ customer: CustomerProfile }>("/api/customer/me", customerFetcher);
+  const { data, mutate } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
     customerFetcher,
+    { onError: () => toast.error("Failed to load bookings.") },
   );
+  const bookings = data?.bookings ?? [];
 
   const isUpcoming = (booking: CustomerBooking) =>
     OPEN_STATUSES.includes(booking.status) &&
     (!booking.startsAt || new Date(booking.startsAt) >= new Date());
 
-  const visible = (data?.bookings ?? []).filter((booking) =>
+  const visible = bookings.filter((booking) =>
     filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
   );
 
   async function cancel(booking: CustomerBooking) {
     setCancellingId(booking.id);
-    setError(null);
     try {
       await customerPost(`/api/customer/bookings/${booking.id}/cancel`);
-      mutate();
+      await mutate();
+      toast.success("Booking cancelled.");
     } catch (e) {
-      // The API owns the 2-hour deadline; if it refuses, its wording is what
-      // the customer should read.
-      setError((e as Error).message);
+      toast.error(e instanceof Error ? e.message : "Failed to cancel booking.");
     } finally {
       setCancellingId(null);
     }
   }
 
+  // Waiting for both together avoids "Nothing here yet" flashing before the
+  // real list has actually arrived — `bookings` alone can't tell "empty" from
+  // "still loading" apart.
+  if (!me || !data) return <LoadingSpinner />;
+
   return (
     <div>
       <ScreenHeader title="MY" accent="BOOKINGS" />
 
-      <div className="flex gap-2 px-5">
+      <BalanceCard balance={me.customer.creditBalance} />
+
+      <div className="mt-4 flex gap-2 px-5">
         {(["upcoming", "past"] as Filter[]).map((id) => (
           <button
             key={id}
             onClick={() => setFilter(id)}
             className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold capitalize ${
               filter === id
-                ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                : "border-[#E4E1DA] bg-white text-[#16151F]"
+                ? "border-brand-blue bg-brand-blue text-white"
+                : "border-[#E1DDD3] bg-white text-[#16151F]"
             }`}
           >
             {id}
@@ -64,17 +74,9 @@ export function BookingsClient() {
         ))}
       </div>
 
-      {error ? (
-        <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
-          {error}
-        </p>
-      ) : null}
-
       <div className="mt-4 space-y-3 px-5">
-        {isLoading ? (
-          <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
-        ) : visible.length === 0 ? (
-          <p className="rounded-2xl border border-[#E4E1DA] bg-white p-4 text-[12.5px] text-[#6B685F]">
+        {visible.length === 0 ? (
+          <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
             Nothing here yet.
           </p>
         ) : (
@@ -83,6 +85,11 @@ export function BookingsClient() {
               key={booking.id}
               booking={booking}
               onCancel={cancel}
+              onModify={() =>
+                toast(
+                  "Modifying a booking is coming soon — call the front desk for now.",
+                )
+              }
               cancelling={cancellingId === booking.id}
             />
           ))

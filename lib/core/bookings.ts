@@ -3,6 +3,7 @@ import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { hhmmToDate, dateToHHMM, floorToHour } from "@/lib/time";
 import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
+import { debitCustomerCreditTx } from "@/lib/core/customers";
 import type { Prisma } from "@prisma/client";
 
 export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled", "expired", "failed"] as const;
@@ -116,7 +117,11 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
  * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
  * validation strictness, and `source` differ between callers.
  */
-export async function createWalkInBooking(input: WalkInBookingInput, createdById: bigint | null) {
+export async function createWalkInBooking(
+  input: WalkInBookingInput,
+  createdById: bigint | null,
+  options?: { debitCreditFromCustomer?: boolean },
+) {
   const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
   if (!court) throw new BookingError("Court not found.", 404);
   if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
@@ -150,12 +155,26 @@ export async function createWalkInBooking(input: WalkInBookingInput, createdById
           include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
         });
 
+        // Paying with credit is a customer-only concept for now (walk-ins are
+        // settled in person, cash/card) — debited here, inside the same
+        // transaction as the booking insert, so a declined debit rolls the
+        // booking back too rather than leaving an unpaid confirmed booking.
+        if (options?.debitCreditFromCustomer) {
+          await debitCustomerCreditTx(tx, customer.id, total, {
+            action: "Booking payment",
+            bookingId: booking.id,
+          });
+        }
+
         return booking;
       }),
     );
   } catch (e) {
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
+    }
+    if (e instanceof Error && e.message === "Insufficient credit balance.") {
+      throw new BookingError("Insufficient credit balance.", 402);
     }
     throw e;
   }
@@ -181,7 +200,11 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 
 export function createCustomerBooking(input: CustomerBookingInput, customerId: bigint) {
-  return createWalkInBooking({ ...input, customerId: customerId.toString(), internalNote: null }, null);
+  return createWalkInBooking(
+    { ...input, customerId: customerId.toString(), internalNote: null },
+    null,
+    { debitCreditFromCustomer: true },
+  );
 }
 
 /** A customer sees their own bookings and nothing else — the id comes from the

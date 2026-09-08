@@ -152,6 +152,19 @@
   -webkit-background-clip: text;
   color: transparent;
 }
+
+/* Round 7 two-tier elevation (docs/DESIGN.md) — border stays the primary
+   definition, these add a soft lift rather than replacing it. */
+.card-shadow {
+  box-shadow:
+    0 1px 2px rgba(22, 21, 31, 0.04),
+    0 8px 24px -12px rgba(22, 21, 31, 0.12);
+}
+.card-shadow-lg {
+  box-shadow:
+    0 4px 8px rgba(22, 21, 31, 0.04),
+    0 24px 48px -16px rgba(30, 63, 191, 0.18);
+}
 /* Indeterminate top bar for background refetches — the poll's duration isn't known
    ahead of time, so the bar travels rather than filling to a percentage. */
 @keyframes progress-slide {
