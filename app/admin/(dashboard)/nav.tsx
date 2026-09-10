@@ -28,7 +28,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-const NAV_ITEMS = [
+export const NAV_ITEMS = [
   { href: "/admin/live-courts", label: "Live Courts", icon: LayoutGrid, permissions: ["bookings.manage"] },
   { href: "/admin/bookings", label: "Bookings", icon: CalendarDays, permissions: ["bookings.manage"] },
   { href: "/admin/customers", label: "Customers", icon: Users, permissions: ["customers.manage"] },

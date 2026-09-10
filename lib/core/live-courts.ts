@@ -157,6 +157,47 @@ export async function getLiveCourtsSnapshot(
     (bs) => Number(bs.amount),
   );
 
+  // Booking Feed rail data: one entry per booking rather than per half-hour
+  // slot, since a single reservation can span several of `bookingSlots`' rows.
+  // The client derives both feed panes from this one list — "New Bookings"
+  // sorts it by `createdAt`, "Upcoming" filters out anything already started
+  // and groups the rest by `startHour` — the same split `mergeAdjacentCells`/
+  // `isPastHour` already draw between raw data and board display, kept in the
+  // client for the same reason.
+  const courtById = new Map(map(courts, (c) => [c.id.toString(), c]));
+  const bookingGroups = new Map<string, { booking: (typeof bookingSlots)[number]["booking"]; courtId: bigint; hours: string[] }>();
+  for (const bs of bookingSlots) {
+    if (bs.booking.status === "cancelled") continue;
+    const key = bs.booking.id.toString();
+    const hour = dateToHHMM(bs.hour);
+    const existing = bookingGroups.get(key);
+    if (existing) existing.hours.push(hour);
+    else bookingGroups.set(key, { booking: bs.booking, courtId: bs.courtId, hours: [hour] });
+  }
+  const feedBookings = sortBy(
+    map([...bookingGroups.values()], ({ booking, courtId, hours }) => {
+      const court = courtById.get(courtId.toString());
+      const sortedHours = sortBy(hours);
+      return {
+        id: booking.id.toString(),
+        no: booking.no,
+        customerName: booking.customer.name,
+        courtCode: court?.code ?? "",
+        branchName: court?.branch.name ?? "",
+        startHour: sortedHours[0],
+        durationMinutes: sortedHours.length * HALF_HOUR_MINUTES,
+        createdAt: booking.createdAt ? booking.createdAt.toISOString() : null,
+        status: booking.status,
+        // Nothing stores booking channel directly — `createdBy` is only ever
+        // set on the staff/walk-in write path (`createWalkInBooking`'s admin
+        // caller); the customer-facing Mini App flow always leaves it null.
+        source: booking.createdBy == null ? ("mini_app" as const) : ("walk_in" as const),
+        total: booking.total.toString(),
+      };
+    }),
+    "startHour",
+  );
+
   return {
     courts: courtSnapshots,
     filterOptions,
@@ -168,6 +209,7 @@ export async function getLiveCourtsSnapshot(
       utilizationRate: totalSlotsToday > 0 ? bookedSlotsToday / totalSlotsToday : 0,
       revenueToday,
     },
+    feed: { bookings: feedBookings },
   };
 }
 
