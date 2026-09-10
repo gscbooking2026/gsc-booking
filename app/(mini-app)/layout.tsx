@@ -25,7 +25,7 @@ export default function CustomerLayout({ children }: LayoutProps<"/">) {
   return (
     <TelegramProvider>
       <div className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col bg-[#F1EFEA]">
-        <main className="flex-1 pb-4">{children}</main>
+        <main className="flex-1">{children}</main>
         <BottomNav />
       </div>
     </TelegramProvider>

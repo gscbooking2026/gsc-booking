@@ -43,3 +43,26 @@ export async function getCustomerVenueSummary() {
       })),
   };
 }
+
+/** All active branches for Home's location grid — unlike getCustomerVenueSummary,
+ *  this doesn't assume there's only one. */
+export async function getCustomerBranches() {
+  const branches = await prisma.branch.findMany({
+    where: { isActive: true, deletedAt: null },
+    orderBy: { name: "asc" },
+    include: {
+      _count: {
+        select: { courts: { where: { isActive: true, deletedAt: null, status: "active" } } },
+      },
+    },
+  });
+
+  return branches.map((branch) => ({
+    id: branch.id.toString(),
+    name: branch.name,
+    address: branch.address,
+    openHour: dateToHHMM(branch.openHour),
+    closeHour: dateToHHMM(branch.closeHour),
+    courtCount: branch._count.courts,
+  }));
+}
