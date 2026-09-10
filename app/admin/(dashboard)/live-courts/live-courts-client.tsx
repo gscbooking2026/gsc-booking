@@ -451,11 +451,17 @@ export function LiveCourtsClient() {
     <div>
       <RefreshBar active={refreshing} />
 
-      {/* Main column and the Booking Feed rail as two independent regions:
-          the rail is pinned under the top bar and scrolls its two panes on
-          their own, while everything to its left scrolls with the page. */}
+      {/* Three independently scrolling regions, side by side: Live Courts
+          (title through the grid, all of it), New Bookings, and Upcoming
+          Bookings (both inside the rail) — none of them scroll the page
+          itself, which stays pinned to the viewport. */}
       <div className="flex items-start gap-5">
-        <div className="min-w-0 flex-1">
+        {/* py-5/lg:py-7 lives here rather than on `main` — padding on the
+            scroll container itself scrolls with its content (so the last
+            court card gets real breathing room at the bottom), where padding
+            on `main` would sit outside this box's own height calc and get
+            clipped by the shell's overflow-hidden instead. */}
+        <div className="sticky top-14 h-[calc(100vh-3.5rem)] min-w-0 flex-1 overflow-y-auto py-5 lg:py-7">
           <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h1
@@ -697,10 +703,11 @@ export function LiveCourtsClient() {
           )}
         </div>
 
-        {/* Negative margins cancel `main`'s own padding on this one child so the
-            rail bleeds to the top/right/bottom of the viewport instead of sitting
-            inset like the grid beside it — the grid keeps its padding untouched. */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-82.5 shrink-0 -my-5 -mr-4 lg:-my-7 lg:-mr-8 xl:block">
+        {/* `main` no longer carries vertical padding (see dashboard-shell.tsx),
+            so this only has to cancel its horizontal padding to bleed to the
+            right edge of the viewport — the grid beside it keeps that same
+            horizontal padding untouched. */}
+        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
           <BookingFeedRail
             bookings={data?.feed.bookings ?? []}
             date={date}

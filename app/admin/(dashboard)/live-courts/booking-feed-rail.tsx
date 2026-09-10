@@ -1,19 +1,15 @@
 "use client";
 
 import { type ReactNode, useMemo } from "react";
-import { groupBy, map, orderBy, sortBy } from "lodash-es";
-import {
-  floorToHour,
-  formatDurationMinutes,
-  hhmmToMinutes,
-  minutesToHHMM,
-} from "@/lib/time";
+import { map, orderBy, sortBy } from "lodash-es";
+import { formatDurationMinutes, hhmmToMinutes, minutesToHHMM } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { type FeedBooking, isPastHour, localDateString } from "./shared";
+import { type FeedBooking, isPastHour } from "./shared";
 
-/** However busy the board gets, the recency list stays a quick scan rather
- *  than a full ledger — staff who need the rest already have Bookings. */
+/** However busy the board gets, both panes stay a quick scan rather than a
+ *  full ledger — staff who need the rest already have Bookings. */
 const NEW_BOOKINGS_LIMIT = 15;
+const UPCOMING_LIMIT = 15;
 
 /** No payment-status or check-in tracking exists anywhere in the system yet
  *  (no field records whether a booking was actually paid, no check-in
@@ -43,10 +39,6 @@ const STATUS_STYLES: Record<string, { label: string; className: string }> = {
   },
 };
 
-function hourToDate(dateStr: string, hhmm: string) {
-  return new Date(`${dateStr}T${hhmm}:00`);
-}
-
 /** Two-letter monogram, same fallback the nav avatars use. */
 function initials(name: string) {
   const parts = name.trim().split(/\s+/);
@@ -72,11 +64,11 @@ function relativeTime(createdAt: string | null, now: Date) {
 /**
  * The Live Courts board's right rail — two independently scrolling panes,
  * both derived from the one flat `feed.bookings` list the snapshot already
- * returns. "New Bookings" is a recency feed (sorted by `createdAt`);
- * "Upcoming" is a schedule (filtered to what hasn't started yet, grouped by
- * the hour it starts). Two scrollers rather than one long list, so scanning
- * "what just happened" never costs losing your place in "what's next" below
- * it — each keeps its own scroll position.
+ * returns, and both capped to a quick scan rather than a full ledger (staff
+ * who need the rest already have Bookings). "New Bookings" is a recency feed
+ * (sorted by `createdAt`); "Upcoming" is a schedule (filtered to what hasn't
+ * started yet, sorted by start time) — a flat list rather than grouped by
+ * hour, so a busy stretch doesn't push later bookings out past the cap.
  */
 export function BookingFeedRail({
   bookings,
@@ -96,40 +88,20 @@ export function BookingFeedRail({
     [bookings],
   );
 
-  const upcomingGroups = useMemo(() => {
-    const upcoming = sortBy(
-      bookings.filter(
-        (b) => !isPastHour(date, b.startHour, now, b.durationMinutes),
-      ),
-      "startHour",
-    );
-    const isToday = date === localDateString(now);
-    // The soonest stretch gets its own "in the next hour" bucket rather than
-    // whatever clock hour it happens to fall in — a rolling "now" and fixed
-    // hour boundaries otherwise disagree right at the top of the list, which
-    // is exactly where staff look first.
-    const nextHourCutoff = new Date(now.getTime() + 60 * 60_000);
-    const soon = isToday
-      ? upcoming.filter((b) => hourToDate(date, b.startHour) < nextHourCutoff)
-      : [];
-    const rest = isToday
-      ? upcoming.filter((b) => hourToDate(date, b.startHour) >= nextHourCutoff)
-      : upcoming;
-
-    const byHour = groupBy(rest, (b) => floorToHour(b.startHour));
-    const hourGroups = map(Object.keys(byHour).sort(), (hour) => ({
-      label: `${hour} — ${minutesToHHMM(hhmmToMinutes(hour) + 60)}`,
-      bookings: byHour[hour],
-    }));
-
-    return soon.length
-      ? [{ label: "In the next hour", bookings: soon }, ...hourGroups]
-      : hourGroups;
-  }, [bookings, date, now]);
+  const upcomingBookings = useMemo(
+    () =>
+      sortBy(
+        bookings.filter(
+          (b) => !isPastHour(date, b.startHour, now, b.durationMinutes),
+        ),
+        "startHour",
+      ).slice(0, UPCOMING_LIMIT),
+    [bookings, date, now],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col border-l border-border bg-card">
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-3">
+      {/* <div className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-3">
         <span className="text-[13px] font-bold uppercase tracking-wide">
           Booking Feed
         </span>
@@ -137,7 +109,7 @@ export function BookingFeedRail({
           <span className="h-1.5 w-1.5 rounded-full bg-positive-text" />
           Live
         </span>
-      </div>
+      </div> */}
 
       <FeedPane
         className="h-[44%]"
@@ -155,20 +127,15 @@ export function BookingFeedRail({
 
       <div className="h-px shrink-0 bg-border" />
 
-      <FeedPane className="flex-1" title="Upcoming Bookings">
-        {upcomingGroups.length === 0 ? (
+      <FeedPane
+        className="flex-1"
+        title="Upcoming Bookings"
+        count={upcomingBookings.length}
+      >
+        {upcomingBookings.length === 0 ? (
           <EmptyRow>Nothing left to come today.</EmptyRow>
         ) : (
-          map(upcomingGroups, (group) => (
-            <div key={group.label}>
-              <div className="border-b border-border bg-muted px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
-                {group.label}
-              </div>
-              {map(group.bookings, (b) => (
-                <UpcomingRow key={b.id} booking={b} />
-              ))}
-            </div>
-          ))
+          map(upcomingBookings, (b) => <UpcomingRow key={b.id} booking={b} />)
         )}
       </FeedPane>
     </div>
@@ -181,13 +148,11 @@ export function BookingFeedRail({
 function FeedPane({
   title,
   count,
-  subtitle,
   className,
   children,
 }: {
   title: string;
   count?: number;
-  subtitle?: string;
   className: string;
   children: ReactNode;
 }) {
@@ -200,10 +165,6 @@ function FeedPane({
         {count !== undefined ? (
           <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-blue px-1.5 text-[10px] font-bold text-white">
             {count}
-          </span>
-        ) : subtitle ? (
-          <span className="text-[10px] font-semibold uppercase text-muted-foreground">
-            {subtitle}
           </span>
         ) : null}
       </div>
