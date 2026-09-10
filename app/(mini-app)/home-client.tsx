@@ -12,14 +12,15 @@ import { useTelegram } from "./_components/telegram-provider";
 import { customerFetcher } from "./_lib/api";
 import type {
   CustomerBooking,
+  CustomerBranch,
   CustomerProfile,
   VenueSummary,
 } from "./_lib/types";
 
-const SPORT_PHOTOS: Record<string, string> = {
-  badminton: "/brand/photo-courts-interior.jpg",
-  pickleball: "/brand/photo-exterior-night.jpg",
-};
+const BRANCH_PHOTOS = [
+  "/brand/photo-courts-interior.jpg",
+  "/brand/photo-exterior-night.jpg",
+];
 
 export function HomeClient() {
   const { data: me } = useSWR<{ customer: CustomerProfile }>(
@@ -32,6 +33,10 @@ export function HomeClient() {
   );
   const { data: bookings } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
+    customerFetcher,
+  );
+  const { data: branches } = useSWR<{ branches: CustomerBranch[] }>(
+    "/api/customer/branches",
     customerFetcher,
   );
 
@@ -70,20 +75,18 @@ export function HomeClient() {
         </section>
       </div>
 
-      {venue.sports.length > 0 ? (
+      {branches && branches.branches.length > 0 ? (
         <section className="mt-4 px-5">
           <div className="grid grid-cols-2 gap-3">
-            {venue.sports.map((sport) => (
+            {branches.branches.map((branch, index) => (
               <Link
-                key={sport.id}
-                href={`/book?courtTypeId=${sport.id}`}
+                key={branch.id}
+                href={`/book?branchId=${branch.id}`}
                 onClick={() => haptic()}
                 className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
               >
                 <Image
-                  src={
-                    SPORT_PHOTOS[sport.id] ?? "/brand/photo-courts-interior.jpg"
-                  }
+                  src={BRANCH_PHOTOS[index % BRANCH_PHOTOS.length]}
                   alt=""
                   fill
                   sizes="200px"
@@ -92,10 +95,10 @@ export function HomeClient() {
                 <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
                 <div className="absolute inset-x-0 bottom-0 p-3">
                   <p className="text-[11px] text-white/80">
-                    {sport.courtCount} courts
+                    {branch.courtCount} courts
                   </p>
                   <p className="text-[14px] font-bold text-white">
-                    {sport.name}
+                    {branch.name}
                   </p>
                 </div>
               </Link>

@@ -52,6 +52,15 @@ export type VenueSummary = {
   sports: { id: string; name: string; courtCount: number }[];
 };
 
+export type CustomerBranch = {
+  id: string;
+  name: string;
+  address: string | null;
+  openHour: string; // "HH:MM"
+  closeHour: string; // "HH:MM"
+  courtCount: number;
+};
+
 export type CustomerBooking = {
   id: string;
   no: string;

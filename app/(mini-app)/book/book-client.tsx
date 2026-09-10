@@ -21,11 +21,15 @@ import {
 import type {
   AvailabilityResponse,
   AvailableCourt,
+  CustomerBranch,
   CustomerProfile,
   VenueSummary,
 } from "../_lib/types";
 
 type Step = "court" | "duration-courts" | "payment" | "booked";
+
+const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
+const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
  *  reused by both court and payment-method selection. */
@@ -78,6 +82,7 @@ export function BookClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetCourtTypeId = searchParams.get("courtTypeId");
+  const presetBranchId = searchParams.get("branchId");
 
   const [step, setStep] = useState<Step>("court");
 
@@ -86,6 +91,9 @@ export function BookClient() {
   const days = useMemo(() => (today ? daysFrom(today, 7) : []), [today]);
   const date = selectedDate ?? today;
 
+  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(
+    presetBranchId,
+  );
   const [courtTypeId, setCourtTypeId] = useState<string | null>(
     presetCourtTypeId,
   );
@@ -109,8 +117,18 @@ export function BookClient() {
     "/api/customer/venue",
     customerFetcher,
   );
+  const { data: branches } = useSWR<{ branches: CustomerBranch[] }>(
+    "/api/customer/branches",
+    customerFetcher,
+  );
+  // Nothing picked yet defaults to the first branch, derived during render —
+  // same pattern as activeCourtTypeId below (no state to "correct" here).
+  const activeBranchId = selectedBranchId ?? branches?.branches[0]?.id ?? null;
+
   const { data: availability } = useSWR<AvailabilityResponse>(
-    date ? `/api/customer/availability?date=${date}` : null,
+    date && activeBranchId
+      ? `/api/customer/availability?date=${date}&branchId=${activeBranchId}`
+      : null,
     customerFetcher,
   );
 
@@ -192,11 +210,52 @@ export function BookClient() {
 
   const total = selectedCourt ? courtTotal(selectedCourt) : 0;
 
-  const branchName = venue?.branch.name ?? "";
+  // Priced against the first court that fits — the stepper doesn't know which
+  // court will be picked yet, only whether the block itself is bookable.
+  const durationReferenceCourt = courts[0];
+  const durationFits = startTime
+    ? courts.some((c) => courtFits(c, startTime, duration))
+    : false;
+  const durationPrice =
+    durationFits && durationReferenceCourt && startTime
+      ? halfHoursFromStart(startTime, duration).reduce(
+          (sum, mark) =>
+            sum +
+            Number(
+              durationReferenceCourt.hours.find((h) => h.hour === mark)
+                ?.fullCourtRate ?? 0,
+            ),
+          0,
+        )
+      : null;
+  const canDecreaseDuration =
+    duration - 30 >= MIN_DURATION_MINUTES &&
+    (startTime
+      ? courts.some((c) => courtFits(c, startTime, duration - 30))
+      : false);
+  const canIncreaseDuration =
+    duration + 30 <= MAX_DURATION_MINUTES &&
+    (startTime
+      ? courts.some((c) => courtFits(c, startTime, duration + 30))
+      : false);
+
+  const branchName =
+    (activeBranchId &&
+      branches?.branches.find((b) => b.id === activeBranchId)?.name) ||
+    venue?.branch.name ||
+    "";
   const contextLine =
     date && startTime
       ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)} · ${branchName}`
       : undefined;
+
+  function pickBranch(id: string) {
+    haptic();
+    setSelectedBranchId(id);
+    setCourtTypeId(null);
+    setStartTime(null);
+    setCourtId(null);
+  }
 
   function pickCourtType(id: string) {
     haptic();
@@ -227,6 +286,12 @@ export function BookClient() {
     haptic();
     setDuration(minutes);
     setCourtId(null);
+  }
+
+  function stepDuration(deltaMinutes: number) {
+    const next = duration + deltaMinutes;
+    if (next < MIN_DURATION_MINUTES || next > MAX_DURATION_MINUTES) return;
+    pickDuration(next);
   }
 
   function selectCourt(id: string) {
@@ -300,7 +365,10 @@ export function BookClient() {
             label="Duration"
             value={formatDurationMinutes(duration)}
           />
-          <SummaryRow label="Paid" value={`$${receipt.total.toFixed(2)} (Credits)`} />
+          <SummaryRow
+            label="Paid"
+            value={`$${receipt.total.toFixed(2)} (Credits)`}
+          />
         </div>
 
         <div className="mt-6 flex gap-2 px-5 pb-4">
@@ -326,7 +394,7 @@ export function BookClient() {
       <ScreenHeader
         title={
           step === "court"
-            ? activeCourtTypeName.toUpperCase()
+            ? branchName + " " + activeCourtTypeName.toUpperCase()
             : step === "duration-courts"
               ? "DURATION &"
               : "PAYMENT"
@@ -359,6 +427,32 @@ export function BookClient() {
       {step === "court" ? (
         <>
           <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Choose a branch
+            </p>
+            {!branches ? (
+              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {branches.branches.map((branch) => (
+                  <button
+                    key={branch.id}
+                    onClick={() => pickBranch(branch.id)}
+                    className={`card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-bold ${
+                      activeBranchId === branch.id
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "border-[#E1DDD3] bg-white text-[#16151F]"
+                    }`}
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    {branch.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="mt-4 px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Court type
             </p>
@@ -431,16 +525,6 @@ export function BookClient() {
                   </button>
                 );
               })}
-            </div>
-          </section>
-
-          <section className="mt-4 px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Choose a branch
-            </p>
-            <div className="card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand-blue bg-brand-blue text-white px-4 text-[12.5px] font-bold ">
-              <MapPin className="h-3.5 w-3.5" />
-              {branchName}
             </div>
           </section>
 
@@ -521,6 +605,7 @@ export function BookClient() {
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Select duration
             </p>
+            {/* Chip-style duration picker — kept for reference, replaced below by the -/+ stepper.
             <div className="flex flex-wrap gap-2">
               {SESSION_DURATIONS_MINUTES.map((minutes) => {
                 const fits = startTime
@@ -562,6 +647,40 @@ export function BookClient() {
                   </button>
                 );
               })}
+            </div>
+            */}
+            <div className="flex items-center justify-center gap-5">
+              <button
+                type="button"
+                onClick={() => stepDuration(-30)}
+                disabled={!canDecreaseDuration}
+                aria-label="Decrease duration by 30 minutes"
+                className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
+              >
+                −
+              </button>
+              <div className="min-w-24 text-center">
+                <span
+                  className="block text-[17px]"
+                  style={{ fontFamily: "var(--font-display)" }}
+                >
+                  {formatDurationMinutes(duration)}
+                </span>
+                {durationPrice != null ? (
+                  <span className="block text-[11px] text-[#6B685F]">
+                    ${durationPrice.toFixed(2)}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => stepDuration(30)}
+                disabled={!canIncreaseDuration}
+                aria-label="Increase duration by 30 minutes"
+                className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
+              >
+                +
+              </button>
             </div>
             {startTime ? (
               <p className="mt-2 text-[11.5px] text-[#8A8598]">
@@ -641,9 +760,7 @@ export function BookClient() {
               Payment method
             </p>
             <div className="space-y-2">
-              <button
-                className="card-shadow w-full rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5 text-left"
-              >
+              <button className="card-shadow w-full rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5 text-left">
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
                     <CreditCard className="h-4.5 w-4.5 text-brand-blue" />
@@ -675,9 +792,7 @@ export function BookClient() {
                     <span className="text-[13.5px] font-bold text-[#16151F]">
                       KHQR / Bank
                     </span>
-                    <p className="text-[11.5px] text-[#6B685F]">
-                      Coming soon
-                    </p>
+                    <p className="text-[11.5px] text-[#6B685F]">Coming soon</p>
                   </div>
                 </div>
               </div>
@@ -717,7 +832,9 @@ export function BookClient() {
             <button
               onClick={confirmBooking}
               disabled={
-                submitting || !selectedCourt || me.customer.creditBalance < total
+                submitting ||
+                !selectedCourt ||
+                me.customer.creditBalance < total
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
