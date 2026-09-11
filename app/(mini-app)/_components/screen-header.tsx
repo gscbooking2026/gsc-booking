@@ -21,7 +21,7 @@ export function ScreenHeader({
   step,
 }: {
   eyebrow?: string;
-  title: string;
+  title?: string;
   accent?: string;
   onBack?: () => void;
   step?: string;
@@ -47,13 +47,15 @@ export function ScreenHeader({
         </div>
       ) : null}
 
-      <h1
-        className={`inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F] ${hasTopRow ? "mt-4" : ""}`}
-        style={{ fontFamily: "var(--font-display)" }}
-      >
-        {title}
-        {accent ? <span className="brand-gradient-text"> {accent}</span> : null}
-      </h1>
+      {title ? (
+        <h1
+          className={`inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F] ${hasTopRow ? "mt-4" : ""}`}
+          style={{ fontFamily: "var(--font-display)" }}
+        >
+          {title}
+          {accent ? <span className="brand-gradient-text"> {accent}</span> : null}
+        </h1>
+      ) : null}
       {eyebrow ? <p className="mt-1 text-[13px] text-[#6B685F]">{eyebrow}</p> : null}
     </header>
   );
