@@ -2,11 +2,23 @@ import { z } from "zod";
 import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { hhmmToDate, dateToHHMM, floorToHour } from "@/lib/time";
-import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
+import {
+  PRICING_MODES,
+  RATE_TIERS,
+  defaultRateTierForDate,
+  rateForTier,
+} from "@/lib/core/court-slots";
 import { debitCustomerCreditTx } from "@/lib/core/customers";
 import type { Prisma } from "@prisma/client";
 
-export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled", "expired", "failed"] as const;
+export const BOOKING_STATUSES = [
+  "pending",
+  "confirmed",
+  "completed",
+  "cancelled",
+  "expired",
+  "failed",
+] as const;
 
 /** Every entry in `hours` is a 30-minute reservation unit, not a full clock hour —
  *  a booking for the 6:00 hour is `["18:00", "18:30"]`, not `["18:00"]`. This is what
@@ -25,7 +37,14 @@ export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
   hours: z
-    .array(z.string().regex(/^\d{2}:(00|30)$/, "Sessions start and end on the hour or half hour"))
+    .array(
+      z
+        .string()
+        .regex(
+          /^\d{2}:(00|30)$/,
+          "Sessions start and end on the hour or half hour",
+        ),
+    )
     .min(1, "Select at least one half-hour block"),
   pricingMode: z.enum(PRICING_MODES),
   rateTier: z.enum(RATE_TIERS).optional(),
@@ -47,13 +66,27 @@ export class BookingError extends Error {
 /** Whether the court type is open during this half-hour block — `CourtSlot` stays
  *  hourly, so a block's containing clock hour is what's actually looked up; both
  *  halves of an hour share the same slot row. */
-function isHourOpen(tx: Prisma.TransactionClient, courtTypeId: bigint, hour: string) {
+function isHourOpen(
+  tx: Prisma.TransactionClient,
+  courtTypeId: bigint,
+  hour: string,
+) {
   return tx.courtSlot.findFirst({
-    where: { courtTypeId, isActive: true, status: "open", hour: hhmmToDate(floorToHour(hour)) },
+    where: {
+      courtTypeId,
+      isActive: true,
+      status: "open",
+      hour: hhmmToDate(floorToHour(hour)),
+    },
   });
 }
 
-type PricedCourt = { id: bigint; courtTypeId: bigint; branchId: bigint; status: string };
+type PricedCourt = {
+  id: bigint;
+  courtTypeId: bigint;
+  branchId: bigint;
+  status: string;
+};
 
 /**
  * Resolves a court + date + hours into the slot rows and subtotal a booking is
@@ -73,9 +106,14 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
   const resolved = await Promise.all(
     map(input.hours, async (hour) => {
       const slot = await isHourOpen(prisma, court.courtTypeId, hour);
-      if (!slot) throw new BookingError(`${hour} isn't open for this court type.`, 422);
+      if (!slot)
+        throw new BookingError(`${hour} isn't open for this court type.`, 422);
       const rate = rateForTier(slot, rateTier, pricingMode);
-      if (rate == null) throw new BookingError(`${hour} doesn't offer ${modeLabel} pricing.`, 422);
+      if (rate == null)
+        throw new BookingError(
+          `${hour} doesn't offer ${modeLabel} pricing.`,
+          422,
+        );
       return { hour, slot, rate };
     }),
   );
@@ -84,17 +122,26 @@ async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
   // without the whole court going to `maintenance` status, so the court's own
   // status check doesn't cover them.
   const blocked = await prisma.courtSlotBlock.findFirst({
-    where: { courtId: court.id, slotDate: date, hour: { in: map(input.hours, hhmmToDate) } },
+    where: {
+      courtId: court.id,
+      slotDate: date,
+      hour: { in: map(input.hours, hhmmToDate) },
+    },
   });
   if (blocked) {
-    throw new BookingError(`${dateToHHMM(blocked.hour)} is blocked for maintenance.`, 409);
+    throw new BookingError(
+      `${dateToHHMM(blocked.hour)} is blocked for maintenance.`,
+      409,
+    );
   }
 
   // Each entry in `input.hours` is a 30-minute block, so it costs half its hour's
   // rate — a full clock hour is two entries, each billed at half, summing to the
   // hour's full rate.
   const perSlotAmount = (rate: Prisma.Decimal) =>
-    (pricingMode === "per_person" ? Number(rate) * input.peopleCount : Number(rate)) * HALF_HOUR_FRACTION;
+    (pricingMode === "per_person"
+      ? Number(rate) * input.peopleCount
+      : Number(rate)) * HALF_HOUR_FRACTION;
 
   return {
     rateTier,
@@ -122,17 +169,26 @@ export async function createWalkInBooking(
   createdById: bigint | null,
   options?: { debitCreditFromCustomer?: boolean },
 ) {
-  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  const court = await prisma.court.findUnique({
+    where: { id: BigInt(input.courtId) },
+    include: { courtType: true },
+  });
   if (!court) throw new BookingError("Court not found.", 404);
-  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+  if (court.status !== "active")
+    throw new BookingError("This court is under maintenance.", 409);
 
-  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(
+    input,
+    court,
+  );
   const total = subTotal;
 
   try {
     return await withBookingNo((bookingNo) =>
       prisma.$transaction(async (tx) => {
-        const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+        const customer = await tx.customer.findUniqueOrThrow({
+          where: { id: BigInt(input.customerId) },
+        });
 
         const booking = await tx.booking.create({
           data: {
@@ -152,7 +208,11 @@ export async function createWalkInBooking(
             createdBy: createdById,
             bookingSlots: { create: slots },
           },
-          include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+          include: {
+            bookingSlots: true,
+            customer: true,
+            court: { include: { branch: true } },
+          },
         });
 
         // Paying with credit is a customer-only concept for now (walk-ins are
@@ -199,7 +259,10 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 
-export function createCustomerBooking(input: CustomerBookingInput, customerId: bigint) {
+export function createCustomerBooking(
+  input: CustomerBookingInput,
+  customerId: bigint,
+) {
   return createWalkInBooking(
     { ...input, customerId: customerId.toString(), internalNote: null },
     null,
@@ -240,7 +303,7 @@ async function nextBookingNo() {
 }
 
 const BOOKING_NO_PREFIX = "GSC";
-const BOOKING_NO_DIGITS = 8;
+const BOOKING_NO_DIGITS = 4;
 
 /**
  * Reading the highest number and inserting it aren't atomic, so two bookings
@@ -249,7 +312,9 @@ const BOOKING_NO_DIGITS = 8;
  * Only a collision on `no` is retried — a slot clash has to surface to the
  * caller as the 409 it is.
  */
-async function withBookingNo<T>(create: (no: string) => Promise<T>): Promise<T> {
+async function withBookingNo<T>(
+  create: (no: string) => Promise<T>,
+): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     const no = await nextBookingNo();
     try {
@@ -263,16 +328,31 @@ async function withBookingNo<T>(create: (no: string) => Promise<T>): Promise<T> 
 function isBookingNoConflict(e: unknown) {
   if (!isUniqueConstraintError(e)) return false;
   const target = (e as { meta?: { target?: unknown } }).meta?.target;
-  const fields = Array.isArray(target) ? target : typeof target === "string" ? [target] : [];
+  const fields = Array.isArray(target)
+    ? target
+    : typeof target === "string"
+      ? [target]
+      : [];
   return fields.some((f) => typeof f === "string" && f.includes("no"));
 }
 
-export function listBookings(filters: { branchId?: bigint; dateFrom?: Date; dateTo?: Date }) {
+export function listBookings(filters: {
+  branchId?: bigint;
+  dateFrom?: Date;
+  dateTo?: Date;
+}) {
   return prisma.booking.findMany({
     where: {
       branchId: filters.branchId,
       bookingSlots: filters.dateFrom
-        ? { some: { slotDate: { gte: filters.dateFrom, ...(filters.dateTo ? { lte: filters.dateTo } : {}) } } }
+        ? {
+            some: {
+              slotDate: {
+                gte: filters.dateFrom,
+                ...(filters.dateTo ? { lte: filters.dateTo } : {}),
+              },
+            },
+          }
         : undefined,
     },
     orderBy: { createdAt: "desc" },
@@ -294,17 +374,31 @@ export async function getBooking(id: bigint) {
       trainer: true,
       coupon: true,
       bookingSlots: { orderBy: { hour: "asc" } },
-      payments: { include: { paymentMethod: true }, orderBy: { createdAt: "desc" } },
+      payments: {
+        include: { paymentMethod: true },
+        orderBy: { createdAt: "desc" },
+      },
       creditHistoryLogs: { orderBy: { createdAt: "desc" } },
     },
   });
   if (!booking) return null;
 
-  const actorIds = [...new Set(filter([booking.createdBy, booking.updatedBy], (v): v is bigint => v != null))];
+  const actorIds = [
+    ...new Set(
+      filter(
+        [booking.createdBy, booking.updatedBy],
+        (v): v is bigint => v != null,
+      ),
+    ),
+  ];
   const actors = actorIds.length
-    ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, name: true } })
+    ? await prisma.user.findMany({
+        where: { id: { in: actorIds } },
+        select: { id: true, name: true },
+      })
     : [];
-  const actorName = (id: bigint | null) => (id ? find(actors, (a) => a.id === id)?.name ?? null : null);
+  const actorName = (id: bigint | null) =>
+    id ? (find(actors, (a) => a.id === id)?.name ?? null) : null;
 
   return {
     ...booking,
@@ -340,7 +434,11 @@ const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed"] as const;
  * redemptions keep pointing at this booking, and any difference between what was
  * paid and the new total is settled by staff the same way an unpaid walk-in is.
  */
-export async function updateBooking(id: bigint, input: WalkInBookingInput, updatedById: bigint) {
+export async function updateBooking(
+  id: bigint,
+  input: WalkInBookingInput,
+  updatedById: bigint,
+) {
   const existing = await prisma.booking.findUnique({ where: { id } });
   if (!existing) throw new BookingError("Booking not found.", 404);
 
@@ -349,11 +447,18 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
   // cancel it again; the alternative is a row that silently occupies an hour.
   const reopened = includes(SLOTLESS_BOOKING_STATUSES, existing.status);
 
-  const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) }, include: { courtType: true } });
+  const court = await prisma.court.findUnique({
+    where: { id: BigInt(input.courtId) },
+    include: { courtType: true },
+  });
   if (!court) throw new BookingError("Court not found.", 404);
-  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+  if (court.status !== "active")
+    throw new BookingError("This court is under maintenance.", 409);
 
-  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
+  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(
+    input,
+    court,
+  );
   // The discount is whatever was already granted — this edit doesn't re-run coupon
   // rules, so a re-priced booking keeps its discount rather than losing it. A
   // discount larger than the new subtotal would otherwise make the total negative.
@@ -361,7 +466,9 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
 
   try {
     return await prisma.$transaction(async (tx) => {
-      const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+      const customer = await tx.customer.findUniqueOrThrow({
+        where: { id: BigInt(input.customerId) },
+      });
 
       await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
 
@@ -383,7 +490,11 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
           updatedBy: updatedById,
           bookingSlots: { create: slots },
         },
-        include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
+        include: {
+          bookingSlots: true,
+          customer: true,
+          court: { include: { branch: true } },
+        },
       });
     });
   } catch (e) {
@@ -413,7 +524,10 @@ export async function cancelBooking(id: bigint, updatedById: bigint | null) {
       data: { status: "cancelled", updatedBy: updatedById },
     });
     if (result.count === 0) {
-      throw new BookingError("Only a confirmed booking can be cancelled this way.", 409);
+      throw new BookingError(
+        "Only a confirmed booking can be cancelled this way.",
+        409,
+      );
     }
 
     // Free the slot: booking_slots' unique (court_slot_id, slot_date) index is
@@ -423,7 +537,11 @@ export async function cancelBooking(id: bigint, updatedById: bigint | null) {
 
     return tx.booking.findUniqueOrThrow({
       where: { id },
-      include: { customer: true, court: { include: { branch: true } }, bookingSlots: true },
+      include: {
+        customer: true,
+        court: { include: { branch: true } },
+        bookingSlots: true,
+      },
     });
   });
 }
@@ -446,7 +564,9 @@ export const CUSTOMER_CANCELLATION_WINDOW_HOURS = 2;
 export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
   const booking = await prisma.booking.findFirst({
     where: { id, customerId },
-    include: { bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] } },
+    include: {
+      bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] },
+    },
   });
   if (!booking) throw new BookingError("Booking not found.", 404);
 
@@ -468,9 +588,16 @@ export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
 /** `slotDate` is a date column and `hour` a time column; a booking's real start
  *  is the two put back together. Both are stored UTC-normalised. */
 export function bookingSlotStartsAt(slotDate: Date, hour: Date): Date {
-  return new Date(`${slotDate.toISOString().slice(0, 10)}T${dateToHHMM(hour)}:00.000Z`);
+  return new Date(
+    `${slotDate.toISOString().slice(0, 10)}T${dateToHHMM(hour)}:00.000Z`,
+  );
 }
 
 function isUniqueConstraintError(e: unknown) {
-  return typeof e === "object" && e !== null && "code" in e && (e as { code?: string }).code === "P2002";
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    "code" in e &&
+    (e as { code?: string }).code === "P2002"
+  );
 }
