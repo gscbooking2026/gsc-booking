@@ -2,7 +2,11 @@
 
 import { type ReactNode, useMemo } from "react";
 import { map, orderBy, sortBy } from "lodash-es";
-import { formatDurationMinutes, hhmmToMinutes, minutesToHHMM } from "@/lib/time";
+import {
+  formatDurationMinutes,
+  hhmmToMinutes,
+  minutesToHHMM,
+} from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { type FeedBooking, isPastHour } from "./shared";
 
@@ -201,7 +205,10 @@ function NewBookingRow({ booking, now }: { booking: FeedBooking; now: Date }) {
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="truncate font-semibold">{booking.customerName}</span>
+          <div className="flex flex-col items-start gap-0.5 truncate text-[13px]">
+            <span className="font-semibold">{booking.no}</span>
+            <span className="font-semibold">{booking.customerName}</span>
+          </div>
           <span className="shrink-0 text-[13px] text-muted-foreground">
             {relativeTime(booking.createdAt, now)}
           </span>
@@ -232,7 +239,10 @@ function UpcomingRow({ booking }: { booking: FeedBooking }) {
         {booking.startHour}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold">{booking.customerName}</div>
+        <div className="flex flex-col items-start gap-0.5 truncate text-[13px]">
+          <span className="font-semibold">{booking.no}</span>
+          <span className="font-semibold">{booking.customerName}</span>
+        </div>
         <div className="mt-0.5 truncate text-[13px] text-muted-foreground">
           {booking.courtCode} · {formatDurationMinutes(booking.durationMinutes)}
         </div>
