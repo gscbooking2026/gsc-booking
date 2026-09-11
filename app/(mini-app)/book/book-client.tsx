@@ -784,7 +784,9 @@ export function BookClient() {
               <button
                 onClick={() => {
                   haptic();
-                  setPaymentMethod("credits");
+                  setPaymentMethod((current) =>
+                    current === "credits" ? null : "credits",
+                  );
                 }}
                 className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
                   paymentMethod === "credits"
