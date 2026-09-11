@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { Check, CreditCard, MapPin, QrCode } from "lucide-react";
@@ -86,6 +86,13 @@ export function BookClient() {
 
   const [step, setStep] = useState<Step>("court");
 
+  // Each step is a full-page view — jump back to the top on every step
+  // change (Continue, back, or reaching the receipt) so the user doesn't
+  // land mid-scroll on the new screen.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [step]);
+
   const today = useClientToday();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const days = useMemo(() => (today ? daysFrom(today, 7) : []), [today]);
@@ -101,6 +108,7 @@ export function BookClient() {
   const [duration, setDuration] = useState(60);
   const [courtId, setCourtId] = useState<string | null>(null);
 
+  const [paymentMethod, setPaymentMethod] = useState<"credits" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{
@@ -136,8 +144,6 @@ export function BookClient() {
   // Nothing picked yet defaults to the first sport, derived during render
   // rather than an effect + setState (no state to "correct" here).
   const activeCourtTypeId = courtTypeId ?? courtTypes[0]?.id ?? null;
-  const activeCourtTypeName =
-    courtTypes.find((t) => t.id === activeCourtTypeId)?.name ?? "";
 
   // Filtered to the chosen sport — the source for time/duration/court eligibility.
   const courts = useMemo(
@@ -182,6 +188,20 @@ export function BookClient() {
         (mark) => availableMarks.has(mark),
       )
     : [];
+
+  // Picking an hour block can reveal the "Start time" half-hour picker below
+  // it — scroll it into view so the user notices there's another choice to
+  // make before "Continue" lights up.
+  const startTimeSectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (subOptions.length > 1) {
+      startTimeSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBlock]);
 
   function courtFits(
     court: AvailableCourt,
@@ -327,6 +347,7 @@ export function BookClient() {
     setStep("court");
     setStartTime(null);
     setCourtId(null);
+    setPaymentMethod(null);
     setReceipt(null);
     setError(null);
   }
@@ -393,11 +414,11 @@ export function BookClient() {
     <div>
       <ScreenHeader
         title={
-          step === "court"
-            ? branchName + " " + activeCourtTypeName.toUpperCase()
-            : step === "duration-courts"
-              ? "DURATION &"
-              : "PAYMENT"
+          step === "duration-courts"
+            ? "DURATION &"
+            : step === "payment"
+              ? "PAYMENT"
+              : undefined
         }
         accent={
           step === "court"
@@ -561,7 +582,7 @@ export function BookClient() {
           </section>
 
           {subOptions.length > 1 ? (
-            <section className="mt-4 px-5">
+            <section ref={startTimeSectionRef} className="mt-4 px-5">
               <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
                 Start time
               </p>
@@ -760,7 +781,17 @@ export function BookClient() {
               Payment method
             </p>
             <div className="space-y-2">
-              <button className="card-shadow w-full rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5 text-left">
+              <button
+                onClick={() => {
+                  haptic();
+                  setPaymentMethod("credits");
+                }}
+                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
+                  paymentMethod === "credits"
+                    ? "border-brand-blue bg-[#F3F5FF]"
+                    : "border-[#E1DDD3] bg-white"
+                }`}
+              >
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
                     <CreditCard className="h-4.5 w-4.5 text-brand-blue" />
@@ -773,7 +804,7 @@ export function BookClient() {
                       Balance: ${me.customer.creditBalance.toFixed(2)}
                     </p>
                   </div>
-                  <RadioDot selected />
+                  <RadioDot selected={paymentMethod === "credits"} />
                 </div>
                 <div className="my-2.5 border-t border-[#E1DDD3]" />
                 <p className="text-[11px] text-[#8A8598]">
@@ -828,12 +859,17 @@ export function BookClient() {
             </p>
           ) : null}
 
-          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+          {/* Reserves the space the fixed bar below occupies, so it never
+           *  overlaps the summary card on a short page. */}
+          <div className="h-24" />
+
+          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={confirmBooking}
               disabled={
                 submitting ||
                 !selectedCourt ||
+                !paymentMethod ||
                 me.customer.creditBalance < total
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
