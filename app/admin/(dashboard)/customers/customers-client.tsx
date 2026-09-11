@@ -25,7 +25,7 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { CUSTOMER_STATUSES } from "@/lib/core/customers";
 import { dateToShortDate } from "@/lib/time";
-import { formatEnum } from "@/lib/format";
+import { formatCurrency, formatEnum } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
 import { useConfirmClose } from "../_components/confirm-close";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
@@ -209,7 +209,7 @@ export function CustomersClient() {
                 </TableCell>
                 <TableCell className="text-[#6B685F]">{c.phone ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">{c.telegramId ?? "—"}</TableCell>
-                <TableCell className="font-semibold">${c.creditBalance}</TableCell>
+                <TableCell className="font-semibold">{formatCurrency(c.creditBalance)}</TableCell>
                 <TableCell className="text-[#6B685F]">{c._count.bookings}</TableCell>
                 <TableCell>
                   <Badge className={STATUS_STYLES[c.status] ?? ""}>{formatEnum(c.status)}</Badge>
@@ -308,7 +308,7 @@ function customerFields(c: Customer): ViewField[] {
     { label: "Address", value: c.address, wide: true },
     { label: "Contact", value: c.emergencyContactName, section: "Emergency Contact" },
     { label: "Phone", value: c.emergencyContactPhone, section: "Emergency Contact" },
-    { label: "Credit Balance", value: `$${c.creditBalance}`, section: "Activity" },
+    { label: "Credit Balance", value: formatCurrency(c.creditBalance), section: "Activity" },
     { label: "Total Bookings", value: c._count.bookings.toString(), section: "Activity" },
     { label: "Internal Note", value: c.internalNote, wide: true, section: "Activity" },
     { label: "Created", value: `${dateToShortDate(c.createdAt)}${c.createdByName ? ` by ${c.createdByName}` : ""}`, meta: true },

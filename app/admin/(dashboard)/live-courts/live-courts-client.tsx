@@ -53,6 +53,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../_components/brand-loader";
 import { RefreshBar } from "../_components/refresh-bar";
@@ -627,7 +628,7 @@ export function LiveCourtsClient() {
             <StatCard
               label="Today's Revenue"
               value={
-                summary ? `$${summary.revenueToday.toFixed(0)}` : undefined
+                summary ? formatCurrency(summary.revenueToday) : undefined
               }
               accent
             />

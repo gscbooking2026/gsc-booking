@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency, formatSignedCurrency } from "@/lib/format";
 import { useConfirmClose } from "../_components/confirm-close";
 import { InternalNoteField } from "../_components/internal-note-field";
 import { TextSkeleton } from "../_components/table-skeleton";
@@ -122,7 +123,7 @@ export function LedgerDialog({
           <div className="rounded-xl border border-[#E4E1DA] bg-[#F5F6F8] p-4">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">Current Balance</div>
             <div className="mt-1 text-[28px]" style={{ fontFamily: "var(--font-display)" }}>
-              {data ? `$${data.customer.creditBalance}` : <Skeleton className="h-7 w-24" />}
+              {data ? formatCurrency(data.customer.creditBalance) : <Skeleton className="h-7 w-24" />}
             </div>
           </div>
 
@@ -203,10 +204,9 @@ export function LedgerDialog({
                 </div>
                 <div className="text-right">
                   <div className={`text-[13px] font-bold ${Number(e.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}`}>
-                    {Number(e.amount) >= 0 ? "+" : ""}
-                    {e.amount}
+                    {formatSignedCurrency(e.amount)}
                   </div>
-                  <div className="text-[11px] text-[#8A8598]">Balance: ${e.balanceAfter}</div>
+                  <div className="text-[11px] text-[#8A8598]">Balance: {formatCurrency(e.balanceAfter)}</div>
                 </div>
               </div>
             ))}

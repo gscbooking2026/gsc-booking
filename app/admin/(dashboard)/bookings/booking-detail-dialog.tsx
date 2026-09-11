@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { fetcher } from "@/lib/fetcher";
 import { dateToHHMM, formatDurationMinutes, formatHourRanges } from "@/lib/time";
-import { formatEnum } from "@/lib/format";
+import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 
 type BookingDetail = {
@@ -124,7 +124,7 @@ export function BookingDetailDialog({
             {booking ? <Badge className={STATUS_STYLES[booking.status] ?? ""}>{formatEnum(booking.status)}</Badge> : null}
           </div>
           <DialogDescription className="text-[12.5px]">
-            {booking ? `${booking.customer.name} · $${booking.total}` : "Loading booking…"}
+            {booking ? `${booking.customer.name} · ${formatCurrency(booking.total)}` : "Loading booking…"}
           </DialogDescription>
         </DialogHeader>
 
@@ -162,15 +162,15 @@ export function BookingDetailDialog({
             <Section title="Pricing">
               <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                 <div className="space-y-1 text-[13px]">
-                  <Row label="Subtotal" value={`$${booking.subTotal}`} />
+                  <Row label="Subtotal" value={formatCurrency(booking.subTotal)} />
                   {Number(booking.discountTotal) > 0 ? (
                     <Row
                       label={booking.coupon ? `Discount (${booking.coupon.redeemCode})` : "Discount"}
-                      value={`-$${booking.discountTotal}`}
+                      value={`-${formatCurrency(booking.discountTotal)}`}
                     />
                   ) : null}
                   <Separator className="my-1.5" />
-                  <Row label="Total" value={`$${booking.total}`} bold />
+                  <Row label="Total" value={formatCurrency(booking.total)} bold />
                 </div>
               </div>
             </Section>
@@ -179,7 +179,11 @@ export function BookingDetailDialog({
               <Section title="Payments">
                 <div className="space-y-1.5">
                   {map(booking.payments, (p) => (
-                    <LineItem key={p.id} left={p.paymentMethod.name} right={`$${p.amount} · ${formatEnum(p.status)}`} />
+                    <LineItem
+                      key={p.id}
+                      left={p.paymentMethod.name}
+                      right={`${formatCurrency(p.amount)} · ${formatEnum(p.status)}`}
+                    />
                   ))}
                 </div>
               </Section>
@@ -192,7 +196,7 @@ export function BookingDetailDialog({
                     <LineItem
                       key={l.id}
                       left={l.action}
-                      right={`${Number(l.amount) >= 0 ? "+" : ""}${l.amount}`}
+                      right={formatSignedCurrency(l.amount)}
                       rightClassName={Number(l.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}
                     />
                   ))}

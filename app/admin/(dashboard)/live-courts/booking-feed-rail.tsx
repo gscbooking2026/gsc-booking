@@ -3,6 +3,7 @@
 import { type ReactNode, useMemo } from "react";
 import { map, orderBy } from "lodash-es";
 import { hhmmToMinutes, minutesToHHMM } from "@/lib/time";
+import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { type FeedBooking } from "./shared";
 
@@ -176,7 +177,7 @@ function NewBookingRow({ booking, now }: { booking: FeedBooking; now: Date }) {
             </span>
           </div>
           <span className="shrink-0 text-[12px] font-bold">
-            ${Number(booking.total).toFixed(0)}
+            {formatCurrency(booking.total)}
           </span>
         </div>
       </div>

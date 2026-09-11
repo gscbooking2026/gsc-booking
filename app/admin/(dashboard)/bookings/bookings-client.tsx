@@ -31,7 +31,7 @@ import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
 import { TablePagination, useTablePagination } from "../_components/table-pagination";
 import { dateToHHMM, formatHourRanges } from "@/lib/time";
-import { formatEnum } from "@/lib/format";
+import { formatCurrency, formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingDetailDialog } from "./booking-detail-dialog";
@@ -173,7 +173,7 @@ export function BookingsClient() {
                     ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
                     : "—"}
                 </TableCell>
-                <TableCell className="text-[#6B685F]">${b.total}</TableCell>
+                <TableCell className="text-[#6B685F]">{formatCurrency(b.total)}</TableCell>
                 <TableCell>
                   <Badge className={STATUS_STYLES[b.status] ?? ""}>{formatEnum(b.status)}</Badge>
                 </TableCell>

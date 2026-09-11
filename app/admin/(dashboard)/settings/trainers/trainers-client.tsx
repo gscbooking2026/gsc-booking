@@ -54,6 +54,7 @@ import { SortableHead, useTableSort, type SortValue } from "../../_components/ta
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { TRAINER_STATUSES } from "@/lib/core/trainers";
 import { dateToShortDate } from "@/lib/time";
+import { formatCurrency } from "@/lib/format";
 
 type Trainer = {
   id: string;
@@ -445,7 +446,7 @@ function trainerFields(t: Trainer): ViewField[] {
     { label: "Name", value: t.name },
     { label: "Contact", value: t.contact },
     { label: "Branch", value: t.branch?.name ?? "Any branch" },
-    { label: "Hourly rate", value: t.hourlyRate ? `$${t.hourlyRate}` : null },
+    { label: "Hourly rate", value: t.hourlyRate ? formatCurrency(t.hourlyRate) : null },
     { label: "Coaches", value: map(t.games, (g) => g.game.name).join(", "), wide: true, section: "Sports" },
     { label: "Internal Note", value: t.internalNote, wide: true },
     { label: "Created by", value: `${t.createdByName ?? "—"} · ${dateToShortDate(t.createdAt)}`, meta: true },
