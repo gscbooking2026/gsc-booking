@@ -1,7 +1,16 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { filter, flatMap, includes, map, some, sortBy, sumBy, without } from "lodash-es";
+import {
+  filter,
+  flatMap,
+  includes,
+  map,
+  some,
+  sortBy,
+  sumBy,
+  without,
+} from "lodash-es";
 import {
   SESSION_DURATIONS_MINUTES,
   dateToHHMM,
@@ -520,7 +529,7 @@ export function LiveCourtsClient() {
           (title through the grid, all of it), New Bookings, and Upcoming
           Bookings (both inside the rail) — none of them scroll the page
           itself, which stays pinned to the viewport. */}
-      <div className="flex items-start gap-5">
+      <div className="flex items-start">
         {/* py-5/lg:py-7 lives here rather than on `main` — padding on the
             scroll container itself scrolls with its content (so the last
             court card gets real breathing room at the bottom), where padding
@@ -773,11 +782,7 @@ export function LiveCourtsClient() {
             right edge of the viewport — the grid beside it keeps that same
             horizontal padding untouched. */}
         <aside className="sticky top-0 hidden h-screen w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
-          <BookingFeedRail
-            bookings={feedBookings}
-            date={date}
-            now={now}
-          />
+          <BookingFeedRail bookings={feedBookings} date={date} now={now} />
         </aside>
       </div>
 
