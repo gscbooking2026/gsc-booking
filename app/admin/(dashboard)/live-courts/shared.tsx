@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { sortBy } from "lodash-es";
+import { formatCurrency } from "@/lib/format";
 import { halfHoursFromStart } from "@/lib/time";
 
 export type Branch = { id: string; name: string };
@@ -191,14 +192,12 @@ export function slotState(slot: SlotHour, opts: { past?: boolean; offline?: bool
 }
 
 /** The rate a slot is sold at, preferring the full-court price and falling back to
- *  the per-person one for courts that only price that way. Trailing cents are
- *  dropped for whole amounts so the tiny slot label stays readable. */
+ *  the per-person one for courts that only price that way. */
 export function slotRate(slot: SlotHour) {
   const raw = slot.fullCourtRate ?? slot.perPersonRate;
   if (raw == null) return null;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return null;
-  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+  if (!Number.isFinite(Number(raw))) return null;
+  return formatCurrency(raw);
 }
 
 export function slotTitle(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}) {

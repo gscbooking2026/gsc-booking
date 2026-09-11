@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import {
   SESSION_DURATIONS_MINUTES,
   dateToHHMM,
@@ -531,7 +532,8 @@ export function WalkInDrawer({
                           <span className="flex min-w-0 flex-col">
                             <span className="truncate text-[13px] font-medium">{c.name}</span>
                             <span className="truncate text-[11.5px] text-[#8A8598]">
-                              {c.telegramId ? `@${c.telegramId}` : "No telegram"} · ${c.creditBalance} credit
+                              {c.telegramId ? `@${c.telegramId}` : "No telegram"} ·{" "}
+                              {formatCurrency(c.creditBalance)} credit
                             </span>
                           </span>
                         </CommandItem>
@@ -649,8 +651,12 @@ export function WalkInDrawer({
               <p className="text-[12px] text-[#8A8598]">No slot rules configured for this court.</p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
+                {/* Two half-hour chips plus the gap between them span exactly
+                    one hour chip (44 + 6 + 44 = 94), so a split hour still
+                    lines up with its neighbours — and both are wide enough for
+                    a full "$12.00", where the old 74/35 truncated the cents. */}
                 {map(displayCells, (cell) => (
-                  <div key={cell.hour} className={cell.durationMinutes === 60 ? "w-[74px]" : "w-[35px]"}>
+                  <div key={cell.hour} className={cell.durationMinutes === 60 ? "w-23.5" : "w-11"}>
                     <SlotButton
                       slot={cell}
                       past={isPastHour(form.date, cell.hour, now, cell.durationMinutes)}
@@ -737,7 +743,7 @@ export function WalkInDrawer({
               </div>
               <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
                 <span>Total</span>
-                <span>${total.toFixed(2)}</span>
+                <span>{formatCurrency(total)}</span>
               </div>
             </div>
           ) : null}
