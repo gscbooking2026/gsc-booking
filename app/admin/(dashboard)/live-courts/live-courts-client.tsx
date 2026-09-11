@@ -1,9 +1,10 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { filter, includes, map, some, sortBy, sumBy, without } from "lodash-es";
+import { filter, flatMap, includes, map, some, sortBy, sumBy, without } from "lodash-es";
 import {
   SESSION_DURATIONS_MINUTES,
+  dateToHHMM,
   formatDurationMinutes,
   formatHourRanges,
   halfHoursFromStart,
@@ -49,9 +50,11 @@ import { RefreshBar } from "../_components/refresh-bar";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { useConfirmClose } from "../_components/confirm-close";
 import { BookingDetailDialog } from "../bookings/booking-detail-dialog";
+import { BookingFeedRail } from "./booking-feed-rail";
 import {
   type Branch,
   type CourtSnapshot,
+  type FeedBooking,
   type FilterOption,
   type SlotHour,
   type Snapshot,
@@ -108,6 +111,20 @@ type Selection = {
 function formatHourList(hours: string[]) {
   return formatHourRanges(hours);
 }
+
+/** The slice of `GET /api/admin/bookings`' response the feed rail needs —
+ *  same endpoint and shape the Bookings page itself consumes. */
+type RawBooking = {
+  id: string;
+  no: string;
+  status: string;
+  total: string;
+  createdAt: string | null;
+  createdBy: string | null;
+  customer: { name: string };
+  court: { id: string; code: string; branch: { name: string } };
+  bookingSlots: { slotDate: string; hour: string }[];
+};
 
 export function LiveCourtsClient() {
   // The machine's calendar date, not the UTC one — east of UTC the small hours of a
@@ -182,6 +199,55 @@ export function LiveCourtsClient() {
   const refreshing = isValidating && !loading;
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
+
+  // New Bookings / Upcoming Bookings pull from the same endpoint the Bookings
+  // page uses, rather than riding along in the live-courts snapshot — one
+  // less thing that route has to know how to build. Scoped to the board's
+  // date the same way the snapshot itself is.
+  const { data: bookingsData } = useSWR<{ bookings: RawBooking[] }>(
+    `/api/admin/bookings?dateFrom=${date}&dateTo=${date}`,
+    fetcher,
+    { refreshInterval: REFRESH_INTERVAL_MS },
+  );
+  const feedBookings = useMemo(() => {
+    // Matches the board's own branch/court-type/game filters by construction:
+    // `courts` is already the snapshot's filtered court list, so narrowing to
+    // bookings on one of those courts narrows the same way the board did.
+    const scopedCourtIds = new Set(map(courts, (c) => c.id));
+    return sortBy(
+      flatMap(bookingsData?.bookings ?? [], (b): FeedBooking[] => {
+        if (b.status === "cancelled") return [];
+        if (!scopedCourtIds.has(b.court.id)) return [];
+        // A walk-in/Mini App booking's slots are always on one date, but filter
+        // defensively rather than assume it — the endpoint doesn't do it for us.
+        const daySlots = sortBy(
+          filter(b.bookingSlots, (s) => s.slotDate.slice(0, 10) === date),
+          "hour",
+        );
+        if (daySlots.length === 0) return [];
+        return [
+          {
+            id: b.id,
+            no: b.no,
+            customerName: b.customer.name,
+            courtCode: b.court.code,
+            branchName: b.court.branch.name,
+            startHour: dateToHHMM(daySlots[0].hour),
+            durationMinutes: daySlots.length * 30,
+            createdAt: b.createdAt,
+            status: b.status,
+            // Nothing stores booking channel directly — `createdBy` is only ever
+            // set on the staff/walk-in write path (`createWalkInBooking`'s admin
+            // caller); the customer-facing Mini App flow always leaves it null.
+            source: b.createdBy == null ? "mini_app" : "walk_in",
+            total: b.total,
+          },
+        ];
+      }),
+      "startHour",
+    );
+  }, [bookingsData, courts, date]);
+
   // The snapshot itself is always the raw half-hour breakdown (every start mark,
   // for the walk-in drawer's own picker); the board is the one place that wants
   // adjacent same-status halves collapsed back into a single 60-minute cell.
@@ -450,237 +516,270 @@ export function LiveCourtsClient() {
     <div>
       <RefreshBar active={refreshing} />
 
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1
-            className="text-[21px] uppercase"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            Live Courts
-          </h1>
-          {/* Just the date — what a click does is spelled out by the legend hint
-              that sits directly above the slots. */}
-          <p className="mt-1 flex items-center gap-2 text-[12.5px] text-muted-foreground">
-            {formatDateLabel(date)}
-            {/* One slot doing two jobs: at rest it teaches staff the board keeps itself
-                current, and it turns into the live status the moment it does. */}
-            <span
-              aria-live="polite"
-              className={`text-[11px] font-semibold uppercase tracking-wide transition-colors duration-300 ${
-                refreshing ? "text-brand-violet" : "text-muted-foreground/70"
-              }`}
-            >
-              {refreshing
-                ? "Updating…"
-                : `Auto-refreshes every ${REFRESH_INTERVAL_MS / 1000}s`}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => changeDate(shiftDate(date, -1))}
-            aria-label="Previous day"
-          >
-            <ChevronLeft />
-          </Button>
-          <DatePicker value={date} onChange={(v) => v && changeDate(v)} />
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => changeDate(shiftDate(date, 1))}
-            aria-label="Next day"
-          >
-            <ChevronRight />
-          </Button>
-          {/* The 30s poll covers the normal case; this is for the moment staff take a
-              booking at the counter and want the board to agree with them now. */}
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => mutate()}
-            disabled={refreshing}
-            aria-label="Refresh board"
-            title={
-              refreshing
-                ? "Refreshing…"
-                : `Refresh now — the board also refreshes on its own every ${REFRESH_INTERVAL_MS / 1000} seconds`
-            }
-          >
-            <RefreshCw className={refreshing ? "animate-spin" : ""} />
-          </Button>
-        </div>
-      </div>
-
-      {/* Two-up on an iPad in portrait — four of these across a 700px column leaves
-          the figures wrapping mid-number. */}
-      <div className="mb-6 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
-        <StatCard
-          label="Available Now"
-          value={
-            availableNow !== undefined ? availableNow.toString() : undefined
-          }
-          accent
-        />
-        <StatCard
-          label="Total Slots Today"
-          value={summary ? summary.totalSlotsToday.toString() : undefined}
-        />
-        <StatCard
-          label="Utilization Rate"
-          value={
-            summary
-              ? `${Math.round(summary.utilizationRate * 100)}%`
-              : undefined
-          }
-        />
-        <StatCard
-          label="Today's Revenue"
-          value={summary ? `$${summary.revenueToday.toFixed(0)}` : undefined}
-          accent
-        />
-      </div>
-
-      <SlotsToolbar
-        className="mb-3.5"
-        filters={
-          <>
-            <FilterSelect
-              value={branchId}
-              onChange={changeFilter(setBranchId)}
-              allValue={ALL_BRANCHES}
-              allLabel="All branches"
-              icon={MapPin}
-              options={branches}
-            />
-            <FilterSelect
-              value={courtTypeId}
-              onChange={changeFilter(setCourtTypeId)}
-              allValue={ALL_COURT_TYPES}
-              allLabel="All court types"
-              icon={Grid2x2}
-              options={courtTypeOptions}
-            />
-            <FilterSelect
-              value={gameId}
-              onChange={changeFilter(setGameId)}
-              allValue={ALL_GAMES}
-              allLabel="All sports"
-              icon={Trophy}
-              options={gameOptions}
-            />
-            {filtersActive ? (
-              <Button variant="ghost" onClick={clearFilters}>
-                <X />
-                Clear
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-
-      {/* Nothing to draw on the very first load — the page-wide loader below is
-          covering the screen until the first snapshot lands. */}
-      {isLoading && courts.length === 0 ? (
-        <div className="min-h-[40vh]" />
-      ) : courts.length === 0 ? (
-        <div className="rounded-[14px] border border-dashed border-border bg-card p-10 text-center text-[13px] text-muted-foreground">
-          {filtersActive ? (
-            <>
-              No courts match these filters.{" "}
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="cursor-pointer font-semibold text-foreground underline"
+      {/* Three independently scrolling regions, side by side: Live Courts
+          (title through the grid, all of it), New Bookings, and Upcoming
+          Bookings (both inside the rail) — none of them scroll the page
+          itself, which stays pinned to the viewport. */}
+      <div className="flex items-start gap-5">
+        {/* py-5/lg:py-7 lives here rather than on `main` — padding on the
+            scroll container itself scrolls with its content (so the last
+            court card gets real breathing room at the bottom), where padding
+            on `main` would sit outside this box's own height calc and get
+            clipped by the shell's overflow-hidden instead. */}
+        <div className="sticky top-0 h-screen min-w-0 flex-1 overflow-y-auto py-5 lg:py-7">
+          <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1
+                className="text-[21px] uppercase"
+                style={{ fontFamily: "var(--font-display)" }}
               >
-                Clear filters
-              </button>
-            </>
+                Live Courts
+              </h1>
+              {/* Just the date — what a click does is spelled out by the legend hint
+                  that sits directly above the slots. */}
+              <p className="mt-1 flex items-center gap-2 text-[12.5px] text-muted-foreground">
+                {formatDateLabel(date)}
+                {/* One slot doing two jobs: at rest it teaches staff the board keeps itself
+                    current, and it turns into the live status the moment it does. */}
+                <span
+                  aria-live="polite"
+                  className={`text-[11px] font-semibold uppercase tracking-wide transition-colors duration-300 ${
+                    refreshing
+                      ? "text-brand-violet"
+                      : "text-muted-foreground/70"
+                  }`}
+                >
+                  {refreshing
+                    ? "Updating…"
+                    : `Auto-refreshes every ${REFRESH_INTERVAL_MS / 1000}s`}
+                </span>
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => changeDate(shiftDate(date, -1))}
+                aria-label="Previous day"
+              >
+                <ChevronLeft />
+              </Button>
+              <DatePicker value={date} onChange={(v) => v && changeDate(v)} />
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => changeDate(shiftDate(date, 1))}
+                aria-label="Next day"
+              >
+                <ChevronRight />
+              </Button>
+              {/* The 30s poll covers the normal case; this is for the moment staff take a
+                  booking at the counter and want the board to agree with them now. */}
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => mutate()}
+                disabled={refreshing}
+                aria-label="Refresh board"
+                title={
+                  refreshing
+                    ? "Refreshing…"
+                    : `Refresh now — the board also refreshes on its own every ${REFRESH_INTERVAL_MS / 1000} seconds`
+                }
+              >
+                <RefreshCw className={refreshing ? "animate-spin" : ""} />
+              </Button>
+            </div>
+          </div>
+
+          {/* Two-up on an iPad in portrait — four of these across a 700px column leaves
+              the figures wrapping mid-number. */}
+          <div className="mb-6 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+            <StatCard
+              label="Available Now"
+              value={
+                availableNow !== undefined ? availableNow.toString() : undefined
+              }
+              accent
+            />
+            <StatCard
+              label="Total Slots Today"
+              value={summary ? summary.totalSlotsToday.toString() : undefined}
+            />
+            <StatCard
+              label="Utilization Rate"
+              value={
+                summary
+                  ? `${Math.round(summary.utilizationRate * 100)}%`
+                  : undefined
+              }
+            />
+            <StatCard
+              label="Today's Revenue"
+              value={
+                summary ? `$${summary.revenueToday.toFixed(0)}` : undefined
+              }
+              accent
+            />
+          </div>
+
+          <SlotsToolbar
+            className="mb-3.5"
+            filters={
+              <>
+                <FilterSelect
+                  value={branchId}
+                  onChange={changeFilter(setBranchId)}
+                  allValue={ALL_BRANCHES}
+                  allLabel="All branches"
+                  icon={MapPin}
+                  options={branches}
+                />
+                <FilterSelect
+                  value={courtTypeId}
+                  onChange={changeFilter(setCourtTypeId)}
+                  allValue={ALL_COURT_TYPES}
+                  allLabel="All court types"
+                  icon={Grid2x2}
+                  options={courtTypeOptions}
+                />
+                <FilterSelect
+                  value={gameId}
+                  onChange={changeFilter(setGameId)}
+                  allValue={ALL_GAMES}
+                  allLabel="All sports"
+                  icon={Trophy}
+                  options={gameOptions}
+                />
+                {filtersActive ? (
+                  <Button variant="ghost" onClick={clearFilters}>
+                    <X />
+                    Clear
+                  </Button>
+                ) : null}
+              </>
+            }
+          />
+
+          {/* Nothing to draw on the very first load — the page-wide loader below is
+              covering the screen until the first snapshot lands. */}
+          {isLoading && courts.length === 0 ? (
+            <div className="min-h-[40vh]" />
+          ) : courts.length === 0 ? (
+            <div className="rounded-[14px] border border-dashed border-border bg-card p-10 text-center text-[13px] text-muted-foreground">
+              {filtersActive ? (
+                <>
+                  No courts match these filters.{" "}
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="cursor-pointer font-semibold text-foreground underline"
+                  >
+                    Clear filters
+                  </button>
+                </>
+              ) : (
+                <>No courts configured yet — add one under Settings → Courts.</>
+              )}
+            </div>
           ) : (
-            <>No courts configured yet — add one under Settings → Courts.</>
+            <div className="space-y-5">
+              {map(courtGroups, (branch) => (
+                <div key={branch.id}>
+                  <h2 className="mb-2 text-[10px] font-bold uppercase tracking-wide text-brand-violet">
+                    {branch.name}
+                  </h2>
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+                    {map(branch.courts, (court) => (
+                      <div
+                        key={court.id}
+                        className="rounded-[14px] border border-border bg-card p-3.5"
+                      >
+                        <div className="mb-2.5 flex items-center justify-between">
+                          {/* The branch heading above carries the venue, so the card only
+                              needs the court code — plus the game it's set up for, which
+                              the code alone doesn't always spell out. */}
+                          <div className="min-w-0 truncate text-[13px] font-bold uppercase">
+                            {court.code}
+                            {court.game ? (
+                              <span className="ml-1.5 text-[11px] font-medium normal-case text-muted-foreground">
+                                {court.game.name}
+                              </span>
+                            ) : null}
+                          </div>
+                          {/* shrink-0 + whitespace-nowrap: at auto-fill's narrower card
+                              widths the badge would otherwise wrap its own text instead
+                              of ceding space to the name beside it, which already
+                              truncates for exactly this squeeze. */}
+                          <span className="shrink-0 whitespace-nowrap rounded-full bg-[#EDE8FB] px-2 py-[3px] text-[10px] font-bold uppercase text-brand-violet">
+                            {court.courtType.name}
+                          </span>
+                        </div>
+                        {court.status !== "active" ? (
+                          <p className="mb-2 text-[11px] font-semibold uppercase text-pending-text">
+                            Under maintenance
+                          </p>
+                        ) : null}
+                        {court.hours.length === 0 ? (
+                          <p className="text-[12px] text-muted-foreground">
+                            No hours configured for this date.
+                          </p>
+                        ) : (
+                          // flex-wrap rather than a fixed grid: a 60-minute cell takes a
+                          // quarter-row (4 across), a 30-minute cell takes an eighth — so
+                          // a split hour's two halves sit side by side under the same
+                          // column width a merged hour would take, and the row still wraps
+                          // every 4 hours' worth regardless of how many are split.
+                          <div className="flex flex-wrap gap-[5px]">
+                            {map(court.hours, (h) => (
+                              <div
+                                key={h.hour}
+                                style={{
+                                  flexBasis:
+                                    h.durationMinutes === 60
+                                      ? "calc(25% - 3.75px)"
+                                      : "calc(12.5% - 4.375px)",
+                                }}
+                                className="shrink-0 grow-0"
+                              >
+                                <SlotButton
+                                  slot={h}
+                                  offline={court.status !== "active"}
+                                  past={isPastHour(
+                                    date,
+                                    h.hour,
+                                    now,
+                                    h.durationMinutes,
+                                  )}
+                                  selected={isSelected(court, h)}
+                                  onClick={() => handleSlotClick(court, h)}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
-      ) : (
-        <div className="space-y-5">
-          {map(courtGroups, (branch) => (
-            <div key={branch.id}>
-              <h2 className="mb-2 text-[10px] font-bold uppercase tracking-wide text-brand-violet">
-                {branch.name}
-              </h2>
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-                {map(branch.courts, (court) => (
-                  <div
-                    key={court.id}
-                    className="rounded-[14px] border border-border bg-card p-3.5"
-                  >
-                    <div className="mb-2.5 flex items-center justify-between">
-                      {/* The branch heading above carries the venue, so the card only
-                          needs the court code — plus the game it's set up for, which
-                          the code alone doesn't always spell out. */}
-                      <div className="min-w-0 truncate text-[13px] font-bold uppercase">
-                        {court.code}
-                        {court.game ? (
-                          <span className="ml-1.5 text-[11px] font-medium normal-case text-muted-foreground">
-                            {court.game.name}
-                          </span>
-                        ) : null}
-                      </div>
-                      <span className="rounded-full bg-[#EDE8FB] px-2 py-[3px] text-[10px] font-bold uppercase text-brand-violet">
-                        {court.courtType.name}
-                      </span>
-                    </div>
-                    {court.status !== "active" ? (
-                      <p className="mb-2 text-[11px] font-semibold uppercase text-pending-text">
-                        Under maintenance
-                      </p>
-                    ) : null}
-                    {court.hours.length === 0 ? (
-                      <p className="text-[12px] text-muted-foreground">
-                        No hours configured for this date.
-                      </p>
-                    ) : (
-                      // flex-wrap rather than a fixed grid: a 60-minute cell takes a
-                      // quarter-row (4 across), a 30-minute cell takes an eighth — so
-                      // a split hour's two halves sit side by side under the same
-                      // column width a merged hour would take, and the row still wraps
-                      // every 4 hours' worth regardless of how many are split.
-                      <div className="flex flex-wrap gap-[5px]">
-                        {map(court.hours, (h) => (
-                          <div
-                            key={h.hour}
-                            style={{
-                              flexBasis:
-                                h.durationMinutes === 60
-                                  ? "calc(25% - 3.75px)"
-                                  : "calc(12.5% - 4.375px)",
-                            }}
-                            className="shrink-0 grow-0"
-                          >
-                            <SlotButton
-                              slot={h}
-                              offline={court.status !== "active"}
-                              past={isPastHour(
-                                date,
-                                h.hour,
-                                now,
-                                h.durationMinutes,
-                              )}
-                              selected={isSelected(court, h)}
-                              onClick={() => handleSlotClick(court, h)}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+
+        {/* `main` no longer carries vertical padding (see dashboard-shell.tsx),
+            so this only has to cancel its horizontal padding to bleed to the
+            right edge of the viewport — the grid beside it keeps that same
+            horizontal padding untouched. */}
+        <aside className="sticky top-0 hidden h-screen w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
+          <BookingFeedRail
+            bookings={feedBookings}
+            date={date}
+            now={now}
+          />
+        </aside>
+      </div>
 
       {/* Rides above the board rather than inside it: the selection is usually made
           by scrolling down a long list of courts, and the action for it has to stay

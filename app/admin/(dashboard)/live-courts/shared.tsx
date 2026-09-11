@@ -75,6 +75,29 @@ export type CourtSnapshot = {
 
 export type FilterOption = { id: string; name: string };
 
+/** One booking, reshaped for the Booking Feed rail — one entry per
+ *  reservation rather than per half-hour slot, built client-side (see
+ *  `LiveCourtsClient`) from `GET /api/admin/bookings`, not from the snapshot.
+ *  `startHour` is the earliest half-hour the booking covers on the board's
+ *  date. `source` is derived from `createdBy` (null only for the
+ *  customer-facing Mini App flow — every staff path sets it) rather than
+ *  stored directly, since nothing tracks booking channel as its own field.
+ *  `status` is the booking's own lifecycle status (BOOKING_STATUSES, minus
+ *  "cancelled" — the feed never includes those). */
+export type FeedBooking = {
+  id: string;
+  no: string;
+  customerName: string;
+  courtCode: string;
+  branchName: string;
+  startHour: string;
+  durationMinutes: number;
+  createdAt: string | null;
+  status: string;
+  source: "mini_app" | "walk_in";
+  total: string;
+};
+
 export type Snapshot = {
   courts: CourtSnapshot[];
   /** Taken from every active court, not just the ones on screen, so a filter can
