@@ -1,9 +1,10 @@
 "use client";
 
 import { type ReactNode, useMemo, useState } from "react";
-import { filter, includes, map, some, sortBy, sumBy, without } from "lodash-es";
+import { filter, flatMap, includes, map, some, sortBy, sumBy, without } from "lodash-es";
 import {
   SESSION_DURATIONS_MINUTES,
+  dateToHHMM,
   formatDurationMinutes,
   formatHourRanges,
   halfHoursFromStart,
@@ -53,6 +54,7 @@ import { BookingFeedRail } from "./booking-feed-rail";
 import {
   type Branch,
   type CourtSnapshot,
+  type FeedBooking,
   type FilterOption,
   type SlotHour,
   type Snapshot,
@@ -109,6 +111,20 @@ type Selection = {
 function formatHourList(hours: string[]) {
   return formatHourRanges(hours);
 }
+
+/** The slice of `GET /api/admin/bookings`' response the feed rail needs —
+ *  same endpoint and shape the Bookings page itself consumes. */
+type RawBooking = {
+  id: string;
+  no: string;
+  status: string;
+  total: string;
+  createdAt: string | null;
+  createdBy: string | null;
+  customer: { name: string };
+  court: { id: string; code: string; branch: { name: string } };
+  bookingSlots: { slotDate: string; hour: string }[];
+};
 
 export function LiveCourtsClient() {
   // The machine's calendar date, not the UTC one — east of UTC the small hours of a
@@ -183,6 +199,55 @@ export function LiveCourtsClient() {
   const refreshing = isValidating && !loading;
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
+
+  // New Bookings / Upcoming Bookings pull from the same endpoint the Bookings
+  // page uses, rather than riding along in the live-courts snapshot — one
+  // less thing that route has to know how to build. Scoped to the board's
+  // date the same way the snapshot itself is.
+  const { data: bookingsData } = useSWR<{ bookings: RawBooking[] }>(
+    `/api/admin/bookings?dateFrom=${date}&dateTo=${date}`,
+    fetcher,
+    { refreshInterval: REFRESH_INTERVAL_MS },
+  );
+  const feedBookings = useMemo(() => {
+    // Matches the board's own branch/court-type/game filters by construction:
+    // `courts` is already the snapshot's filtered court list, so narrowing to
+    // bookings on one of those courts narrows the same way the board did.
+    const scopedCourtIds = new Set(map(courts, (c) => c.id));
+    return sortBy(
+      flatMap(bookingsData?.bookings ?? [], (b): FeedBooking[] => {
+        if (b.status === "cancelled") return [];
+        if (!scopedCourtIds.has(b.court.id)) return [];
+        // A walk-in/Mini App booking's slots are always on one date, but filter
+        // defensively rather than assume it — the endpoint doesn't do it for us.
+        const daySlots = sortBy(
+          filter(b.bookingSlots, (s) => s.slotDate.slice(0, 10) === date),
+          "hour",
+        );
+        if (daySlots.length === 0) return [];
+        return [
+          {
+            id: b.id,
+            no: b.no,
+            customerName: b.customer.name,
+            courtCode: b.court.code,
+            branchName: b.court.branch.name,
+            startHour: dateToHHMM(daySlots[0].hour),
+            durationMinutes: daySlots.length * 30,
+            createdAt: b.createdAt,
+            status: b.status,
+            // Nothing stores booking channel directly — `createdBy` is only ever
+            // set on the staff/walk-in write path (`createWalkInBooking`'s admin
+            // caller); the customer-facing Mini App flow always leaves it null.
+            source: b.createdBy == null ? "mini_app" : "walk_in",
+            total: b.total,
+          },
+        ];
+      }),
+      "startHour",
+    );
+  }, [bookingsData, courts, date]);
+
   // The snapshot itself is always the raw half-hour breakdown (every start mark,
   // for the walk-in drawer's own picker); the board is the one place that wants
   // adjacent same-status halves collapsed back into a single 60-minute cell.
@@ -461,7 +526,7 @@ export function LiveCourtsClient() {
             court card gets real breathing room at the bottom), where padding
             on `main` would sit outside this box's own height calc and get
             clipped by the shell's overflow-hidden instead. */}
-        <div className="sticky top-14 h-[calc(100vh-3.5rem)] min-w-0 flex-1 overflow-y-auto py-5 lg:py-7">
+        <div className="sticky top-0 h-screen min-w-0 flex-1 overflow-y-auto py-5 lg:py-7">
           <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
             <div>
               <h1
@@ -707,9 +772,9 @@ export function LiveCourtsClient() {
             so this only has to cancel its horizontal padding to bleed to the
             right edge of the viewport — the grid beside it keeps that same
             horizontal padding untouched. */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
+        <aside className="sticky top-0 hidden h-screen w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
           <BookingFeedRail
-            bookings={data?.feed.bookings ?? []}
+            bookings={feedBookings}
             date={date}
             now={now}
           />
