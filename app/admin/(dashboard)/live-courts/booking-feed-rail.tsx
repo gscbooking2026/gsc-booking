@@ -116,9 +116,10 @@ export function BookingFeedRail({
       </div> */}
 
       <FeedPane
-        className="h-[44%]"
+        className="h-1/2"
         title="New Bookings"
         count={newBookings.length}
+        accent="blue"
       >
         {newBookings.length === 0 ? (
           <EmptyRow>No bookings yet today.</EmptyRow>
@@ -146,6 +147,14 @@ export function BookingFeedRail({
   );
 }
 
+/** Header bar colors per pane — "New Bookings" reads as the more urgent of
+ *  the two (recency, walk-in-at-the-counter energy) so it gets the primary
+ *  brand-blue; "Upcoming" stays on the violet it already had. */
+const ACCENT_STYLES = {
+  blue: { bg: "bg-brand-blue", text: "text-brand-blue" },
+  violet: { bg: "bg-brand-violet", text: "text-brand-violet" },
+} as const;
+
 /** One pane's chrome: a title bar that never scrolls (it's a flex sibling of
  *  the list, not inside it) over its own `overflow-y-auto` body — that's what
  *  makes the header "sticky" without needing `position: sticky` at all. */
@@ -153,21 +162,34 @@ function FeedPane({
   title,
   count,
   className,
+  accent = "violet",
   children,
 }: {
   title: string;
   count?: number;
   className: string;
+  accent?: keyof typeof ACCENT_STYLES;
   children: ReactNode;
 }) {
+  const { bg, text } = ACCENT_STYLES[accent];
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-3.5 py-2.5">
-        <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+      <div
+        className={cn(
+          "flex shrink-0 items-center justify-between px-3.5 py-2.5",
+          bg,
+        )}
+      >
+        <span className="text-[11px] font-bold uppercase tracking-wide text-white">
           {title}
         </span>
         {count !== undefined ? (
-          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-blue px-1.5 text-[10px] font-bold text-white">
+          <span
+            className={cn(
+              "flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-bold",
+              text,
+            )}
+          >
             {count}
           </span>
         ) : null}
