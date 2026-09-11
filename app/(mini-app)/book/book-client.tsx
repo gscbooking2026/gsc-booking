@@ -86,13 +86,6 @@ export function BookClient() {
 
   const [step, setStep] = useState<Step>("court");
 
-  // Each step is a full-page view — jump back to the top on every step
-  // change (Continue, back, or reaching the receipt) so the user doesn't
-  // land mid-scroll on the new screen.
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [step]);
-
   const today = useClientToday();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const days = useMemo(() => (today ? daysFrom(today, 7) : []), [today]);
@@ -111,6 +104,15 @@ export function BookClient() {
   const [paymentMethod, setPaymentMethod] = useState<"credits" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Each step is a full-page view — jump back to the top on every step
+  // change (Continue, back, or reaching the receipt) so the user doesn't
+  // land mid-scroll on the new screen. The processing screen below is a
+  // fourth full-page view that shares the "payment" step, so it needs the
+  // same treatment when `submitting` flips.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [step, submitting]);
   const [receipt, setReceipt] = useState<{
     bookingNo: string;
     court: string;
@@ -356,8 +358,8 @@ export function BookClient() {
 
   if (step === "booked" && receipt) {
     return (
-      <div>
-        <div className="flex flex-col items-center px-5 pt-10 text-center">
+      <div className="flex min-h-screen flex-col justify-center py-10">
+        <div className="flex flex-col items-center px-5 text-center">
           <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
             <Check className="h-7 w-7 text-white" />
           </div>
@@ -368,7 +370,7 @@ export function BookClient() {
             YOU&apos;RE <span className="brand-gradient-text">BOOKED!</span>
           </h1>
           <p className="mt-2 text-[13px] text-[#6B685F]">
-            A confirmation has been sent to your Telegram. See you on the court.
+            A confirmation has been successfully sent. See you on the court.
           </p>
         </div>
 
@@ -395,7 +397,7 @@ export function BookClient() {
         <div className="mt-6 flex gap-2 px-5 pb-4">
           <button
             onClick={() => router.push("/bookings")}
-            className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F]"
+            className="min-h-11 flex-1 uppercase rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F]"
           >
             View booking
           </button>
@@ -406,6 +408,52 @@ export function BookClient() {
             Book another
           </button>
         </div>
+      </div>
+    );
+  }
+
+  // Reference: docs/screens "05 - Processing" — a bare full-page state (no
+  // header) shown while confirmBooking() is in flight, before it resolves
+  // into "booked" or falls back to the payment step with an error. Skips the
+  // reference's "Ref: ABA-…" pill — that's a gateway reference number from the
+  // ABA flow we don't have; credits settle instantly with no such code.
+  if (step === "payment" && submitting) {
+    return (
+      <div className="flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
+        <svg
+          viewBox="0 0 100 100"
+          className="h-16 w-16 animate-spin"
+          style={{ animationDuration: "0.9s" }}
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r="42"
+            fill="none"
+            stroke="#E4E1F5"
+            strokeWidth="8"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r="42"
+            fill="none"
+            stroke="#1E3FBF"
+            strokeWidth="8"
+            strokeLinecap="round"
+            strokeDasharray="66 264"
+          />
+        </svg>
+        <h1
+          className="mt-6 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+          style={{ fontFamily: "var(--font-display)" }}
+        >
+          CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
+        </h1>
+        <p className="mt-2 text-[13px] text-[#6B685F]">
+          Hang tight — we&apos;re confirming your credits payment. This usually
+          takes a few seconds.
+        </p>
       </div>
     );
   }
@@ -869,14 +917,13 @@ export function BookClient() {
             <button
               onClick={confirmBooking}
               disabled={
-                submitting ||
                 !selectedCourt ||
                 !paymentMethod ||
                 me.customer.creditBalance < total
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
-              {submitting ? "Confirming…" : "Confirm booking"}
+              Confirm booking
             </button>
           </div>
         </>

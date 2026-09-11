@@ -7,7 +7,7 @@ import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
 import { LoadingSpinner } from "../_components/loading-spinner";
-import { customerFetcher, customerPost } from "../_lib/api";
+import { customerFetcher } from "../_lib/api";
 import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
 type Filter = "upcoming" | "past";
@@ -16,10 +16,9 @@ const OPEN_STATUSES = ["confirmed", "pending"];
 
 export function BookingsClient() {
   const [filter, setFilter] = useState<Filter>("upcoming");
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const { data: me } = useSWR<{ customer: CustomerProfile }>("/api/customer/me", customerFetcher);
-  const { data, mutate } = useSWR<{ bookings: CustomerBooking[] }>(
+  const { data } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
     customerFetcher,
     { onError: () => toast.error("Failed to load bookings.") },
@@ -33,19 +32,6 @@ export function BookingsClient() {
   const visible = bookings.filter((booking) =>
     filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
   );
-
-  async function cancel(booking: CustomerBooking) {
-    setCancellingId(booking.id);
-    try {
-      await customerPost(`/api/customer/bookings/${booking.id}/cancel`);
-      await mutate();
-      toast.success("Booking cancelled.");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed to cancel booking.");
-    } finally {
-      setCancellingId(null);
-    }
-  }
 
   // Waiting for both together avoids "Nothing here yet" flashing before the
   // real list has actually arrived — `bookings` alone can't tell "empty" from
@@ -84,13 +70,11 @@ export function BookingsClient() {
             <BookingCard
               key={booking.id}
               booking={booking}
-              onCancel={cancel}
-              onModify={() =>
+              onCancel={() =>
                 toast(
-                  "Modifying a booking is coming soon — call the front desk for now.",
+                  "Cancelling a booking isn't available yet — call the front desk for now.",
                 )
               }
-              cancelling={cancellingId === booking.id}
             />
           ))
         )}

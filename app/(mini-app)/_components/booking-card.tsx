@@ -5,11 +5,6 @@ import { StatusPill } from "./status-pill";
 import { hhmmTo12Hour } from "@/lib/time";
 import type { CustomerBooking } from "../_lib/types";
 
-/** Modify has no backend behind it yet (no modification-count field exists) —
- *  the count is a fixed display value, and tapping it just says so, matching
- *  the mockup's look without inventing a fake edit flow (docs/DESIGN.md). */
-const MODIFY_COUNT_PLACEHOLDER = 2;
-
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
  *  (docs/screens/GSC Mini App - Booking Flow.html, screens 01 & 07). */
 function relativeOrShortDate(startsAt: string | null): string {
@@ -39,13 +34,11 @@ function formatStartAndDuration(hours: string[]): string {
 export function BookingCard({
   booking,
   onCancel,
-  onModify,
   cancelling,
   compact,
 }: {
   booking: CustomerBooking;
   onCancel?: (booking: CustomerBooking) => void;
-  onModify?: (booking: CustomerBooking) => void;
   cancelling?: boolean;
   compact?: boolean;
 }) {
@@ -88,20 +81,14 @@ export function BookingCard({
           </p>
         ) : booking.status === "confirmed" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Starts in less than 2h — modify/cancel locked
+            Starts in less than 2h — cancel locked
           </p>
         ) : booking.status === "confirmed" ? (
-          <div className="mt-3 flex gap-2">
-            <button
-              onClick={() => onModify?.(booking)}
-              className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] text-[12.5px] font-bold text-[#16151F]"
-            >
-              Modify ({MODIFY_COUNT_PLACEHOLDER} left)
-            </button>
+          <div className="mt-3">
             <button
               onClick={() => onCancel(booking)}
               disabled={cancelling}
-              className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text disabled:opacity-50"
+              className="min-h-11 w-full rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text disabled:opacity-50"
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
