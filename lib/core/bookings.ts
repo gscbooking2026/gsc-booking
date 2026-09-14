@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { hhmmToDate, dateToHHMM, floorToHour } from "@/lib/time";
 import { PRICING_MODES, RATE_TIERS, defaultRateTierForDate, rateForTier } from "@/lib/core/court-slots";
 import { debitCustomerCreditTx } from "@/lib/core/customers";
+import { applyCoupon, findCouponByCode, lockAndCountCouponUses, validateCouponForBooking } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 
 export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled", "expired", "failed"] as const;
@@ -15,6 +16,25 @@ export const BOOKING_STATUSES = ["pending", "confirmed", "completed", "cancelled
  *  config) stays hourly; each half-hour entry is priced against its containing
  *  hour's `CourtSlot` at half that hour's rate — see `priceBooking`. */
 const HALF_HOUR_FRACTION = 0.5;
+
+/** Totals land in Decimal(8,2) columns, so a discounted total has to be resolved
+ *  to whole cents before it gets there. */
+function roundToCents(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
+
+/**
+ * Prisma's 5s default interactive-transaction budget is too tight for the
+ * booking write path on a remote database: it holds one round trip per booked
+ * half-hour plus the customer read, credit debit and ledger write, and this
+ * deployment talks to a pooled Postgres in another region. Measured here, a
+ * 3-hour booking's transaction averages ~2.5s and has been seen at ~4.6s, and a
+ * coupon adds one more statement on top — close enough to 5s that bookings fail
+ * with P2028 rather than anything the customer could act on. The work itself is
+ * unchanged; only the ceiling moves, so a genuinely stuck transaction still
+ * gives up rather than holding its slot lock indefinitely.
+ */
+const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
 
 /** Staff walk-in booking — speed over completeness (per design review, Pass 3):
  * only customer + court/time are required. Payment is not collected here; the
@@ -32,6 +52,10 @@ export const walkInBookingInputSchema = z.object({
   customerId: z.string().min(1, "Select a customer"),
   peopleCount: z.coerce.number().int().positive().default(1),
   internalNote: z.string().trim().max(1000).optional().nullable(),
+  // Optional on the shared schema so the admin walk-in drawer can start sending
+  // one without a second definition of what a promo code is. Only the Mini App
+  // collects it today.
+  redeemCode: z.string().trim().toUpperCase().max(255).optional().nullable(),
 });
 
 export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
@@ -61,7 +85,9 @@ type PricedCourt = { id: bigint; courtTypeId: bigint; branchId: bigint; status: 
  * go through here: an edited booking has to clear exactly the checks a new one
  * does, and a second copy of these rules is how the two surfaces drift apart.
  */
-async function priceBooking(input: WalkInBookingInput, court: PricedCourt) {
+type PricingInput = Pick<WalkInBookingInput, "date" | "hours" | "pricingMode" | "peopleCount" | "rateTier">;
+
+async function priceBooking(input: PricingInput, court: PricedCourt) {
   const date = new Date(`${input.date}T00:00:00.000Z`);
   const pricingMode = input.pricingMode;
   const rateTier = input.rateTier ?? defaultRateTierForDate(date);
@@ -127,12 +153,35 @@ export async function createWalkInBooking(
   if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
 
   const { rateTier, pricingMode, slots, subTotal } = await priceBooking(input, court);
-  const total = subTotal;
+
+  // Read outside the transaction: a coupon's dates, status, branches and
+  // discount are configuration rather than contended state, and this booking
+  // transaction runs against a remote database where every round trip it holds
+  // open counts against Prisma's interactive-transaction timeout.
+  const candidate = input.redeemCode ? await findCouponByCode(input.redeemCode) : null;
+  if (input.redeemCode && !candidate) throw new BookingError("That code isn't valid.", 422);
 
   try {
     return await withBookingNo((bookingNo) =>
       prisma.$transaction(async (tx) => {
         const customer = await tx.customer.findUniqueOrThrow({ where: { id: BigInt(input.customerId) } });
+
+        // Re-judged here rather than trusting the preview the customer was
+        // shown: a `maxUse` coupon's last use can be taken between them tapping
+        // APPLY and tapping CONFIRM, and nothing stops a hand-written request
+        // from sending a code that was never previewed at all. Only the usage
+        // counts need the transaction — they are the contended part — so this
+        // costs one statement, taken under a row lock on the coupon.
+        let couponId: bigint | null = null;
+        let discountTotal = 0;
+        if (candidate) {
+          const uses = await lockAndCountCouponUses(tx, candidate.id, customer.id);
+          const applied = applyCoupon(candidate, { branchId: court.branchId, subTotal, ...uses });
+          if (!applied.ok) throw new BookingError(applied.reason, 422);
+          couponId = applied.couponId;
+          discountTotal = applied.discount;
+        }
+        const total = roundToCents(subTotal - discountTotal);
 
         const booking = await tx.booking.create({
           data: {
@@ -140,12 +189,13 @@ export async function createWalkInBooking(
             branchId: court.branchId,
             customerId: customer.id,
             courtId: court.id,
+            couponId,
             pricingMode,
             rateTier,
             peopleCount: input.peopleCount,
             billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
             subTotal,
-            discountTotal: 0,
+            discountTotal,
             total,
             status: "confirmed",
             internalNote: input.internalNote || null,
@@ -154,6 +204,20 @@ export async function createWalkInBooking(
           },
           include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
         });
+
+        // The redemption row is what enforces `maxUse`/`usePerUser` next time
+        // and what the admin coupon-usage report counts.
+        if (couponId) {
+          await tx.couponRedemption.create({
+            data: {
+              couponId,
+              bookingId: booking.id,
+              customerId: customer.id,
+              discountAmount: discountTotal,
+              isActive: true,
+            },
+          });
+        }
 
         // Paying with credit is a customer-only concept for now (walk-ins are
         // settled in person, cash/card) — debited here, inside the same
@@ -167,7 +231,7 @@ export async function createWalkInBooking(
         }
 
         return booking;
-      }),
+      }, BOOKING_TRANSACTION_OPTIONS),
     );
   } catch (e) {
     if (isUniqueConstraintError(e)) {
@@ -205,6 +269,52 @@ export function createCustomerBooking(input: CustomerBookingInput, customerId: b
     null,
     { debitCreditFromCustomer: true },
   );
+}
+
+/**
+ * Read-only price preview behind the Mini App's promo-code APPLY button.
+ *
+ * Prices the customer's current selection server-side instead of accepting a
+ * subtotal from the client, so a promo quote can't be talked into discounting a
+ * price the booking never had. Nothing is written and no use is held — the
+ * coupon is validated again, for real and under a row lock, when the booking is
+ * actually created.
+ */
+export async function quoteCustomerBooking(input: CustomerBookingInput, customerId: bigint) {
+  const court = await prisma.court.findUnique({
+    where: { id: BigInt(input.courtId) },
+    include: { courtType: true },
+  });
+  if (!court) throw new BookingError("Court not found.", 404);
+  if (court.status !== "active") throw new BookingError("This court is under maintenance.", 409);
+
+  // A customer's booking always takes the tier its date implies — holiday
+  // pricing is a staff call, same as in createCustomerBooking.
+  const { subTotal } = await priceBooking({ ...input, rateTier: undefined }, court);
+
+  if (!input.redeemCode) {
+    return { subTotal, discount: 0, total: subTotal, coupon: null };
+  }
+
+  const applied = await validateCouponForBooking({
+    code: input.redeemCode,
+    customerId,
+    branchId: court.branchId,
+    subTotal,
+  });
+  if (!applied.ok) throw new BookingError(applied.reason, 422);
+
+  return {
+    subTotal,
+    discount: applied.discount,
+    total: roundToCents(subTotal - applied.discount),
+    coupon: {
+      redeemCode: applied.redeemCode,
+      name: applied.name,
+      discountType: applied.discountType,
+      discountValue: applied.discountValue,
+    },
+  };
 }
 
 /** A customer sees their own bookings and nothing else — the id comes from the
@@ -365,6 +475,16 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
 
       await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
 
+      // Re-pricing can clamp the discount (a smaller booking than the coupon is
+      // worth), so the redemption has to move with it or the coupon-usage
+      // report totals stop matching the bookings they came from. A reopened
+      // booking's redemption goes active again for the same reason cancelling
+      // deactivated it.
+      await tx.couponRedemption.updateMany({
+        where: { bookingId: id },
+        data: { discountAmount: discountTotal, ...(reopened ? { isActive: true } : {}) },
+      });
+
       return tx.booking.update({
         where: { id },
         data: {
@@ -385,7 +505,7 @@ export async function updateBooking(id: bigint, input: WalkInBookingInput, updat
         },
         include: { bookingSlots: true, customer: true, court: { include: { branch: true } } },
       });
-    });
+    }, BOOKING_TRANSACTION_OPTIONS);
   } catch (e) {
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
@@ -420,6 +540,13 @@ export async function cancelBooking(id: bigint, updatedById: bigint | null) {
     // the only double-booking guarantee in this schema, so a cancelled
     // booking must give up its rows or the slot stays blocked forever.
     await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+    // Hand the coupon use back the same way the court hour is handed back: only
+    // active redemptions count toward `maxUse`/`usePerUser`, so deactivating
+    // this one lets the customer spend the code on another booking. The row is
+    // kept rather than deleted so the coupon-usage report can still show the
+    // redemption happened.
+    await tx.couponRedemption.updateMany({ where: { bookingId: id }, data: { isActive: false } });
 
     return tx.booking.findUniqueOrThrow({
       where: { id },

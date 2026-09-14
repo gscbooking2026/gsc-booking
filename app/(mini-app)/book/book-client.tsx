@@ -75,8 +75,7 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
  * Design System locks in: Book a Court → Duration & Courts → Payment Method,
  * then Booked. Reads real data from /api/customer/* and submits through
  * POST /api/customer/bookings — one court per booking (the real API doesn't
- * support multi-court), credits-only payment (KHQR/ABA has no backend yet),
- * no promo codes (no customer-facing coupon endpoint yet).
+ * support multi-court), credits-only payment (KHQR/ABA has no backend yet).
  */
 export function BookClient() {
   const router = useRouter();
@@ -104,6 +103,18 @@ export function BookClient() {
   const [paymentMethod, setPaymentMethod] = useState<"credits" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [promoInput, setPromoInput] = useState("");
+  const [applyingPromo, setApplyingPromo] = useState(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  // Set only by a successful APPLY. `discount` is the server's number, never one
+  // computed in the browser, and `key` records the selection it was quoted
+  // against so a stale quote can be spotted rather than trusted.
+  const [promo, setPromo] = useState<{
+    code: string;
+    discount: number;
+    key: string;
+  } | null>(null);
 
   // Each step is a full-page view — jump back to the top on every step
   // change (Continue, back, or reaching the receipt) so the user doesn't
@@ -232,6 +243,19 @@ export function BookClient() {
 
   const total = selectedCourt ? courtTotal(selectedCourt) : 0;
 
+  // A quote is priced against one exact selection, so changing the court, start
+  // time, duration, date or branch has to invalidate it. Comparing the two
+  // rather than clearing the state on change means a customer who changes their
+  // mind and changes it back doesn't lose the code they already applied —
+  // the same selection is the same price, so the same quote still holds.
+  const selectionKey = [courtId, startTime, duration, date, activeBranchId, activeCourtTypeId].join("|");
+  const appliedPromo = promo && promo.key === selectionKey ? promo : null;
+
+  // `total` is what the court hours cost; `payable` is what the customer is
+  // actually charged once a promo code is applied.
+  const discount = appliedPromo ? Math.min(appliedPromo.discount, total) : 0;
+  const payable = Math.round((total - discount) * 100) / 100;
+
   // Priced against the first court that fits — the stepper doesn't know which
   // court will be picked yet, only whether the block itself is bookable.
   const durationReferenceCourt = courts[0];
@@ -321,24 +345,69 @@ export function BookClient() {
     setCourtId(id);
   }
 
+  /** The selection both /api/customer/bookings and the promo quote take — one
+   *  definition so a quote can never describe a different booking than the one
+   *  that gets created. */
+  function selectionBody() {
+    if (!date || !startTime || !selectedCourt) return null;
+    return {
+      courtId: selectedCourt.id,
+      date,
+      hours: halfHoursFromStart(startTime, duration),
+      pricingMode: "full_court" as const,
+    };
+  }
+
+  async function applyPromo() {
+    const selection = selectionBody();
+    const code = promoInput.trim();
+    if (!selection || !code) return;
+    haptic();
+    setApplyingPromo(true);
+    setPromoError(null);
+    try {
+      const quote = await customerPost<{ discount: number; coupon: { redeemCode: string } | null }>(
+        "/api/customer/coupons/apply",
+        { ...selection, redeemCode: code },
+      );
+      if (!quote.coupon) return;
+      setPromo({ code: quote.coupon.redeemCode, discount: quote.discount, key: selectionKey });
+      setPromoInput(quote.coupon.redeemCode);
+    } catch (e) {
+      setPromoError(e instanceof Error ? e.message : "Couldn't apply that code.");
+    } finally {
+      setApplyingPromo(false);
+    }
+  }
+
+  function removePromo() {
+    haptic();
+    setPromo(null);
+    setPromoInput("");
+    setPromoError(null);
+  }
+
   async function confirmBooking() {
-    if (!date || !startTime || !selectedCourt) return;
+    const selection = selectionBody();
+    if (!selection || !selectedCourt) return;
     setSubmitting(true);
     setError(null);
     try {
       const { booking } = await customerPost<{
         booking: { id: string; no: string };
       }>("/api/customer/bookings", {
-        courtId: selectedCourt.id,
-        date,
-        hours: halfHoursFromStart(startTime, duration),
-        pricingMode: "full_court",
+        ...selection,
+        ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
       });
-      setReceipt({ bookingNo: booking.no, court: selectedCourt.code, total });
+      setReceipt({ bookingNo: booking.no, court: selectedCourt.code, total: payable });
       setStep("booked");
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
     } catch (e) {
+      // A promo rejected at confirm time (its last use taken since APPLY) comes
+      // back here — drop it so the customer sees the real price rather than a
+      // discount the server just refused.
+      if (appliedPromo) removePromo();
       setError(e instanceof Error ? e.message : "Failed to create booking.");
     } finally {
       setSubmitting(false);
@@ -352,6 +421,9 @@ export function BookClient() {
     setPaymentMethod(null);
     setReceipt(null);
     setError(null);
+    setPromo(null);
+    setPromoInput("");
+    setPromoError(null);
   }
 
   if (!me || !venue) return <LoadingSpinner />;
@@ -858,8 +930,8 @@ export function BookClient() {
                 </div>
                 <div className="my-2.5 border-t border-[#E1DDD3]" />
                 <p className="text-[11px] text-[#8A8598]">
-                  Covers this ${total.toFixed(2)} booking — $
-                  {Math.max(0, me.customer.creditBalance - total).toFixed(2)}{" "}
+                  Covers this ${payable.toFixed(2)} booking — $
+                  {Math.max(0, me.customer.creditBalance - payable).toFixed(2)}{" "}
                   left after
                 </p>
               </button>
@@ -881,6 +953,46 @@ export function BookClient() {
           </section>
 
           <section className="mt-5 px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Promo code
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={promoInput}
+                onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !appliedPromo) applyPromo();
+                }}
+                readOnly={!!appliedPromo}
+                placeholder="Enter code (optional)"
+                aria-label="Promo code"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                className={`card-shadow min-h-11 flex-1 rounded-2xl border px-4 text-[13px] font-bold tracking-wide text-[#16151F] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8A8598] focus:outline-none ${
+                  appliedPromo
+                    ? "border-brand-blue bg-[#F3F5FF]"
+                    : "border-[#E1DDD3] bg-white"
+                }`}
+              />
+              <button
+                onClick={appliedPromo ? removePromo : applyPromo}
+                disabled={applyingPromo || (!appliedPromo && !promoInput.trim())}
+                className={`card-shadow min-h-11 shrink-0 rounded-2xl border border-[#E1DDD3] bg-white px-5 text-[12.5px] font-bold uppercase tracking-wide disabled:opacity-50 ${
+                  appliedPromo ? "text-danger-text" : "text-[#16151F]"
+                }`}
+              >
+                {applyingPromo ? "…" : appliedPromo ? "Remove" : "Apply"}
+              </button>
+            </div>
+            {promoError ? (
+              <p className="mt-2 rounded-2xl bg-danger-bg px-4 py-2.5 text-[12px] text-danger-text">
+                {promoError}
+              </p>
+            ) : null}
+          </section>
+
+          <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
               {selectedCourt ? (
                 <SummaryRow
@@ -888,6 +1000,12 @@ export function BookClient() {
                   value={`$${total.toFixed(2)}`}
                 />
               ) : null}
+              {/* Always shown, "—" until a code is applied — the reference keeps
+               *  the line in place so the total's makeup doesn't shift around. */}
+              <SummaryRow
+                label={appliedPromo ? `Promo discount (${appliedPromo.code})` : "Promo discount"}
+                value={discount > 0 ? `−$${discount.toFixed(2)}` : "—"}
+              />
               <SummaryRow label="Branch" value={branchName} />
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
@@ -897,7 +1015,7 @@ export function BookClient() {
                   className="text-[22px] text-brand-blue"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
-                  ${total.toFixed(2)}
+                  ${payable.toFixed(2)}
                 </span>
               </div>
             </div>
@@ -919,7 +1037,7 @@ export function BookClient() {
               disabled={
                 !selectedCourt ||
                 !paymentMethod ||
-                me.customer.creditBalance < total
+                me.customer.creditBalance < payable
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >

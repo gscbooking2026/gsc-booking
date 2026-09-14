@@ -7,7 +7,7 @@ import type { CustomerBooking } from "../_lib/types";
 
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
  *  (docs/screens/GSC Mini App - Booking Flow.html, screens 01 & 07). */
-function relativeOrShortDate(startsAt: string | null): string {
+export function relativeOrShortDate(startsAt: string | null): string {
   if (!startsAt) return "—";
   const date = new Date(startsAt);
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -18,12 +18,25 @@ function relativeOrShortDate(startsAt: string | null): string {
 }
 
 /** "7:00 PM · 1 hour" / "6:00 PM · 2 hours" — the reference's spelled-out
- *  duration, distinct from the receipt's abbreviated "1h" (formatDurationMinutes). */
-function formatStartAndDuration(hours: string[]): string {
+ *  duration, distinct from the receipt's abbreviated "1h" (formatDurationMinutes).
+ *  A booking that holds no hours reads as "—", the same as the admin table's
+ *  slotless row (app/admin/(dashboard)/bookings/bookings-client.tsx). */
+export function formatStartAndDuration(hours: string[]): string {
+  if (hours.length === 0) return "—";
   const sorted = [...hours].sort();
   const totalHours = sorted.length / 2;
   const label = `${totalHours} hour${totalHours === 1 ? "" : "s"}`;
   return `${hhmmTo12Hour(sorted[0])} · ${label}`;
+}
+
+/** The card's date + time subtitle. Cancelled/expired/failed bookings give up their
+ *  `BookingSlot` rows so the court is freed (lib/core/bookings.ts's
+ *  SLOTLESS_BOOKING_STATUSES), which leaves them with no date or hours to show —
+ *  the status pill carries the meaning instead, so the whole line collapses to "—"
+ *  rather than reading "—, —". */
+export function formatBookingWhen(booking: CustomerBooking): string {
+  if (booking.hours.length === 0) return "—";
+  return `${relativeOrShortDate(booking.startsAt)}, ${formatStartAndDuration(booking.hours)}`;
 }
 
 /**
@@ -53,7 +66,7 @@ export function BookingCard({
             {booking.courtType} {booking.courtCode}
           </p>
           <p className="mt-0.5 text-[12px] text-[#6B685F]">
-            {relativeOrShortDate(booking.startsAt)}, {formatStartAndDuration(booking.hours)}
+            {formatBookingWhen(booking)}
           </p>
         </div>
       </div>
@@ -68,7 +81,7 @@ export function BookingCard({
             {booking.courtType} {booking.courtCode}
           </p>
           <p className="mt-0.5 text-[12.5px] text-[#6B685F]">
-            {relativeOrShortDate(booking.startsAt)}, {formatStartAndDuration(booking.hours)}
+            {formatBookingWhen(booking)}
           </p>
         </div>
         <StatusPill status={booking.status} />
