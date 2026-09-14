@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
-import { hhmmToDate, dateToHHMM, floorToHour } from "@/lib/time";
+import { hhmmToDate, dateToHHMM, floorToHour, venueWallClockToInstant } from "@/lib/time";
 import {
   PRICING_MODES,
   RATE_TIERS,
@@ -745,10 +745,13 @@ export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
 }
 
 /** `slotDate` is a date column and `hour` a time column; a booking's real start
- *  is the two put back together. Both are stored UTC-normalised. */
+ *  is the two put back together. Both hold venue-local wall clock, so the pair
+ *  becomes a real instant through `venueWallClockToInstant` — the returned Date
+ *  is comparable against `Date.now()`. */
 export function bookingSlotStartsAt(slotDate: Date, hour: Date): Date {
-  return new Date(
-    `${slotDate.toISOString().slice(0, 10)}T${dateToHHMM(hour)}:00.000Z`,
+  return venueWallClockToInstant(
+    slotDate.toISOString().slice(0, 10),
+    dateToHHMM(hour),
   );
 }
 

@@ -10,8 +10,11 @@ import type { CustomerBooking } from "../_lib/types";
 export function relativeOrShortDate(startsAt: string | null): string {
   if (!startsAt) return "—";
   const date = new Date(startsAt);
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const diffDays = Math.round((startOfDay(date) - startOfDay(new Date())) / 86_400_000);
+  const startOfDay = (d: Date) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round(
+    (startOfDay(date) - startOfDay(new Date())) / 86_400_000,
+  );
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Tomorrow";
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -62,6 +65,8 @@ export function BookingCard({
           <Calendar className="h-4.5 w-4.5 text-brand-blue" />
         </div>
         <div>
+          <p className="text-[14px] font-bold text-[#16151F]">{booking.no}</p>
+
           <p className="text-[13.5px] font-bold text-[#16151F]">
             {booking.courtType} {booking.courtCode}
           </p>
@@ -77,6 +82,7 @@ export function BookingCard({
     <article className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
+          <p className="text-[14px] font-bold text-[#16151F]">{booking.no}</p>
           <p className="text-[14px] font-bold text-[#16151F]">
             {booking.courtType} {booking.courtCode}
           </p>

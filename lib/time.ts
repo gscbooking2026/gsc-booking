@@ -1,3 +1,25 @@
+/** The venue's timezone offset in minutes. Cambodia is a single zone
+ *  (Asia/Phnom_Penh, UTC+7) and has never observed DST, so a fixed offset says
+ *  the same thing an IANA lookup would — see docs/ARCHITECTURE.md. */
+export const VENUE_UTC_OFFSET_MINUTES = 7 * 60;
+
+/**
+ * A venue-local wall clock ("2026-09-14" + "17:00") as the instant it actually
+ * names — 2026-09-14T10:00:00.000Z, not …T17:00:00.000Z.
+ *
+ * `booking_slots.slot_date` (a @db.Date) and `.hour` (a @db.Time) hold the wall
+ * clock the customer booked, with no zone attached. Labelling that pair `Z`
+ * puts every booking 7 hours later than it really is, which is long enough for
+ * a finished session to keep counting as upcoming; anything comparing a slot
+ * against `Date.now()` has to come through here.
+ */
+export function venueWallClockToInstant(dateISO: string, hhmm: string): Date {
+  return new Date(
+    new Date(`${dateISO}T${hhmm}:00.000Z`).getTime() -
+      VENUE_UTC_OFFSET_MINUTES * 60_000,
+  );
+}
+
 /** Converts an "HH:MM" input value to a Date Prisma can write to a @db.Time column. */
 export function hhmmToDate(hhmm: string): Date {
   return new Date(`1970-01-01T${hhmm}:00.000Z`);
