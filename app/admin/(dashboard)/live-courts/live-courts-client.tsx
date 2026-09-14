@@ -1,6 +1,11 @@
 "use client";
 
-import { type ReactNode, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   filter,
   flatMap,
@@ -8,7 +13,6 @@ import {
   map,
   some,
   sortBy,
-  sumBy,
   without,
 } from "lodash-es";
 import {
@@ -33,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -72,6 +77,7 @@ import {
   cellHalfHours,
   formatHour,
   groupByBranch,
+  isCurrentHour,
   isPastHour,
   localDateString,
   mergeAdjacentCells,
@@ -81,6 +87,51 @@ import {
 /** How often the board re-fetches on its own. Named so the poll and the hint that
  *  tells staff about it can't drift apart. */
 const REFRESH_INTERVAL_MS = 30_000;
+
+/** Remembers whether staff left Today's Revenue uncovered, so the choice survives a
+ *  reload instead of re-hiding on every visit. Per-browser by design: it's a display
+ *  preference for the machine at that counter, not an account setting. */
+const REVENUE_REVEALED_KEY = "gsc.live-courts.revenue-revealed";
+
+/**
+ * localStorage read as an external store rather than mirrored into React state:
+ * that keeps the server render (nothing revealed) and the first client render in
+ * agreement, so there's no hydration mismatch and no setState-on-mount.
+ *
+ * Every accessor is wrapped — a private window, cleared site data or a full quota
+ * all throw on plain access, and a covered card is the right answer whenever we
+ * can't tell.
+ */
+const revealListeners = new Set<() => void>();
+
+function readRevealed(key: string) {
+  try {
+    return window.localStorage.getItem(key) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeRevealed(key: string, next: boolean) {
+  try {
+    window.localStorage.setItem(key, String(next));
+  } catch {
+    // Unavailable or full: the card still toggles for this visit, it just won't be
+    // remembered on the next one.
+  }
+  // `storage` only fires in *other* tabs, so same-tab subscribers are told directly.
+  for (const notify of revealListeners) notify();
+}
+
+function subscribeRevealed(onChange: () => void) {
+  revealListeners.add(onChange);
+  // A second tab open on the same board should follow along.
+  window.addEventListener("storage", onChange);
+  return () => {
+    revealListeners.delete(onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
 
 const ALL_BRANCHES = "__all__";
 const ALL_COURT_TYPES = "__all__";
@@ -270,27 +321,54 @@ export function LiveCourtsClient() {
     [displayCourts],
   );
   const summary = data?.summary;
-  // The server counts every open hour on the date; "Available Now" means the ones
-  // staff can still sell, so elapsed hours come back off the total here — otherwise
-  // the figure disagrees with the green squares underneath it.
-  const availableNow = useMemo(() => {
-    if (!summary) return undefined;
-    const past = sumBy(courts, (court) =>
-      court.status !== "active"
-        ? 0
-        : sumBy(
-            filter(
-              court.hours,
-              (h) =>
-                !h.booking &&
-                !h.block &&
-                isPastHour(date, h.hour, now, h.durationMinutes),
-            ),
-            (h) => h.durationMinutes / 30,
-          ),
-    );
-    return summary.availableSlotsToday - past;
-  }, [summary, courts, date, now]);
+  // The summary's own `bookedSlotsToday` counts half-hour units, so a single
+  // two-hour reservation lands there as 4 — right for a slot figure, wrong under a
+  // "Bookings" label. Counted off distinct booking ids on the board instead, which
+  // also keeps it on the snapshot's scope: `courts` is already filtered by branch /
+  // court type / sport server-side, same as the summary.
+  const bookingsToday = useMemo(() => {
+    const ids = new Set<string>();
+    for (const court of courts) {
+      for (const h of court.hours) if (h.booking) ids.add(h.booking.id);
+    }
+    return ids.size;
+  }, [courts]);
+  // Bookings on court at this moment — a count of reservations, not of the slots or
+  // hours they cover, so a two-hour session counts once exactly like a one-hour one.
+  // A booking is playing if the clock is inside any of its slots. Only ever non-zero
+  // on today's board; any other date has nothing in play.
+  const bookingsPlaying = useMemo(() => {
+    const ids = new Set<string>();
+    for (const court of courts) {
+      for (const h of court.hours) {
+        if (h.booking && isCurrentHour(date, h.hour, now, h.durationMinutes)) {
+          ids.add(h.booking.id);
+        }
+      }
+    }
+    return ids.size;
+  }, [courts, date, now]);
+  // Bookings that are wholly behind us — again one per reservation. Counted only
+  // once every slot of the booking has elapsed, so a session moves out of Playing
+  // and into Played in one step when it ends, instead of appearing on both cards
+  // while its last half-hour is still being played. A past date counts all of its
+  // bookings; a future one, none (`isPastHour` compares the dates).
+  const bookingsPlayed = useMemo(() => {
+    const all = new Set<string>();
+    const unfinished = new Set<string>();
+    for (const court of courts) {
+      for (const h of court.hours) {
+        if (!h.booking) continue;
+        all.add(h.booking.id);
+        if (!isPastHour(date, h.hour, now, h.durationMinutes)) {
+          unfinished.add(h.booking.id);
+        }
+      }
+    }
+    let count = 0;
+    for (const id of all) if (!unfinished.has(id)) count++;
+    return count;
+  }, [courts, date, now]);
   // Always the full set from the server — narrowing the board never removes the
   // option you need to widen it again.
   const courtTypeOptions = data?.filterOptions.courtTypes ?? [];
@@ -607,30 +685,28 @@ export function LiveCourtsClient() {
               the figures wrapping mid-number. */}
           <div className="mb-6 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
             <StatCard
-              label="Available Now"
-              value={
-                availableNow !== undefined ? availableNow.toString() : undefined
-              }
+              label="Total Bookings Today"
+              value={summary ? bookingsToday.toString() : undefined}
               accent
             />
             <StatCard
-              label="Total Slots Today"
-              value={summary ? summary.totalSlotsToday.toString() : undefined}
+              label="Total Bookings Playing"
+              value={summary ? bookingsPlaying.toString() : undefined}
+              hint="Bookings on court right now"
             />
             <StatCard
-              label="Utilization Rate"
-              value={
-                summary
-                  ? `${Math.round(summary.utilizationRate * 100)}%`
-                  : undefined
-              }
+              label="Total Bookings Played"
+              value={summary ? bookingsPlayed.toString() : undefined}
+              hint="Bookings that have already finished"
             />
+            {/* The one figure on the board a customer at the counter can read over
+                a staff member's shoulder, so it stays covered until asked for. */}
             <StatCard
               label="Today's Revenue"
-              value={
-                summary ? formatCurrency(summary.revenueToday) : undefined
-              }
+              value={summary ? formatCurrency(summary.revenueToday) : undefined}
               accent
+              maskable
+              storageKey={REVENUE_REVEALED_KEY}
             />
           </div>
 
@@ -663,7 +739,12 @@ export function LiveCourtsClient() {
                   options={gameOptions}
                 />
                 {filtersActive ? (
-                  <Button variant="ghost" onClick={clearFilters}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={clearFilters}
+                    className="-ml-1 text-[11.5px]"
+                  >
                     <X />
                     Clear
                   </Button>
@@ -963,7 +1044,8 @@ export function LiveCourtsClient() {
  * identical apart from their option list, so they share this. The leading icon tells
  * them apart at a glance — three same-width grey pills in a row otherwise read as one
  * undifferentiated control — and a narrowed filter picks up the brand accent so it's
- * obvious the board is showing a subset.
+ * obvious the board is showing a subset. This is what the board uses; `FilterChips`
+ * below is the flat alternative.
  */
 function FilterSelect({
   value,
@@ -1014,13 +1096,86 @@ function FilterSelect({
   );
 }
 
-/** Caps the slots section: what the colours mean on the left, the controls that
- *  change how the slots are shown or acted on over on the right. */
+/**
+ * The same one-of-many filter as `FilterSelect`, laid out flat: every option is on
+ * screen as a chip instead of behind a dropdown. With one or two branches and a
+ * handful of court types and sports, the whole option set is smaller than the menu
+ * that used to hide it — so picking a filter is one click rather than open-then-pick,
+ * and the board says what it *could* be narrowed to without being opened.
+ *
+ * Not currently on the board — the dropdowns were kept. Retained as the ready-made
+ * swap for when having every option visible beats the more compact control, which
+ * is a live question while branches and sports are still few.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- deliberately kept, see above
+function FilterChips({
+  name,
+  value,
+  onChange,
+  allValue,
+  allLabel,
+  options,
+  icon: Icon,
+}: {
+  /** Names the group for screen readers — sighted users get the icon, which is the
+   *  same one the dropdown version leads with. */
+  name: string;
+  value: string;
+  onChange: (v: string) => void;
+  allValue: string;
+  allLabel: string;
+  options: FilterOption[];
+  icon: typeof MapPin;
+}) {
+  const active = value !== allValue;
+
+  return (
+    <div
+      role="group"
+      aria-label={name}
+      className="flex flex-wrap items-center gap-1.5"
+    >
+      <Icon
+        aria-hidden
+        className={cn(
+          "mr-0.5 size-3.5 shrink-0",
+          active ? "text-brand-violet" : "text-muted-foreground",
+        )}
+      />
+      {map(
+        [{ id: allValue, name: allLabel }, ...options],
+        (o: FilterOption) => {
+          const selected = value === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => onChange(o.id)}
+              aria-pressed={selected}
+              className={cn(
+                "cursor-pointer rounded-full border px-2.5 py-[3px] text-[11.5px] transition outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
+                selected
+                  ? "border-brand-violet/45 bg-[#EDE8FB] font-semibold text-brand-violet"
+                  : "border-border bg-card font-medium text-muted-foreground hover:border-brand-violet/40 hover:text-foreground",
+              )}
+            >
+              {o.name}
+            </button>
+          );
+        },
+      )}
+    </div>
+  );
+}
+
+/** Caps the slots section: the controls that narrow the board on the left, what the
+ *  colours mean and how the board is worked over on the right. The filters lead
+ *  because they're the half staff actually touch — the legend is read once. */
 function SlotsToolbar({
   filters,
   className = "",
 }: {
-  /** The branch / court type / game dropdowns. They sit here rather than up by the
+  /** The branch / court type / game choices. They sit here rather than up by the
    *  date picker because they change which courts the board draws, same as the
    *  selection controls beside them. */
   filters: ReactNode;
@@ -1028,9 +1183,13 @@ function SlotsToolbar({
 }) {
   return (
     <div
-      className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-3 border-b border-border pb-3 text-[11px] text-muted-foreground ${className}`}
+      className={`flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-3 text-[11px] text-muted-foreground ${className}`}
     >
-      <div className="min-w-[280px] flex-1">
+      <div className="min-w-[280px] flex gap-1.5">{filters}</div>
+
+      {/* Capped measure rather than shrink-to-fit: the paragraph below would
+          otherwise set this column's width and push the filters into a sliver. */}
+      <div className="w-full shrink-0 lg:w-[340px]">
         <div className="flex flex-wrap items-center gap-4">
           <LegendSwatch
             className="border border-positive-text/30 bg-positive-bg"
@@ -1058,10 +1217,6 @@ function SlotsToolbar({
           already passed can&apos;t be sold, but its bookings still open.
         </p>
       </div>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-        {filters}
-      </div>
     </div>
   );
 }
@@ -1082,27 +1237,76 @@ function LegendSwatch({
 }
 
 /** `value` is undefined until the snapshot lands — that renders as a skeleton
- *  rather than an em dash, which would read as a real zero-ish figure. */
+ *  rather than an em dash, which would read as a real zero-ish figure. A
+ *  `maskable` card keeps its figure starred out until the checkbox beside its
+ *  label is ticked. */
 function StatCard({
   label,
   value,
   accent,
+  hint,
+  maskable,
+  storageKey,
 }: {
   label: string;
   value?: string;
   accent?: boolean;
+  /** Spelled out on hover — the label alone can't say which slots a count covers. */
+  hint?: string;
+  maskable?: boolean;
+  /** localStorage key the reveal state is remembered under. Without one the card
+   *  still toggles, it just forgets on reload. */
+  storageKey?: string;
 }) {
+  const revealed = useSyncExternalStore(
+    subscribeRevealed,
+    () => (storageKey ? readRevealed(storageKey) : false),
+    // Nothing is ever revealed in the server render — there is no storage to ask.
+    () => false,
+  );
+  // Covered only once there is something to cover: while the snapshot is still in
+  // flight the card shows its skeleton like any other.
+  const masked = maskable && !revealed && value !== undefined;
+  const labelClass =
+    "mt-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground";
+
   return (
-    <div className="rounded-[14px] border border-border bg-card p-4">
+    <div
+      className="rounded-[14px] border border-border bg-card p-4"
+      title={hint}
+    >
       <div
-        className={`text-[25px] ${accent ? "brand-gradient-text" : ""}`}
+        className={`text-[25px] ${accent && !masked ? "brand-gradient-text" : ""} ${
+          masked ? "tracking-[0.2em] text-muted-foreground" : ""
+        }`}
         style={{ fontFamily: "var(--font-display)" }}
       >
-        {value ?? <Skeleton className="my-1.5 h-6 w-16" />}
+        {value === undefined ? (
+          <Skeleton className="my-1.5 h-6 w-16" />
+        ) : masked ? (
+          "*****"
+        ) : (
+          value
+        )}
       </div>
-      <div className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-        {label}
-      </div>
+      {maskable ? (
+        // The label is the checkbox's own <label>, so the whole line is the hit
+        // target — a bare 16px box is a poor one on a counter tablet.
+        <label
+          className={`${labelClass} cursor-pointer`}
+          title={revealed ? `Hide ${label}` : `Show ${label}`}
+        >
+          <Checkbox
+            checked={revealed}
+            onCheckedChange={(checked) =>
+              storageKey ? writeRevealed(storageKey, checked) : undefined
+            }
+          />
+          {label}
+        </label>
+      ) : (
+        <div className={labelClass}>{label}</div>
+      )}
     </div>
   );
 }

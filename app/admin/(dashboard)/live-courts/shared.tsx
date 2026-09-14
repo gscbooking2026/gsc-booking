@@ -167,6 +167,19 @@ export function isPastHour(dateStr: string, hour: string, now: Date, durationMin
 }
 
 /**
+ * Whether the clock is currently inside the cell starting at `hour` on `dateStr` —
+ * started but not yet elapsed. The complement of `isPastHour` only on today's
+ * board: on any other date nothing is in play, past or future alike.
+ */
+export function isCurrentHour(dateStr: string, hour: string, now: Date, durationMinutes: number = 60) {
+  if (dateStr !== localDateString(now)) return false;
+  const [h, m] = hour.split(":").map(Number);
+  const startMinutes = h * 60 + m;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  return startMinutes <= nowMinutes && nowMinutes < startMinutes + durationMinutes;
+}
+
+/**
  * Re-renders on the hour boundary's minute so a slot greys itself out as the clock
  * passes it, without waiting for the next 8s snapshot poll to happen to land.
  */
