@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -72,6 +73,7 @@ import {
   cellHalfHours,
   formatHour,
   groupByBranch,
+  isCurrentHour,
   isPastHour,
   localDateString,
   mergeAdjacentCells,
@@ -270,27 +272,52 @@ export function LiveCourtsClient() {
     [displayCourts],
   );
   const summary = data?.summary;
-  // The server counts every open hour on the date; "Available Now" means the ones
-  // staff can still sell, so elapsed hours come back off the total here — otherwise
-  // the figure disagrees with the green squares underneath it.
-  const availableNow = useMemo(() => {
-    if (!summary) return undefined;
-    const past = sumBy(courts, (court) =>
-      court.status !== "active"
-        ? 0
-        : sumBy(
-            filter(
-              court.hours,
-              (h) =>
-                !h.booking &&
-                !h.block &&
-                isPastHour(date, h.hour, now, h.durationMinutes),
-            ),
-            (h) => h.durationMinutes / 30,
+  // The summary's own `bookedSlotsToday` counts half-hour units, so a single
+  // two-hour reservation lands there as 4 — right for a slot figure, wrong under a
+  // "Bookings" label. Counted off distinct booking ids on the board instead, which
+  // also keeps it on the snapshot's scope: `courts` is already filtered by branch /
+  // court type / sport server-side, same as the summary.
+  const bookingsToday = useMemo(() => {
+    const ids = new Set<string>();
+    for (const court of courts) {
+      for (const h of court.hours) if (h.booking) ids.add(h.booking.id);
+    }
+    return ids.size;
+  }, [courts]);
+  // Half-hour units the clock is inside right now — what's actually on court at a
+  // glance. Only ever non-zero on today's board; any other date has nothing in play.
+  const slotsPlaying = useMemo(
+    () =>
+      sumBy(courts, (court) =>
+        sumBy(
+          filter(
+            court.hours,
+            (h) =>
+              !!h.booking &&
+              isCurrentHour(date, h.hour, now, h.durationMinutes),
           ),
-    );
-    return summary.availableSlotsToday - past;
-  }, [summary, courts, date, now]);
+          (h) => h.durationMinutes / 30,
+        ),
+      ),
+    [courts, date, now],
+  );
+  // Booked half-hour units that have fully elapsed — the day's play so far. A past
+  // date counts all of its booked slots; a future one, none (`isPastHour` handles
+  // both by comparing the dates).
+  const slotsPlayed = useMemo(
+    () =>
+      sumBy(courts, (court) =>
+        sumBy(
+          filter(
+            court.hours,
+            (h) =>
+              !!h.booking && isPastHour(date, h.hour, now, h.durationMinutes),
+          ),
+          (h) => h.durationMinutes / 30,
+        ),
+      ),
+    [courts, date, now],
+  );
   // Always the full set from the server — narrowing the board never removes the
   // option you need to widen it again.
   const courtTypeOptions = data?.filterOptions.courtTypes ?? [];
@@ -607,30 +634,27 @@ export function LiveCourtsClient() {
               the figures wrapping mid-number. */}
           <div className="mb-6 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
             <StatCard
-              label="Available Now"
-              value={
-                availableNow !== undefined ? availableNow.toString() : undefined
-              }
+              label="Total Bookings Today"
+              value={summary ? bookingsToday.toString() : undefined}
               accent
             />
             <StatCard
-              label="Total Slots Today"
-              value={summary ? summary.totalSlotsToday.toString() : undefined}
+              label="Total Slots Playing"
+              value={summary ? slotsPlaying.toString() : undefined}
+              hint="Booked half-hour slots on court right now"
             />
             <StatCard
-              label="Utilization Rate"
-              value={
-                summary
-                  ? `${Math.round(summary.utilizationRate * 100)}%`
-                  : undefined
-              }
+              label="Total Slots Played"
+              value={summary ? slotsPlayed.toString() : undefined}
+              hint="Booked half-hour slots that have already finished"
             />
+            {/* The one figure on the board a customer at the counter can read over
+                a staff member's shoulder, so it stays covered until asked for. */}
             <StatCard
               label="Today's Revenue"
-              value={
-                summary ? formatCurrency(summary.revenueToday) : undefined
-              }
+              value={summary ? formatCurrency(summary.revenueToday) : undefined}
               accent
+              maskable
             />
           </div>
 
@@ -1082,27 +1106,62 @@ function LegendSwatch({
 }
 
 /** `value` is undefined until the snapshot lands — that renders as a skeleton
- *  rather than an em dash, which would read as a real zero-ish figure. */
+ *  rather than an em dash, which would read as a real zero-ish figure. A
+ *  `maskable` card keeps its figure starred out until the checkbox beside its
+ *  label is ticked. */
 function StatCard({
   label,
   value,
   accent,
+  hint,
+  maskable,
 }: {
   label: string;
   value?: string;
   accent?: boolean;
+  /** Spelled out on hover — the label alone can't say which slots a count covers. */
+  hint?: string;
+  maskable?: boolean;
 }) {
+  const [revealed, setRevealed] = useState(false);
+  // Covered only once there is something to cover: while the snapshot is still in
+  // flight the card shows its skeleton like any other.
+  const masked = maskable && !revealed && value !== undefined;
+  const labelClass =
+    "mt-1 flex items-center gap-2 text-[11px] uppercase tracking-wide text-muted-foreground";
+
   return (
-    <div className="rounded-[14px] border border-border bg-card p-4">
+    <div className="rounded-[14px] border border-border bg-card p-4" title={hint}>
       <div
-        className={`text-[25px] ${accent ? "brand-gradient-text" : ""}`}
+        className={`text-[25px] ${accent && !masked ? "brand-gradient-text" : ""} ${
+          masked ? "tracking-[0.2em] text-muted-foreground" : ""
+        }`}
         style={{ fontFamily: "var(--font-display)" }}
       >
-        {value ?? <Skeleton className="my-1.5 h-6 w-16" />}
+        {value === undefined ? (
+          <Skeleton className="my-1.5 h-6 w-16" />
+        ) : masked ? (
+          "*****"
+        ) : (
+          value
+        )}
       </div>
-      <div className="mt-1 text-[11px] uppercase tracking-wide text-muted-foreground">
-        {label}
-      </div>
+      {maskable ? (
+        // The label is the checkbox's own <label>, so the whole line is the hit
+        // target — a bare 16px box is a poor one on a counter tablet.
+        <label
+          className={`${labelClass} cursor-pointer`}
+          title={revealed ? `Hide ${label}` : `Show ${label}`}
+        >
+          <Checkbox
+            checked={revealed}
+            onCheckedChange={(checked) => setRevealed(checked)}
+          />
+          {label}
+        </label>
+      ) : (
+        <div className={labelClass}>{label}</div>
+      )}
     </div>
   );
 }
