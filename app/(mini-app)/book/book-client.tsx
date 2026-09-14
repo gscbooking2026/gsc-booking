@@ -107,6 +107,10 @@ export function BookClient() {
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
+  // Drives the bottom spacer only (see `revealPromoField`), never the Confirm
+  // bar itself — moving a live tap target out from under a finger mid-tap is
+  // how the APPLY button would start missing.
+  const [promoFocused, setPromoFocused] = useState(false);
   // Set only by a successful APPLY. `discount` is the server's number, never one
   // computed in the browser, and `key` records the selection it was quoted
   // against so a stale quote can be spotted rather than trusted.
@@ -215,6 +219,31 @@ export function BookClient() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBlock]);
+
+  /**
+   * Lifts the promo field clear of the Confirm bar when it takes focus.
+   *
+   * That bar is `fixed bottom-0`, and an open keyboard pins it just above the
+   * keyboard — exactly where the browser parks a newly focused field, so the
+   * code being typed ends up underneath it. Centring the row puts the whole
+   * viewport's worth of space between the two.
+   *
+   * Only the summary card and a short spacer sit below the promo row, which is
+   * less than half a screen — not enough scroll range to lift it to the centre
+   * on its own, so `promoFocused` grows the spacer first. The delay lets both
+   * that reflow and the keyboard animation finish; scrolling during either is
+   * undone by the browser's own focus scroll.
+   */
+  const promoFieldRef = useRef<HTMLDivElement>(null);
+  function revealPromoField() {
+    setPromoFocused(true);
+    setTimeout(() => {
+      promoFieldRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 300);
+  }
 
   function courtFits(
     court: AvailableCourt,
@@ -956,20 +985,22 @@ export function BookClient() {
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Promo code
             </p>
-            <div className="flex gap-2">
+            <div className="flex gap-2" ref={promoFieldRef}>
               <input
                 value={promoInput}
                 onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !appliedPromo) applyPromo();
                 }}
+                onFocus={revealPromoField}
+                onBlur={() => setPromoFocused(false)}
                 readOnly={!!appliedPromo}
                 placeholder="Enter code (optional)"
                 aria-label="Promo code"
                 autoCapitalize="characters"
                 autoCorrect="off"
                 spellCheck={false}
-                className={`card-shadow min-h-11 flex-1 rounded-2xl border px-4 text-[13px] font-bold tracking-wide text-[#16151F] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8A8598] focus:outline-none ${
+                className={`card-shadow min-h-11 flex-1 scroll-mb-28 rounded-2xl border px-4 text-[13px] font-bold tracking-wide text-[#16151F] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8A8598] focus:outline-none ${
                   appliedPromo
                     ? "border-brand-blue bg-[#F3F5FF]"
                     : "border-[#E1DDD3] bg-white"
@@ -1028,8 +1059,10 @@ export function BookClient() {
           ) : null}
 
           {/* Reserves the space the fixed bar below occupies, so it never
-           *  overlaps the summary card on a short page. */}
-          <div className="h-24" />
+           *  overlaps the summary card on a short page — and grows while the
+           *  promo field has focus, to give `revealPromoField` the scroll range
+           *  it needs to lift that field clear of the bar. */}
+          <div className={promoFocused ? "h-[60vh]" : "h-24"} />
 
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
