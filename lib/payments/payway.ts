@@ -173,9 +173,15 @@ async function postForm(path: string, fields: Record<string, string>, baseUrl: s
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
 
+  // `new URL(path, baseUrl)` drops baseUrl's last path segment unless it
+  // ends in "/" — and PayWay's own base URLs are multi-segment paths
+  // (.../v1/payments), so a base pasted without a trailing slash would
+  // silently retarget every call. Joining explicitly removes that trap.
+  const url = `${baseUrl.replace(/\/+$/, "")}/${path}`;
+
   let res: Response;
   try {
-    res = await fetch(new URL(path, baseUrl), { method: "POST", body: form });
+    res = await fetch(url, { method: "POST", body: form });
   } catch {
     throw new PaywayError(`PayWay ${path} was unreachable`, "transport");
   }
