@@ -97,16 +97,24 @@ export function mapStatusCode(
 const TRAN_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 /**
- * Our reference for a transaction — "TP-260915-K3F9QX2M", 18 characters,
- * inside PayWay's 20-character tran_id cap with room for the BK- prefix
- * phase 2 uses at the same length.
+ * Our reference for a transaction — "GSC-260915-K3F9QX2M" for a top-up (19
+ * characters) and "BK-260915-K3F9QX2M" for a booking payment (18), both
+ * inside PayWay's 20-character tran_id cap.
+ *
+ * The cap is the binding constraint: a 4-character prefix would still fit at
+ * exactly 20, a 5-character one would not, and PayWay truncating a tran_id
+ * would break every later lookup for that payment. The anchored regex in
+ * payway.test.ts pins the exact shape so that fails loudly here instead.
+ *
+ * The prefix is decorative — nothing branches on it. A payment's kind comes
+ * from `Payment.purpose`, never from parsing this string.
  *
  * Random rather than a running series like booking numbers: a payment
  * reference has no reason to be human-readable (staff see Payment.uuid and
  * the booking number), and randomness removes the read-highest-then-retry
  * collision loop `withBookingNo` needs instead of handling it.
  */
-export function generateTranId(prefix: "TP" | "BK", now: Date = new Date()): string {
+export function generateTranId(prefix: "GSC" | "BK", now: Date = new Date()): string {
   const yymmdd = formatReqTime(now).slice(2, 8);
   const suffix = Array.from(
     { length: 8 },

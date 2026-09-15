@@ -119,12 +119,15 @@ describe("mapStatusCode", () => {
 
 describe("generateTranId", () => {
   it("fits PayWay's 20-character tran_id cap", () => {
-    expect(generateTranId("TP").length).toBeLessThanOrEqual(20);
+    // "GSC-260915-K3F9QX2M" is 19, leaving one character of headroom. The
+    // anchored regex below pins the exact shape, so a longer prefix fails
+    // here rather than silently producing a tran_id PayWay truncates.
+    expect(generateTranId("GSC").length).toBeLessThanOrEqual(20);
   });
 
   it("uses the prefix and a YYMMDD stamp", () => {
-    expect(generateTranId("TP", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
-      /^TP-260915-[0-9A-Z]{8}$/,
+    expect(generateTranId("GSC", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
+      /^GSC-260915-[0-9A-Z]{8}$/,
     );
   });
 
@@ -135,7 +138,7 @@ describe("generateTranId", () => {
   });
 
   it("does not repeat across many calls", () => {
-    const ids = new Set(Array.from({ length: 1000 }, () => generateTranId("TP")));
+    const ids = new Set(Array.from({ length: 1000 }, () => generateTranId("GSC")));
     expect(ids.size).toBe(1000);
   });
 });

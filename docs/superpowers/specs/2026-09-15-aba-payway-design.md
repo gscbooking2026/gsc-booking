@@ -365,8 +365,17 @@ retry behaviour stays meaningful.
 
 ### Transaction reference format
 
-`TP-<yymmdd>-<8 chars base36>` — e.g. `TP-260915-K3F9QX2M`. 18 characters, inside PayWay's
-20-character `tran_id` cap, with room for a `BK-` phase-2 prefix at the same length.
+`GSC-<yymmdd>-<8 chars base36>` — e.g. `GSC-260915-K3F9QX2M`, 19 characters. Phase 2's
+booking payments use `BK-` instead, e.g. `BK-260915-6E82KUXM`, 18 characters.
+
+Both sit inside PayWay's 20-character `tran_id` cap, and that cap is the binding
+constraint: a 4-character prefix would still fit at exactly 20, a 5-character one would
+not, and a tran_id PayWay truncates breaks every later lookup for that payment. The
+anchored regex in `payway.test.ts` pins the exact shape so a too-long prefix fails there
+rather than in production.
+
+The prefix is decorative — nothing branches on it. A payment's kind comes from
+`Payment.purpose`, never from parsing this string.
 
 A random suffix rather than the `withBookingNo` read-highest-then-retry series used for
 bookings: a payment reference has no reason to be a human-readable sequence (staff see
