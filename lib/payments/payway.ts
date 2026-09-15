@@ -114,3 +114,195 @@ export function generateTranId(prefix: "TP" | "BK", now: Date = new Date()): str
   ).join("");
   return `${prefix}-${yymmdd}-${suffix}`;
 }
+
+/**
+ * Thrown for anything that stops us getting a usable answer from PayWay —
+ * transport failure, non-JSON body, or a non-zero status code on purchase.
+ *
+ * The reference returned a fabricated `{ status: { code: '504' } }` object on
+ * transport failure, which callers then read as if it were a normal response;
+ * an unreachable gateway silently became a "declined payment". Failures throw
+ * here so a caller has to decide, and a half-created checkout never looks like
+ * a real one.
+ */
+export class PaywayError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+    this.name = "PaywayError";
+  }
+}
+
+export type PaywayConfig = {
+  baseUrl: string;
+  merchantId: string;
+  apiKey: string;
+  returnUrl: string;
+  continueSuccessUrl: string;
+};
+
+/**
+ * One credential set per deployment, read from the environment.
+ *
+ * The reference carried two full sets and chose between them by reading a
+ * database row on every request — a runtime switch this app has no use for,
+ * since each environment deploys with its own env vars. Removing it removes
+ * the failure where a mis-set row points production traffic at sandbox.
+ */
+export function paywayConfig(): PaywayConfig {
+  const config = {
+    baseUrl: process.env.ABA_PAYWAY_BASE_URL,
+    merchantId: process.env.ABA_PAYWAY_MERCHANT_ID,
+    apiKey: process.env.ABA_PAYWAY_API_KEY,
+    returnUrl: process.env.ABA_PAYWAY_RETURN_URL,
+    continueSuccessUrl: process.env.ABA_PAYWAY_CONTINUE_SUCCESS_URL,
+  };
+
+  const missing = Object.entries(config)
+    .filter(([, value]) => !value)
+    .map(([key]) => `ABA_PAYWAY_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`);
+
+  if (missing.length > 0) {
+    throw new PaywayError(`ABA PayWay is not configured: missing ${missing.join(", ")}`);
+  }
+
+  return config as PaywayConfig;
+}
+
+/** Posts a field record as multipart form-data and parses the JSON reply. */
+async function postForm(path: string, fields: Record<string, string>, baseUrl: string) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+
+  let res: Response;
+  try {
+    res = await fetch(new URL(path, baseUrl), { method: "POST", body: form });
+  } catch {
+    throw new PaywayError(`PayWay ${path} was unreachable`, "transport");
+  }
+
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    // PayWay answers a gateway timeout with an HTML error page rather than
+    // JSON, so a parse failure here is a real, seen-in-production case, not a
+    // defensive branch.
+    throw new PaywayError(
+      `PayWay ${path} returned a non-JSON response (HTTP ${res.status})`,
+      String(res.status),
+    );
+  }
+}
+
+export type CreateTransactionInput = {
+  tranId: string;
+  amount: number;
+  paymentOption: "abapay_khqr" | "abapay_khqr_deeplink" | "cards";
+  continueSuccessUrl: string;
+  cancelUrl: string;
+  lifetimeMinutes: number;
+  firstname?: string;
+  email?: string;
+};
+
+export type CreateTransactionResult = {
+  statusCode: string;
+  message: string;
+  qrString?: string;
+  checkoutQrUrl?: string;
+  abapayDeeplink?: string;
+};
+
+export async function createTransaction(
+  input: CreateTransactionInput,
+): Promise<CreateTransactionResult> {
+  const config = paywayConfig();
+
+  // Built once as strings, hashed from this record, and posted as this record —
+  // the hash and the payload cannot drift apart.
+  const fields: Record<string, string> = {
+    req_time: formatReqTime(),
+    merchant_id: config.merchantId,
+    tran_id: input.tranId,
+    amount: input.amount.toFixed(2),
+    payment_option: input.paymentOption,
+    // PayWay expects the push-back URL base64-encoded.
+    return_url: Buffer.from(config.returnUrl).toString("base64"),
+    cancel_url: input.cancelUrl,
+    continue_success_url: input.continueSuccessUrl,
+    currency: "USD",
+    type: "purchase",
+    lifetime: String(input.lifetimeMinutes),
+    view_type: "popup",
+    firstname: input.firstname ?? "",
+    email: input.email ?? "",
+  };
+
+  fields.hash = hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, config.apiKey);
+
+  const body = await postForm("purchase", fields, config.baseUrl);
+  const status = (body.status ?? {}) as { code?: string; message?: string };
+
+  if (status.code && status.code !== "00" && status.code !== "0") {
+    throw new PaywayError(status.message ?? "PayWay rejected the transaction", status.code);
+  }
+
+  return {
+    statusCode: status.code ?? "0",
+    message: status.message ?? "",
+    qrString: body.qrString as string | undefined,
+    checkoutQrUrl: body.checkout_qr_url as string | undefined,
+    abapayDeeplink: body.abapay_deeplink as string | undefined,
+  };
+}
+
+export type PaywayCheckResult = {
+  paymentStatusCode: number | null;
+  apv?: string;
+  total?: number;
+  raw: unknown;
+};
+
+export async function checkTransaction(tranId: string): Promise<PaywayCheckResult> {
+  const config = paywayConfig();
+  const fields: Record<string, string> = {
+    req_time: formatReqTime(),
+    merchant_id: config.merchantId,
+    tran_id: tranId,
+  };
+  fields.hash = hashFields(fields, CHECK_TRANSACTION_HASH_ORDER, config.apiKey);
+
+  const body = await postForm("check-transaction-2", fields, config.baseUrl);
+  const data = (body.data ?? {}) as Record<string, unknown>;
+
+  // PayWay has shipped this figure under three different names across their API
+  // versions — the reference's own response type declares all of `total`,
+  // `amount` and `totalAmount` (payway.interface.ts:259-261) without committing
+  // to one. Reading a single name would make the amount guard in settlePayment
+  // reject every settlement the moment the sandbox uses a different one, which
+  // fails closed but fails *always*. Taking the first present name keeps the
+  // strictness that matters: if none of the three is reported, this stays
+  // undefined and `amountsAgree` refuses to settle.
+  const reportedAmount = data.total ?? data.amount ?? data.totalAmount;
+
+  const code = data.payment_status_code;
+  return {
+    paymentStatusCode: typeof code === "number" ? code : null,
+    apv: data.apv as string | undefined,
+    total: reportedAmount != null ? Number(reportedAmount) : undefined,
+    raw: body,
+  };
+}
+
+export async function getTransactionDetail(tranId: string): Promise<unknown> {
+  const config = paywayConfig();
+  const fields: Record<string, string> = {
+    req_time: formatReqTime(),
+    merchant_id: config.merchantId,
+    tran_id: tranId,
+  };
+  fields.hash = hashFields(fields, CHECK_TRANSACTION_HASH_ORDER, config.apiKey);
+
+  const body = await postForm("transaction-detail", fields, config.baseUrl);
+  return (body as { data?: unknown }).data ?? null;
+}
