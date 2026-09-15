@@ -116,7 +116,7 @@ export async function getCustomerPaymentReport(filters: { dateFrom?: Date; dateT
     payments: map(payments, (p) => ({
       id: p.id.toString(),
       customerName: p.customer.name,
-      bookingNo: p.booking.no,
+      bookingNo: p.booking?.no ?? null,
       method: p.paymentMethod.name,
       amount: p.amount.toString(),
       status: p.status,

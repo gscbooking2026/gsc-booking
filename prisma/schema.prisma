@@ -396,6 +396,8 @@ model CreditPackage {
   updatedAt    DateTime? @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
 
+  payments Payment[]
+
   @@map("credit_packages")
 }
 
@@ -552,20 +554,30 @@ model BookingSlot {
 // Payments / allocations / redemptions / credit ledger
 // ─────────────────────────────────────────────────────────────
 
+// courtTotal stays non-null because existing rows would otherwise need a
+// default; a credit top-up (no booking) writes 0 into it.
 model Payment {
   id               BigInt        @id @default(autoincrement())
   uuid             String        @unique @default(uuid()) @db.Uuid
   customerId       BigInt        @map("customer_id")
   customer         Customer      @relation(fields: [customerId], references: [id])
-  bookingId        BigInt        @map("booking_id")
-  booking          Booking       @relation(fields: [bookingId], references: [id])
+  bookingId        BigInt?       @map("booking_id")
+  booking          Booking?      @relation(fields: [bookingId], references: [id])
   paymentMethodId  BigInt        @map("payment_method_id")
   paymentMethod    PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  creditPackageId  BigInt?        @map("credit_package_id")
+  creditPackage    CreditPackage? @relation(fields: [creditPackageId], references: [id])
+  creditsGranted   Decimal?      @map("credits_granted") @db.Decimal(8, 2)
   purpose          String        @db.VarChar(255)
   courtTotal       Decimal       @map("court_total") @db.Decimal(8, 2)
   discountTotal    Decimal?      @map("discount_total") @db.Decimal(8, 2)
   amount           Decimal       @db.Decimal(8, 2)
   abaPaymentMethod String?       @map("aba_payment_method") @db.VarChar(255)
+  tranId           String        @unique @map("tran_id") @db.VarChar(20)
+  abaApv           String?       @map("aba_apv") @db.VarChar(255)
+  abaStatusCode    Int?          @map("aba_status_code")
+  attributes       Json?
+  expiresAt        DateTime?     @map("expires_at")
   status           String        @db.VarChar(255)
   createdBy        BigInt?       @map("created_by")
   updatedBy        BigInt?       @map("updated_by")
