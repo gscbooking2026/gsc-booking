@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, Smartphone, X } from "lucide-react";
@@ -119,6 +119,43 @@ export function TopUpSheet({
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
 
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  const closeSheet = useCallback(() => {
+    setCheckout(null);
+    setSubmittingId(null);
+    onClose();
+  }, [onClose]);
+
+  // Focus management for the Mini App's first backdrop/dialog overlay: move
+  // focus onto the sheet when it opens (the close button — every other
+  // control is a step away depending on which state the sheet is in), and
+  // hand focus back to whatever had it before (the "Top up" button, in
+  // practice) once it closes. Runs on `open` alone; the cleanup fires on
+  // every close path, including the early `if (!open) return null` below.
+  useEffect(() => {
+    if (!open) return;
+    previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+    return () => {
+      previouslyFocusedRef.current?.focus?.();
+    };
+  }, [open]);
+
+  // Escape closes the sheet exactly like the close button — including
+  // mid-checkout. Desktop Telegram (where the QR is actually scanned, not
+  // the deeplink) is a real surface for this component, so this isn't a
+  // keyboard-only nicety.
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") closeSheet();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, closeSheet]);
+
   // Poll only while the sheet is open on an active checkout. Tied to `open`
   // (not just unmount) because this component stays mounted between opens —
   // closing the sheet without a resolved payment must stop the interval
@@ -152,12 +189,6 @@ export function TopUpSheet({
 
   if (!open) return null;
 
-  function closeSheet() {
-    setCheckout(null);
-    setSubmittingId(null);
-    onClose();
-  }
-
   async function startCheckout(pkg: CreditPackage) {
     haptic();
     setSubmittingId(pkg.id);
@@ -187,6 +218,9 @@ export function TopUpSheet({
       onClick={closeSheet}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="topup-sheet-heading"
         className="card-shadow-lg max-h-[85vh] w-full overflow-y-auto rounded-t-3xl border-t border-[#E1DDD3] bg-white"
         onClick={(e) => e.stopPropagation()}
       >
@@ -198,6 +232,7 @@ export function TopUpSheet({
               {checkout ? "Step 2 of 2" : "Step 1 of 2"}
             </p>
             <h2
+              id="topup-sheet-heading"
               className="mt-1 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
               style={{ fontFamily: "var(--font-display)" }}
             >
@@ -213,6 +248,7 @@ export function TopUpSheet({
             </h2>
           </div>
           <button
+            ref={closeButtonRef}
             onClick={closeSheet}
             aria-label="Close"
             className="card-shadow flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"

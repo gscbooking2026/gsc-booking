@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useSWRConfig } from "swr";
 import { TopUpSheet } from "./topup-sheet";
 
@@ -10,6 +10,17 @@ import { TopUpSheet } from "./topup-sheet";
 export function BalanceCard({ balance }: { balance: number }) {
   const [open, setOpen] = useState(false);
   const { mutate } = useSWRConfig();
+
+  // Stable identities, not inline closures: TopUpSheet's poll effect lists
+  // these in its dependency array, and an unrelated re-render higher up the
+  // tree (a parent's own state changing while this card is mounted) must not
+  // change onClose/onSettled's identity and reset an in-flight 3s poll timer.
+  // `mutate` from useSWRConfig() is already stable, so this only needs
+  // useCallback, not a ref.
+  const handleClose = useCallback(() => setOpen(false), []);
+  const handleSettled = useCallback(() => {
+    mutate("/api/customer/me");
+  }, [mutate]);
 
   return (
     <div className="brand-gradient-bg card-shadow-lg mx-5 rounded-3xl p-5 text-white">
@@ -32,10 +43,10 @@ export function BalanceCard({ balance }: { balance: number }) {
 
       <TopUpSheet
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={handleClose}
         // The balance shown above came from /api/customer/me — revalidate
         // that key so the hero number reflects the credits that just landed.
-        onSettled={() => mutate("/api/customer/me")}
+        onSettled={handleSettled}
       />
     </div>
   );
