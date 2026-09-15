@@ -74,7 +74,14 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
   if (!creditPackage) throw new PaymentError("Credit package not found", 404);
 
   const khqr = await prisma.paymentMethod.findUnique({ where: { code: "khqr" } });
-  if (!khqr) throw new PaymentError("KHQR payment method is not configured", 500);
+  if (!khqr) {
+    // "not configured" is an internal fact, not something a customer can act
+    // on — log it for operators and hand the customer a generic message.
+    console.error("[payway] KHQR payment method is not configured", {
+      customerId: customerId.toString(),
+    });
+    throw new PaymentError("This payment method is currently unavailable. Please try again later.", 500);
+  }
 
   const amount = Number(creditPackage.price);
   const credits = Number(creditPackage.credits);
@@ -143,10 +150,19 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
         data: { status: "failed" },
       });
     }
-    throw new PaymentError(
-      e instanceof Error ? e.message : "Could not open the ABA checkout",
-      502,
-    );
+    // PaymentError.message is shown to the customer verbatim by the route
+    // handler, so it must never carry `e.message` here: PaywayError's message
+    // can name missing env vars (paywayConfig's "ABA PayWay is not
+    // configured: missing ABA_PAYWAY_API_KEY, ..."), upstream endpoint paths,
+    // or raw HTTP statuses — none of that is safe to hand a customer. Log the
+    // real cause with the tranId for operators; the caller only ever sees a
+    // fixed, generic, actionable string. Resist the temptation to forward the
+    // real message "just for debugging" — that's exactly how it leaks.
+    console.error("[payway] createTopupPayment failed", {
+      tranId,
+      error: e instanceof Error ? e.message : e,
+    });
+    throw new PaymentError("Could not reach the payment gateway. Please try again.", 502);
   }
 }
 

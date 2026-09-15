@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
+  PaymentError,
   expireStalePayments,
   getPaymentForCustomer,
   settlePayment,
@@ -25,8 +26,15 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
   const owned = await getPaymentForCustomer(tranId, BigInt(session.customerId));
   if (!owned) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  await expireStalePayments();
-  await settlePayment(tranId);
+  try {
+    await expireStalePayments();
+    await settlePayment(tranId);
+  } catch (e) {
+    if (e instanceof PaymentError) {
+      return NextResponse.json({ error: e.message }, { status: e.status });
+    }
+    throw e;
+  }
 
   const payment = await getPaymentForCustomer(tranId, BigInt(session.customerId));
 
