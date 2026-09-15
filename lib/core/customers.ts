@@ -155,6 +155,41 @@ export async function debitCustomerCreditTx(
 }
 
 /**
+ * Credits an amount back inside a caller-owned transaction — the mirror of
+ * `debitCustomerCreditTx`, so a cancellation's refund commits or rolls back
+ * with the cancellation itself rather than as a second, separately-failable
+ * write.
+ *
+ * No balance guard here, unlike the debit: a credit can never drive the
+ * balance negative, so there is no race to lose. The ledger row stays the
+ * source of truth and `creditBalance` the cache kept in step with it.
+ */
+export async function refundCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; bookingId?: bigint; internalNote?: string | null },
+) {
+  await tx.customer.update({
+    where: { id: customerId },
+    data: { creditBalance: { increment: amount } },
+  });
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      bookingId: info.bookingId,
+      amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
+
+/**
  * Manual admin adjustment — the append-only ledger is the source of truth
  * (per premise #1); customers.credit_balance is a materialized cache kept in
  * sync inside the same transaction so it can never drift from the log.

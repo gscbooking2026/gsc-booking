@@ -7,23 +7,64 @@ import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
 import { LoadingSpinner } from "../_components/loading-spinner";
-import { customerFetcher } from "../_lib/api";
+import { customerFetcher, customerPost } from "../_lib/api";
+import { haptic } from "../_lib/telegram";
+import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
 type Filter = "upcoming" | "past";
 
 const OPEN_STATUSES = ["confirmed", "pending"];
 
+type CancelResponse = {
+  refund: { amount: number; creditBalance: number };
+};
+
 export function BookingsClient() {
   const [filter, setFilter] = useState<Filter>("upcoming");
+  // The id in flight, not a bare boolean — the list can show several cancel
+  // buttons at once and only the tapped card should read "Cancelling…".
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  const { data: me } = useSWR<{ customer: CustomerProfile }>("/api/customer/me", customerFetcher);
-  const { data } = useSWR<{ bookings: CustomerBooking[] }>(
+  const { data: me, mutate: mutateMe } = useSWR<{ customer: CustomerProfile }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+  const { data, mutate: mutateBookings } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
     customerFetcher,
     { onError: () => toast.error("Failed to load bookings.") },
   );
   const bookings = data?.bookings ?? [];
+
+  async function cancelBooking(booking: CustomerBooking) {
+    setCancellingId(booking.id);
+    try {
+      const { refund } = await customerPost<CancelResponse>(
+        `/api/customer/bookings/${booking.id}/cancel`,
+      );
+      haptic("medium");
+      // Both refetched together: the balance card sits at the top of this same
+      // screen, so a refund that showed in the toast but not in the balance
+      // would read as if it hadn't landed.
+      await Promise.all([mutateBookings(), mutateMe()]);
+      toast.success(
+        refund.amount > 0
+          ? `Booking cancelled. ${formatCurrency(refund.amount)} returned to your credit.`
+          : "Booking cancelled.",
+      );
+    } catch (e) {
+      // The API's own message, not a generic one — the 409 here is the 2h
+      // window having closed while this screen sat open, and it tells the
+      // customer to call the front desk.
+      toast.error(e instanceof Error ? e.message : "Couldn't cancel that booking.");
+      // Refresh anyway: a booking cancelled from another device (or by staff)
+      // reads as an error here, and the list should stop offering to cancel it.
+      void mutateBookings();
+    } finally {
+      setCancellingId(null);
+    }
+  }
 
   const isUpcoming = (booking: CustomerBooking) =>
     OPEN_STATUSES.includes(booking.status) &&
@@ -70,11 +111,8 @@ export function BookingsClient() {
             <BookingCard
               key={booking.id}
               booking={booking}
-              onCancel={() =>
-                toast(
-                  "Cancelling a booking isn't available yet — call the front desk for now.",
-                )
-              }
+              onCancel={cancelBooking}
+              cancelling={cancellingId === booking.id}
             />
           ))
         )}
