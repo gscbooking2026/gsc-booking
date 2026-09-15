@@ -354,9 +354,9 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
     ).rejects.toBeInstanceOf(PaymentError);
 
     // The row keeps whatever status prisma.payment.create gave it (pending) —
-    // update is never called to mark it failed, because ABA may have created
-    // the transaction despite the dropped response.
-    expect(paymentDb.update).not.toHaveBeenCalled();
+    // updateMany is never called to mark it failed, because ABA may have
+    // created the transaction despite the dropped response.
+    expect(paymentDb.updateMany).not.toHaveBeenCalled();
   });
 
   it("leaves the row pending, not failed, for an ambiguous HTTP-status-coded error", async () => {
@@ -383,7 +383,7 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
       createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
-    expect(paymentDb.update).not.toHaveBeenCalled();
+    expect(paymentDb.updateMany).not.toHaveBeenCalled();
   });
 
   it("marks the row failed when PayWay issues a definitive business rejection", async () => {
@@ -402,8 +402,12 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
       createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
-    expect(paymentDb.update).toHaveBeenCalledWith({
-      where: { id: BigInt(5) },
+    // updateMany, not update: this is the file's one unconditional terminal
+    // write, and it must carry the same conditional-claim shape (a `status`
+    // guard in `where`) as every other status transition in this file — see
+    // the M1 fix note above `isDefinitiveRejection` in payments.ts.
+    expect(paymentDb.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(5), status: "pending" },
       data: { status: "failed" },
     });
   });

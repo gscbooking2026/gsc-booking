@@ -161,4 +161,68 @@ describe("POST /api/payments/aba/callback", () => {
     expect(res.status).toBe(500);
     expect(body).toEqual({ error: "Settlement failed" });
   });
+
+  // I2: settlePayment can also return (not throw) a "not-approved" outcome.
+  // Whether that gets a 200 or a 500 depends on whether ABA's answer is
+  // final — a retry cannot change a decline, but it might well resolve a
+  // pending/created/unparseable status. The route must not treat every
+  // returned result as "processed, stop retrying".
+  describe("not-approved outcomes — final vs retryable", () => {
+    it.each(["declined", "cancelled", "refunded"] as const)(
+      "returns 200 for a final not-approved status (%s) — no retry could change it",
+      async (status) => {
+        settlePaymentMock.mockResolvedValue({ settled: false, reason: "not-approved", status });
+
+        const res = await postCallback(signedFields());
+        const body = await res.json();
+
+        expect(res.status).toBe(200);
+        expect(body).toEqual({ ok: true, reason: "not-approved" });
+      },
+    );
+
+    it.each(["pending", "created", "error"] as const)(
+      "returns 500 for a non-final not-approved status (%s) — a retry may still succeed",
+      async (status) => {
+        settlePaymentMock.mockResolvedValue({ settled: false, reason: "not-approved", status });
+
+        const res = await postCallback(signedFields());
+        const body = await res.json();
+
+        // Non-2xx and distinct from the thrown-PaymentError 500 above: ABA
+        // must keep retrying, exactly like the docblock's "a later ABA retry
+        // may simply succeed" promise for a thrown transient error.
+        expect(res.status).toBe(500);
+        expect(body).toEqual({ error: "Not yet final" });
+      },
+    );
+
+    it("still returns 200 for settled and already-settled regardless of status field", async () => {
+      settlePaymentMock.mockResolvedValue({ settled: true, reason: "settled", status: "confirmed" });
+      const settledRes = await postCallback(signedFields());
+      expect(settledRes.status).toBe(200);
+
+      settlePaymentMock.mockResolvedValue({
+        settled: false,
+        reason: "already-settled",
+        status: "confirmed",
+      });
+      const dupRes = await postCallback(signedFields());
+      expect(dupRes.status).toBe(200);
+    });
+
+    it("returns 200 for not-found and amount-mismatch — no retry changes either", async () => {
+      settlePaymentMock.mockResolvedValue({ settled: false, reason: "not-found", status: "unknown" });
+      const notFoundRes = await postCallback(signedFields());
+      expect(notFoundRes.status).toBe(200);
+
+      settlePaymentMock.mockResolvedValue({
+        settled: false,
+        reason: "amount-mismatch",
+        status: "pending",
+      });
+      const mismatchRes = await postCallback(signedFields());
+      expect(mismatchRes.status).toBe(200);
+    });
+  });
 });

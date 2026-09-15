@@ -151,8 +151,15 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
     // only branch `PaywayError.definitive` is true for (see payway.ts).
     const isDefinitiveRejection = e instanceof PaywayError && e.definitive;
     if (isDefinitiveRejection) {
-      await prisma.payment.update({
-        where: { id: payment.id },
+      // updateMany, not update: every other status transition in this file is
+      // a conditional claim (`where` includes the status it expects to find),
+      // and this is the file's one unconditional terminal write. Nothing
+      // exploits that today — this branch only runs when createTransaction
+      // itself threw, before the customer ever saw a QR or deeplink to pay
+      // against — but matching the invariant here means phase 2's booking
+      // path (which copies this file's shape) doesn't inherit the gap.
+      await prisma.payment.updateMany({
+        where: { id: payment.id, status: "pending" },
         data: { status: "failed" },
       });
     }
@@ -305,6 +312,32 @@ export async function settlePayment(tranId: string) {
 /** Scoped by customer so a poll can never read someone else's payment. */
 export function getPaymentForCustomer(tranId: string, customerId: bigint) {
   return prisma.payment.findFirst({ where: { tranId, customerId } });
+}
+
+/**
+ * The customer's own resume hook: "do I have a top-up still waiting to
+ * settle?" Backs `GET /api/customer/payments/open`, which the Mini App calls
+ * on mount so a `tranId` surviving only in `topup-sheet.tsx`'s component
+ * state isn't the sole record of a payment in flight — the ABA app deeplink
+ * navigates away from the Mini App, and that state is gone the moment
+ * Telegram reclaims or reloads it.
+ *
+ * `pending` and `expired` are both open for a top-up (see
+ * `claimableStatesFor`) — an `expired` row is exactly the one a customer who
+ * paid just before the 15-minute sweep needs resumed, not discarded. `failed`
+ * and `confirmed` are terminal and excluded. Scoped by customerId like
+ * `getPaymentForCustomer`, so this can never surface another customer's
+ * payment.
+ */
+export function listOpenTopupForCustomer(customerId: bigint) {
+  return prisma.payment.findFirst({
+    where: {
+      customerId,
+      purpose: "topup",
+      status: { in: ["pending", "expired"] },
+    },
+    orderBy: { createdAt: "desc" },
+  });
 }
 
 /** Moves lapsed pending rows to expired. Called opportunistically on poll —

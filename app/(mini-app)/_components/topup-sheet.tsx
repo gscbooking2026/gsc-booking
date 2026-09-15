@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, Smartphone, X } from "lucide-react";
-import { customerFetcher, customerPost } from "../_lib/api";
+import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
 import { getWebApp, haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
@@ -29,6 +29,10 @@ type Checkout = {
 type PollResult = {
   status: string;
   credits: number | null;
+};
+
+type OpenPaymentResult = {
+  payment: { tranId: string; amount: number; credits: number | null } | null;
 };
 
 /** How often the Mini App asks whether the payment landed. The webhook
@@ -118,13 +122,23 @@ export function TopUpSheet({
   );
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  // Set when a poll reads `expired` back — claimable for a top-up (the
+  // customer's money already left their account inside PayWay's lifetime;
+  // see claimableStatesFor in lib/core/payments.ts), so this is a reason to
+  // keep polling more calmly, never a reason to stop.
+  const [stillConfirming, setStillConfirming] = useState(false);
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+  // Guards the resume lookup below to exactly one attempt per time the sheet
+  // is open, so choosing "a different package" (which also clears
+  // `checkout`) doesn't immediately resurrect the payment just abandoned.
+  const resumeAttemptedRef = useRef(false);
 
   const closeSheet = useCallback(() => {
     setCheckout(null);
     setSubmittingId(null);
+    setStillConfirming(false);
     onClose();
   }, [onClose]);
 
@@ -156,6 +170,52 @@ export function TopUpSheet({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, closeSheet]);
 
+  // Resume-on-mount: the server, not this component's state, is the source
+  // of truth for "do I have an unsettled top-up?" The mobile checkout path
+  // hands off to the ABA app via `window.location.assign`, which navigates
+  // away from the Mini App entirely — when the customer comes back, this
+  // component may well have remounted clean, and `checkout` (never persisted
+  // anywhere else) is gone. Without this, nothing would ever poll that
+  // payment again: the push-back webhook's hash order is still unverified
+  // against real ABA traffic (docs/RUNNING.md), so it cannot be assumed to
+  // be the sole remaining path. Runs at most once per time the sheet opens
+  // (resumeAttemptedRef), so abandoning a checkout via "Choose a different
+  // package" doesn't immediately resurrect it.
+  useEffect(() => {
+    if (!open) {
+      resumeAttemptedRef.current = false;
+      return;
+    }
+    if (checkout || resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customerFetcher<OpenPaymentResult>(
+          "/api/customer/payments/open",
+        );
+        if (!cancelled && res.payment) {
+          // The QR/deeplink are gone with the state that held them — that's
+          // fine, the render below shows a confirming state instead of a QR
+          // for a checkout with neither field set.
+          setCheckout({
+            tranId: res.payment.tranId,
+            amount: res.payment.amount,
+            credits: res.payment.credits ?? 0,
+          });
+        }
+      } catch {
+        // No open payment to resume, or a transient failure looking for
+        // one — either way the customer just sees the package list, same as
+        // today.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, checkout]);
+
   // Poll only while the sheet is open on an active checkout. Tied to `open`
   // (not just unmount) because this component stays mounted between opens —
   // closing the sheet without a resolved payment must stop the interval
@@ -171,17 +231,45 @@ export function TopUpSheet({
           clearInterval(timer);
           toast.success(`${formatCurrency(res.credits)} in credits added`);
           setCheckout(null);
+          setStillConfirming(false);
           onSettled();
           onClose();
-        } else if (res.status === "failed" || res.status === "expired") {
+        } else if (res.status === "failed") {
+          // Unlike `expired`, `failed` is terminal for every purpose — see
+          // claimableStatesFor in lib/core/payments.ts. Only here is it
+          // correct to stop polling and invite a retry.
           clearInterval(timer);
           toast.error("That payment didn't go through. Try again?");
           setCheckout(null);
+          setStillConfirming(false);
+        } else if (res.status === "expired") {
+          // `expired` stays claimable for a top-up: the customer paid, and
+          // our 15-minute timer lapsing doesn't unmake that — a later poll
+          // (this one) or push-back can still settle it. Telling the
+          // customer it failed and inviting a second payment here would
+          // defeat that guarantee at the UI boundary. Keep polling, just say
+          // so more calmly.
+          setStillConfirming(true);
         }
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
-      } catch {
-        // A dropped poll is not a failed payment — keep polling.
+      } catch (e) {
+        if (e instanceof CustomerFetchError && e.status === 500) {
+          // The server answered — this was not a dropped request — with a
+          // definitive error (e.g. a top-up row missing its creditsGranted
+          // snapshot; PaymentError in settlePayment). Unlike a network
+          // hiccup, retrying this same poll will fail identically forever,
+          // so surface `e.message` (customer-safe by construction — see
+          // PaymentError in lib/core/payments.ts) and stop, the same
+          // distinction the push-back route makes for its own retries.
+          clearInterval(timer);
+          toast.error(e.message);
+          setCheckout(null);
+          setStillConfirming(false);
+          return;
+        }
+        // A dropped poll — no response at all, so no status to check — is
+        // not a failed payment. Keep polling.
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
@@ -199,6 +287,7 @@ export function TopUpSheet({
         paymentOption,
       });
       setCheckout(result);
+      setStillConfirming(false);
       // On the phone build, ABA's own app is the primary flow — hand off
       // immediately rather than making the customer tap a second button.
       // The QR (if ABA also returned one) stays as a fallback below.
@@ -211,6 +300,12 @@ export function TopUpSheet({
       setSubmittingId(null);
     }
   }
+
+  // A checkout resumed from GET /api/customer/payments/open (C1) never
+  // carries a QR or deeplink — those lived only in the component state that
+  // was lost, not in the payment row. Render a confirming state instead of a
+  // blank QR slot for it, rather than treating "no QR" as an error.
+  const isResumed = checkout != null && !checkout.checkoutQrUrl && !checkout.abapayDeeplink;
 
   return (
     <div
@@ -237,9 +332,15 @@ export function TopUpSheet({
               style={{ fontFamily: "var(--font-display)" }}
             >
               {checkout ? (
-                <>
-                  Scan to <span className="brand-gradient-text">pay</span>
-                </>
+                isResumed ? (
+                  <>
+                    Confirming <span className="brand-gradient-text">payment</span>
+                  </>
+                ) : (
+                  <>
+                    Scan to <span className="brand-gradient-text">pay</span>
+                  </>
+                )
               ) : (
                 <>
                   Top up <span className="brand-gradient-text">credits</span>
@@ -293,9 +394,24 @@ export function TopUpSheet({
               </div>
 
               <p className="text-center text-[13px] text-[#6B685F]">
-                Pay {formatCurrency(checkout.amount)} with any KHQR-enabled bank
-                app. This screen updates by itself once ABA confirms — no need
-                to refresh.
+                {stillConfirming ? (
+                  <>
+                    This is taking longer than usual — we&apos;re still
+                    confirming with the bank. No need to do anything; this
+                    screen updates by itself.
+                  </>
+                ) : isResumed ? (
+                  <>
+                    We&apos;re still confirming your payment with the bank.
+                    This screen updates by itself once ABA confirms.
+                  </>
+                ) : (
+                  <>
+                    Pay {formatCurrency(checkout.amount)} with any
+                    KHQR-enabled bank app. This screen updates by itself once
+                    ABA confirms — no need to refresh.
+                  </>
+                )}
               </p>
 
               <p className="font-mono text-[11px] text-[#8A8598]">
@@ -303,7 +419,10 @@ export function TopUpSheet({
               </p>
 
               <button
-                onClick={() => setCheckout(null)}
+                onClick={() => {
+                  setCheckout(null);
+                  setStillConfirming(false);
+                }}
                 className="min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-[#16151F]"
               >
                 Choose a different package

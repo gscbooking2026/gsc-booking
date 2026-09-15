@@ -2,6 +2,18 @@
 
 import { getInitData } from "./telegram";
 
+/** Thrown by `customerFetcher` for a non-2xx response — `status` is what
+ *  lets a caller (topup-sheet.tsx's poll, notably) tell "the server answered
+ *  with a definitive error" apart from "the request never got an answer at
+ *  all" (a plain thrown `Error`/`TypeError` from `fetch` itself, which never
+ *  carries a status). */
+export class CustomerFetchError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "CustomerFetchError";
+  }
+}
+
 /**
  * The Mini App's fetcher. Same contract as lib/fetcher.ts, plus the Telegram
  * init payload every /api/customer/* handler authenticates on — which is why
@@ -17,7 +29,10 @@ export async function customerFetcher<T>(url: string): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error ?? `Request to ${url} failed (${res.status})`);
+    throw new CustomerFetchError(
+      body.error ?? `Request to ${url} failed (${res.status})`,
+      res.status,
+    );
   }
   return res.json();
 }

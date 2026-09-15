@@ -16,12 +16,17 @@ sandbox cannot reach localhost, there is no deployed URL yet, and the
 push-back has ever been observed. See
 `.superpowers/sdd/2026-09-15-aba-payway-phase-1/task-7-report.md` for the
 detail. If the order is wrong, every real callback fails signature
-verification and is rejected with 400 (safe — the customer's poll still
-settles the payment independently — but the push-back path silently settles
-nothing). **Must be confirmed against a real sandbox callback before this
-goes anywhere near production traffic:** deploy or tunnel somewhere ABA can
-reach, point `ABA_PAYWAY_RETURN_URL` at it, log one real delivery, and correct
-`PUSH_BACK_HASH_ORDER` to match if it differs.
+verification and is rejected with 400. That's recoverable, not silent data
+loss: the customer's poll (`GET /api/customer/payments/[tranId]`) settles the
+payment independently whenever the customer reopens the Mini App on that
+top-up — the Mini App resumes an unsettled payment on mount via
+`GET /api/customer/payments/open` rather than relying on in-memory state that
+a deeplink hand-off to the ABA app can lose. It does nothing for a customer
+who never returns, though, so the push-back path still silently settles
+nothing for that wrong-order window. **Must be confirmed against a real
+sandbox callback before this goes anywhere near production traffic:** deploy
+or tunnel somewhere ABA can reach, point `ABA_PAYWAY_RETURN_URL` at it, log
+one real delivery, and correct `PUSH_BACK_HASH_ORDER` to match if it differs.
 
 ### ~~ABA PayWay webhook idempotency~~ — done 2026-09-15, differently than specified
 

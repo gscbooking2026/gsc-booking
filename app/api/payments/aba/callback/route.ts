@@ -19,8 +19,9 @@ import { hashFields, paywayConfig } from "@/lib/payments/payway";
  *     every other fact settlePayment acts on comes from an outbound call to
  *     ABA, never from this request.
  *
- * Returns 200 for anything processed INCLUDING a duplicate, so ABA stops
- * retrying. Every other outcome is non-2xx, in one of four categories:
+ * Returns 200 only for outcomes a later ABA retry cannot improve on — a
+ * settlement, a duplicate delivery, or a final answer from ABA. Every other
+ * outcome is non-2xx, in one of five categories:
  *
  *  - 400, signature failure or a missing `tran_id` — the request itself is
  *    unusable, and a retry could legitimately differ (a corrected delivery).
@@ -37,6 +38,13 @@ import { hashFields, paywayConfig } from "@/lib/payments/payway";
  *        another delivery. Logged distinctly so this doesn't get lost in
  *        "ABA is down" noise; still not a 200, since that would silently
  *        drop a payment that needs attention.
+ *  - 500, settlePayment returned (did not throw) a "not-approved" outcome
+ *    whose mapped status is `pending`, `created`, or `error` — ABA hasn't
+ *    given a final answer yet, or `checkTransaction`'s response didn't parse
+ *    into one. A `declined`, `cancelled` or `refunded` mapped status, by
+ *    contrast, IS final and gets a 200: no retry will turn a decline into an
+ *    approval. Logged distinctly from the thrown-error case above so a
+ *    retryable non-approval doesn't get buried in "ABA is down" noise either.
  *
  * Runs on the Node.js runtime (the default for a Route Handler — no `edge`
  * runtime export here): `hashFields` in lib/payments/payway.ts and the
@@ -62,9 +70,13 @@ export const runtime = "nodejs";
  *      ones the `hash` covers, and correct this array to match.
  *
  * A wrong order here means every real callback fails signature verification
- * and gets rejected with 400 — safe (ABA falls back to the customer's poll,
- * which settles independently), but 100% of pushed-back settlements would be
- * silently lost to this path until corrected.
+ * and gets rejected with 400. That is recoverable — the customer's poll
+ * (`/api/customer/payments/[tranId]`) settles independently whenever the
+ * customer reopens the Mini App on that top-up (see
+ * `/api/customer/payments/open`, which the Mini App uses to resume one) — but
+ * it does nothing for a customer who never returns. Until this is corrected,
+ * 100% of pushed-back settlements are lost to this path, and rely entirely on
+ * the customer coming back.
  */
 // Exported so the test suite can sign fixtures with the exact order this
 // route verifies against, rather than duplicating it and risking the two
@@ -143,6 +155,30 @@ export async function POST(req: Request) {
   // A duplicate delivery lands on already-settled having written nothing —
   // still a 200, because retrying would not change the outcome and a
   // non-2xx here would only make ABA retry a call that can never succeed
-  // differently.
+  // differently. Same reasoning covers not-found (no Payment row for this
+  // tran_id — no retry conjures one into existing) and amount-mismatch (left
+  // for staff to reconcile by hand; a retry reports the same mismatched
+  // total).
+  //
+  // not-approved is split: `declined`, `cancelled` and `refunded` are ABA's
+  // final word — no retry overturns them, so 200. `pending`, `created` and
+  // `error` (a missing/unparseable status code) are not final — this is
+  // exactly the "a later ABA retry may simply succeed" case the docblock
+  // above promises non-2xx for, so those fall through to the 500 below
+  // instead, logged distinctly from the thrown-error branch.
+  const finalOutcome =
+    result.reason !== "not-approved" ||
+    result.status === "declined" ||
+    result.status === "cancelled" ||
+    result.status === "refunded";
+
+  if (!finalOutcome) {
+    console.error(
+      "[payway] push-back settlement not-approved but not final — ABA should retry",
+      { tranId, status: result.status },
+    );
+    return NextResponse.json({ error: "Not yet final" }, { status: 500 });
+  }
+
   return NextResponse.json({ ok: true, reason: result.reason });
 }

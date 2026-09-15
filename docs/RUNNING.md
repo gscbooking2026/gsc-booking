@@ -156,6 +156,15 @@ whichever gets there first wins and the other becomes a no-op. So local
 development works end-to-end on the poll path with no tunnel at all — only a
 webhook-specific scenario (below) needs one.
 
+Precisely: the poll settles independently **whenever the customer reopens the
+Mini App** on that top-up — on mount, `topup-sheet.tsx` resumes any unsettled
+payment via `GET /api/customer/payments/open` rather than depending on the
+in-memory `tranId` that a deeplink hand-off to the ABA app (the mobile
+checkout path) can lose. It does nothing for a customer who never returns:
+that's the one case where the webhook is not a redundant second path but the
+only one, which is exactly why `PUSH_BACK_HASH_ORDER` below matters in
+production even though local dev never needs it.
+
 ### Sandbox verification checklist
 
 Unrun. The five vars above are empty placeholders in this environment — no
@@ -182,20 +191,34 @@ Run scenario 9 deliberately rather than skip it — it's the only check
 standing between an admin's mid-flight price edit and a wrong credit grant,
 and the reason `creditsGranted` is snapshotted at checkout time at all.
 
-### Two things that ship unverified
+### Three things that ship unverified
 
-Both are guesses made without ever seeing real ABA traffic, and both must be
-confirmed (or corrected) during that first sandbox run:
+All three are guesses made without ever seeing real ABA traffic, and all
+three must be confirmed (or corrected) during that first sandbox run:
 
 1. **`PUSH_BACK_HASH_ORDER`** in `app/api/payments/aba/callback/route.ts` is a
    guess at which fields, and in what order, ABA's push-back hash covers.
    If it's wrong, every real callback fails signature verification and gets
-   rejected with a logged 400 — safe, because the poll path settles
-   independently, but push-back settlement silently does nothing until it's
-   corrected. The route's own comment above that constant carries the
-   3-step procedure for fixing it (deploy/tunnel, point the return URL at
-   it, log a real push-back body and read the true field order off it).
-2. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** in the
+   rejected with a logged 400. The poll path settles independently whenever
+   the customer reopens the Mini App on that top-up (see "Why local dev
+   needs no tunnel" above) — but push-back settlement silently does nothing
+   until it's corrected, and a customer who never returns to the Mini App
+   gets no credit at all until it is. The route's own comment above that
+   constant carries the 3-step procedure for fixing it (deploy/tunnel, point
+   the return URL at it, log a real push-back body and read the true field
+   order off it).
+2. **The push-back body encoding** is exactly as unverified as the hash
+   order above, and fails the same way. `callback/route.ts` parses the raw
+   request body as `application/x-www-form-urlencoded`
+   (`Object.fromEntries(new URLSearchParams(raw))`). If ABA actually posts
+   JSON or multipart instead, `fields.hash` comes back `undefined` and every
+   callback 400s with "Invalid signature" — indistinguishable from a wrong
+   `PUSH_BACK_HASH_ORDER` by symptom alone, but the 3-step fix above only
+   corrects field order, not encoding. The test suite signs and posts
+   urlencoded fixtures, which proves the route is internally consistent, not
+   that ABA's real push-back is urlencoded — that still needs a captured,
+   real delivery to confirm.
+3. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** in the
    Mini App top-up sheet (`app/(mini-app)/_components/topup-sheet.tsx`) is
    inferred from how the client threads those fields through, not exercised
    against real ABA traffic. Confirm both the KHQR and deeplink options
