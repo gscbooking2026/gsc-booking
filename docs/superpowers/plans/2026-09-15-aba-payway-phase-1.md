@@ -148,7 +148,8 @@ git commit -m "feat(payments): widen payments table for ABA top-ups"
 - Produces:
   - `formatReqTime(now?: Date): string` — 14-char UTC `YYYYMMDDHHmmss`
   - `hashFields(fields: Record<string, string>, order: readonly string[], apiKey: string): string` — base64 HMAC-SHA512
-  - `CREATE_TRANSACTION_HASH_ORDER: readonly string[]`
+  - `CREATE_TRANSACTION_HASH_ORDER: readonly string[]` — the 20 purchase fields
+  - `CHECK_TRANSACTION_HASH_ORDER: readonly string[]` — `["req_time", "merchant_id", "tran_id"]`, used by both `check-transaction-2` and `transaction-detail` in Task 3
   - `mapStatusCode(code: number | null | undefined): { status: PaywayStatus; isApproved: boolean }`
   - `type PaywayStatus = "approved" | "created" | "pending" | "declined" | "refunded" | "cancelled" | "wrong-hash" | "not-found" | "error"`
   - `generateTranId(prefix: "TP" | "BK", now?: Date): string`
@@ -625,11 +626,21 @@ export async function checkTransaction(tranId: string): Promise<PaywayCheckResul
   const body = await postForm("check-transaction-2", fields, config.baseUrl);
   const data = (body.data ?? {}) as Record<string, unknown>;
 
+  // PayWay has shipped this figure under three different names across their API
+  // versions — the reference's own response type declares all of `total`,
+  // `amount` and `totalAmount` (payway.interface.ts:259-261) without committing
+  // to one. Reading a single name would make the amount guard in settlePayment
+  // reject every settlement the moment the sandbox uses a different one, which
+  // fails closed but fails *always*. Taking the first present name keeps the
+  // strictness that matters: if none of the three is reported, this stays
+  // undefined and `amountsAgree` refuses to settle.
+  const reportedAmount = data.total ?? data.amount ?? data.totalAmount;
+
   const code = data.payment_status_code;
   return {
     paymentStatusCode: typeof code === "number" ? code : null,
     apv: data.apv as string | undefined,
-    total: data.total != null ? Number(data.total) : undefined,
+    total: reportedAmount != null ? Number(reportedAmount) : undefined,
     raw: body,
   };
 }
