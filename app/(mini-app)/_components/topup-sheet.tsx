@@ -73,7 +73,7 @@ const POLL_INTERVAL_MS = 3000;
  *  is the phone build where a deeplink can actually hand off to an installed
  *  app; everything else (desktop Telegram, the browser) can only scan a code,
  *  so it gets the KHQR option instead. */
-function isMobileTelegram(): boolean {
+export function isMobileTelegram(): boolean {
   const platform = getWebApp()?.platform;
   return platform === "ios" || platform === "android";
 }
