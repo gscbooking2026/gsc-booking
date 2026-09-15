@@ -54,6 +54,15 @@ function roundToCents(amount: number): number {
  */
 const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
 
+/** How long a pending ABA booking holds its court before the hold lapses and
+ *  its slots are freed for someone else to take — see
+ *  `expireStaleBookingHolds` in lib/core/payments.ts, which is what actually
+ *  enforces this. Deliberately longer than a booking payment's PayWay
+ *  checkout lifetime (`BOOKING_PAYMENT_LIFETIME_MINUTES`, 10 minutes, in
+ *  lib/core/payments.ts), leaving 5 minutes of settlement slack between "the
+ *  checkout closed" and "the hold actually lapses". */
+export const BOOKING_HOLD_MINUTES = 15;
+
 /** Staff walk-in booking — speed over completeness (per design review, Pass 3):
  * only customer + court/time are required. Payment is not collected here; the
  * booking is recorded unpaid and settled separately. A court slot can support
@@ -202,7 +211,7 @@ async function priceBooking(input: PricingInput, court: PricedCourt) {
 export async function createWalkInBooking(
   input: WalkInBookingInput,
   createdById: bigint | null,
-  options?: { debitCreditFromCustomer?: boolean },
+  options?: { debitCreditFromCustomer?: boolean; holdForPayment?: boolean },
 ) {
   const court = await prisma.court.findUnique({
     where: { id: BigInt(input.courtId) },
@@ -273,7 +282,17 @@ export async function createWalkInBooking(
             subTotal,
             discountTotal,
             total,
-            status: "confirmed",
+            // ABA cannot settle instantly — the customer leaves for the ABA
+            // app and returns minutes later — so a booking paid that way
+            // holds its court (`pending` + `holdExpiresAt`) rather than
+            // confirming immediately the way a credit debit (below), which
+            // settles in the same transaction, can. `expireStaleBookingHolds`
+            // (lib/core/payments.ts) is what releases the hold if it lapses;
+            // `settlePayment`'s nested booking claim is what confirms it.
+            status: options?.holdForPayment ? "pending" : "confirmed",
+            holdExpiresAt: options?.holdForPayment
+              ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
+              : null,
             internalNote: input.internalNote || null,
             createdBy: createdById,
             bookingSlots: { create: slots },
@@ -346,11 +365,18 @@ export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 export function createCustomerBooking(
   input: CustomerBookingInput,
   customerId: bigint,
+  options?: { paymentMethod?: "credits" | "aba" },
 ) {
+  // Default (absent, or explicitly "credits") is today's exact behaviour:
+  // debit credit and confirm in one transaction. "aba" instead holds the
+  // court — see the `holdForPayment` branch above — and debits nothing;
+  // the customer pays via lib/core/payments.ts' createBookingPayment
+  // instead, and the hold is what stands in for payment until that settles.
+  const holdForPayment = options?.paymentMethod === "aba";
   return createWalkInBooking(
     { ...input, customerId: customerId.toString(), internalNote: null },
     null,
-    { debitCreditFromCustomer: true },
+    holdForPayment ? { holdForPayment: true } : { debitCreditFromCustomer: true },
   );
 }
 

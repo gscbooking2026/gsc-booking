@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/auth/customer-auth";
-import { listOpenTopupForCustomer } from "@/lib/core/payments";
+import {
+  listOpenBookingPaymentForCustomer,
+  listOpenTopupForCustomer,
+} from "@/lib/core/payments";
 
 /**
  * "Do I have a top-up still waiting to settle?" — the resume hook the Mini
@@ -27,15 +30,30 @@ export async function GET() {
   const { error, session } = await requireCustomer();
   if (error) return error;
 
-  const payment = await listOpenTopupForCustomer(BigInt(session.customerId));
-
-  if (!payment) return NextResponse.json({ payment: null });
+  const customerId = BigInt(session.customerId);
+  const [payment, bookingPayment] = await Promise.all([
+    listOpenTopupForCustomer(customerId),
+    listOpenBookingPaymentForCustomer(customerId),
+  ]);
 
   return NextResponse.json({
-    payment: {
-      tranId: payment.tranId,
-      amount: Number(payment.amount),
-      credits: payment.creditsGranted != null ? Number(payment.creditsGranted) : null,
-    },
+    payment: payment
+      ? {
+          tranId: payment.tranId,
+          amount: Number(payment.amount),
+          credits: payment.creditsGranted != null ? Number(payment.creditsGranted) : null,
+        }
+      : null,
+    // Phase 2: the booking counterpart of `payment` above — enough for the
+    // client to resume an ABA checkout for a held court (tranId, amount) and
+    // to identify which booking it belongs to (bookingId/bookingNo).
+    bookingPayment: bookingPayment
+      ? {
+          tranId: bookingPayment.tranId,
+          amount: Number(bookingPayment.amount),
+          bookingId: bookingPayment.bookingId != null ? bookingPayment.bookingId.toString() : null,
+          bookingNo: bookingPayment.booking?.no ?? null,
+        }
+      : null,
   });
 }
