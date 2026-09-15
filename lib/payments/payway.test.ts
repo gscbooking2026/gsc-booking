@@ -1,0 +1,235 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CREATE_TRANSACTION_HASH_ORDER,
+  createTransaction,
+  formatReqTime,
+  generateTranId,
+  hashFields,
+  mapStatusCode,
+  PaywayError,
+  type CreateTransactionInput,
+} from "./payway";
+
+describe("formatReqTime", () => {
+  it("zero-pads every component to a fixed 14 characters", () => {
+    // The reference used dayjs "YYYYMMDDHms", where H/m/s are UNPADDED — this
+    // instant rendered as "20260915953" (11 chars) instead of 14, producing a
+    // hash PayWay could not reproduce. Single-digit values are the whole point
+    // of this test.
+    expect(formatReqTime(new Date("2026-09-15T09:05:03.000Z"))).toBe("20260915090503");
+  });
+
+  it("formats a double-digit instant identically", () => {
+    expect(formatReqTime(new Date("2026-12-31T23:59:59.000Z"))).toBe("20261231235959");
+  });
+
+  it("reads the clock in UTC, not the server's local zone", () => {
+    // PayWay documents req_time as UTC. A server in Asia/Phnom_Penh (UTC+7)
+    // using local getters would send a timestamp 7 hours ahead and fall outside
+    // PayWay's accepted window.
+    expect(formatReqTime(new Date("2026-09-15T00:30:00.000Z"))).toBe("20260915003000");
+  });
+});
+
+describe("hashFields", () => {
+  const apiKey = "test-api-key";
+
+  it("concatenates values in the given order and returns base64 HMAC-SHA512", () => {
+    // A fixed external vector, not a self-comparison: HMAC-SHA512("123",
+    // "test-api-key") base64-encoded. If the concatenation or the digest
+    // encoding ever changes, this fails — which is the point, since PayWay
+    // recomputes the same value on their side.
+    expect(hashFields({ b: "2", a: "1", c: "3" }, ["a", "b", "c"], apiKey)).toBe(
+      "muFbDJBzm2czzmeMsY3zEeTlfEVo+VfjH2lL9XqE4tx5J47OV5X6+dmeeJSXL3W8E6QtoB3yBrLet009hqkIdg==",
+    );
+  });
+
+  it("reads values in the order given, not the object's key order", () => {
+    // The record above is authored { b, a, c } on purpose — iteration order of
+    // the object must not leak into the hash.
+    expect(hashFields({ b: "2", a: "1", c: "3" }, ["a", "b", "c"], apiKey)).toBe(
+      hashFields({ a: "1", b: "2", c: "3" }, ["a", "b", "c"], apiKey),
+    );
+  });
+
+  it("is order-sensitive — the field order IS the protocol", () => {
+    const fields = { a: "1", b: "2" };
+    expect(hashFields(fields, ["a", "b"], apiKey)).not.toBe(
+      hashFields(fields, ["b", "a"], apiKey),
+    );
+  });
+
+  it("treats a missing field as an empty string rather than 'undefined'", () => {
+    // PayWay concatenates absent optional fields as nothing at all. Letting
+    // JS stringify undefined would inject the literal text "undefined".
+    expect(hashFields({ a: "1" }, ["a", "missing"], apiKey)).toBe(
+      hashFields({ a: "1", missing: "" }, ["a", "missing"], apiKey),
+    );
+  });
+
+  it("puts amount in the documented fourth position", () => {
+    expect(CREATE_TRANSACTION_HASH_ORDER.slice(0, 4)).toEqual([
+      "req_time",
+      "merchant_id",
+      "tran_id",
+      "amount",
+    ]);
+  });
+
+  it("covers every field PayWay includes in the create-transaction hash", () => {
+    expect(CREATE_TRANSACTION_HASH_ORDER).toEqual([
+      "req_time", "merchant_id", "tran_id", "amount", "items", "ctid",
+      "firstname", "lastname", "email", "phone", "type", "payment_option",
+      "return_url", "cancel_url", "continue_success_url", "return_deeplink",
+      "currency", "custom_fields", "return_params", "lifetime",
+    ]);
+  });
+});
+
+describe("mapStatusCode", () => {
+  it("treats only 0 as approved", () => {
+    expect(mapStatusCode(0)).toEqual({ status: "approved", isApproved: true });
+  });
+
+  it("maps 1 to created rather than falling through to an error", () => {
+    // The reference has no case for 1, so a just-created transaction reported
+    // "Error" — which reads as a failed payment to anything checking status.
+    expect(mapStatusCode(1)).toEqual({ status: "created", isApproved: false });
+  });
+
+  it("maps 7 to cancelled rather than falling through to an error", () => {
+    // The reference's case 7 has no `break`, so it fell into `default`.
+    expect(mapStatusCode(7)).toEqual({ status: "cancelled", isApproved: false });
+  });
+
+  it("maps the remaining documented codes", () => {
+    expect(mapStatusCode(2).status).toBe("pending");
+    expect(mapStatusCode(3).status).toBe("declined");
+    expect(mapStatusCode(4).status).toBe("refunded");
+    expect(mapStatusCode(5).status).toBe("wrong-hash");
+    expect(mapStatusCode(6).status).toBe("not-found");
+  });
+
+  it("never reports approved for an unknown, null or undefined code", () => {
+    for (const code of [11, 99, -1, null, undefined]) {
+      expect(mapStatusCode(code).isApproved).toBe(false);
+    }
+  });
+});
+
+describe("generateTranId", () => {
+  it("fits PayWay's 20-character tran_id cap", () => {
+    expect(generateTranId("TP").length).toBeLessThanOrEqual(20);
+  });
+
+  it("uses the prefix and a YYMMDD stamp", () => {
+    expect(generateTranId("TP", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
+      /^TP-260915-[0-9A-Z]{8}$/,
+    );
+  });
+
+  it("leaves room for the phase-2 booking prefix at the same length", () => {
+    expect(generateTranId("BK", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
+      /^BK-260915-[0-9A-Z]{8}$/,
+    );
+  });
+
+  it("does not repeat across many calls", () => {
+    const ids = new Set(Array.from({ length: 1000 }, () => generateTranId("TP")));
+    expect(ids.size).toBe(1000);
+  });
+});
+
+describe("PaywayError.definitive — set only at the source of an actual ABA rejection", () => {
+  // `postForm` is private to this module and is exercised indirectly, via
+  // createTransaction, with `fetch` stubbed. lib/core/payments.ts decides
+  // whether a failed top-up checkout may be marked `failed` (terminal, and
+  // outside claimableStatesFor("topup")) based on `definitive`, so the flag
+  // must be true ONLY where ABA is actually on record refusing the request.
+  //
+  // The gap this closes: earlier tests for that decision fabricated a
+  // PaywayError inside payments.test.ts, which pins the *caller's* handling
+  // of the flag but never asserts payway.ts sets it correctly at the throw
+  // site. A future edit that flips `definitive` to `true` at either of
+  // postForm's other two throw sites (transport failure, non-JSON body) would
+  // silently reopen the money-stranding bug closed across two review rounds,
+  // with every other test in the suite still green.
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  const input: CreateTransactionInput = {
+    tranId: "TP-260915-TESTMOCK",
+    amount: 20,
+    paymentOption: "abapay_khqr",
+    continueSuccessUrl: "https://example.com/continue?tranId=TP-1",
+    cancelUrl: "https://example.com/continue?tranId=TP-1&cancelled=1",
+    lifetimeMinutes: 15,
+  };
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    // Dummy values only, never real credentials — and always restored so no
+    // other test in the file (or file run after this one) sees them.
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function captureRejection(): Promise<unknown> {
+    try {
+      await createTransaction(input);
+      return undefined;
+    } catch (e) {
+      return e;
+    }
+  }
+
+  it("is false for a non-JSON body — the documented HTML gateway-timeout case", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        status: 504,
+        text: () => Promise.resolve("<html>Gateway Timeout</html>"),
+      }),
+    );
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(false);
+  });
+
+  it("is false for a transport failure (fetch itself rejects)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network error")));
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(false);
+  });
+
+  it("is true for a parsed JSON body carrying a non-OK status.code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        status: 200,
+        text: () =>
+          Promise.resolve(
+            JSON.stringify({ status: { code: "1", message: "Insufficient permission" } }),
+          ),
+      }),
+    );
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(true);
+  });
+});

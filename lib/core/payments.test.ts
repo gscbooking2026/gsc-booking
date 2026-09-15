@@ -1,0 +1,920 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PaywayError } from "@/lib/payments/payway";
+
+// Hand-rolled stand-ins for the Prisma client and the PayWay wire client,
+// following the same fakeTx pattern as lib/core/customers.test.ts — the
+// money path in settlePayment/createTopupPayment is pure decision logic
+// wired to two I/O boundaries (Prisma, PayWay), and both are mockable
+// without needing a real database or network call.
+const {
+  paymentDb,
+  creditPackageDb,
+  paymentMethodDb,
+  bookingDb,
+  creditHistoryLogDb,
+  txPayment,
+  txBooking,
+  txBookingSlot,
+  txCreditHistoryLog,
+  txCouponRedemption,
+  transactionMock,
+  paywayMocks,
+  topUpMock,
+} = vi.hoisted(() => {
+    const paymentDb = {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      updateMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+    };
+    const creditPackageDb = { findFirst: vi.fn() };
+    const paymentMethodDb = { findUnique: vi.fn() };
+    const bookingDb = { findMany: vi.fn() };
+    // C2: resolveSettledAs's "already-settled" path reads creditHistoryLog
+    // outside any transaction (the top-of-function claimable check), so the
+    // top-level prisma mock needs it alongside the tx one below.
+    const creditHistoryLogDb = { findFirst: vi.fn() };
+    // The tx objects handed to the $transaction callback — deliberately
+    // separate mocks from paymentDb/bookingDb, since real Prisma hands the
+    // callback a distinct transaction client.
+    const txPayment = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
+    const txBooking = { updateMany: vi.fn() };
+    const txBookingSlot = { deleteMany: vi.fn() };
+    const txCreditHistoryLog = { findFirst: vi.fn() };
+    const txCouponRedemption = { updateMany: vi.fn() };
+    const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        payment: txPayment,
+        booking: txBooking,
+        bookingSlot: txBookingSlot,
+        creditHistoryLog: txCreditHistoryLog,
+        couponRedemption: txCouponRedemption,
+      }),
+    );
+    const paywayMocks = {
+      checkTransaction: vi.fn(),
+      getTransactionDetail: vi.fn(),
+      createTransaction: vi.fn(),
+      generateTranId: vi.fn((prefix: string) => `${prefix}-260915-TESTMOCK`),
+      mapStatusCode: vi.fn(),
+    };
+    const topUpMock = vi.fn();
+    return {
+      paymentDb,
+      creditPackageDb,
+      paymentMethodDb,
+      bookingDb,
+      creditHistoryLogDb,
+      txPayment,
+      txBooking,
+      txBookingSlot,
+      txCreditHistoryLog,
+      txCouponRedemption,
+      transactionMock,
+      paywayMocks,
+      topUpMock,
+    };
+  });
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    payment: paymentDb,
+    creditPackage: creditPackageDb,
+    paymentMethod: paymentMethodDb,
+    booking: bookingDb,
+    creditHistoryLog: creditHistoryLogDb,
+    $transaction: transactionMock,
+  },
+}));
+
+// PaywayError, paywayConfig etc. pass through untouched — only the network
+// calls are replaced, so settlePayment's real `instanceof PaywayError` and
+// `mapStatusCode` wiring stays exercised where it matters and mocked only at
+// the actual I/O boundary.
+vi.mock("@/lib/payments/payway", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/payments/payway")>();
+  return { ...actual, ...paywayMocks };
+});
+
+vi.mock("@/lib/core/customers", () => ({ topUpCustomerCreditTx: topUpMock }));
+
+const {
+  amountsAgree,
+  claimableStatesFor,
+  createBookingPayment,
+  createTopupPayment,
+  expireStaleBookingHolds,
+  listOpenBookingPaymentForCustomer,
+  listOpenTopupForCustomer,
+  settlePayment,
+  RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES,
+  PaymentError,
+} = await import("./payments");
+
+function resetMocks() {
+  vi.clearAllMocks();
+  transactionMock.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+    cb({
+      payment: txPayment,
+      booking: txBooking,
+      bookingSlot: txBookingSlot,
+      creditHistoryLog: txCreditHistoryLog,
+      couponRedemption: txCouponRedemption,
+    }),
+  );
+  paywayMocks.generateTranId.mockImplementation((prefix: string) => `${prefix}-260915-TESTMOCK`);
+  creditHistoryLogDb.findFirst.mockResolvedValue(null);
+  txCreditHistoryLog.findFirst.mockResolvedValue(null);
+}
+
+function basePayment(overrides: Record<string, unknown> = {}) {
+  return {
+    id: BigInt(1),
+    tranId: "TP-1",
+    purpose: "topup",
+    status: "pending",
+    amount: 20,
+    creditsGranted: 100,
+    customerId: BigInt(7),
+    ...overrides,
+  };
+}
+
+describe("claimableStatesFor", () => {
+  it("lets an expired top-up still settle", () => {
+    // The customer's money left their account. Our 15-minute timer lapsing is
+    // our problem, not theirs — they get the credits they paid for.
+    expect(claimableStatesFor("topup")).toEqual(["pending", "expired"]);
+  });
+
+  it("lets an expired booking payment still settle", () => {
+    // Phase 2: the confirm-vs-credit decision no longer lives on the
+    // payment's claimable set — it lives on the *booking* claim inside
+    // settlePayment (tx.booking.updateMany where status: "pending"). If the
+    // court's hold already lapsed, that nested claim finds nothing and the
+    // customer is credited instead of confirmed; if it's still valid, the
+    // booking is confirmed. Either way settlePayment must be allowed to
+    // *reach* that decision, so `expired` must stay claimable here — leaving
+    // it `["pending"]` would strand a late-but-real ABA payment forever the
+    // moment expireStaleBookingHolds sweeps it, which is exactly the failure
+    // class this design exists to prevent.
+    expect(claimableStatesFor("booking")).toEqual(["pending", "expired"]);
+  });
+
+  it("never includes a terminal state for either purpose", () => {
+    for (const purpose of ["topup", "booking"]) {
+      expect(claimableStatesFor(purpose)).not.toContain("confirmed");
+      expect(claimableStatesFor(purpose)).not.toContain("failed");
+    }
+  });
+
+  it("falls back to the strict set for an unrecognised purpose", () => {
+    expect(claimableStatesFor("something-new")).toEqual(["pending"]);
+  });
+});
+
+describe("amountsAgree", () => {
+  it("accepts an exact match", () => {
+    expect(amountsAgree(20, 20)).toBe(true);
+  });
+
+  it("accepts a match that differs only by float representation", () => {
+    expect(amountsAgree(20.1 + 0.2, 20.3)).toBe(true);
+  });
+
+  it("rejects any real difference, however small", () => {
+    expect(amountsAgree(20, 20.01)).toBe(false);
+  });
+
+  it("rejects a missing reported amount rather than assuming agreement", () => {
+    // An absent total from PayWay is unknown, not equal. Crediting on
+    // "undefined == what we expected" is how you grant credits for a payment
+    // that never happened.
+    expect(amountsAgree(undefined, 20)).toBe(false);
+  });
+});
+
+// The suites below cover the money path itself — settlePayment and
+// createTopupPayment — using mocked Prisma and PayWay clients. These aren't
+// "needs a DB" branches: they're pure decision logic wired to two I/O
+// boundaries, and mocking those boundaries pins the decisions without one.
+// Fix round 1 (2026-09-15) found four such branches untested; these close
+// that gap.
+
+describe("settlePayment — the conditional claim", () => {
+  beforeEach(resetMocks);
+
+  it("never credits the customer when the claim finds nothing to update", async () => {
+    // Two callers (webhook + poll) can both pass the initial status guard.
+    // Only one may win the updateMany; the loser must not also credit.
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    // Someone else settled it first — the row now really says "confirmed".
+    txPayment.findUniqueOrThrow.mockResolvedValue({ ...basePayment(), status: "confirmed" });
+
+    const result = await settlePayment("TP-1");
+
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      settled: false,
+      reason: "already-settled",
+      status: "confirmed",
+      settledAs: "topup",
+    });
+  });
+
+  it("reports the row's actual status on a lost claim, never a hardcoded 'confirmed'", async () => {
+    // Concrete under-credit from the review: a poll marks the row `failed`
+    // (declined) between another caller's guard check and its claim attempt.
+    // The claim then finds nothing to update — but the row is `failed`, not
+    // `confirmed`, and the caller must be told that, not lied to.
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    txPayment.findUniqueOrThrow.mockResolvedValue({ ...basePayment(), status: "failed" });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.status).toBe("failed");
+    expect(result.status).not.toBe("confirmed");
+  });
+
+  it("never calls topUpCustomerCreditTx for a booking payment whose hold is still valid", async () => {
+    // Confirmed booking claim (the hold was still valid): the booking is
+    // confirmed and NO credit ledger row is written — a direct ABA payment
+    // creates a payments row and does not touch the credit ledger
+    // (ARCHITECTURE.md line 102).
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    // The nested booking claim wins: the hold was still `pending`.
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(9), status: "pending" },
+      data: { status: "confirmed", holdExpiresAt: null },
+    });
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "booking",
+    });
+  });
+
+  it("credits the customer for payment.amount when the booking claim finds the hold already lapsed", async () => {
+    // Lost booking claim (claimedBooking.count === 0): the hold lapsed (or
+    // the booking was cancelled) and the court is gone by the time ABA
+    // approved the payment. This venue always refunds as credit, never back
+    // to the original method (ARCHITECTURE.md), so the fix is to credit the
+    // customer for what they actually paid, leaving the booking as it is.
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9), amount: 37.5 }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 37.5,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    // The nested booking claim loses: the hold already lapsed.
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(topUpMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      37.5,
+      expect.objectContaining({ action: expect.stringContaining("hold expired") }),
+    );
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+    });
+  });
+
+  it("restricts the claim's where clause to the claimable status set for the payment's purpose", async () => {
+    // The assertion that would have caught the claim silently widening (or
+    // the audit-field write aborting it) before it reaches production.
+    paymentDb.findUnique.mockResolvedValue(basePayment({ purpose: "booking" }));
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    await settlePayment("TP-1");
+
+    expect(txPayment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: claimableStatesFor("booking") },
+        }),
+      }),
+    );
+  });
+});
+
+// C2: Payment.status lands on "confirmed" for a booking-purpose payment
+// whether the nested booking claim won ("booking" — the court is theirs) or
+// lost ("credit" — the hold lapsed and they were credited instead). Before
+// this fix the poll route could only ever report "confirmed", and
+// book-client.tsx showed the full "YOU'RE BOOKED!" receipt for both,
+// including the case where the customer holds no court at all.
+describe("settlePayment — settledAs discriminator (C2)", () => {
+  beforeEach(resetMocks);
+
+  it("reports settledAs: 'topup' when a topup settles here", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("topup");
+  });
+
+  it("reports settledAs: null for every early-exit outcome that never settles anything", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 3, total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "declined", isApproved: false });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBeNull();
+  });
+
+  it("reports settledAs: null for not-found", async () => {
+    paymentDb.findUnique.mockResolvedValue(null);
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBeNull();
+  });
+
+  describe("re-derived for a payment this call did not just settle (already-settled)", () => {
+    it("reports 'booking' for an already-confirmed booking payment with no credit ledger row", async () => {
+      // The claimable check at the top of settlePayment short-circuits before
+      // ever calling PayWay — this is a poll landing after the booking claim
+      // already won.
+      paymentDb.findUnique.mockResolvedValue(
+        basePayment({ purpose: "booking", status: "confirmed", creditsGranted: null, bookingId: BigInt(9) }),
+      );
+      creditHistoryLogDb.findFirst.mockResolvedValue(null);
+
+      const result = await settlePayment("TP-1");
+
+      expect(result).toEqual({
+        settled: false,
+        reason: "already-settled",
+        status: "confirmed",
+        settledAs: "booking",
+      });
+      expect(creditHistoryLogDb.findFirst).toHaveBeenCalledWith({
+        where: { paymentId: BigInt(1) },
+      });
+    });
+
+    it("reports 'credit' for an already-confirmed booking payment that has a credit-ledger row for it", async () => {
+      paymentDb.findUnique.mockResolvedValue(
+        basePayment({ purpose: "booking", status: "confirmed", creditsGranted: null, bookingId: BigInt(9) }),
+      );
+      creditHistoryLogDb.findFirst.mockResolvedValue({ id: BigInt(500), paymentId: BigInt(1) });
+
+      const result = await settlePayment("TP-1");
+
+      expect(result.settledAs).toBe("credit");
+    });
+
+    it("never queries creditHistoryLog for a payment that isn't confirmed", async () => {
+      paymentDb.findUnique.mockResolvedValue(basePayment({ status: "failed" }));
+
+      const result = await settlePayment("TP-1");
+
+      expect(result.settledAs).toBeNull();
+      expect(creditHistoryLogDb.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("re-derives settledAs the same way for the in-transaction lost-claim race (tx.creditHistoryLog, not the top-level client)", async () => {
+      paymentDb.findUnique.mockResolvedValue(
+        basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+      );
+      paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 20, raw: {} });
+      paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+      paywayMocks.getTransactionDetail.mockResolvedValue(null);
+      txPayment.updateMany.mockResolvedValue({ count: 0 });
+      txPayment.findUniqueOrThrow.mockResolvedValue({
+        id: BigInt(1),
+        purpose: "booking",
+        status: "confirmed",
+      });
+      txCreditHistoryLog.findFirst.mockResolvedValue({ id: BigInt(501), paymentId: BigInt(1) });
+
+      const result = await settlePayment("TP-1");
+
+      expect(result).toEqual({
+        settled: false,
+        reason: "already-settled",
+        status: "confirmed",
+        settledAs: "credit",
+      });
+      expect(txCreditHistoryLog.findFirst).toHaveBeenCalledWith({ where: { paymentId: BigInt(1) } });
+      // The top-level client is never used for this — only the tx client.
+      expect(creditHistoryLogDb.findFirst).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("settlePayment — early exits never reach the transaction", () => {
+  beforeEach(resetMocks);
+
+  it("returns on a non-approved status without ever calling $transaction", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 3,
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "declined", isApproved: false });
+
+    const result = await settlePayment("TP-1");
+
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      settled: false,
+      reason: "not-approved",
+      status: "declined",
+      settledAs: null,
+    });
+  });
+
+  it("returns on amount mismatch before ever calling getTransactionDetail", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 999, // does not agree with basePayment().amount === 20
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+
+    const result = await settlePayment("TP-1");
+
+    expect(paywayMocks.getTransactionDetail).not.toHaveBeenCalled();
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      settled: false,
+      reason: "amount-mismatch",
+      status: "pending",
+      settledAs: null,
+    });
+  });
+});
+
+describe("settlePayment — creditsGranted guard", () => {
+  beforeEach(resetMocks);
+
+  it("refuses to settle a top-up with no positive creditsGranted snapshot", async () => {
+    // Number(null) === 0, not NaN — unguarded, this would silently confirm
+    // the payment and write a 0-credit ledger row instead of failing loudly.
+    paymentDb.findUnique.mockResolvedValue(basePayment({ creditsGranted: null }));
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+
+    await expect(settlePayment("TP-1")).rejects.toBeInstanceOf(PaymentError);
+    expect(transactionMock).not.toHaveBeenCalled();
+    expect(topUpMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("settlePayment — the detail fetch is an audit field, not a gate", () => {
+  beforeEach(resetMocks);
+
+  it("settles successfully and omits attributes when the detail fetch throws", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockRejectedValue(
+      new PaywayError("PayWay transaction-detail was unreachable", "transport"),
+    );
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toEqual({ settled: true, reason: "settled", status: "confirmed", settledAs: "topup" });
+    const writeData = txPayment.updateMany.mock.calls[0][0].data;
+    expect(writeData).not.toHaveProperty("attributes");
+  });
+
+  it("stores PayWay's detail as attributes when the fetch succeeds", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: 20,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue({ tran_id: "TP-1", some: "detail" });
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    await settlePayment("TP-1");
+
+    const writeData = txPayment.updateMany.mock.calls[0][0].data;
+    expect(writeData.attributes).toEqual({ tran_id: "TP-1", some: "detail" });
+  });
+});
+
+describe("createTopupPayment — failed is terminal only on positive proof", () => {
+  beforeEach(resetMocks);
+
+  it("leaves the row pending, not failed, when PayWay is unreachable (transport)", async () => {
+    creditPackageDb.findFirst.mockResolvedValue({
+      id: BigInt(1),
+      price: 20,
+      credits: 100,
+    });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay purchase was unreachable", "transport"),
+    );
+
+    await expect(
+      createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    // The row keeps whatever status prisma.payment.create gave it (pending) —
+    // updateMany is never called to mark it failed, because ABA may have
+    // created the transaction despite the dropped response.
+    expect(paymentDb.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves the row pending, not failed, for an ambiguous HTTP-status-coded error", async () => {
+    // Round-2 review finding: a non-JSON gateway page (a real, documented
+    // PayWay behaviour on timeout) throws a PaywayError whose `code` is the
+    // bare HTTP status ("504"), not "transport". Keying failure-vs-pending on
+    // `code === "transport"` alone missed this and marked such rows failed —
+    // permanently unsettleable, on exactly the case where ABA may have
+    // processed the purchase. The fix inverts the default: only a
+    // `definitive` PaywayError (a parsed JSON body with ABA's own rejection
+    // code) may mark `failed`; a bare status code is not proof and must not.
+    creditPackageDb.findFirst.mockResolvedValue({
+      id: BigInt(1),
+      price: 20,
+      credits: 100,
+    });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay purchase returned a non-JSON response (HTTP 504)", "504"),
+    );
+
+    await expect(
+      createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    expect(paymentDb.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("marks the row failed when PayWay issues a definitive business rejection", async () => {
+    creditPackageDb.findFirst.mockResolvedValue({
+      id: BigInt(1),
+      price: 20,
+      credits: 100,
+    });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay rejected the transaction", "1", true),
+    );
+
+    await expect(
+      createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    // updateMany, not update: this is the file's one unconditional terminal
+    // write, and it must carry the same conditional-claim shape (a `status`
+    // guard in `where`) as every other status transition in this file — see
+    // the M1 fix note above `isDefinitiveRejection` in payments.ts.
+    expect(paymentDb.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(5), status: "pending" },
+      data: { status: "failed" },
+    });
+  });
+});
+
+// createBookingPayment mirrors createTopupPayment's shape exactly (same
+// write-before-call ordering, same failure classification) but for a
+// booking already holding its court, not a credit package.
+function bookingForPayment(overrides: Record<string, unknown> = {}) {
+  return {
+    id: BigInt(9),
+    subTotal: 40,
+    discountTotal: 5,
+    total: 35,
+    ...overrides,
+  };
+}
+
+describe("createBookingPayment — writes before calling PayWay", () => {
+  beforeEach(resetMocks);
+
+  it("creates the Payment row before createTransaction is ever called", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    // createTransaction hangs deliberately — if the Payment row were only
+    // written after this resolves, this assertion would see zero calls.
+    let resolveCreateTransaction!: (v: unknown) => void;
+    paywayMocks.createTransaction.mockReturnValue(
+      new Promise((resolve) => {
+        resolveCreateTransaction = resolve;
+      }),
+    );
+
+    const pending = createBookingPayment(
+      bookingForPayment(),
+      { paymentOption: "abapay_khqr" },
+      BigInt(7),
+    );
+
+    // Give the microtask queue a turn so createBookingPayment reaches (and
+    // blocks on) createTransaction.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(paymentDb.create).toHaveBeenCalledTimes(1);
+    const writeData = paymentDb.create.mock.calls[0][0].data;
+    expect(writeData).toEqual(
+      expect.objectContaining({
+        purpose: "booking",
+        bookingId: BigInt(9),
+        customerId: BigInt(7),
+        amount: 35,
+        status: "pending",
+        creditsGranted: null,
+      }),
+    );
+    expect(writeData.tranId).toMatch(/^BK-/);
+
+    resolveCreateTransaction({ statusCode: "0", message: "ok", checkoutQrUrl: "https://qr" });
+    await pending;
+  });
+
+  it("opens the checkout with a 10-minute lifetime — 5 minutes short of the 15-minute hold", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://qr",
+    });
+
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+
+    expect(paywayMocks.createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ lifetimeMinutes: 10 }),
+    );
+  });
+
+  it("leaves the row pending, not failed, on an ambiguous PayWay failure", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay purchase was unreachable", "transport"),
+    );
+
+    await expect(
+      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    expect(paymentDb.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("marks the row failed only on a definitive PayWay rejection", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay rejected the transaction", "1", true),
+    );
+
+    await expect(
+      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    expect(paymentDb.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(5), status: "pending" },
+      data: { status: "failed" },
+    });
+  });
+
+  it("creditsGranted stays null — a booking payment's amount is Payment.amount, not credits", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://qr",
+    });
+
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+
+    const writeData = paymentDb.create.mock.calls[0][0].data;
+    expect(writeData.creditsGranted).toBeNull();
+  });
+});
+
+describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
+  beforeEach(resetMocks);
+
+  it("deletes the booking's BookingSlot rows only when its own claim wins", async () => {
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(11) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    await expireStaleBookingHolds();
+
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(11), status: "pending" },
+      data: { status: "expired" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(11) },
+    });
+  });
+
+  it("does nothing to BookingSlot rows when the claim loses the race to settlement", async () => {
+    // settlePayment won this booking in the same instant — the sweep's
+    // updateMany matches no row, and it must not touch the slots at all.
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(11) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    await expireStaleBookingHolds();
+
+    expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("claims each candidate booking in its own transaction", async () => {
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(11) }, { id: BigInt(12) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    await expireStaleBookingHolds();
+
+    expect(transactionMock).toHaveBeenCalledTimes(2);
+  });
+
+  // I1: an abandoned hold used to leave its CouponRedemption row active
+  // forever — cancelBooking deactivates the redemption on an explicit
+  // cancel, but the sweep didn't, so a usePerUser: 1 code applied to a
+  // booking that never got paid was burned permanently.
+  it("deactivates the expired booking's coupon redemptions only when its own claim wins", async () => {
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(11) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    await expireStaleBookingHolds();
+
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(11) },
+      data: { isActive: false },
+    });
+  });
+
+  it("does not touch coupon redemptions when the claim loses the race to settlement", async () => {
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(11) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    await expireStaleBookingHolds();
+
+    expect(txCouponRedemption.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("only sweeps pending bookings whose hold has lapsed", async () => {
+    bookingDb.findMany.mockResolvedValue([]);
+
+    await expireStaleBookingHolds();
+
+    expect(bookingDb.findMany).toHaveBeenCalledWith({
+      where: { status: "pending", holdExpiresAt: { lt: expect.any(Date) } },
+      select: { id: true },
+    });
+  });
+});
+
+describe("listOpenBookingPaymentForCustomer — scoped to customerId", () => {
+  beforeEach(resetMocks);
+
+  it("constrains the lookup to the given customer, purpose and open statuses", async () => {
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenBookingPaymentForCustomer(BigInt(7));
+
+    expect(paymentDb.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          customerId: BigInt(7),
+          purpose: "booking",
+          status: { in: ["pending", "expired"] },
+          createdAt: { gte: expect.any(Date) },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
+  });
+
+  // C3: a stuck payment (the Payment row exists but createTransaction never
+  // reached ABA — a gateway blip) used to hijack /book forever, offered again
+  // on every mount with no way out. Bounding how far back this lookup offers
+  // a resume is the fix's third layer — the row itself stays untouched and
+  // settleable, only the UI's willingness to surface it is bounded.
+  it("only offers a payment created within RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES", async () => {
+    paymentDb.findFirst.mockResolvedValue(null);
+    const before = Date.now();
+
+    await listOpenBookingPaymentForCustomer(BigInt(7));
+
+    const call = paymentDb.findFirst.mock.calls[0][0];
+    const cutoff = call.where.createdAt.gte as Date;
+    expect(cutoff).toBeInstanceOf(Date);
+    const expectedCutoffMs = before - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000;
+    // Allow generous slack either side for the time the test itself takes.
+    expect(cutoff.getTime()).toBeGreaterThan(expectedCutoffMs - 5000);
+    expect(cutoff.getTime()).toBeLessThan(expectedCutoffMs + 5000);
+  });
+});
+
+describe("listOpenTopupForCustomer — scoped to customerId", () => {
+  beforeEach(resetMocks);
+
+  it("constrains the lookup to the given customer, alongside purpose and status", async () => {
+    // Round-2 review (R4): mutation testing found that deleting `customerId`
+    // from this where clause passes every other test in the suite — the
+    // route test (app/api/customer/payments/open/route.test.ts) mocks this
+    // helper outright, so nothing else here exercised its actual query.
+    // Without this constraint, any signed-in customer could resume ANY
+    // other customer's open top-up via GET /api/customer/payments/open —
+    // scan its QR/deeplink state or, worse, have its poll settle and credit
+    // to the wrong account. Asserting the exact `where` shape (not just
+    // "was called") is what makes deleting `customerId` fail this test.
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenTopupForCustomer(BigInt(7));
+
+    expect(paymentDb.findFirst).toHaveBeenCalledWith({
+      where: {
+        customerId: BigInt(7),
+        purpose: "topup",
+        status: { in: ["pending", "expired"] },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  });
+});

@@ -124,6 +124,129 @@ Sign in with:
 Both are dev placeholders defined in the seed scripts — change the Admin
 password before this database holds anything real.
 
+## ABA PayWay (Mini App top-ups)
+
+The Mini App's credit top-up flow pays through ABA PayWay. Five env vars
+drive it, all read by `paywayConfig()` in `lib/payments/payway.ts`:
+
+| Variable | Where it comes from |
+|---|---|
+| `ABA_PAYWAY_BASE_URL` | PayWay merchant portal. A multi-segment path — e.g. `https://checkout-sandbox.payway.com.kh/api/payment-gateway/v1/payments/` — not a bare host. A trailing slash is optional; `postForm` in `lib/payments/payway.ts` strips it before joining, so either form works. |
+| `ABA_PAYWAY_MERCHANT_ID` | PayWay merchant portal. |
+| `ABA_PAYWAY_API_KEY` | PayWay merchant portal — the HMAC-SHA512 secret every request and callback is signed with. Never log it, never expose it to the client. |
+| `ABA_PAYWAY_RETURN_URL` | Set by you: the publicly reachable URL PayWay pushes payment results to, i.e. this app's `/api/payments/aba/callback`. Sent to PayWay base64-encoded. |
+| `ABA_PAYWAY_CONTINUE_SUCCESS_URL` | Set by you: where the customer's browser lands after paying, i.e. this app's `/mini-app`. |
+
+All five are required — `paywayConfig()` throws listing whichever are
+missing, and both the checkout and callback routes fail closed without them.
+
+### Why local dev needs no tunnel
+
+PayWay cannot reach `localhost`, so `ABA_PAYWAY_RETURN_URL` — the push-back
+webhook, `/api/payments/aba/callback` — only ever fires against a deployed or
+tunnelled URL. Locally that address is unreachable from PayWay's side, and
+the webhook simply never arrives.
+
+That's fine: the Mini App also polls `/api/customer/payments/[tranId]`
+(`POLL_INTERVAL_MS` in `topup-sheet.tsx`) while the checkout sheet is open,
+and that poll asks ABA directly via `checkTransaction` — a full second
+settlement path, not a fallback shim for the webhook. Either path alone
+settles a payment and writes the ledger row; `settlePayment` is written so
+whichever gets there first wins and the other becomes a no-op. So local
+development works end-to-end on the poll path with no tunnel at all — only a
+webhook-specific scenario (below) needs one.
+
+Precisely: the poll settles independently **whenever the customer reopens the
+top-up sheet** on that top-up — not "the Mini App," and not "on mount":
+`TopUpSheet` stays mounted and renders `null` while closed, and its resume
+effect is gated on `open`, which only `balance-card.tsx`'s "Top up" button
+sets. When it does run, it resumes any unsettled payment via
+`GET /api/customer/payments/open` rather than depending on the in-memory
+`tranId` that a deeplink hand-off to the ABA app (the mobile checkout path)
+can lose. It does nothing for a customer who reopens the Mini App, sees a
+stale balance, and never taps back into the top-up sheet — that's still not
+recovered, and is one case (alongside a customer who never returns at all)
+where the webhook is not a redundant second path but the only one, which is
+exactly why `PUSH_BACK_HASH_ORDER` below matters in
+production even though local dev never needs it.
+
+### Sandbox verification checklist
+
+Unrun. The five vars above are empty placeholders in this environment — no
+real sandbox credentials, and no deployed or tunnelled URL PayWay could
+reach — so none of this has been exercised. Whoever holds the real ABA
+sandbox credentials should fill in `.env`, deploy or tunnel to get
+`ABA_PAYWAY_RETURN_URL` reachable, and work this table before the feature
+goes anywhere near real money. Keep it as the regression checklist for any
+future payment change, too.
+
+| # | Scenario | How | Expected | Needs a PayWay-reachable URL? |
+|---|---|---|---|---|
+| 1 | Happy path | Buy a package, pay in sandbox | `payments.status = confirmed`, one `credit_history_logs` row, `customers.credit_balance` up by exactly `credits_granted` | No |
+| 2 | Poll-only | Point `ABA_PAYWAY_RETURN_URL` at an unroutable host, pay | Still settles via poll, one ledger row | No |
+| 3 | Webhook-only | Pay, close the Mini App immediately | Still settles via push-back, one ledger row | **Yes** |
+| 4 | The race | Pay while polling, with the webhook reachable | Exactly **one** ledger row — the case the whole design exists for | **Yes** |
+| 5 | Duplicate delivery | Replay the captured callback body | `200 OK`, no second ledger row, balance unchanged | **Yes** |
+| 6 | Declined | Decline in sandbox | `status = failed`, no ledger row | No |
+| 7 | Expired | Open a checkout, wait past 15 min, poll | `status = expired`; a later approval still settles (top-up rule) | No |
+| 8 | Forged callback | `curl` a fabricated push-back at `/api/payments/aba/callback` | `400`, nothing written | No |
+| 9 | Amount mismatch | Edit the package price mid-checkout, then pay | Refuses to settle, logs the mismatch, **no** ledger row | No |
+
+Run scenario 9 deliberately rather than skip it — it's the only check
+standing between an admin's mid-flight price edit and a wrong credit grant,
+and the reason `creditsGranted` is snapshotted at checkout time at all.
+
+### Three things that ship unverified
+
+All three are guesses made without ever seeing real ABA traffic, and all
+three must be confirmed (or corrected) during that first sandbox run:
+
+1. **`PUSH_BACK_HASH_ORDER`** in `app/api/payments/aba/callback/route.ts` is a
+   guess at which fields, and in what order, ABA's push-back hash covers.
+   If it's wrong, every real callback fails signature verification and gets
+   rejected with a logged 400. The poll path settles independently whenever
+   the customer reopens the Mini App on that top-up (see "Why local dev
+   needs no tunnel" above) — but push-back settlement silently does nothing
+   until it's corrected, and a customer who never returns to the Mini App
+   gets no credit at all until it is. The route's own comment above that
+   constant carries the 3-step procedure for fixing it (deploy/tunnel, point
+   the return URL at it, log a real push-back body and read the true field
+   order off it).
+2. **The push-back body encoding** is exactly as unverified as the hash
+   order above, and fails the same way. `callback/route.ts` parses the raw
+   request body as `application/x-www-form-urlencoded`
+   (`Object.fromEntries(new URLSearchParams(raw))`). If ABA actually posts
+   JSON or multipart instead, `fields.hash` comes back `undefined` and every
+   callback 400s with "Invalid signature" — indistinguishable from a wrong
+   `PUSH_BACK_HASH_ORDER` by symptom alone, but the 3-step fix above only
+   corrects field order, not encoding. The test suite signs and posts
+   urlencoded fixtures, which proves the route is internally consistent, not
+   that ABA's real push-back is urlencoded — that still needs a captured,
+   real delivery to confirm.
+3. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** in the
+   Mini App top-up sheet (`app/(mini-app)/_components/topup-sheet.tsx`) is
+   inferred from how the client threads those fields through, not exercised
+   against real ABA traffic. Confirm both the KHQR and deeplink options
+   actually return the fields the sheet expects.
+
+### Ledger reconciliation
+
+After working the checklist above, confirm the ledger actually reconciles:
+
+```sql
+SELECT p.tran_id, p.amount, p.credits_granted, p.status,
+       COUNT(l.id) AS ledger_rows, SUM(l.amount) AS credited
+FROM payments p
+LEFT JOIN credit_history_logs l ON l.payment_id = p.id
+WHERE p.purpose = 'topup'
+GROUP BY p.id
+ORDER BY p.created_at DESC;
+```
+
+Expected: every `confirmed` row has **exactly one** ledger row with
+`credited = credits_granted`. Every non-confirmed row has **zero**. Any
+other combination is a money bug — stop and investigate before shipping.
+
 ## Deploying to Vercel
 
 The build script applies migrations, so a deploy migrates before the app is

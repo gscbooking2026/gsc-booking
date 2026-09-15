@@ -26,7 +26,7 @@ import { TablePagination, useTablePagination } from "../../_components/table-pag
 type PaymentRow = {
   id: string;
   customerName: string;
-  bookingNo: string;
+  bookingNo: string | null;
   method: string;
   amount: string;
   status: string;
@@ -79,7 +79,7 @@ export function CustomerPaymentsReportClient() {
               "customer-payments-report.csv",
               map(payments, (p) => ({
                 customer: p.customerName,
-                booking_no: p.bookingNo,
+                booking_no: p.bookingNo ?? "",
                 method: p.method,
                 // Bare number, no "$": the CSV is for spreadsheets, which want
                 // to sum this column.
@@ -134,7 +134,7 @@ export function CustomerPaymentsReportClient() {
             {map(pagination.rows, (p) => (
               <TableRow key={p.id}>
                 <TableCell className="font-medium">{p.customerName}</TableCell>
-                <TableCell className="text-[#6B685F]">{p.bookingNo}</TableCell>
+                <TableCell className="text-[#6B685F]">{p.bookingNo ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.method}</TableCell>
                 <TableCell className="font-semibold">{formatCurrency(p.amount)}</TableCell>
                 <TableCell>

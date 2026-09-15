@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, CreditCard, MapPin, QrCode } from "lucide-react";
+import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode, Smartphone } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
+import { isDefinitivePollFailure, isMobileTelegram } from "../_components/topup-sheet";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
@@ -26,10 +27,53 @@ import type {
   VenueSummary,
 } from "../_lib/types";
 
-type Step = "court" | "duration-courts" | "payment" | "booked";
+type Step = "court" | "duration-courts" | "payment" | "booked" | "credited";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
+
+/** Same cadence as topup-sheet.tsx's poll, for the same reason: the webhook
+ *  (app/api/payments/aba/callback) is the primary settlement path, this is
+ *  the one that works while the customer is still looking at the screen and
+ *  the only one that works against local PayWay sandboxes that can't reach
+ *  localhost. */
+const POLL_INTERVAL_MS = 3000;
+
+/** An ABA booking-payment checkout in flight — the booking counterpart of
+ *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
+ *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
+ *  `court`) is captured into this one object at the moment the checkout
+ *  starts (or is resumed), so neither has to reach back into wizard state
+ *  that a resumed mount may no longer have. `checkoutQrUrl`/`abapayDeeplink`
+ *  are absent on a resumed checkout — see `isResumedBookingCheckout` below,
+ *  mirroring topup-sheet.tsx's `isResumed`. */
+type BookingCheckout = {
+  tranId: string;
+  amount: number;
+  bookingNo: string;
+  court: string;
+  checkoutQrUrl?: string;
+  abapayDeeplink?: string;
+};
+
+/**
+ * Whether a poll status ends the booking-payment poll.
+ *
+ * `confirmed` and `failed` are the only two — in particular `expired` is
+ * deliberately NOT terminal. An expired booking payment stays claimable (see
+ * `claimableStatesFor` in lib/core/payments.ts): the customer may already
+ * have paid, and our 15-minute hold timer lapsing doesn't unmake that — a
+ * later poll (or the push-back webhook) can still settle it, confirming the
+ * booking if the court hold is still valid or crediting the customer instead
+ * if it already lapsed. Treating `expired` as a failure here would tell the
+ * customer their payment failed while it may still land, and would invite a
+ * second payment for a booking that might already be paid for — exactly the
+ * failure class this whole design exists to prevent (see topup-sheet.tsx's
+ * identical `stillConfirming` handling, which this mirrors).
+ */
+export function isTerminalBookingPaymentStatus(status: string): boolean {
+  return status === "confirmed" || status === "failed";
+}
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
  *  reused by both court and payment-method selection. */
@@ -100,9 +144,35 @@ export function BookClient() {
   const [duration, setDuration] = useState(60);
   const [courtId, setCourtId] = useState<string | null>(null);
 
-  const [paymentMethod, setPaymentMethod] = useState<"credits" | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<"credits" | "aba" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The ABA checkout in flight, if any — see the `BookingCheckout` type.
+  // Non-null only while the confirming screen is actually showing: set right
+  // after `confirmBooking()` starts one, or after the customer taps
+  // "Continue" on the resume prompt below (`resumeBookingPayment`). Setting
+  // this back to null (the dismiss control on the confirming screen, or the
+  // poll settling) also stops the poll effect below, which is keyed on it.
+  const [bookingCheckout, setBookingCheckout] = useState<BookingCheckout | null>(null);
+  // C3: a booking payment the server reports as open, offered as a dismissible
+  // prompt on the normal wizard screens rather than forcing the confirming
+  // screen on every mount (the C3 fix — see the resume effect below). Set by
+  // the resume effect on mount and by the confirming screen's dismiss
+  // control (so "Continue" reappears after leaving); cleared once the
+  // customer actually resumes it or the payment resolves.
+  const [resumablePayment, setResumablePayment] = useState<{
+    tranId: string;
+    amount: number;
+    bookingNo: string;
+  } | null>(null);
+  // Set when a poll reads `expired` back — see `isTerminalBookingPaymentStatus`.
+  // A reason to keep polling more calmly, never a reason to stop.
+  const [stillConfirming, setStillConfirming] = useState(false);
+  // Guards the resume lookup to exactly one attempt per mount, mirroring
+  // topup-sheet.tsx's `resumeAttemptedRef` — this component isn't a sheet
+  // that opens and closes, so "once per mount" is the whole guard needed.
+  const resumeAttemptedRef = useRef(false);
 
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
@@ -132,7 +202,137 @@ export function BookClient() {
     bookingNo: string;
     court: string;
     total: number;
+    paidVia: "credits" | "aba";
   } | null>(null);
+  // C2: the other outcome a "confirmed" ABA booking payment can resolve to —
+  // the hold lapsed before payment landed, so the court was released and the
+  // customer was credited instead. Deliberately carries no booking id or
+  // court code: there is no booking to show, per the fix's requirement.
+  const [creditedInfo, setCreditedInfo] = useState<{ amount: number } | null>(null);
+
+  // Resume-on-mount: the server, not this component's state, is the source of
+  // truth for "do I have an unsettled booking payment?" The mobile checkout
+  // path hands off to the ABA app via `window.location.assign`, which
+  // navigates away from the Mini App entirely — when the customer comes back,
+  // this component may well have remounted clean, and `bookingCheckout`
+  // (never persisted anywhere else) is gone. Without this, nothing would ever
+  // poll that payment again: the push-back webhook's hash order is still
+  // unverified against real ABA traffic, so it cannot be assumed to be the
+  // sole remaining path.
+  //
+  // C3: unlike topup-sheet.tsx's resume (gated on the sheet being opened,
+  // never on mount alone), this component IS what mounts every time the
+  // customer opens /book — so unconditionally forcing the confirming screen
+  // here, as this used to do, hijacked every visit into a screen polling a
+  // payment the customer may not even remember starting, with no way out
+  // (the confirming screen had no header/back/dismiss). A payment stuck
+  // `pending` forever (e.g. the Payment row was written but `createTransaction`
+  // never reached ABA — a gateway blip) turned that into a permanent lockout.
+  // This is now an offer, not a takeover: it only sets `resumablePayment`, a
+  // dismissible prompt rendered on the normal wizard screens below
+  // (`resumeBookingPayment` is what the customer tapping "Continue" calls).
+  // The lookup itself is also bounded to recent payments server-side
+  // (`RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES`, lib/core/payments.ts), so a
+  // very old stuck payment is never offered at all.
+  useEffect(() => {
+    if (resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customerFetcher<{
+          bookingPayment: {
+            tranId: string;
+            amount: number;
+            bookingId: string | null;
+            bookingNo: string | null;
+          } | null;
+        }>("/api/customer/payments/open");
+        if (!cancelled && res.bookingPayment) {
+          setResumablePayment({
+            tranId: res.bookingPayment.tranId,
+            amount: res.bookingPayment.amount,
+            bookingNo: res.bookingPayment.bookingNo ?? "—",
+          });
+        }
+      } catch {
+        // No open booking payment to resume, or a transient failure looking
+        // for one — either way the customer just sees the normal wizard.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
+  // alone (not `step`) so leaving the confirming screen — the checkout
+  // settling, one way or the other — stops the interval immediately, the
+  // same guarantee topup-sheet.tsx's poll makes for its sheet's `open` flag.
+  useEffect(() => {
+    if (!bookingCheckout) return;
+    const timer = setInterval(async () => {
+      try {
+        const res = await customerFetcher<{ status: string; settledAs: string | null }>(
+          `/api/customer/payments/${bookingCheckout.tranId}`,
+        );
+        if (isTerminalBookingPaymentStatus(res.status)) {
+          clearInterval(timer);
+          if (res.status === "confirmed" && res.settledAs === "credit") {
+            // C2: the hold lapsed before this payment landed — the court was
+            // released and the customer was credited instead. They do NOT
+            // hold the court `bookingCheckout` was opened for; showing the
+            // ordinary receipt here is exactly the bug this branch fixes.
+            setCreditedInfo({ amount: bookingCheckout.amount });
+            setStep("credited");
+            globalMutate("/api/customer/bookings");
+            globalMutate("/api/customer/me");
+          } else if (res.status === "confirmed") {
+            setReceipt({
+              bookingNo: bookingCheckout.bookingNo,
+              court: bookingCheckout.court,
+              total: bookingCheckout.amount,
+              paidVia: "aba",
+            });
+            setStep("booked");
+            globalMutate("/api/customer/bookings");
+            globalMutate("/api/customer/me");
+          } else {
+            // `failed` is terminal for every purpose (claimableStatesFor) —
+            // only here is it correct to stop polling and invite a retry.
+            setError("That payment didn't go through. Try again?");
+          }
+          setBookingCheckout(null);
+          setResumablePayment(null);
+          setStillConfirming(false);
+        } else if (res.status === "expired") {
+          // Stays claimable — see isTerminalBookingPaymentStatus. Keep
+          // polling, just say so more calmly.
+          setStillConfirming(true);
+        }
+        // Any other status (pending) — and a dropped/errored request below —
+        // is not a failed payment. Keep polling.
+      } catch (e) {
+        if (isDefinitivePollFailure(e)) {
+          // The server answered — this was not a dropped request — with a
+          // definitive error. Unlike a network hiccup, or PayWay itself
+          // blipping (mapped to 503, not 500), retrying this same poll will
+          // fail identically forever, so surface it and stop.
+          clearInterval(timer);
+          setError(e.message);
+          setBookingCheckout(null);
+          setResumablePayment(null);
+          setStillConfirming(false);
+          return;
+        }
+        // A 503 (PayWay itself blipped), any other non-500 status, or a
+        // dropped poll (no response at all) — none of these is a failed
+        // payment. Keep polling.
+      }
+    }, POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [bookingCheckout]);
 
   const { data: me } = useSWR<{ customer: CustomerProfile }>(
     "/api/customer/me",
@@ -416,19 +616,109 @@ export function BookClient() {
     setPromoError(null);
   }
 
+  /** C3: what tapping "Continue" on the resume prompt does — enters the
+   *  confirming screen for the payment the resume lookup found, the same
+   *  shape the old unconditional-on-mount effect used to build, just gated
+   *  on an explicit tap instead of firing on every mount. No QR/deeplink:
+   *  those lived only in the component state that was lost when this
+   *  component remounted, not in the payment row — the confirming screen
+   *  renders a generic confirming state for that case
+   *  (`isResumedBookingCheckout`), same as before this fix. */
+  function resumeBookingPayment() {
+    if (!resumablePayment) return;
+    haptic();
+    setBookingCheckout({
+      tranId: resumablePayment.tranId,
+      amount: resumablePayment.amount,
+      bookingNo: resumablePayment.bookingNo,
+      court: "—",
+    });
+    setResumablePayment(null);
+    setPaymentMethod("aba");
+    setStep("payment");
+    setStillConfirming(false);
+  }
+
+  /** C3: the confirming screen's exit — returns to the wizard without
+   *  cancelling the payment. Clearing `bookingCheckout` also stops the poll
+   *  effect above (it's keyed on `bookingCheckout` alone), and restoring
+   *  `resumablePayment` from the same data means the "Continue" prompt is
+   *  still there afterward — dismissing isn't abandoning, the payment stays
+   *  exactly as settleable (by a later poll, the webhook, or staff) as it
+   *  was before the customer looked at this screen. */
+  function dismissConfirming() {
+    if (!bookingCheckout) return;
+    haptic();
+    setResumablePayment({
+      tranId: bookingCheckout.tranId,
+      amount: bookingCheckout.amount,
+      bookingNo: bookingCheckout.bookingNo,
+    });
+    setBookingCheckout(null);
+    setStillConfirming(false);
+  }
+
   async function confirmBooking() {
     const selection = selectionBody();
     if (!selection || !selectedCourt) return;
     setSubmitting(true);
     setError(null);
+    // A fresh booking attempt supersedes any dangling resume offer from an
+    // earlier, different payment — the confirming screen below is about to
+    // show the new one instead.
+    setResumablePayment(null);
     try {
+      if (paymentMethod === "aba") {
+        // Same mobile-vs-desktop detection topup-sheet.tsx uses for its own
+        // ABA checkout — deeplink hands off to the installed ABA app on the
+        // phone build, KHQR is the only option everywhere else.
+        const paymentOption = isMobileTelegram()
+          ? "abapay_khqr_deeplink"
+          : "abapay_khqr";
+        const { booking, payment } = await customerPost<{
+          booking: { id: string; no: string };
+          payment: {
+            tranId: string;
+            checkoutQrUrl?: string;
+            abapayDeeplink?: string;
+            expiresAt: string;
+          };
+        }>("/api/customer/bookings", {
+          ...selection,
+          ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
+          paymentMethod: "aba",
+          paymentOption,
+        });
+        setBookingCheckout({
+          tranId: payment.tranId,
+          amount: payable,
+          bookingNo: booking.no,
+          court: selectedCourt.code,
+          checkoutQrUrl: payment.checkoutQrUrl,
+          abapayDeeplink: payment.abapayDeeplink,
+        });
+        setStillConfirming(false);
+        // On the phone build, ABA's own app is the primary flow — hand off
+        // immediately rather than making the customer tap a second button.
+        // The QR (if ABA also returned one) stays as a fallback below.
+        if (paymentOption === "abapay_khqr_deeplink" && payment.abapayDeeplink) {
+          window.location.assign(payment.abapayDeeplink);
+        }
+        return;
+      }
+
       const { booking } = await customerPost<{
         booking: { id: string; no: string };
       }>("/api/customer/bookings", {
         ...selection,
         ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
       });
-      setReceipt({ bookingNo: booking.no, court: selectedCourt.code, total: payable });
+      setReceipt({
+        bookingNo: booking.no,
+        court: selectedCourt.code,
+        total: payable,
+        paidVia: "credits",
+      });
       setStep("booked");
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
@@ -448,7 +738,11 @@ export function BookClient() {
     setStartTime(null);
     setCourtId(null);
     setPaymentMethod(null);
+    setBookingCheckout(null);
+    setResumablePayment(null);
+    setStillConfirming(false);
     setReceipt(null);
+    setCreditedInfo(null);
     setError(null);
     setPromo(null);
     setPromoInput("");
@@ -491,7 +785,7 @@ export function BookClient() {
           />
           <SummaryRow
             label="Paid"
-            value={`$${receipt.total.toFixed(2)} (Credits)`}
+            value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
           />
         </div>
 
@@ -513,38 +807,119 @@ export function BookClient() {
     );
   }
 
-  // Reference: docs/screens "05 - Processing" — a bare full-page state (no
-  // header) shown while confirmBooking() is in flight, before it resolves
-  // into "booked" or falls back to the payment step with an error. Skips the
-  // reference's "Ref: ABA-…" pill — that's a gateway reference number from the
-  // ABA flow we don't have; credits settle instantly with no such code.
-  if (step === "payment" && submitting) {
+  // C2: the other outcome a "confirmed" booking payment can resolve to — the
+  // hold lapsed before the payment landed, the court was released, and the
+  // customer was credited instead. Deliberately styled close to the "booked"
+  // receipt above (same icon treatment, same headline/copy pattern, same
+  // summary-card component) but with different content — and, per the fix,
+  // no booking id or court code anywhere on it, since there is no booking to
+  // show.
+  if (step === "credited" && creditedInfo) {
     return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
-        <svg
-          viewBox="0 0 100 100"
-          className="h-16 w-16 animate-spin"
-          style={{ animationDuration: "0.9s" }}
-        >
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#E4E1F5"
-            strokeWidth="8"
+      <div className="flex min-h-screen flex-col justify-center py-10">
+        <div className="flex flex-col items-center px-5 text-center">
+          <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
+            <Coins className="h-7 w-7 text-white" />
+          </div>
+          <h1
+            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            YOU&apos;VE BEEN <span className="brand-gradient-text">CREDITED</span>
+          </h1>
+          <p className="mt-2 text-[13px] text-[#6B685F]">
+            That hold on the court lapsed before your payment was confirmed,
+            so we released it and credited your account instead.
+          </p>
+        </div>
+
+        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+          <SummaryRow label="Credited to your balance" value={`$${creditedInfo.amount.toFixed(2)}`} />
+          <SummaryRow label="Reason" value="Hold expired before payment confirmed" />
+        </div>
+
+        <div className="mt-6 px-5 pb-4">
+          <button
+            onClick={bookAnother}
+            className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
+          >
+            Book again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Reference: docs/screens "05 - Processing" — a bare full-page state (no
+  // header) shown while confirmBooking() is in flight (credits), or while an
+  // ABA checkout (`bookingCheckout`) is open or being polled, before either
+  // resolves into "booked" or falls back to the payment step with an error.
+  // Credits skip the reference's "Ref: ABA-…" pill — that's a gateway
+  // reference number from the ABA flow, which credits never have — but for
+  // ABA we do have one, shown in the same mono treatment topup-sheet.tsx
+  // uses for its own `tranId`. The QR/deeplink render only when present,
+  // exactly as topup-sheet.tsx handles either being absent (a resumed
+  // checkout has neither — see `isResumedBookingCheckout`).
+  //
+  // C3: unlike before this fix, this screen is never a dead end — a
+  // `bookingCheckout` (i.e. this is the ABA flow, not a synchronous credits
+  // submission) gets a dismiss control that returns to the wizard without
+  // cancelling the payment (`dismissConfirming`); leaving via it (or the
+  // poll settling) clears `bookingCheckout`, which also stops the poll
+  // effect above.
+  if (step === "payment" && (submitting || bookingCheckout)) {
+    const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
+    const isResumedBookingCheckout =
+      bookingCheckout != null &&
+      !bookingCheckout.checkoutQrUrl &&
+      !bookingCheckout.abapayDeeplink;
+    return (
+      <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
+        {bookingCheckout ? (
+          <button
+            onClick={dismissConfirming}
+            aria-label="Back to booking"
+            className="card-shadow absolute left-5 top-5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
+          >
+            <ChevronLeft className="h-4 w-4 text-[#16151F]" />
+          </button>
+        ) : null}
+        {bookingCheckout?.checkoutQrUrl ? (
+          // ABA's checkout QR is a remote image on their domain, not one
+          // next.config.ts allows through next/image's optimizer — same
+          // reason topup-sheet.tsx renders it as a bare <img>.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={bookingCheckout.checkoutQrUrl}
+            alt="ABA KHQR code"
+            className="card-shadow h-56 w-56 rounded-2xl border border-[#E1DDD3] bg-white p-2"
           />
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#1E3FBF"
-            strokeWidth="8"
-            strokeLinecap="round"
-            strokeDasharray="66 264"
-          />
-        </svg>
+        ) : (
+          <svg
+            viewBox="0 0 100 100"
+            className="h-16 w-16 animate-spin"
+            style={{ animationDuration: "0.9s" }}
+          >
+            <circle
+              cx="50"
+              cy="50"
+              r="42"
+              fill="none"
+              stroke="#E4E1F5"
+              strokeWidth="8"
+            />
+            <circle
+              cx="50"
+              cy="50"
+              r="42"
+              fill="none"
+              stroke="#1E3FBF"
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray="66 264"
+            />
+          </svg>
+        )}
         <h1
           className="mt-6 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
           style={{ fontFamily: "var(--font-display)" }}
@@ -552,9 +927,55 @@ export function BookClient() {
           CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
         </h1>
         <p className="mt-2 text-[13px] text-[#6B685F]">
-          Hang tight — we&apos;re confirming your credits payment. This usually
-          takes a few seconds.
+          {isAbaFlow ? (
+            stillConfirming ? (
+              <>
+                This is taking longer than usual — we&apos;re still confirming
+                with the bank. No need to do anything; this screen updates by
+                itself.
+              </>
+            ) : bookingCheckout ? (
+              isResumedBookingCheckout ? (
+                <>
+                  We&apos;re still confirming your payment with the bank.
+                  This screen updates by itself once ABA confirms.
+                </>
+              ) : (
+                <>
+                  Pay ${bookingCheckout.amount.toFixed(2)} with any
+                  KHQR-enabled bank app. This screen updates by itself once
+                  ABA confirms — no need to refresh.
+                </>
+              )
+            ) : (
+              <>Starting your ABA PayWay checkout…</>
+            )
+          ) : (
+            <>
+              Hang tight — we&apos;re confirming your credits payment. This
+              usually takes a few seconds.
+            </>
+          )}
         </p>
+
+        {bookingCheckout?.abapayDeeplink ? (
+          <button
+            onClick={() => {
+              haptic();
+              window.location.assign(bookingCheckout.abapayDeeplink!);
+            }}
+            className="brand-gradient-bg mt-5 flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
+          >
+            <Smartphone className="h-4 w-4" />
+            Open ABA app to pay
+          </button>
+        ) : null}
+
+        {bookingCheckout ? (
+          <p className="mt-4 font-mono text-[11px] text-[#8A8598]">
+            Ref: {bookingCheckout.tranId}
+          </p>
+        ) : null}
       </div>
     );
   }
@@ -593,6 +1014,31 @@ export function BookClient() {
                 )
         }
       />
+
+      {/* C3: an unobtrusive offer, not a takeover — a payment resumed from
+       *  the server sits here on whichever wizard step the customer is on,
+       *  rather than forcing the confirming screen open on every mount. Only
+       *  shown while nothing else is already confirming
+       *  (`resumeBookingPayment` clears this the moment it's tapped). */}
+      {resumablePayment ? (
+        <section className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-2xl border border-brand-blue bg-[#F3F5FF] px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-bold text-[#16151F]">
+              Payment in progress
+            </p>
+            <p className="truncate text-[11.5px] text-[#6B685F]">
+              Booking {resumablePayment.bookingNo} · $
+              {resumablePayment.amount.toFixed(2)}
+            </p>
+          </div>
+          <button
+            onClick={resumeBookingPayment}
+            className="min-h-9 shrink-0 rounded-full bg-brand-blue px-4 text-[11.5px] font-bold uppercase tracking-wide text-white"
+          >
+            Continue
+          </button>
+        </section>
+      ) : null}
 
       {step === "court" ? (
         <>
@@ -965,7 +1411,19 @@ export function BookClient() {
                 </p>
               </button>
 
-              <div className="card-shadow w-full rounded-2xl border border-[#E1DDD3] bg-white p-3.5 text-left opacity-50">
+              <button
+                onClick={() => {
+                  haptic();
+                  setPaymentMethod((current) =>
+                    current === "aba" ? null : "aba",
+                  );
+                }}
+                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
+                  paymentMethod === "aba"
+                    ? "border-brand-blue bg-[#F3F5FF]"
+                    : "border-[#E1DDD3] bg-white"
+                }`}
+              >
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
                     <QrCode className="h-4.5 w-4.5 text-brand-blue" />
@@ -974,10 +1432,13 @@ export function BookClient() {
                     <span className="text-[13.5px] font-bold text-[#16151F]">
                       KHQR / Bank
                     </span>
-                    <p className="text-[11.5px] text-[#6B685F]">Coming soon</p>
+                    <p className="text-[11.5px] text-[#6B685F]">
+                      Pay via ABA PayWay
+                    </p>
                   </div>
+                  <RadioDot selected={paymentMethod === "aba"} />
                 </div>
-              </div>
+              </button>
             </div>
           </section>
 
@@ -1070,7 +1531,11 @@ export function BookClient() {
               disabled={
                 !selectedCourt ||
                 !paymentMethod ||
-                me.customer.creditBalance < payable
+                // Only the credits path needs a covering balance — an ABA
+                // payer with a zero balance is fine, they're paying PayWay
+                // directly, not drawing down the credit ledger.
+                (paymentMethod === "credits" &&
+                  me.customer.creditBalance < payable)
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
