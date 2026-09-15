@@ -126,12 +126,64 @@ describe("GET /api/customer/payments/[tranId]", () => {
       creditsGranted: { valueOf: () => 150 },
       amount: { valueOf: () => 25 },
     });
-    settlePaymentMock.mockResolvedValue({ settled: true, reason: "settled", status: "confirmed" });
+    settlePaymentMock.mockResolvedValue({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "topup",
+    });
 
     const res = await callGet("TP-1");
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ tranId: "TP-1", status: "confirmed", credits: 150, amount: 25 });
+    expect(body).toEqual({
+      tranId: "TP-1",
+      status: "confirmed",
+      settledAs: "topup",
+      credits: 150,
+      amount: 25,
+    });
+  });
+
+  // C2: this is the field book-client.tsx now branches its receipt on — a
+  // booking-purpose payment can land on Payment.status "confirmed" whether
+  // its nested booking claim won ("booking") or lost ("credit"), and the two
+  // outcomes must never be indistinguishable to the client.
+  it("forwards settledAs: 'credit' from settlePayment — the hold-lapsed-and-credited outcome", async () => {
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending" });
+    getPaymentForCustomerMock.mockResolvedValueOnce({
+      tranId: "BK-1",
+      status: "confirmed",
+      creditsGranted: null,
+      amount: { valueOf: () => 20 },
+    });
+    settlePaymentMock.mockResolvedValue({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+    });
+
+    const res = await callGet("BK-1");
+    const body = await res.json();
+
+    expect(body.settledAs).toBe("credit");
+  });
+
+  it("reports settledAs: null when nothing was settled this call", async () => {
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending" });
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending", amount: 20 });
+    settlePaymentMock.mockResolvedValue({
+      settled: false,
+      reason: "not-approved",
+      status: "pending",
+      settledAs: null,
+    });
+
+    const res = await callGet("BK-1");
+    const body = await res.json();
+
+    expect(body.settledAs).toBeNull();
   });
 });

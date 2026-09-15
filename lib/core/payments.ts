@@ -305,6 +305,45 @@ export type SettleReason =
   | "amount-mismatch" | "not-approved";
 
 /**
+ * Which outcome a settled payment actually resolved to — the discriminator a
+ * caller needs because `Payment.status` alone can't tell two very different
+ * outcomes apart: a booking-purpose payment lands on `confirmed` whether its
+ * nested booking claim won (the court is theirs) or lost (the hold lapsed and
+ * they were credited instead, holding no court at all). Showing the wrong one
+ * puts a customer at a court someone else has.
+ *
+ * `null` means "not settled" (or not applicable — an early exit before either
+ * branch runs).
+ */
+export type SettledAs = "booking" | "credit" | "topup" | null;
+
+/**
+ * Resolves `settledAs` for a payment this call did NOT just settle — either
+ * it was already `confirmed` before `settlePayment` ever ran (the top-of-
+ * function claimable check), or this call's own claim lost the race to
+ * another caller settling it in between. Either way the actual branch that
+ * ran isn't something this call observed directly, so it's read back off the
+ * one durable side effect the "credit" branch leaves behind: a
+ * `credit_history_logs` row carrying this payment's id
+ * (`topUpCustomerCreditTx(..., { paymentId: payment.id })` below). No such
+ * row can exist for a "booking" outcome — that branch never touches the
+ * ledger at all (ARCHITECTURE.md line 102) — so its presence is a clean,
+ * immutable signal rather than a guess inferred from mutable state (a
+ * booking's `status` can change again later, e.g. an unrelated admin
+ * cancellation, which would misreport this if used instead).
+ */
+async function resolveSettledAs(
+  db: Prisma.TransactionClient | typeof prisma,
+  payment: { id: bigint; purpose: string; status: string },
+): Promise<SettledAs> {
+  if (payment.status !== "confirmed") return null;
+  if (payment.purpose === "topup") return "topup";
+  if (payment.purpose !== "booking") return null;
+  const creditedEntry = await db.creditHistoryLog.findFirst({ where: { paymentId: payment.id } });
+  return creditedEntry ? "credit" : "booking";
+}
+
+/**
  * The only function that moves money for an ABA payment.
  *
  * Called by BOTH the push-back webhook and the customer's poll, which can
@@ -322,11 +361,17 @@ export type SettleReason =
  */
 export async function settlePayment(tranId: string) {
   const payment = await prisma.payment.findUnique({ where: { tranId } });
-  if (!payment) return { settled: false, reason: "not-found" as SettleReason, status: "unknown" };
+  if (!payment)
+    return { settled: false, reason: "not-found" as SettleReason, status: "unknown", settledAs: null as SettledAs };
 
   const claimable = claimableStatesFor(payment.purpose);
   if (!claimable.includes(payment.status)) {
-    return { settled: false, reason: "already-settled" as SettleReason, status: payment.status };
+    return {
+      settled: false,
+      reason: "already-settled" as SettleReason,
+      status: payment.status,
+      settledAs: await resolveSettledAs(prisma, payment),
+    };
   }
 
   const check = await checkTransaction(tranId);
@@ -341,7 +386,7 @@ export async function settlePayment(tranId: string) {
         data: { status: "failed", abaStatusCode: check.paymentStatusCode },
       });
     }
-    return { settled: false, reason: "not-approved" as SettleReason, status: mapped.status };
+    return { settled: false, reason: "not-approved" as SettleReason, status: mapped.status, settledAs: null as SettledAs };
   }
 
   if (!amountsAgree(check.total, Number(payment.amount))) {
@@ -352,7 +397,12 @@ export async function settlePayment(tranId: string) {
       expected: Number(payment.amount),
       reported: check.total,
     });
-    return { settled: false, reason: "amount-mismatch" as SettleReason, status: payment.status };
+    return {
+      settled: false,
+      reason: "amount-mismatch" as SettleReason,
+      status: payment.status,
+      settledAs: null as SettledAs,
+    };
   }
 
   // The credits a top-up grants are decided once, at checkout time, and must
@@ -416,7 +466,12 @@ export async function settlePayment(tranId: string) {
     // rather than assumed, and reported instead of a hardcoded "confirmed".
     if (claimed.count === 0) {
       const current = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
-      return { settled: false, reason: "already-settled" as SettleReason, status: current.status };
+      return {
+        settled: false,
+        reason: "already-settled" as SettleReason,
+        status: current.status,
+        settledAs: await resolveSettledAs(tx, current),
+      };
     }
 
     if (payment.purpose === "topup") {
@@ -424,13 +479,15 @@ export async function settlePayment(tranId: string) {
         action: "Top-up via ABA",
         paymentId: payment.id,
       });
+      return { settled: true, reason: "settled" as SettleReason, status: "confirmed", settledAs: "topup" as SettledAs };
     }
 
     if (payment.purpose === "booking") {
       // Claimed, not checked-then-written, for the same TOCTOU reason as the
       // payment claim above: a read of booking.status === "pending" followed
       // by a write would race expireStaleBookingHolds. The claim's own
-      // result decides the branch.
+      // result decides the branch — and, per C2, is also what settledAs is
+      // set from directly here, never inferred from state re-read later.
       const claimedBooking = payment.bookingId
         ? await tx.booking.updateMany({
             where: { id: payment.bookingId, status: "pending" },
@@ -442,20 +499,32 @@ export async function settlePayment(tranId: string) {
         // The hold was still valid. Booking confirmed. A direct ABA payment
         // creates a payments row and does not touch the credit ledger
         // (ARCHITECTURE.md line 102) — no ledger write here.
-      } else {
-        // The hold lapsed (or the booking was cancelled/never existed) and
-        // the court is gone by the time ABA approved this payment. This
-        // venue always refunds as credit, never back to the original
-        // method, so no ABA refund API is ever needed — the booking is left
-        // as it is and the customer is credited for what they paid.
-        await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
-          action: "Booking payment credited — hold expired",
-          paymentId: payment.id,
-        });
+        return {
+          settled: true,
+          reason: "settled" as SettleReason,
+          status: "confirmed",
+          settledAs: "booking" as SettledAs,
+        };
       }
+
+      // The hold lapsed (or the booking was cancelled/never existed) and
+      // the court is gone by the time ABA approved this payment. This
+      // venue always refunds as credit, never back to the original
+      // method, so no ABA refund API is ever needed — the booking is left
+      // as it is and the customer is credited for what they paid.
+      await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+        action: "Booking payment credited — hold expired",
+        paymentId: payment.id,
+      });
+      return {
+        settled: true,
+        reason: "settled" as SettleReason,
+        status: "confirmed",
+        settledAs: "credit" as SettledAs,
+      };
     }
 
-    return { settled: true, reason: "settled" as SettleReason, status: "confirmed" };
+    return { settled: true, reason: "settled" as SettleReason, status: "confirmed", settledAs: null as SettledAs };
   });
 }
 
@@ -499,6 +568,19 @@ export function expireStalePayments() {
   });
 }
 
+/** C3: how far back the resume lookup below still offers a booking payment
+ *  to the customer. Bounding this is purely a UI concern — a stuck payment
+ *  (e.g. `createBookingPayment` wrote the Payment row and then
+ *  `createTransaction` hit a gateway blip, so the row exists here and not at
+ *  ABA) used to hijack every `/book` visit into the confirming screen
+ *  forever, since that screen had no exit and the resume effect ran
+ *  unconditionally on mount. Past this window the customer is simply never
+ *  offered it again and can book normally; the row itself is untouched here
+ *  — still `pending`/`expired`, still claimable (`claimableStatesFor`), still
+ *  settleable by the push-back webhook or by staff. This is about not
+ *  holding someone hostage in the UI, not about abandoning the money. */
+export const RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES = 30;
+
 /**
  * The customer's own resume hook for a booking's ABA checkout — the booking
  * counterpart of `listOpenTopupForCustomer`. `pending` and `expired` are both
@@ -506,7 +588,9 @@ export function expireStalePayments() {
  * customer who paid just before the 15-minute hold swept needs resumed, not
  * discarded — `settlePayment`'s nested booking claim is what actually decides
  * confirm-vs-credit, not this list. Scoped by customerId so this can never
- * surface another customer's payment.
+ * surface another customer's payment, and bounded to the last
+ * `RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES` (C3) so a stuck payment can
+ * never be offered — and re-offered, and re-offered — forever.
  */
 export function listOpenBookingPaymentForCustomer(customerId: bigint) {
   return prisma.payment.findFirst({
@@ -514,6 +598,7 @@ export function listOpenBookingPaymentForCustomer(customerId: bigint) {
       customerId,
       purpose: "booking",
       status: { in: ["pending", "expired"] },
+      createdAt: { gte: new Date(Date.now() - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000) },
     },
     orderBy: { createdAt: "desc" },
     include: { booking: { select: { id: true, no: true } } },
@@ -552,6 +637,22 @@ export async function expireStaleBookingHolds() {
       });
       if (claimed.count === 0) return; // settlement won the race
       await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+      // I1: hand the coupon use back, exactly as cancelBooking does for an
+      // explicit cancellation (lib/core/bookings.ts) — otherwise a
+      // usePerUser: 1 code applied to a booking that never got paid is
+      // consumed forever, refused on every future attempt, for a booking the
+      // customer never actually completed. Only active redemptions count
+      // toward maxUse/usePerUser, so deactivating this one lets the code be
+      // used again. Scoped to this booking and done in the same transaction
+      // as the claim and slot deletion — the claim above is what decides
+      // whether this sweep or settlePayment won the race, and only the
+      // winner may touch anything else about the booking, coupon use
+      // included.
+      await tx.couponRedemption.updateMany({
+        where: { bookingId: id },
+        data: { isActive: false },
+      });
     });
   }
 }

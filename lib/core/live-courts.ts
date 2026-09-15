@@ -2,6 +2,7 @@ import { map, filter, flatMap, sumBy, sortBy } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { dateToHHMM } from "@/lib/time";
 import { defaultRateTierForDate, rateForTier, type RateTier } from "@/lib/core/court-slots";
+import { expireStaleBookingHolds } from "@/lib/core/payments";
 
 /** The reservation unit — every board cell is 1 or 2 of these. */
 const HALF_HOUR_MINUTES = 30;
@@ -24,6 +25,25 @@ export async function getLiveCourtsSnapshot(
   rateTierOverride?: RateTier,
 ) {
   const { branchId, courtTypeId, gameId } = filters;
+
+  // I2: opportunistic sweep. Both the admin Live Courts board and the Mini
+  // App's own availability read (/api/customer/availability, which calls
+  // this function) previously never called expireStaleBookingHolds at all —
+  // only POST /api/customer/bookings did. A lapsed hold's BookingSlot rows
+  // stayed present until some unrelated customer happened to create a
+  // booking, so a stale hold kept showing an hour as unavailable to
+  // customers AND blocked a staff walk-in with "That slot was just taken" —
+  // at a quiet venue, potentially until the next morning. Every read through
+  // this shared function now sweeps first. A failure here must never block
+  // the read: the unique index on booking_slots is still the real guard
+  // against double-booking, and the sweep runs again on the next read either
+  // way.
+  try {
+    await expireStaleBookingHolds();
+  } catch (e) {
+    console.error("[live-courts] expireStaleBookingHolds failed opportunistically", e);
+  }
+
   // Holiday is a manual per-booking staff choice, not derivable from the calendar —
   // callers that need holiday pricing (the walk-in drawer) pass it explicitly;
   // otherwise the board shows the weekday/weekend rate for this date.

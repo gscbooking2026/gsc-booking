@@ -16,19 +16,34 @@ const {
   txBooking,
   txCustomer,
   txCouponRedemption,
+  txPayment,
+  txBookingSlot,
+  txCreditHistoryLog,
   debitMock,
+  refundMock,
 } = vi.hoisted(() => {
   const courtDb = { findUnique: vi.fn() };
   const courtSlotDb = { findFirst: vi.fn() };
   const courtSlotBlockDb = { findFirst: vi.fn() };
   const bookingFindFirstMock = vi.fn();
-  const txBooking = { create: vi.fn() };
+  const txBooking = { create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
   const txCustomer = { findUniqueOrThrow: vi.fn() };
-  const txCouponRedemption = { create: vi.fn() };
+  const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
+  const txPayment = { findFirst: vi.fn() };
+  const txBookingSlot = { deleteMany: vi.fn() };
+  const txCreditHistoryLog = { findFirst: vi.fn() };
   const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
-    cb({ customer: txCustomer, booking: txBooking, couponRedemption: txCouponRedemption }),
+    cb({
+      customer: txCustomer,
+      booking: txBooking,
+      couponRedemption: txCouponRedemption,
+      payment: txPayment,
+      bookingSlot: txBookingSlot,
+      creditHistoryLog: txCreditHistoryLog,
+    }),
   );
   const debitMock = vi.fn();
+  const refundMock = vi.fn();
   return {
     courtDb,
     courtSlotDb,
@@ -38,7 +53,11 @@ const {
     txBooking,
     txCustomer,
     txCouponRedemption,
+    txPayment,
+    txBookingSlot,
+    txCreditHistoryLog,
     debitMock,
+    refundMock,
   };
 });
 
@@ -54,15 +73,35 @@ vi.mock("@/lib/prisma", () => ({
 
 vi.mock("@/lib/core/customers", () => ({
   debitCustomerCreditTx: debitMock,
-  refundCustomerCreditTx: vi.fn(),
+  refundCustomerCreditTx: refundMock,
 }));
 
-const { createCustomerBooking, BOOKING_HOLD_MINUTES } = await import("./bookings");
+// I5: a coupon covering the entire subtotal is what drives `total` to 0 —
+// mocked here (rather than exercised through the real coupons module and its
+// own Prisma calls, which bookings.test.ts's prisma mock doesn't stand in
+// for) so the zero-total routing tests below stay focused on
+// createWalkInBooking's own decision, not coupons.ts's.
+const couponsMocks = vi.hoisted(() => ({
+  findCouponByCode: vi.fn().mockResolvedValue(null),
+  lockAndCountCouponUses: vi.fn(),
+  applyCoupon: vi.fn(),
+  validateCouponForBooking: vi.fn(),
+}));
+vi.mock("@/lib/core/coupons", () => couponsMocks);
+
+const { createCustomerBooking, cancelBooking, BOOKING_HOLD_MINUTES } = await import("./bookings");
 
 function resetMocks() {
   vi.clearAllMocks();
   transactionMock.mockImplementation(async (cb: (tx: unknown) => unknown) =>
-    cb({ customer: txCustomer, booking: txBooking, couponRedemption: txCouponRedemption }),
+    cb({
+      customer: txCustomer,
+      booking: txBooking,
+      couponRedemption: txCouponRedemption,
+      payment: txPayment,
+      bookingSlot: txBookingSlot,
+      creditHistoryLog: txCreditHistoryLog,
+    }),
   );
   courtDb.findUnique.mockResolvedValue({
     id: BigInt(1),
@@ -94,6 +133,28 @@ function resetMocks() {
       court: { branch: {} },
     }),
   );
+
+  // cancelBooking defaults: a clean cancel of an unpaid booking (no credit
+  // debit, no confirmed Payment) — individual tests override the paid-source
+  // mocks to exercise the refund paths.
+  txBooking.updateMany.mockResolvedValue({ count: 1 });
+  txBookingSlot.deleteMany.mockResolvedValue({ count: 0 });
+  txCouponRedemption.updateMany.mockResolvedValue({ count: 0 });
+  txPayment.findFirst.mockResolvedValue(null);
+  txCreditHistoryLog.findFirst.mockResolvedValue(null);
+  txBooking.findUniqueOrThrow.mockResolvedValue({
+    id: BigInt(101),
+    customerId: BigInt(7),
+    total: 20,
+    customer: { id: BigInt(7), creditBalance: 0 },
+    court: { branch: {} },
+    bookingSlots: [],
+  });
+  refundMock.mockResolvedValue({ balanceAfter: 0 });
+
+  couponsMocks.findCouponByCode.mockResolvedValue(null);
+  couponsMocks.lockAndCountCouponUses.mockResolvedValue({ usesAllTime: 0, usesByCustomer: 0 });
+  couponsMocks.applyCoupon.mockReturnValue({ ok: false, reason: "not used in this test" });
 }
 
 const INPUT = {
@@ -168,5 +229,171 @@ describe("createCustomerBooking — ABA pending+hold path", () => {
     await expect(
       createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+// I5: a coupon covering the whole subtotal takes `total` to 0. ABA will not
+// accept an amount: "0.00" checkout, but by the time createBookingPayment
+// would discover that, the booking already exists and holds the court — the
+// customer's retry then collides with their own hold. The fix is to route a
+// $0 booking to the credits path (confirmed immediately, debiting $0)
+// regardless of which paymentMethod was requested.
+describe("createCustomerBooking — I5 zero-total routing", () => {
+  beforeEach(resetMocks);
+
+  const ZERO_TOTAL_INPUT = { ...INPUT, redeemCode: "FREE100" };
+
+  function mockFullDiscountCoupon() {
+    couponsMocks.findCouponByCode.mockResolvedValue({
+      id: BigInt(77),
+      redeemCode: "FREE100",
+      name: "100% off",
+      discountType: "percent",
+      discountValue: 100,
+      rules: {},
+    });
+    couponsMocks.applyCoupon.mockReturnValue({
+      ok: true,
+      couponId: BigInt(77),
+      redeemCode: "FREE100",
+      name: "100% off",
+      discountType: "percent",
+      discountValue: 100,
+      discount: 10, // matches the $10 subtotal INPUT prices to (one half-hour block at $20/hr)
+    });
+  }
+
+  it("confirms immediately and debits credit — never holds — when an ABA request's total is $0", async () => {
+    mockFullDiscountCoupon();
+
+    await createCustomerBooking(ZERO_TOTAL_INPUT, BigInt(7), { paymentMethod: "aba" });
+
+    const data = txBooking.create.mock.calls[0][0].data;
+    expect(data.total).toBe(0);
+    expect(data.status).toBe("confirmed");
+    expect(data.holdExpiresAt).toBeNull();
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      0,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
+  });
+
+  it("still holds for payment when the ABA request's total is greater than $0 (unchanged)", async () => {
+    // No coupon applied — the ordinary $10 ABA hold path.
+    await createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" });
+
+    const data = txBooking.create.mock.calls[0][0].data;
+    expect(data.status).toBe("pending");
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+});
+
+// C1: cancelling an ABA-paid booking used to refund $0, because the refund
+// decision only ever looked for a negative credit-ledger row — an ABA-paid
+// booking writes none (ARCHITECTURE.md line 102). cancelBooking must now also
+// look for a confirmed Payment row and fold it into the refund.
+describe("cancelBooking — refund considers both paid sources (C1)", () => {
+  beforeEach(resetMocks);
+
+  it("refunds the credit debit exactly as before when the booking was paid with credits (unchanged)", async () => {
+    txCreditHistoryLog.findFirst.mockResolvedValue({ amount: -20 });
+    txPayment.findFirst.mockResolvedValue(null);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101),
+      customerId: BigInt(7),
+      total: 20,
+      customer: { id: BigInt(7), creditBalance: 0 },
+      court: { branch: {} },
+      bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 20 });
+
+    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(refundMock).toHaveBeenCalledTimes(1);
+    expect(refundMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      20,
+      expect.objectContaining({ action: "Booking refund", bookingId: BigInt(101) }),
+    );
+    expect(result.refunded).toBe(20);
+  });
+
+  it("refunds the confirmed Payment amount when the booking was paid via ABA (no ledger row at all)", async () => {
+    txCreditHistoryLog.findFirst.mockResolvedValue(null);
+    txPayment.findFirst.mockResolvedValue({ amount: 20, status: "confirmed", purpose: "booking" });
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101),
+      customerId: BigInt(7),
+      total: 20,
+      customer: { id: BigInt(7), creditBalance: 0 },
+      court: { branch: {} },
+      bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 20 });
+
+    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(refundMock).toHaveBeenCalledTimes(1);
+    expect(refundMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      20,
+      expect.objectContaining({ action: "Booking refund", bookingId: BigInt(101) }),
+    );
+    expect(result.refunded).toBe(20);
+  });
+
+  it("looks the confirmed Payment up scoped to purpose: booking and status: confirmed", async () => {
+    await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(txPayment.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { bookingId: BigInt(101), purpose: "booking", status: "confirmed" },
+      }),
+    );
+  });
+
+  it("writes exactly one ledger entry and refunds only the total when both a credit debit and a confirmed Payment are present", async () => {
+    // Shouldn't happen in practice (a booking is paid from exactly one
+    // source), but the refund must still never double-count or exceed the
+    // booking total.
+    txCreditHistoryLog.findFirst.mockResolvedValue({ amount: -12 });
+    txPayment.findFirst.mockResolvedValue({ amount: 20, status: "confirmed", purpose: "booking" });
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101),
+      customerId: BigInt(7),
+      total: 20,
+      customer: { id: BigInt(7), creditBalance: 0 },
+      court: { branch: {} },
+      bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 20 });
+
+    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(refundMock).toHaveBeenCalledTimes(1);
+    expect(result.refunded).toBe(20);
+  });
+
+  it("refunds nothing, and never calls refundCustomerCreditTx, when neither source paid anything", async () => {
+    txCreditHistoryLog.findFirst.mockResolvedValue(null);
+    txPayment.findFirst.mockResolvedValue(null);
+
+    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(refundMock).not.toHaveBeenCalled();
+    expect(result.refunded).toBe(0);
+  });
+
+  it("skips both paid-source lookups and never refunds when the caller doesn't opt in", async () => {
+    await cancelBooking(BigInt(101), BigInt(9));
+
+    expect(txPayment.findFirst).not.toHaveBeenCalled();
+    expect(txCreditHistoryLog.findFirst).not.toHaveBeenCalled();
+    expect(refundMock).not.toHaveBeenCalled();
   });
 });

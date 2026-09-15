@@ -180,6 +180,31 @@ describe("POST /api/customer/bookings — ABA path", () => {
 
     expect(expireStaleBookingHoldsMock).toHaveBeenCalledTimes(1);
   });
+
+  // I5: createCustomerBooking routes a $0 booking to the credits path
+  // regardless of the requested paymentMethod (lib/core/bookings.ts) — it
+  // comes back already `confirmed`, not `pending`. The route must key
+  // createBookingPayment on the booking's actual status, not on the
+  // client-requested paymentMethod, or a zero-value ABA checkout would still
+  // be attempted and rejected by PayWay after the booking (and its court
+  // hold) already exist.
+  it("never calls createBookingPayment for a zero-total booking, even when paymentMethod: 'aba' was requested", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101),
+      no: "GSC-0001",
+      status: "confirmed",
+      subTotal: 20,
+      discountTotal: 20,
+      total: 0,
+    });
+
+    const res = await post(bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(createBookingPaymentMock).not.toHaveBeenCalled();
+    expect(body).toEqual({ booking: { id: "101", no: "GSC-0001" } });
+  });
 });
 
 describe("POST /api/customer/bookings — error mapping", () => {

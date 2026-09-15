@@ -26,9 +26,16 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
   const owned = await getPaymentForCustomer(tranId, BigInt(session.customerId));
   if (!owned) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // C2: settlePayment's own return is the source of truth for `settledAs` —
+  // set directly from which branch its booking claim actually took, never
+  // inferred from `payment.status` afterward (both branches leave a
+  // booking-purpose payment "confirmed", which is exactly what let
+  // book-client.tsx show the "YOU'RE BOOKED!" receipt for a hold that
+  // actually lapsed and was credited instead).
+  let settleResult: Awaited<ReturnType<typeof settlePayment>> | null = null;
   try {
     await expireStalePayments();
-    await settlePayment(tranId);
+    settleResult = await settlePayment(tranId);
   } catch (e) {
     if (e instanceof PaymentError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
@@ -60,6 +67,7 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
   return NextResponse.json({
     tranId,
     status: payment?.status ?? "unknown",
+    settledAs: settleResult?.settledAs ?? null,
     credits: payment?.creditsGranted != null ? Number(payment.creditsGranted) : null,
     amount: payment ? Number(payment.amount) : null,
   });

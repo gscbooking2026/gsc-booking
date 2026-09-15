@@ -268,6 +268,23 @@ export async function createWalkInBooking(
         }
         const total = roundToCents(subTotal - discountTotal);
 
+        // I5: a coupon can take `total` to 0. ABA will not accept an
+        // `amount: "0.00"` checkout — PayWay rejects it — but by the time
+        // that would happen the booking already exists and is holding the
+        // court, so the customer's retry collides with their own hold (a 409
+        // "That slot was just taken"), the court stays blocked for the rest
+        // of the hold window, and the coupon use is burned for nothing. A
+        // zero-value ABA checkout is never correct, so a $0 booking always
+        // takes the credits path instead — confirmed immediately, debiting
+        // $0 (always succeeds; a debit can never fail on a non-negative
+        // balance) — regardless of which method was actually chosen. This
+        // only ever sends MORE bookings down the credits path than before;
+        // it changes nothing for a booking with any positive total.
+        const holdForPayment = Boolean(options?.holdForPayment) && total > 0;
+        const debitCreditFromCustomer =
+          Boolean(options?.debitCreditFromCustomer) ||
+          (Boolean(options?.holdForPayment) && total === 0);
+
         const booking = await tx.booking.create({
           data: {
             no: bookingNo,
@@ -289,8 +306,8 @@ export async function createWalkInBooking(
             // settles in the same transaction, can. `expireStaleBookingHolds`
             // (lib/core/payments.ts) is what releases the hold if it lapses;
             // `settlePayment`'s nested booking claim is what confirms it.
-            status: options?.holdForPayment ? "pending" : "confirmed",
-            holdExpiresAt: options?.holdForPayment
+            status: holdForPayment ? "pending" : "confirmed",
+            holdExpiresAt: holdForPayment
               ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
               : null,
             internalNote: input.internalNote || null,
@@ -322,7 +339,7 @@ export async function createWalkInBooking(
         // settled in person, cash/card) — debited here, inside the same
         // transaction as the booking insert, so a declined debit rolls the
         // booking back too rather than leaving an unpaid confirmed booking.
-        if (options?.debitCreditFromCustomer) {
+        if (debitCreditFromCustomer) {
           await debitCustomerCreditTx(tx, customer.id, total, {
             action: "Booking payment",
             bookingId: booking.id,
@@ -744,17 +761,28 @@ export async function cancelBooking(
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
     }
 
-    // Whether this booking was paid from credit is a question only the ledger
-    // can answer, so ask it rather than inferring from who created the booking:
-    // this is the row `debitCustomerCreditTx` wrote alongside the insert.
+    // What this booking actually paid can come from either of two sources,
+    // and only one of them applies per booking: the credits path debits the
+    // ledger alongside the booking insert (`debitCustomerCreditTx`), while an
+    // ABA-paid booking writes no ledger row at all (by design —
+    // ARCHITECTURE.md line 102) and is instead proven by a `confirmed`
+    // `Payment` row. Both are looked up and handed to
+    // `refundAmountForCancellation`, which sums whichever actually applies
+    // and caps at the booking total — so a booking that somehow carries
+    // evidence of both still refunds at most once.
     const creditPayment = await tx.creditHistoryLog.findFirst({
       where: { bookingId: id, amount: { lt: 0 } },
+      orderBy: { id: "asc" },
+    });
+    const confirmedPayment = await tx.payment.findFirst({
+      where: { bookingId: id, purpose: "booking", status: "confirmed" },
       orderBy: { id: "asc" },
     });
 
     const refunded = refundAmountForCancellation(
       Number(booking.total),
       creditPayment ? Number(creditPayment.amount) : null,
+      confirmedPayment ? Number(confirmedPayment.amount) : null,
     );
 
     if (refunded === 0) {

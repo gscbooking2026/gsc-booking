@@ -93,7 +93,15 @@ export async function POST(req: NextRequest) {
       paymentMethod,
     });
 
-    if (paymentMethod === "aba") {
+    // I5: a booking whose payable total was $0 (a coupon covering the whole
+    // cost) is always routed to the credits path by createCustomerBooking
+    // regardless of `paymentMethod` — it comes back already `confirmed`, not
+    // `pending`. A zero-value ABA checkout is never correct (PayWay rejects
+    // amount: "0.00"), so `createBookingPayment` must never be reached for
+    // one: checking the booking's actual status here, not the
+    // client-requested `paymentMethod`, is what keeps this in sync with that
+    // routing decision regardless of how it's implemented.
+    if (paymentMethod === "aba" && booking.status === "pending") {
       const payment = await createBookingPayment(
         booking,
         { paymentOption: paymentOption! },
