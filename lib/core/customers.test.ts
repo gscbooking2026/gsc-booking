@@ -25,17 +25,17 @@ function fakeTx(balanceAfter: number) {
 describe("topUpCustomerCreditTx", () => {
   it("increments the balance by the purchased amount", async () => {
     const { tx, raw } = fakeTx(50);
-    await topUpCustomerCreditTx(tx, 7n, 20, { action: "Top-up via ABA" });
+    await topUpCustomerCreditTx(tx, BigInt(7), 20, { action: "Top-up via ABA" });
 
     expect(raw.customer.update).toHaveBeenCalledWith({
-      where: { id: 7n },
+      where: { id: BigInt(7) },
       data: { creditBalance: { increment: 20 } },
     });
   });
 
   it("records the amount positive — a purchase adds credit", async () => {
     const { tx, created } = fakeTx(50);
-    await topUpCustomerCreditTx(tx, 7n, 20, { action: "Top-up via ABA" });
+    await topUpCustomerCreditTx(tx, BigInt(7), 20, { action: "Top-up via ABA" });
 
     expect((created[0] as { amount: number }).amount).toBe(20);
   });
@@ -45,24 +45,24 @@ describe("topUpCustomerCreditTx", () => {
     // actually holds, including any concurrent movement — reading it back is
     // the only way that stays true.
     const { tx, created } = fakeTx(70);
-    await topUpCustomerCreditTx(tx, 7n, 20, { action: "Top-up via ABA" });
+    await topUpCustomerCreditTx(tx, BigInt(7), 20, { action: "Top-up via ABA" });
 
     expect((created[0] as { balanceAfter: number }).balanceAfter).toBe(70);
   });
 
   it("attributes the entry to the payment that funded it", async () => {
     const { tx, created } = fakeTx(70);
-    await topUpCustomerCreditTx(tx, 7n, 20, {
+    await topUpCustomerCreditTx(tx, BigInt(7), 20, {
       action: "Top-up via ABA",
-      paymentId: 99n,
+      paymentId: BigInt(99),
     });
 
-    expect((created[0] as { paymentId?: bigint }).paymentId).toBe(99n);
+    expect((created[0] as { paymentId?: bigint }).paymentId).toBe(BigInt(99));
   });
 
   it("writes the action verbatim so the ledger never calls a purchase a refund", async () => {
     const { tx, created } = fakeTx(70);
-    await topUpCustomerCreditTx(tx, 7n, 20, { action: "Top-up via ABA" });
+    await topUpCustomerCreditTx(tx, BigInt(7), 20, { action: "Top-up via ABA" });
 
     expect((created[0] as { action: string }).action).toBe("Top-up via ABA");
   });
