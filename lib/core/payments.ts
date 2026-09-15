@@ -62,8 +62,10 @@ export function amountsAgree(reported: number | undefined, expected: number): bo
  *
  * The Payment row is written before PayWay is called, so a transaction that
  * exists at ABA always has a local row the push-back can find. If PayWay then
- * fails, the row is marked failed rather than deleted — a reference we handed
- * out is never silently reused.
+ * fails, the row is marked failed only on positive evidence ABA rejected the
+ * request — every other failure (unreachable, ambiguous, timed out) leaves it
+ * pending to expire and remain settleable. A reference we handed out is never
+ * silently reused, and never silently stranded either.
  */
 export async function createTopupPayment(input: TopupInput, customerId: bigint) {
   const creditPackage = await prisma.creditPackage.findFirst({
@@ -120,19 +122,22 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
       abapayDeeplink: result.abapayDeeplink,
     };
   } catch (e) {
-    // A transport failure (dropped connection, non-JSON gateway page) means we
-    // genuinely don't know whether ABA created the transaction — it may have.
-    // Marking the row `failed` here would make it permanently unsettleable,
-    // since `failed` is outside `claimableStatesFor("topup")`. Leaving it
-    // `pending` keeps the correct resting state: either a push-back or a poll
-    // can still settle it, and if ABA never created it the row simply expires
-    // in TOPUP_LIFETIME_MINUTES, which stays claimable for a top-up anyway.
+    // Default to the safe resting state, and only move to the terminal one on
+    // proof. `failed` is outside `claimableStatesFor("topup")`, so marking it
+    // on anything less than certainty strands real money forever the moment
+    // we're wrong. A dropped fetch, a non-JSON gateway page (PayWay answers a
+    // timeout with an HTML error page, not JSON — postForm in payway.ts hits
+    // this in production), any 5xx, anything ambiguous: ABA may have created
+    // the transaction regardless of what we saw, so the row stays `pending`.
+    // It expires into `expired` in TOPUP_LIFETIME_MINUTES, which — unlike
+    // `failed` — IS claimable for a top-up, so a later push-back or poll can
+    // still settle it either way.
     //
-    // Any other failure (e.g. a non-zero status code) means PayWay explicitly
-    // rejected the request — no transaction exists at ABA, so `failed` is
-    // correct and immediate.
-    const isTransportFailure = e instanceof PaywayError && e.code === "transport";
-    if (!isTransportFailure) {
+    // `failed` is reserved for the one case that's actually definitive: a
+    // parsed JSON response carrying ABA's own non-OK status code. That's the
+    // only branch `PaywayError.definitive` is true for (see payway.ts).
+    const isDefinitiveRejection = e instanceof PaywayError && e.definitive;
+    if (isDefinitiveRejection) {
       await prisma.payment.update({
         where: { id: payment.id },
         data: { status: "failed" },
@@ -224,7 +229,15 @@ export async function settlePayment(tranId: string) {
   let detail: unknown = null;
   try {
     detail = await getTransactionDetail(tranId);
-  } catch {
+  } catch (e) {
+    // Signal, not silence: a persistently-failing transaction-detail endpoint
+    // would otherwise strand every settlement's audit payload with nobody
+    // ever finding out. Does not affect control flow — settlement proceeds
+    // on ABA's approval alone either way.
+    console.error("[payway] could not fetch transaction detail — settling without it", {
+      tranId,
+      error: e instanceof Error ? e.message : e,
+    });
     detail = null;
   }
   const attributesField =

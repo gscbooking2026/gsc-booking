@@ -334,10 +334,10 @@ describe("settlePayment — the detail fetch is an audit field, not a gate", () 
   });
 });
 
-describe("createTopupPayment — transport failures stay claimable", () => {
+describe("createTopupPayment — failed is terminal only on positive proof", () => {
   beforeEach(resetMocks);
 
-  it("leaves the row pending, not failed, when PayWay is unreachable", async () => {
+  it("leaves the row pending, not failed, when PayWay is unreachable (transport)", async () => {
     creditPackageDb.findFirst.mockResolvedValue({
       id: BigInt(1),
       price: 20,
@@ -359,7 +359,15 @@ describe("createTopupPayment — transport failures stay claimable", () => {
     expect(paymentDb.update).not.toHaveBeenCalled();
   });
 
-  it("marks the row failed when PayWay explicitly rejects the request", async () => {
+  it("leaves the row pending, not failed, for an ambiguous HTTP-status-coded error", async () => {
+    // Round-2 review finding: a non-JSON gateway page (a real, documented
+    // PayWay behaviour on timeout) throws a PaywayError whose `code` is the
+    // bare HTTP status ("504"), not "transport". Keying failure-vs-pending on
+    // `code === "transport"` alone missed this and marked such rows failed —
+    // permanently unsettleable, on exactly the case where ABA may have
+    // processed the purchase. The fix inverts the default: only a
+    // `definitive` PaywayError (a parsed JSON body with ABA's own rejection
+    // code) may mark `failed`; a bare status code is not proof and must not.
     creditPackageDb.findFirst.mockResolvedValue({
       id: BigInt(1),
       price: 20,
@@ -368,7 +376,26 @@ describe("createTopupPayment — transport failures stay claimable", () => {
     paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
     paymentDb.create.mockResolvedValue({ id: BigInt(5) });
     paywayMocks.createTransaction.mockRejectedValue(
-      new PaywayError("PayWay rejected the transaction", "1"),
+      new PaywayError("PayWay purchase returned a non-JSON response (HTTP 504)", "504"),
+    );
+
+    await expect(
+      createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7)),
+    ).rejects.toBeInstanceOf(PaymentError);
+
+    expect(paymentDb.update).not.toHaveBeenCalled();
+  });
+
+  it("marks the row failed when PayWay issues a definitive business rejection", async () => {
+    creditPackageDb.findFirst.mockResolvedValue({
+      id: BigInt(1),
+      price: 20,
+      credits: 100,
+    });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockRejectedValue(
+      new PaywayError("PayWay rejected the transaction", "1", true),
     );
 
     await expect(

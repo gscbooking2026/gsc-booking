@@ -124,9 +124,18 @@ export function generateTranId(prefix: "TP" | "BK", now: Date = new Date()): str
  * an unreachable gateway silently became a "declined payment". Failures throw
  * here so a caller has to decide, and a half-created checkout never looks like
  * a real one.
+ *
+ * `definitive` tells a caller whether ABA is actually on record refusing the
+ * request, versus us simply failing to get a usable answer. It is true only
+ * when PayWay returned a parsed JSON body carrying an explicit non-OK
+ * `status.code` — a real business rejection. A dropped `fetch`, a non-JSON
+ * body (PayWay answers a gateway timeout with an HTML error page, not JSON —
+ * see postForm below), and any other transport-shaped failure leave it
+ * `false`: ABA may have processed the request regardless of what we saw, so
+ * a caller must not treat those as proof of rejection.
  */
 export class PaywayError extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(message: string, readonly code?: string, readonly definitive = false) {
     super(message);
     this.name = "PaywayError";
   }
@@ -250,7 +259,9 @@ export async function createTransaction(
   const status = (body.status ?? {}) as { code?: string; message?: string };
 
   if (status.code && status.code !== "00" && status.code !== "0") {
-    throw new PaywayError(status.message ?? "PayWay rejected the transaction", status.code);
+    // A parsed JSON body with an explicit non-OK code is ABA on record
+    // refusing the request — the one case a caller can treat as final.
+    throw new PaywayError(status.message ?? "PayWay rejected the transaction", status.code, true);
   }
 
   return {
