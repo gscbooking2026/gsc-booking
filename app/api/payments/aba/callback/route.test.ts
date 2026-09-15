@@ -12,9 +12,19 @@ const { settlePaymentMock, paywayConfigMock } = vi.hoisted(() => ({
   paywayConfigMock: vi.fn(),
 }));
 
-vi.mock("@/lib/core/payments", () => ({
-  settlePayment: settlePaymentMock,
-}));
+// lib/core/payments.ts imports the real Prisma client at module scope
+// (transitively, via lib/core/customers.ts too) purely as an unused-at-import
+// side effect of `importOriginal` below — stub it out so pulling in the real
+// module for PaymentError doesn't try to construct a real PrismaClient.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+// PaymentError stays the real class (importOriginal) so `e instanceof
+// PaymentError` in the route works exactly as it does in production — only
+// settlePayment itself, the I/O boundary, is replaced.
+vi.mock("@/lib/core/payments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/core/payments")>();
+  return { ...actual, settlePayment: settlePaymentMock };
+});
 
 vi.mock("@/lib/payments/payway", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/payments/payway")>();
@@ -22,6 +32,7 @@ vi.mock("@/lib/payments/payway", async (importOriginal) => {
 });
 
 const { POST, PUSH_BACK_HASH_ORDER } = await import("./route");
+const { PaymentError } = await import("@/lib/core/payments");
 
 const API_KEY = "test-api-key";
 
@@ -125,5 +136,29 @@ describe("POST /api/payments/aba/callback", () => {
 
     expect(res.status).toBe(200);
     expect(body).toEqual({ ok: true, reason: "already-settled" });
+  });
+
+  it("returns 500 with a fixed body, not a thrown error, when settlePayment rejects with a PaymentError", async () => {
+    settlePaymentMock.mockRejectedValue(
+      new PaymentError("We couldn't complete this top-up. Please contact support.", 500),
+    );
+
+    const res = await postCallback(signedFields());
+    const body = await res.json();
+
+    expect(res.status).toBe(500);
+    // Fixed literal, not PaymentError.message forwarded — ABA is the
+    // audience here, not the customer the message was written for.
+    expect(body).toEqual({ error: "Settlement failed" });
+  });
+
+  it("returns 500 with a fixed body, not a thrown error, when settlePayment rejects with a generic/transient error", async () => {
+    settlePaymentMock.mockRejectedValue(new Error("PayWay check-transaction-2 was unreachable"));
+
+    const res = await postCallback(signedFields());
+    const body = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(body).toEqual({ error: "Settlement failed" });
   });
 });

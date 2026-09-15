@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { settlePayment } from "@/lib/core/payments";
+import { PaymentError, settlePayment } from "@/lib/core/payments";
 import { hashFields, paywayConfig } from "@/lib/payments/payway";
 
 /**
@@ -20,10 +20,23 @@ import { hashFields, paywayConfig } from "@/lib/payments/payway";
  *     ABA, never from this request.
  *
  * Returns 200 for anything processed INCLUDING a duplicate, so ABA stops
- * retrying; non-2xx is reserved for a signature failure, a missing
- * `tran_id`, or a misconfigured server — the cases where a retry might
- * legitimately behave differently, or where processing at all would be
- * unsafe.
+ * retrying. Every other outcome is non-2xx, in one of four categories:
+ *
+ *  - 400, signature failure or a missing `tran_id` — the request itself is
+ *    unusable, and a retry could legitimately differ (a corrected delivery).
+ *  - 503, misconfigured server — nothing here can be verified at all.
+ *  - 500, settlePayment threw. Two different causes land here, both logged
+ *    with the tranId but never surfaced to ABA in the response body:
+ *      - a transient failure reaching ABA (e.g. checkTransaction's transport
+ *        call) — correctly non-2xx, since ABA's retry may simply succeed
+ *        next time; turning this into a 200 would make ABA stop retrying a
+ *        settlement that would otherwise have gone through;
+ *      - a `PaymentError` — a permanent, data-integrity problem (e.g. a
+ *        top-up row missing its creditsGranted snapshot) that will fail
+ *        identically on every one of ABA's retries and needs a human, not
+ *        another delivery. Logged distinctly so this doesn't get lost in
+ *        "ABA is down" noise; still not a 200, since that would silently
+ *        drop a payment that needs attention.
  *
  * Runs on the Node.js runtime (the default for a Route Handler — no `edge`
  * runtime export here): `hashFields` in lib/payments/payway.ts and the
@@ -100,7 +113,32 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Missing tran_id" }, { status: 400 });
   }
 
-  const result = await settlePayment(tranId);
+  let result: Awaited<ReturnType<typeof settlePayment>>;
+  try {
+    result = await settlePayment(tranId);
+  } catch (e) {
+    if (e instanceof PaymentError) {
+      // Permanent: this tranId will fail settlePayment identically on every
+      // one of ABA's retries until a human fixes the underlying row. Logged
+      // distinctly so it doesn't get buried under transient-failure noise.
+      console.error(
+        "[payway] push-back settlement failed permanently — needs human intervention, will keep being retried by ABA until resolved",
+        { tranId, error: e.message },
+      );
+    } else {
+      // Transient: most likely ABA itself was unreachable or errored during
+      // checkTransaction. A later ABA retry may simply succeed, so this must
+      // stay non-2xx rather than being swallowed into a 200.
+      console.error("[payway] push-back settlement failed", {
+        tranId,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+    // Fixed literal body either way — ABA is the audience here, not a
+    // customer, so PaymentError.message's customer-safe guarantee doesn't
+    // apply; the real detail stays in the log above.
+    return NextResponse.json({ error: "Settlement failed" }, { status: 500 });
+  }
 
   // A duplicate delivery lands on already-settled having written nothing —
   // still a 200, because retrying would not change the outcome and a
