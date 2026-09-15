@@ -254,6 +254,54 @@ the balance can never move without its ledger row, or vice versa.
 A duplicate webhook delivery hits `claimed.count === 0` and returns 200 OK having done
 nothing, which is what ABA needs to stop retrying.
 
+### Five rules the implementation review added — Phase 2 inherits these
+
+Written after code review found one Critical and seven Important defects in the first
+draft of this section. Every one of them was a defect in the *spec*, faithfully
+transcribed into code. The booking path in §7 will reuse this same function, so these
+rules bind it too.
+
+**1. Nothing decorative may gate the money path.** The first draft wrote ABA's
+`transaction-detail` snapshot into the claim's `data` as `attributes: detail as never`.
+`getTransactionDetail` returns JS `null` whenever PayWay's reply lacks a `data` key, and
+Prisma rejects plain `null` for a nullable Json column — the `as never` cast is precisely
+what let it compile. The result: ABA approves, the amount agrees, and then the claim
+*throws* and rolls back. Customer paid, got nothing, generic 500. The detail fetch gets
+its own try/catch, proceeds with `null` on failure, and the key is **omitted** rather than
+nulled. An audit field is never allowed to decide whether money moves.
+
+**2. A lost claim must report the row's real status, never a hardcoded one.** `count === 0`
+does not mean "someone else confirmed it." A payment declined, then retried successfully on
+the same `tran_id`, leaves the row `failed` while a second caller's claim finds nothing to
+claim — and reporting `"confirmed"` there tells the customer's poll to stop retrying on
+money that was never credited. Re-read inside the transaction and report what is actually
+there.
+
+**3. Guard every nullable Decimal before arithmetic.** `Number(null)` is `0`, not `NaN`, so
+a null `creditsGranted` silently writes a zero-credit ledger row and confirms the payment.
+The amount guard (§`amountsAgree`) existed from the first draft; the credits had none. Both
+need one.
+
+**4. Terminal states require positive evidence.** `failed` is not in any claimable set, so
+marking a row `failed` is irreversible — it makes that money permanently unsettleable. Mark
+it only on proof that ABA rejected the request: a parsed JSON body with an explicit non-OK
+`status.code`, signalled by `PaywayError.definitive`. Every ambiguous failure — dropped
+connection, non-JSON gateway page, any 5xx — leaves the row `pending`, which expires into
+the claimable `expired` state. Getting this wrong in the safe direction costs a 15-minute
+delay; getting it wrong in the other direction costs the customer their money. Note that
+an HTML gateway-timeout page is exactly the case where ABA is most likely to have processed
+the purchase anyway.
+
+**5. The money-path branches are testable without a database.** The first draft scoped
+automated tests to pure functions on the grounds that the rest "needs a real DB" — which
+conflates needing a database with needing mocks. `lib/core/customers.test.ts` disproves it
+with a hand-rolled `fakeTx` standing in for `Prisma.TransactionClient`. At minimum, assert:
+no ledger write when the claim is lost; `topUpCustomerCreditTx` never called for a booking;
+a non-approved status never reaching the transaction; an amount mismatch returning before
+the detail fetch; and the claim's `where` clause actually restricting on the claimable set.
+Verify such tests by mutation — a test that still passes when you break the thing it names
+is not testing that thing.
+
 ### One new helper in `lib/core/customers.ts`
 
 `topUpCustomerCreditTx` — the mirror of the existing `refundCustomerCreditTx`, differing
@@ -345,6 +393,19 @@ existing booking flow untouched. Materially less code. Rejected because it write
 top-ups into `credit_history_logs`, making the customer-credit report describe money that
 was never a credit balance. ARCHITECTURE.md line 102 already decided this; the shortcut
 is recorded here only so it isn't rediscovered and adopted later.
+
+**Phase 2 inherits §4's five rules** — they are not top-up-specific. Two bind the booking
+path more tightly than the top-up path:
+
+- Rule 2 (report the real status on a lost claim) matters *more* here. `claimableStatesFor("booking")`
+  is `["pending"]` only, so an expiry landing between the guard and the claim legitimately
+  fails to claim — and reporting that as `"confirmed"` would tell a customer their court is
+  booked when the payment is `expired` and the slots have been released to someone else.
+- Rule 4 (terminal only on proof) is how a booking payment avoids being stranded. But note
+  the asymmetry: an expired *top-up* can still settle later, while an expired *booking*
+  cannot, because its slots are gone. A booking payment that arrives after expiry is a
+  refund conversation, and Phase 2 needs an explicit path for it rather than a silent
+  refusal.
 
 **Timing.** PayWay `lifetime: 10` minutes against the existing 15-minute `holdExpiresAt`,
 so the payment window closes roughly five minutes before the slots are released. The
