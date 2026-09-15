@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CREATE_TRANSACTION_HASH_ORDER,
+  createTransaction,
   formatReqTime,
   generateTranId,
   hashFields,
   mapStatusCode,
+  PaywayError,
+  type CreateTransactionInput,
 } from "./payway";
 
 describe("formatReqTime", () => {
@@ -134,5 +137,99 @@ describe("generateTranId", () => {
   it("does not repeat across many calls", () => {
     const ids = new Set(Array.from({ length: 1000 }, () => generateTranId("TP")));
     expect(ids.size).toBe(1000);
+  });
+});
+
+describe("PaywayError.definitive — set only at the source of an actual ABA rejection", () => {
+  // `postForm` is private to this module and is exercised indirectly, via
+  // createTransaction, with `fetch` stubbed. lib/core/payments.ts decides
+  // whether a failed top-up checkout may be marked `failed` (terminal, and
+  // outside claimableStatesFor("topup")) based on `definitive`, so the flag
+  // must be true ONLY where ABA is actually on record refusing the request.
+  //
+  // The gap this closes: earlier tests for that decision fabricated a
+  // PaywayError inside payments.test.ts, which pins the *caller's* handling
+  // of the flag but never asserts payway.ts sets it correctly at the throw
+  // site. A future edit that flips `definitive` to `true` at either of
+  // postForm's other two throw sites (transport failure, non-JSON body) would
+  // silently reopen the money-stranding bug closed across two review rounds,
+  // with every other test in the suite still green.
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  const input: CreateTransactionInput = {
+    tranId: "TP-260915-TESTMOCK",
+    amount: 20,
+    paymentOption: "abapay_khqr",
+    continueSuccessUrl: "https://example.com/continue?tranId=TP-1",
+    cancelUrl: "https://example.com/continue?tranId=TP-1&cancelled=1",
+    lifetimeMinutes: 15,
+  };
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    // Dummy values only, never real credentials — and always restored so no
+    // other test in the file (or file run after this one) sees them.
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function captureRejection(): Promise<unknown> {
+    try {
+      await createTransaction(input);
+      return undefined;
+    } catch (e) {
+      return e;
+    }
+  }
+
+  it("is false for a non-JSON body — the documented HTML gateway-timeout case", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        status: 504,
+        text: () => Promise.resolve("<html>Gateway Timeout</html>"),
+      }),
+    );
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(false);
+  });
+
+  it("is false for a transport failure (fetch itself rejects)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("network error")));
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(false);
+  });
+
+  it("is true for a parsed JSON body carrying a non-OK status.code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        status: 200,
+        text: () =>
+          Promise.resolve(
+            JSON.stringify({ status: { code: "1", message: "Insufficient permission" } }),
+          ),
+      }),
+    );
+
+    const caught = await captureRejection();
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(true);
   });
 });
