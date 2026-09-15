@@ -190,6 +190,43 @@ export async function refundCustomerCreditTx(
 }
 
 /**
+ * Credits a purchased top-up inside a caller-owned transaction — the third
+ * sibling of `debitCustomerCreditTx` and `refundCustomerCreditTx`.
+ *
+ * Mechanically identical to the refund, and deliberately not merged with it:
+ * `credit_history_logs` is append-only and is what the customer-credit report
+ * reads, so a purchase recorded under a refund's action would misstate the
+ * business permanently. The distinction is the ledger's whole job.
+ *
+ * Like the refund and unlike the debit there is no balance guard — adding
+ * credit can never drive a balance negative, so there is no race to lose.
+ */
+export async function topUpCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; paymentId?: bigint; internalNote?: string | null },
+) {
+  await tx.customer.update({
+    where: { id: customerId },
+    data: { creditBalance: { increment: amount } },
+  });
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      paymentId: info.paymentId,
+      amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
+
+/**
  * Manual admin adjustment — the append-only ledger is the source of truth
  * (per premise #1); customers.credit_balance is a materialized cache kept in
  * sync inside the same transaction so it can never drift from the log.
