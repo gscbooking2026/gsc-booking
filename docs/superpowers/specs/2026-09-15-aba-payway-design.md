@@ -365,17 +365,25 @@ retry behaviour stays meaningful.
 
 ### Transaction reference format
 
-`GSC-<yymmdd>-<8 chars base36>` — e.g. `GSC-260915-K3F9QX2M`, 19 characters. Phase 2's
-booking payments use `BK-` instead, e.g. `BK-260915-6E82KUXM`, 18 characters.
+`GSC-<yymmdd>-<8 chars base36>` — e.g. `GSC-260915-K3F9QX2M`, 19 characters. **Top-ups and
+booking payments share the one prefix**, so `generateTranId()` takes no prefix argument;
+`TRAN_ID_PREFIX` in `payway.ts` is the single place it is defined.
 
-Both sit inside PayWay's 20-character `tran_id` cap, and that cap is the binding
-constraint: a 4-character prefix would still fit at exactly 20, a 5-character one would
-not, and a tran_id PayWay truncates breaks every later lookup for that payment. The
-anchored regex in `payway.test.ts` pins the exact shape so a too-long prefix fails there
-rather than in production.
+That is safe because the prefix is decorative: nothing in the codebase branches on it, and
+a payment's kind comes from `Payment.purpose`, never from parsing this string. The
+trade-off is that a top-up and a booking payment are no longer distinguishable at a
+glance in a log or in ABA's merchant dashboard — `purpose` is the authoritative answer,
+and the admin payments report joins it.
 
-The prefix is decorative — nothing branches on it. A payment's kind comes from
-`Payment.purpose`, never from parsing this string.
+PayWay's 20-character `tran_id` cap is the binding constraint, with one character of
+headroom: a 4-character prefix would still fit at exactly 20, a 5-character one would not,
+and a tran_id PayWay truncates breaks every later lookup for that payment. The anchored
+regex in `payway.test.ts` pins the exact shape so a too-long prefix fails there rather
+than in production.
+
+Note that booking *numbers* (`GSC-0042`, from `BOOKING_NO_PREFIX`) share the same venue
+prefix. The two series are different shapes and different columns, but staff will see both
+starting `GSC-`.
 
 A random suffix rather than the `withBookingNo` read-highest-then-retry series used for
 bookings: a payment reference has no reason to be a human-readable sequence (staff see

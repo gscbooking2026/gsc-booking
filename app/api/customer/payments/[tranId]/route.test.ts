@@ -151,9 +151,9 @@ describe("GET /api/customer/payments/[tranId]", () => {
   // its nested booking claim won ("booking") or lost ("credit"), and the two
   // outcomes must never be indistinguishable to the client.
   it("forwards settledAs: 'credit' from settlePayment — the hold-lapsed-and-credited outcome", async () => {
-    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending" });
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "GSC-1", status: "pending" });
     getPaymentForCustomerMock.mockResolvedValueOnce({
-      tranId: "BK-1",
+      tranId: "GSC-1",
       status: "confirmed",
       creditsGranted: null,
       amount: { valueOf: () => 20 },
@@ -165,15 +165,15 @@ describe("GET /api/customer/payments/[tranId]", () => {
       settledAs: "credit",
     });
 
-    const res = await callGet("BK-1");
+    const res = await callGet("GSC-1");
     const body = await res.json();
 
     expect(body.settledAs).toBe("credit");
   });
 
   it("reports settledAs: null when nothing was settled this call", async () => {
-    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending" });
-    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "BK-1", status: "pending", amount: 20 });
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "GSC-1", status: "pending" });
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "GSC-1", status: "pending", amount: 20 });
     settlePaymentMock.mockResolvedValue({
       settled: false,
       reason: "not-approved",
@@ -181,7 +181,7 @@ describe("GET /api/customer/payments/[tranId]", () => {
       settledAs: null,
     });
 
-    const res = await callGet("BK-1");
+    const res = await callGet("GSC-1");
     const body = await res.json();
 
     expect(body.settledAs).toBeNull();
