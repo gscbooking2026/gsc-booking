@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { topUpCustomerCreditTx } from "@/lib/core/customers";
 import {
@@ -7,6 +8,7 @@ import {
   generateTranId,
   getTransactionDetail,
   mapStatusCode,
+  PaywayError,
 } from "@/lib/payments/payway";
 
 /** How long a top-up checkout stays payable. No court is being held, so this
@@ -118,10 +120,24 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
       abapayDeeplink: result.abapayDeeplink,
     };
   } catch (e) {
-    await prisma.payment.update({
-      where: { id: payment.id },
-      data: { status: "failed" },
-    });
+    // A transport failure (dropped connection, non-JSON gateway page) means we
+    // genuinely don't know whether ABA created the transaction — it may have.
+    // Marking the row `failed` here would make it permanently unsettleable,
+    // since `failed` is outside `claimableStatesFor("topup")`. Leaving it
+    // `pending` keeps the correct resting state: either a push-back or a poll
+    // can still settle it, and if ABA never created it the row simply expires
+    // in TOPUP_LIFETIME_MINUTES, which stays claimable for a top-up anyway.
+    //
+    // Any other failure (e.g. a non-zero status code) means PayWay explicitly
+    // rejected the request — no transaction exists at ABA, so `failed` is
+    // correct and immediate.
+    const isTransportFailure = e instanceof PaywayError && e.code === "transport";
+    if (!isTransportFailure) {
+      await prisma.payment.update({
+        where: { id: payment.id },
+        data: { status: "failed" },
+      });
+    }
     throw new PaymentError(
       e instanceof Error ? e.message : "Could not open the ABA checkout",
       502,
@@ -184,7 +200,35 @@ export async function settlePayment(tranId: string) {
     return { settled: false, reason: "amount-mismatch" as SettleReason, status: payment.status };
   }
 
-  const detail = await getTransactionDetail(tranId);
+  // The credits a top-up grants are decided once, at checkout time, and must
+  // exist before we ever claim the row — crediting `Number(null)` silently
+  // resolves to 0, which would confirm the payment while writing a 0-credit
+  // ledger entry and no error. Fail loudly instead.
+  let creditsGranted: number | null = null;
+  if (payment.purpose === "topup") {
+    creditsGranted = payment.creditsGranted == null ? null : Number(payment.creditsGranted);
+    if (creditsGranted == null || Number.isNaN(creditsGranted) || creditsGranted <= 0) {
+      throw new PaymentError(
+        `Payment ${tranId} is a top-up with no positive creditsGranted snapshot`,
+        500,
+      );
+    }
+  }
+
+  // An audit field must never gate the money path: if PayWay's detail call
+  // fails (transport error, non-JSON gateway page) or simply reports nothing,
+  // settlement proceeds on ABA's approval alone. `null` is also never handed
+  // to Prisma's Json column below — the generated type doesn't accept a plain
+  // JS `null`, only `Prisma.InputJsonValue` or `Prisma.JsonNull`, so the key
+  // is omitted entirely rather than written as a literal null.
+  let detail: unknown = null;
+  try {
+    detail = await getTransactionDetail(tranId);
+  } catch {
+    detail = null;
+  }
+  const attributesField =
+    detail == null ? {} : { attributes: detail as Prisma.InputJsonValue };
 
   return prisma.$transaction(async (tx) => {
     const claimed = await tx.payment.updateMany({
@@ -193,17 +237,21 @@ export async function settlePayment(tranId: string) {
         status: "confirmed",
         abaApv: check.apv,
         abaStatusCode: check.paymentStatusCode,
-        attributes: detail as never,
+        ...attributesField,
       },
     });
 
     // The loser of a webhook/poll race lands here, having written nothing.
+    // What actually holds the row now can be anything — another caller's
+    // confirm, a decline that landed in between, whatever — so it's re-read
+    // rather than assumed, and reported instead of a hardcoded "confirmed".
     if (claimed.count === 0) {
-      return { settled: false, reason: "already-settled" as SettleReason, status: "confirmed" };
+      const current = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      return { settled: false, reason: "already-settled" as SettleReason, status: current.status };
     }
 
     if (payment.purpose === "topup") {
-      await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.creditsGranted), {
+      await topUpCustomerCreditTx(tx, payment.customerId, creditsGranted as number, {
         action: "Top-up via ABA",
         paymentId: payment.id,
       });
