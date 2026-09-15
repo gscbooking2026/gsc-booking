@@ -92,7 +92,8 @@ record ABA's reference.
 ```prisma
 model Payment {
   bookingId       BigInt?   @map("booking_id")        // was required → nullable
-  creditPackageId BigInt?   @map("credit_package_id") // top-up only
+  creditPackageId BigInt?   @map("credit_package_id") // top-up only: which bundle
+  creditsGranted  Decimal?  @map("credits_granted") @db.Decimal(8, 2) // top-up only: snapshot
   tranId          String    @unique @map("tran_id") @db.VarChar(20)
   abaApv          String?   @map("aba_apv")
   abaStatusCode   Int?      @map("aba_status_code")
@@ -102,9 +103,15 @@ model Payment {
 ```
 
 - `bookingId` nullable — a top-up buys credits, not a court.
-- `creditPackageId` — which bundle was bought, so a settled top-up knows how many credits
-  to grant without re-deriving it from the amount (a package's price can change between
-  purchase and settlement; the ledger must reflect what was bought, not what it costs now).
+- `creditPackageId` — which bundle was bought. For reporting and support ("what did they
+  buy?"), **not** the source of truth for how many credits to grant.
+- `creditsGranted` — the credits figure snapshotted from the package at checkout. Settlement
+  grants *this*, never `creditPackage.credits` re-read at settlement time. `CreditPackage`
+  is admin-editable at any moment, so a package edited between a customer paying and the
+  webhook landing would otherwise grant an amount the customer never agreed to buy — in
+  either direction. The same reasoning `Booking.locked_price` already applies to court
+  rates (ARCHITECTURE.md line 92): money in flight is priced when it is agreed, not when
+  it settles.
 - `tranId` — **our** reference, sent to ABA as its `tran_id` and echoed back on every
   callback and status check. Unique.
 - `abaApv` — ABA's approval code, only present on success.
@@ -145,6 +152,19 @@ return_params + lifetime
 ```
 
 For `check-transaction-2` and `transaction-detail` it is simply `req_time + merchant_id + tran_id`.
+
+**Hash the exact strings you send.** The reference builds the hash from its request
+*object* and then hands the same object to `FormData`, relying on both stringifying
+identically — which holds only by luck, and stops holding the first time a number is
+formatted for display (`5` vs `5.00`) on one side but not the other. A one-character
+difference is a rejected transaction with an opaque "wrong hash" code. So: build the
+outgoing fields once as a `Record<string, string>`, hash *that record's* values, and post
+*that same record*. The two can then never drift.
+
+Node 20+ / Next 16 supply `fetch`, `FormData` and `node:crypto` natively — no `axios`,
+`form-data` or `dayjs` dependency is added. (This repo has no `dayjs`; it uses `date-fns`.
+`req_time` is hand-formatted from UTC getters, which sidesteps bug 3 entirely rather than
+depending on a format string being right.)
 
 ### Four reference bugs not to port
 
@@ -213,9 +233,10 @@ const claimed = await tx.payment.updateMany({
 });
 if (claimed.count === 0) return { settled: false, reason: "already-settled" };
 
-// Only the winner of that update reaches here. `credits` is the amount snapshotted
-// on the Payment's CreditPackage at checkout, never re-read from the package now.
-await topUpCustomerCreditTx(tx, payment.customerId, credits, {
+// Only the winner of that update reaches here. The granted amount is
+// payment.creditsGranted — snapshotted at checkout, never re-read from the
+// CreditPackage now, which an admin may have edited in the meantime.
+await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.creditsGranted), {
   action: "Top-up via ABA",
   paymentId: payment.id,
 });
@@ -253,6 +274,18 @@ independent layers, both required:
    `timingSafeEqual` — the same primitive `lib/auth/customer-auth.ts:verifyInitData`
    already uses for Telegram initData. Reject non-matching requests with 400 and no
    further processing.
+
+   **The exact hash formula must be read off a real sandbox callback, not guessed.** The
+   reference verifies nothing, so it documents nothing about the push-back payload's
+   shape, and PayWay's push-back format has varied across their API versions. The
+   implementation task therefore captures and logs one genuine sandbox callback *first*,
+   then implements verification against the fields actually observed. Writing a plausible
+   formula from memory would produce an integration that rejects every real callback, or
+   worse, one that "verifies" a hash nobody computes.
+
+   This sequencing is safe precisely because of layer 2: settlement never trusts the
+   callback anyway, so the poll path can carry the flow while the formula is being
+   confirmed.
 2. **Independent re-check with ABA** before any money moves (§4).
 
 The reference implements only the second. That is a defensible mitigation on its own —
