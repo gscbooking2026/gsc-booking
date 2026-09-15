@@ -16,7 +16,13 @@ import {
 export const TOPUP_LIFETIME_MINUTES = 15;
 
 /** Carries an HTTP status so route handlers can map it without re-deciding —
- *  the same shape `BookingError` uses in lib/core/bookings.ts. */
+ *  the same shape `BookingError` uses in lib/core/bookings.ts.
+ *
+ *  Invariant: `message` is always text safe to show a customer verbatim.
+ *  Every throw site must use a fixed, generic string — never interpolate a
+ *  caught error's message, an env var name, a URL, or an upstream status.
+ *  Send that detail to `console.error` instead. This is what lets a route
+ *  handler forward `PaymentError.message` without re-checking each case. */
 export class PaymentError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message);
@@ -229,10 +235,16 @@ export async function settlePayment(tranId: string) {
   if (payment.purpose === "topup") {
     creditsGranted = payment.creditsGranted == null ? null : Number(payment.creditsGranted);
     if (creditsGranted == null || Number.isNaN(creditsGranted) || creditsGranted <= 0) {
-      throw new PaymentError(
-        `Payment ${tranId} is a top-up with no positive creditsGranted snapshot`,
-        500,
-      );
+      // Internal phrasing stays server-side; the poll route now forwards
+      // every PaymentError.message to the client, so this must be
+      // customer-safe by construction like every other throw site. This
+      // fires only on a data-integrity problem the customer cannot fix by
+      // retrying, hence "contact support" rather than "try again".
+      console.error("[payway] top-up settlement missing a positive creditsGranted snapshot", {
+        tranId,
+        creditsGranted: payment.creditsGranted,
+      });
+      throw new PaymentError("We couldn't complete this top-up. Please contact support.", 500);
     }
   }
 
