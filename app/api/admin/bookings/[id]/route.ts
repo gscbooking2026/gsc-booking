@@ -40,7 +40,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
 
   try {
     if (cancelSchema.safeParse(body).success) {
-      const booking = await cancelBooking(id, BigInt(session.userId));
+      const { booking } = await cancelBooking(id, BigInt(session.userId));
       return NextResponse.json({ booking });
     }
 

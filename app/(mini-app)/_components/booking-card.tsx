@@ -1,7 +1,9 @@
 "use client";
 
+import { useState } from "react";
 import { Calendar } from "lucide-react";
 import { StatusPill } from "./status-pill";
+import { formatCurrency } from "@/lib/format";
 import { hhmmTo12Hour } from "@/lib/time";
 import type { CustomerBooking } from "../_lib/types";
 
@@ -58,6 +60,12 @@ export function BookingCard({
   cancelling?: boolean;
   compact?: boolean;
 }) {
+  // Cancelling frees the court to the next person and moves money, and there
+  // is no undo — so the tap that does it is never the first tap. The confirm
+  // replaces the action row in place rather than opening an overlay, keeping
+  // the Mini App free of backdrop/scroll-lock behaviour it has nowhere else.
+  const [confirming, setConfirming] = useState(false);
+
   if (compact) {
     return (
       <div className="card-shadow flex items-center gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -103,15 +111,41 @@ export function BookingCard({
             Starts in less than 2h — cancel locked
           </p>
         ) : booking.status === "confirmed" ? (
-          <div className="mt-3">
-            <button
-              onClick={() => onCancel(booking)}
-              disabled={cancelling}
-              className="min-h-11 w-full rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text disabled:opacity-50"
-            >
-              {cancelling ? "Cancelling…" : "Cancel"}
-            </button>
-          </div>
+          confirming ? (
+            <div className="mt-3 border-t border-[#E1DDD3] pt-3">
+              <p className="text-center text-[12.5px] font-bold text-[#16151F]">
+                Cancel this booking?
+              </p>
+              <p className="mt-0.5 text-center text-[11.5px] text-[#6B685F]">
+                {formatCurrency(booking.total)} returns to your credit.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => setConfirming(false)}
+                  disabled={cancelling}
+                  className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F] disabled:opacity-50"
+                >
+                  Keep
+                </button>
+                <button
+                  onClick={() => onCancel(booking)}
+                  disabled={cancelling}
+                  className="min-h-11 flex-1 rounded-full bg-danger-text text-[12.5px] font-bold text-white disabled:opacity-50"
+                >
+                  {cancelling ? "Cancelling…" : "Yes, cancel"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3">
+              <button
+                onClick={() => setConfirming(true)}
+                className="min-h-11 w-full rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
+              >
+                Cancel
+              </button>
+            </div>
+          )
         ) : null
       ) : null}
     </article>

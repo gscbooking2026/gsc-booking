@@ -8,7 +8,8 @@ import {
   defaultRateTierForDate,
   rateForTier,
 } from "@/lib/core/court-slots";
-import { debitCustomerCreditTx } from "@/lib/core/customers";
+import { debitCustomerCreditTx, refundCustomerCreditTx } from "@/lib/core/customers";
+import { refundAmountForCancellation } from "@/lib/core/refund-policy";
 import {
   applyCoupon,
   findCouponByCode,
@@ -655,18 +656,28 @@ export async function updateBooking(
 }
 
 /**
- * Staff/admin override cancellation — per ARCHITECTURE.md this is deliberately
- * *not* auto-refunded ("cancels with no automatic refund... a manual credit
- * adjustment via the ledger is available if the client wants to make an
- * exception"). The ≥2h auto-refund-as-credit path belongs to customer
- * self-service cancellation, which has no surface yet (no Mini App). Refunding
- * automatically here would also violate the walk-in placeholder's
- * always-zero-balance invariant, since most admin cancellations are against it.
+ * Cancels a booking: frees its court hours, hands back its coupon use, and —
+ * only when the caller asks — refunds what was paid as credit.
  *
- * T12: idempotency — the confirmed→cancelled transition guard means a retried
- * or racing cancel can't run this twice.
+ * The refund is opt-in because the two surfaces have opposite defaults.
+ * Staff/admin cancellation is an override and per ARCHITECTURE.md is
+ * deliberately *not* auto-refunded ("cancels with no automatic refund... a
+ * manual credit adjustment via the ledger is available if the client wants to
+ * make an exception") — it also runs mostly against the walk-in placeholder
+ * customer, whose always-zero-balance invariant an automatic refund would
+ * break. Customer self-service cancellation inside the ≥2h window is the path
+ * that does refund; it passes `refundCreditToCustomer`.
+ *
+ * T12: idempotency — a refund must never be issued twice for one booking. The
+ * confirmed→cancelled transition below is that guard: it is a conditional
+ * update, so a retried or racing second cancel matches no row, throws, and
+ * never reaches the refund.
  */
-export async function cancelBooking(id: bigint, updatedById: bigint | null) {
+export async function cancelBooking(
+  id: bigint,
+  updatedById: bigint | null,
+  options?: { refundCreditToCustomer?: boolean },
+) {
   return prisma.$transaction(async (tx) => {
     const result = await tx.booking.updateMany({
       where: { id, status: "confirmed" },
@@ -694,7 +705,7 @@ export async function cancelBooking(id: bigint, updatedById: bigint | null) {
       data: { isActive: false },
     });
 
-    return tx.booking.findUniqueOrThrow({
+    const booking = await tx.booking.findUniqueOrThrow({
       where: { id },
       include: {
         customer: true,
@@ -702,6 +713,34 @@ export async function cancelBooking(id: bigint, updatedById: bigint | null) {
         bookingSlots: true,
       },
     });
+
+    if (!options?.refundCreditToCustomer) {
+      return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
+    }
+
+    // Whether this booking was paid from credit is a question only the ledger
+    // can answer, so ask it rather than inferring from who created the booking:
+    // this is the row `debitCustomerCreditTx` wrote alongside the insert.
+    const creditPayment = await tx.creditHistoryLog.findFirst({
+      where: { bookingId: id, amount: { lt: 0 } },
+      orderBy: { id: "asc" },
+    });
+
+    const refunded = refundAmountForCancellation(
+      Number(booking.total),
+      creditPayment ? Number(creditPayment.amount) : null,
+    );
+
+    if (refunded === 0) {
+      return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
+    }
+
+    const entry = await refundCustomerCreditTx(tx, booking.customerId, refunded, {
+      action: "Booking refund",
+      bookingId: id,
+    });
+
+    return { booking, refunded, creditBalance: Number(entry.balanceAfter) };
   });
 }
 
@@ -715,10 +754,11 @@ export const CUSTOMER_CANCELLATION_WINDOW_HOURS = 2;
  * enforced here, which is the one rule staff cancellation deliberately has no
  * equivalent of (staff override any deadline).
  *
- * Deliberately *not* refunded: the auto-refund-as-credit half of this policy
- * needs a ledger write inside `cancelBooking`'s transaction and is left to the
- * credits work (see `adjustCustomerCredit`), so a cancellation today frees the
- * court without touching money — same as the staff path.
+ * This is the refunding half of the cancellation policy: a booking cancelled
+ * in time hands its court hours back *and* returns what was paid as credit,
+ * in one transaction. How much, and whether anything is owed at all, is
+ * `refundAmountForCancellation` — a booking the customer never paid for from
+ * credit frees the court and moves no money.
  */
 export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
   const booking = await prisma.booking.findFirst({
@@ -741,7 +781,7 @@ export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
     }
   }
 
-  return cancelBooking(id, null);
+  return cancelBooking(id, null, { refundCreditToCustomer: true });
 }
 
 /** `slotDate` is a date column and `hour` a time column; a booking's real start
