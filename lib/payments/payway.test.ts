@@ -119,23 +119,32 @@ describe("mapStatusCode", () => {
 
 describe("generateTranId", () => {
   it("fits PayWay's 20-character tran_id cap", () => {
-    expect(generateTranId("TP").length).toBeLessThanOrEqual(20);
+    // "GSC-260915-K3F9QX2M" is 19, leaving one character of headroom. This is
+    // the binding protocol constraint: a tran_id PayWay truncates would break
+    // every later lookup for that payment.
+    expect(generateTranId().length).toBeLessThanOrEqual(20);
   });
 
-  it("uses the prefix and a YYMMDD stamp", () => {
-    expect(generateTranId("TP", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
-      /^TP-260915-[0-9A-Z]{8}$/,
+  it("uses the GSC prefix and a YYMMDD stamp", () => {
+    // Anchored, so it pins the exact shape — a longer prefix fails here
+    // rather than silently producing a truncated tran_id in production.
+    expect(generateTranId(new Date("2026-09-15T00:00:00.000Z"))).toMatch(
+      /^GSC-260915-[0-9A-Z]{8}$/,
     );
   });
 
-  it("leaves room for the phase-2 booking prefix at the same length", () => {
-    expect(generateTranId("BK", new Date("2026-09-15T00:00:00.000Z"))).toMatch(
-      /^BK-260915-[0-9A-Z]{8}$/,
-    );
+  it("uses one prefix for every payment kind", () => {
+    // Top-ups and booking payments deliberately share GSC-. The prefix is
+    // decorative — a payment's kind comes from `Payment.purpose`, never from
+    // parsing this string — so there is nothing for a caller to choose.
+    const topup = generateTranId(new Date("2026-09-15T00:00:00.000Z"));
+    const booking = generateTranId(new Date("2026-09-15T00:00:00.000Z"));
+    expect(topup.slice(0, 11)).toBe(booking.slice(0, 11));
+    expect(topup.slice(0, 4)).toBe("GSC-");
   });
 
   it("does not repeat across many calls", () => {
-    const ids = new Set(Array.from({ length: 1000 }, () => generateTranId("TP")));
+    const ids = new Set(Array.from({ length: 1000 }, () => generateTranId()));
     expect(ids.size).toBe(1000);
   });
 });

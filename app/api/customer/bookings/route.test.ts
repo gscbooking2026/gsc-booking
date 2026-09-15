@@ -112,7 +112,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       total: 20,
     });
     createBookingPaymentMock.mockResolvedValue({
-      tranId: "BK-260915-TESTMOCK",
+      tranId: "GSC-260915-TESTMOCK",
       amount: 20,
       expiresAt: new Date("2026-09-15T12:10:00.000Z"),
       checkoutQrUrl: "https://qr",
@@ -136,7 +136,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
       payment: {
-        tranId: "BK-260915-TESTMOCK",
+        tranId: "GSC-260915-TESTMOCK",
         checkoutQrUrl: "https://qr",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
@@ -153,7 +153,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       total: 20,
     });
     createBookingPaymentMock.mockResolvedValue({
-      tranId: "BK-1",
+      tranId: "GSC-1",
       amount: 20,
       expiresAt: new Date(),
       checkoutQrUrl: "https://qr",

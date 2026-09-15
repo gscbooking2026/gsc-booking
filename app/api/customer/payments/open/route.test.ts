@@ -119,7 +119,7 @@ describe("GET /api/customer/payments/open", () => {
   it("returns tranId, amount and the booking's id/no for an open booking payment, coerced to number", async () => {
     requireCustomerMock.mockResolvedValue({ session: SESSION });
     listOpenBookingMock.mockResolvedValue({
-      tranId: "BK-260915-ABCDEFGH",
+      tranId: "GSC-260915-ABCDEFGH",
       amount: { valueOf: () => 35 },
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
@@ -130,7 +130,7 @@ describe("GET /api/customer/payments/open", () => {
 
     expect(res.status).toBe(200);
     expect(body.bookingPayment).toEqual({
-      tranId: "BK-260915-ABCDEFGH",
+      tranId: "GSC-260915-ABCDEFGH",
       amount: 35,
       bookingId: "101",
       bookingNo: "GSC-0001",

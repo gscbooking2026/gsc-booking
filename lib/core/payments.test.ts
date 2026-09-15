@@ -56,7 +56,7 @@ const {
       checkTransaction: vi.fn(),
       getTransactionDetail: vi.fn(),
       createTransaction: vi.fn(),
-      generateTranId: vi.fn((prefix: string) => `${prefix}-260915-TESTMOCK`),
+      generateTranId: vi.fn(() => "GSC-260915-TESTMOCK"),
       mapStatusCode: vi.fn(),
     };
     const topUpMock = vi.fn();
@@ -123,7 +123,7 @@ function resetMocks() {
       couponRedemption: txCouponRedemption,
     }),
   );
-  paywayMocks.generateTranId.mockImplementation((prefix: string) => `${prefix}-260915-TESTMOCK`);
+  paywayMocks.generateTranId.mockImplementation(() => "GSC-260915-TESTMOCK");
   creditHistoryLogDb.findFirst.mockResolvedValue(null);
   txCreditHistoryLog.findFirst.mockResolvedValue(null);
 }
@@ -705,7 +705,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
         creditsGranted: null,
       }),
     );
-    expect(writeData.tranId).toMatch(/^BK-/);
+    expect(writeData.tranId).toMatch(/^GSC-/);
 
     resolveCreateTransaction({ statusCode: "0", message: "ok", checkoutQrUrl: "https://qr" });
     await pending;

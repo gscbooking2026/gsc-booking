@@ -103,7 +103,7 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
 
   const amount = Number(creditPackage.price);
   const credits = Number(creditPackage.credits);
-  const tranId = generateTranId("TP");
+  const tranId = generateTranId();
   const expiresAt = new Date(Date.now() + TOPUP_LIFETIME_MINUTES * 60_000);
 
   const payment = await prisma.payment.create({
@@ -238,7 +238,7 @@ export async function createBookingPayment(
   }
 
   const amount = Number(booking.total);
-  const tranId = generateTranId("BK");
+  const tranId = generateTranId();
   const expiresAt = new Date(Date.now() + BOOKING_PAYMENT_LIFETIME_MINUTES * 60_000);
 
   const payment = await prisma.payment.create({
