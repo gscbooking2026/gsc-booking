@@ -242,10 +242,15 @@ await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.creditsGrante
 });
 ```
 
-`claimableStates` is `["pending", "expired"]` for a top-up and `["pending"]` for a booking
-payment — see §8 for why an expired top-up can still settle but an expired booking cannot.
-The set is always narrow enough that `confirmed` and `failed` are excluded, which is what
-makes the statement a claim rather than a blind overwrite.
+`claimableStates` is `["pending", "expired"]` for **both** purposes. The set is always
+narrow enough that `confirmed` and `failed` are excluded, which is what makes the statement
+a claim rather than a blind overwrite.
+
+**Amended during Phase 2.** This originally read `["pending"]` for a booking, on the
+reasoning that an expired booking's slots are gone so its payment must not settle. That was
+wrong in a way that would have stranded money: refusing to claim the *payment* leaves an
+approved charge with no court **and** no credit. The confirm-vs-credit decision belongs one
+level down, on the **booking** claim (§7), not on the payment's claimable set.
 
 Exactly one caller wins the `updateMany`; exactly one ledger row is written. Both
 statements run in the same Prisma transaction, so they commit or roll back together —
@@ -424,10 +429,14 @@ Unblocks the disabled KHQR/Bank option at `book-client.tsx:975`.
 - **Transaction expired** — `expireStalePayments` moves `pending` rows past `expiresAt`
   to `expired`. A late approval for an expired **top-up** must still settle: the customer
   paid, so they get their credits regardless of our timer. That is why `claimableStates`
-  in §4 is `["pending", "expired"]` for top-ups. A late approval for an expired **booking**
-  must not settle — the slots have already been released and may belong to someone else —
-  so its claimable set is `["pending"]` only, and a payment arriving after expiry is a
-  refund conversation, not a confirmation.
+  in §4 is `["pending", "expired"]`. A late approval for an expired **booking** settles too,
+  but into **credit** rather than a confirmation: the slots were released when the hold
+  lapsed and may already belong to someone else, so the court cannot be given — but the
+  customer paid, and this venue always refunds as credit rather than to the original method
+  (ARCHITECTURE.md), so no ABA refund API is ever needed. The booking is left `expired` and
+  a credit ledger row is written for `Payment.amount`. **Amended during Phase 2** — this
+  originally said such a payment "must not settle", which would have taken a customer's
+  money and given them neither the court nor credit.
 - **ABA declined / cancelled** — `status: "failed"`, no ledger row, UI offers retry.
 - **Poll for a `tranId` the caller doesn't own** — 404, not 403; don't confirm existence.
 - **Amount mismatch** — if ABA reports an amount differing from `Payment.amount`, refuse
