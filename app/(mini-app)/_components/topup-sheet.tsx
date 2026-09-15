@@ -20,7 +20,13 @@ type CreditPackage = {
 type Checkout = {
   tranId: string;
   amount: number;
-  credits: number;
+  // Nullable through the resumed-checkout path (see the resume effect
+  // below) — `credits` is never rendered for a resumed checkout today, but
+  // defaulting the absence to 0 here would reintroduce the exact
+  // null-becomes-0 conflation settlePayment's own creditsGranted guard
+  // exists to prevent (lib/core/payments.ts), in the one client-side place
+  // a future reader would trust this field.
+  credits: number | null;
   qrString?: string;
   checkoutQrUrl?: string;
   abapayDeeplink?: string;
@@ -34,6 +40,26 @@ type PollResult = {
 type OpenPaymentResult = {
   payment: { tranId: string; amount: number; credits: number | null } | null;
 };
+
+/**
+ * Whether a poll's error is a definitive, server-authored verdict — as
+ * opposed to a transient failure that must keep polling.
+ *
+ * The poll route (app/api/customer/payments/[tranId]/route.ts) maps exactly
+ * one thing to a real 500: a thrown `PaymentError`, which today only ever
+ * carries status 500 (settlePayment's missing-creditsGranted guard). Every
+ * other failure on that path — PayWay's own check-transaction endpoint
+ * blipping mid-poll (`PaywayError`, code "transport"), or anything else that
+ * isn't a `PaymentError` — is caught by the route and answered as 503, a
+ * fixed literal body, specifically so it lands outside this function and the
+ * poll keeps going. A bare network failure (no response at all — a dropped
+ * connection) throws something other than `CustomerFetchError`, with no
+ * `status` at all, and must keep polling too: exported so both halves are
+ * unit-testable without rendering the component.
+ */
+export function isDefinitivePollFailure(e: unknown): e is CustomerFetchError {
+  return e instanceof CustomerFetchError && e.status === 500;
+}
 
 /** How often the Mini App asks whether the payment landed. The webhook
  *  (app/api/payments/aba/callback) is the primary path; this is the one that
@@ -202,7 +228,7 @@ export function TopUpSheet({
           setCheckout({
             tranId: res.payment.tranId,
             amount: res.payment.amount,
-            credits: res.payment.credits ?? 0,
+            credits: res.payment.credits,
           });
         }
       } catch {
@@ -254,13 +280,15 @@ export function TopUpSheet({
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
       } catch (e) {
-        if (e instanceof CustomerFetchError && e.status === 500) {
+        if (isDefinitivePollFailure(e)) {
           // The server answered — this was not a dropped request — with a
           // definitive error (e.g. a top-up row missing its creditsGranted
           // snapshot; PaymentError in settlePayment). Unlike a network
-          // hiccup, retrying this same poll will fail identically forever,
-          // so surface `e.message` (customer-safe by construction — see
-          // PaymentError in lib/core/payments.ts) and stop, the same
+          // hiccup, or PayWay itself blipping (mapped to 503, not 500 — see
+          // isDefinitivePollFailure and the route), retrying this same poll
+          // will fail identically forever, so surface `e.message`
+          // (customer-safe by construction for this branch specifically —
+          // see PaymentError in lib/core/payments.ts) and stop, the same
           // distinction the push-back route makes for its own retries.
           clearInterval(timer);
           toast.error(e.message);
@@ -268,8 +296,10 @@ export function TopUpSheet({
           setStillConfirming(false);
           return;
         }
-        // A dropped poll — no response at all, so no status to check — is
-        // not a failed payment. Keep polling.
+        // A 503 (PayWay itself blipped — transient, not a verdict on this
+        // payment), any other non-500 status, or a dropped poll (no response
+        // at all, so no status to check) — none of these is a failed
+        // payment. Keep polling.
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);

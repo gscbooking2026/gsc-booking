@@ -18,12 +18,16 @@ push-back has ever been observed. See
 detail. If the order is wrong, every real callback fails signature
 verification and is rejected with 400. That's recoverable, not silent data
 loss: the customer's poll (`GET /api/customer/payments/[tranId]`) settles the
-payment independently whenever the customer reopens the Mini App on that
-top-up — the Mini App resumes an unsettled payment on mount via
-`GET /api/customer/payments/open` rather than relying on in-memory state that
-a deeplink hand-off to the ABA app can lose. It does nothing for a customer
-who never returns, though, so the push-back path still silently settles
-nothing for that wrong-order window. **Must be confirmed against a real
+payment independently whenever the customer reopens the top-up sheet on that
+top-up — `topup-sheet.tsx`'s resume effect is gated on the sheet being open
+(not the Mini App merely being open, and not "on mount": the component stays
+mounted and inert while the sheet is closed), and resumes an unsettled
+payment via `GET /api/customer/payments/open` rather than relying on
+in-memory state that a deeplink hand-off to the ABA app can lose. It does
+nothing for a customer who reopens the Mini App but never reopens the top-up
+sheet — that customer is still not recovered — nor for one who never returns
+at all, so the push-back path still silently settles nothing for that
+wrong-order window. **Must be confirmed against a real
 sandbox callback before this goes anywhere near production traffic:** deploy
 or tunnel somewhere ABA can reach, point `ABA_PAYWAY_RETURN_URL` at it, log
 one real delivery, and correct `PUSH_BACK_HASH_ORDER` to match if it differs.

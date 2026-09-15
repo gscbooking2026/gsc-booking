@@ -72,11 +72,14 @@ export const runtime = "nodejs";
  * A wrong order here means every real callback fails signature verification
  * and gets rejected with 400. That is recoverable — the customer's poll
  * (`/api/customer/payments/[tranId]`) settles independently whenever the
- * customer reopens the Mini App on that top-up (see
- * `/api/customer/payments/open`, which the Mini App uses to resume one) — but
- * it does nothing for a customer who never returns. Until this is corrected,
- * 100% of pushed-back settlements are lost to this path, and rely entirely on
- * the customer coming back.
+ * customer reopens the top-up sheet on that top-up (see
+ * `/api/customer/payments/open`, which `topup-sheet.tsx`'s resume effect
+ * uses to resume one — gated on the sheet itself being open, not on the Mini
+ * App merely being open, and not "on mount") — but it does nothing for a
+ * customer who reopens the Mini App and never reopens the top-up sheet, nor
+ * for one who never returns at all. Until this is corrected, 100% of
+ * pushed-back settlements are lost to this path for such customers, and rely
+ * entirely on the customer coming back to the top-up sheet.
  */
 // Exported so the test suite can sign fixtures with the exact order this
 // route verifies against, rather than duplicating it and risking the two

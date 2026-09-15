@@ -157,12 +157,17 @@ development works end-to-end on the poll path with no tunnel at all — only a
 webhook-specific scenario (below) needs one.
 
 Precisely: the poll settles independently **whenever the customer reopens the
-Mini App** on that top-up — on mount, `topup-sheet.tsx` resumes any unsettled
-payment via `GET /api/customer/payments/open` rather than depending on the
-in-memory `tranId` that a deeplink hand-off to the ABA app (the mobile
-checkout path) can lose. It does nothing for a customer who never returns:
-that's the one case where the webhook is not a redundant second path but the
-only one, which is exactly why `PUSH_BACK_HASH_ORDER` below matters in
+top-up sheet** on that top-up — not "the Mini App," and not "on mount":
+`TopUpSheet` stays mounted and renders `null` while closed, and its resume
+effect is gated on `open`, which only `balance-card.tsx`'s "Top up" button
+sets. When it does run, it resumes any unsettled payment via
+`GET /api/customer/payments/open` rather than depending on the in-memory
+`tranId` that a deeplink hand-off to the ABA app (the mobile checkout path)
+can lose. It does nothing for a customer who reopens the Mini App, sees a
+stale balance, and never taps back into the top-up sheet — that's still not
+recovered, and is one case (alongside a customer who never returns at all)
+where the webhook is not a redundant second path but the only one, which is
+exactly why `PUSH_BACK_HASH_ORDER` below matters in
 production even though local dev never needs it.
 
 ### Sandbox verification checklist

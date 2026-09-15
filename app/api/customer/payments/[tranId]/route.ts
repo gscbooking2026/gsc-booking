@@ -33,7 +33,26 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
     if (e instanceof PaymentError) {
       return NextResponse.json({ error: e.message }, { status: e.status });
     }
-    throw e;
+    // Anything else here came from further down the stack — most likely
+    // checkTransaction's own transport call to PayWay blipping mid-poll
+    // (PaywayError("... was unreachable", "transport")) — not from a
+    // PaymentError construction site, so it was never authored as a
+    // customer-safe message. Letting it rethrow would leave Next's own
+    // framework 500 (no JSON body) to reach the client, and
+    // customerFetcher's fallback message for a bodyless 500 is a raw
+    // developer string ("Request to ... failed (500)"), not something to
+    // show a customer. Log the real cause for operators and answer with a
+    // fixed, literal, non-500 status instead — 503, "try again shortly" —
+    // that topup-sheet.tsx's poll recognises as transient and keeps polling
+    // through, the same way a dropped connection does.
+    console.error("[payway] poll settlement failed", {
+      tranId,
+      error: e instanceof Error ? e.message : e,
+    });
+    return NextResponse.json(
+      { error: "Temporarily unable to check this payment. Please try again shortly." },
+      { status: 503 },
+    );
   }
 
   const payment = await getPaymentForCustomer(tranId, BigInt(session.customerId));

@@ -10,6 +10,7 @@ const { paymentDb, creditPackageDb, paymentMethodDb, txPayment, transactionMock,
   vi.hoisted(() => {
     const paymentDb = {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
       updateMany: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
@@ -62,8 +63,14 @@ vi.mock("@/lib/payments/payway", async (importOriginal) => {
 
 vi.mock("@/lib/core/customers", () => ({ topUpCustomerCreditTx: topUpMock }));
 
-const { amountsAgree, claimableStatesFor, createTopupPayment, settlePayment, PaymentError } =
-  await import("./payments");
+const {
+  amountsAgree,
+  claimableStatesFor,
+  createTopupPayment,
+  listOpenTopupForCustomer,
+  settlePayment,
+  PaymentError,
+} = await import("./payments");
 
 function resetMocks() {
   vi.clearAllMocks();
@@ -409,6 +416,34 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
     expect(paymentDb.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(5), status: "pending" },
       data: { status: "failed" },
+    });
+  });
+});
+
+describe("listOpenTopupForCustomer — scoped to customerId", () => {
+  beforeEach(resetMocks);
+
+  it("constrains the lookup to the given customer, alongside purpose and status", async () => {
+    // Round-2 review (R4): mutation testing found that deleting `customerId`
+    // from this where clause passes every other test in the suite — the
+    // route test (app/api/customer/payments/open/route.test.ts) mocks this
+    // helper outright, so nothing else here exercised its actual query.
+    // Without this constraint, any signed-in customer could resume ANY
+    // other customer's open top-up via GET /api/customer/payments/open —
+    // scan its QR/deeplink state or, worse, have its poll settle and credit
+    // to the wrong account. Asserting the exact `where` shape (not just
+    // "was called") is what makes deleting `customerId` fail this test.
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenTopupForCustomer(BigInt(7));
+
+    expect(paymentDb.findFirst).toHaveBeenCalledWith({
+      where: {
+        customerId: BigInt(7),
+        purpose: "topup",
+        status: { in: ["pending", "expired"] },
+      },
+      orderBy: { createdAt: "desc" },
     });
   });
 });
