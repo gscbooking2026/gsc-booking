@@ -103,10 +103,10 @@ Every step keeps the order-summary/running-total visible or one tap away — not
 ### Processing (KHQR only)
 
 **A bare full-page state that we do not design.** On the ABA path this screen
-is ABA's own web checkout: the Mini App navigates itself to the `checkoutUrl`
-the purchase response returns. No header, no back control, no KHQR of ours, no
-spinner, no hand-off button. ABA's page owns the QR, the hand-off into the ABA
-app, and its own expiry copy.
+is ABA's own web checkout, embedded as a chrome-less full-page iframe of the
+`checkoutUrl` the purchase response returns — no header, no back control, no
+KHQR of ours, no spinner, no hand-off button. ABA's page owns the QR, the
+hand-off into the ABA app, and its own expiry copy.
 
 This is a deliberate reversal of the earlier design, and the reason is that
 none of it could be reproduced out here: PayWay's `checkout_qr_url` is a
@@ -114,21 +114,23 @@ none of it could be reproduced out here: PayWay's `checkout_qr_url` is a
 and its `abapay_deeplink` is a custom scheme (`abamobilebank://`) that
 Telegram's WebView drops however it is presented — scripted navigation,
 `window.open`, and a tapped anchor were each tried on-device and none launched
-the app.
+the app. Embedding is verified, not assumed: ABA's checkout responds with no
+`X-Frame-Options` and no `frame-ancestors` in its CSP.
 
-**A top-level navigation, not an iframe.** An embed was tried and rendered
-correctly (ABA sends no `X-Frame-Options` and no `frame-ancestors`), but iOS
-only raises its "…wants to open…" prompt for a custom scheme reached from the
-*top* document — from a cross-origin subframe it is dropped silently, so the
-embedded version showed ABA's QR but could never hand off to the app. PayWay's
-own docs specify redirect or popup (`view_type`) and never iframe embedding.
+**The known trade, accepted deliberately.** PayWay's own docs describe
+redirect or popup (`view_type`) and never iframe embedding, and a top-level
+navigation was built and then reverted. iOS raises its "…wants to open…"
+prompt only for a custom scheme reached from the *top* document, so ABA's
+`abamobilebank://` hand-off cannot fire from inside this frame — the customer
+scans the QR instead of tapping through to the ABA app. What embedding buys in
+exchange is that the Mini App is never unloaded: the status poll keeps running
+behind the frame, so the screen resolves itself to Booked with no return trip
+to survive and no state to rebuild.
 
-**The return path is therefore load-bearing.** Navigating away unloads the
-Mini App and its status poll, so `continue_success_url` and `cancel_url` point
-at `/book?tranId=…` — `/book` is the only screen that asks
-`GET /api/customer/payments/open` for an unfinished payment and offers to
-resume it. Returning to the app root would strand the customer on Home with a
-paid booking and nothing on screen about it.
+`continue_success_url` and `cancel_url` still point at `/book?tranId=…` rather
+than the app root, so any path that does leave the Mini App lands on the one
+screen that asks `GET /api/customer/payments/open` for an unfinished payment
+and offers to resume it.
 
 **The spinner treatment below survives only for the two cases that have no
 checkout page to embed:** a credits payment (synchronous, ~2-3s) and a payment
