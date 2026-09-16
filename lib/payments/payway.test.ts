@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CREATE_TRANSACTION_HASH_ORDER,
+  buildReturnDeeplink,
   checkTransaction,
   createTransaction,
   formatReqTime,
@@ -315,5 +316,117 @@ describe("checkTransaction — the reported amount", () => {
     const result = await checkTransaction("GSC-1");
 
     expect(result.total).toBeUndefined();
+  });
+});
+
+describe("buildReturnDeeplink", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("points at the Mini App itself when a short name is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_BOT_USERNAME", "gsc_booking_bot");
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_MINI_APP_SHORT_NAME", "booking");
+
+    const decoded = JSON.parse(
+      Buffer.from(buildReturnDeeplink()!, "base64").toString("utf8"),
+    );
+
+    // Both platforms get the same destination: a Mini App is one place, and
+    // PayWay's two-scheme shape is built for native apps that differ.
+    expect(decoded).toEqual({
+      ios_scheme: "tg://resolve?domain=gsc_booking_bot&appname=booking",
+      android_scheme: "tg://resolve?domain=gsc_booking_bot&appname=booking",
+    });
+  });
+
+  it("falls back to the bot chat when no Mini App short name is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_BOT_USERNAME", "gsc_booking_bot");
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_MINI_APP_SHORT_NAME", "");
+
+    const decoded = JSON.parse(
+      Buffer.from(buildReturnDeeplink()!, "base64").toString("utf8"),
+    );
+
+    expect(decoded.ios_scheme).toBe("tg://resolve?domain=gsc_booking_bot");
+    expect(decoded.ios_scheme).not.toContain("appname");
+  });
+
+  /* Unlike paywayConfig, this must never throw: a missing bot username is a
+   * worse return journey, not a reason to refuse someone's payment. */
+  it("returns undefined rather than throwing when no bot is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_BOT_USERNAME", "");
+
+    expect(buildReturnDeeplink()).toBeUndefined();
+  });
+});
+
+describe("createTransaction — return_deeplink", () => {
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  const input: CreateTransactionInput = {
+    tranId: "TP-260915-TESTMOCK",
+    amount: 20,
+    paymentOption: "abapay_khqr_deeplink",
+    continueSuccessUrl: "https://example.com/continue?tranId=TP-1",
+    cancelUrl: "https://example.com/continue?tranId=TP-1&cancelled=1",
+    lifetimeMinutes: 15,
+  };
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function postedFields(): Promise<Record<string, string>> {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify({ status: { code: "00" } })),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await createTransaction(input);
+    const body = fetchMock.mock.calls[0][1].body as FormData;
+    return Object.fromEntries(
+      [...body.entries()].map(([k, v]) => [k, String(v)]),
+    );
+  }
+
+  it("posts the configured return_deeplink and hashes it in place", async () => {
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_BOT_USERNAME", "gsc_booking_bot");
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_MINI_APP_SHORT_NAME", "booking");
+
+    const fields = await postedFields();
+
+    expect(fields.return_deeplink).toBe(buildReturnDeeplink());
+    // The hash must be over the record actually posted — recomputing it here
+    // from that record is what catches return_deeplink being sent but hashed
+    // as "" (or hashed in the wrong slot), which PayWay rejects.
+    expect(fields.hash).toBe(
+      hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, envVars.ABA_PAYWAY_API_KEY),
+    );
+  });
+
+  /* The pre-existing behaviour, pinned: before this field was sent it hashed
+   * as the empty string, and an unconfigured deployment must still do exactly
+   * that rather than start signing something new. */
+  it("posts an empty return_deeplink when no bot is configured", async () => {
+    vi.stubEnv("NEXT_PUBLIC_TELEGRAM_BOT_USERNAME", "");
+
+    const fields = await postedFields();
+
+    expect(fields.return_deeplink).toBe("");
+    expect(fields.hash).toBe(
+      hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, envVars.ABA_PAYWAY_API_KEY),
+    );
   });
 });
