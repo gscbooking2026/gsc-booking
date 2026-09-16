@@ -102,7 +102,33 @@ Every step keeps the order-summary/running-total visible or one tap away — not
 
 ### Processing (KHQR only)
 
-Centered circular spinner, Anton headline with gradient on the key word ("CONFIRMING YOUR **PAYMENT**"), one line of reassurance copy, and a small monospace-style payment reference. No skeleton loaders — this is the one screen allowed to just show a spinner, and it auto-resolves (~2-3s) rather than waiting on a manual refresh.
+**A bare full-page state that we do not design.** On the ABA path this screen
+is ABA's own web checkout, embedded as a chrome-less full-page iframe of the
+`checkoutUrl` the purchase response returns — no header, no back control, no
+KHQR of ours, no spinner, no hand-off button. ABA's page owns the QR, the
+hand-off into the ABA app, and its own expiry copy.
+
+This is a deliberate reversal of the earlier design, and the reason is that
+none of it could be reproduced out here: PayWay's `checkout_qr_url` is a
+`text/html` page rather than an image (so it can never be an `<img>` source),
+and its `abapay_deeplink` is a custom scheme (`abamobilebank://`) that
+Telegram's WebView drops however it is presented — scripted navigation,
+`window.open`, and a tapped anchor were each tried on-device and none launched
+the app. Inside ABA's own page, in an ordinary browser context, both work.
+Embedding is verified, not assumed: ABA's checkout responds with no
+`X-Frame-Options` and no `frame-ancestors` in its CSP.
+
+The status poll keeps running behind the frame, so the screen still resolves
+itself to Booked without a manual refresh.
+
+**The spinner treatment below survives only for the two cases that have no
+checkout page to embed:** a credits payment (synchronous, ~2-3s) and a payment
+resumed from the server after a remount, whose `checkoutUrl` was lost with the
+component state. Both show a centered circular spinner, an Anton headline with
+gradient on the key word ("CONFIRMING YOUR **PAYMENT**"), one line of
+reassurance copy, a small monospace-style payment reference, and a back
+control that leaves without cancelling the payment. No skeleton loaders —
+this is the one screen allowed to just show a spinner.
 
 ### Booked (receipt)
 

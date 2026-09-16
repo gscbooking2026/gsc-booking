@@ -118,12 +118,14 @@ export async function POST(req: NextRequest) {
             // draws itself (qrcode.react), which is also what makes the QR
             // available on every platform rather than only where ABA happens
             // to host one.
-            qrString: payment.qrString,
-            // The hosted checkout PAGE, sent as a URL to open — never as an
-            // image source. Tapping "Open ABA app" hands this to Telegram's
-            // openLink so ABA's own page can fire its `abamobilebank://`
-            // hand-off from an ordinary browser, which is the only context
-            // the scheme survives. See _components/aba-checkout.tsx.
+            // ABA's hosted checkout PAGE, sent as a URL to embed — never as
+            // an image source (`checkout_qr_url` answers text/html, so an
+            // <img> pointed at it renders nothing). The Mini App's Processing
+            // step is this page, in a bare full-page iframe, so ABA owns the
+            // QR and the app hand-off inside a context where both work.
+            //
+            // `qrString` is deliberately NOT sent: nothing draws a QR of our
+            // own on the booking path any more.
             checkoutUrl: payment.checkoutQrUrl,
             expiresAt: payment.expiresAt.toISOString(),
           },
