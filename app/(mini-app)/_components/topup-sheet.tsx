@@ -380,7 +380,7 @@ export function TopUpSheet({
               {checkout.qrString ? <KhqrCode qrString={checkout.qrString} /> : null}
 
               {checkout.checkoutQrUrl ? (
-                <OpenAbaAppLink checkoutUrl={checkout.checkoutQrUrl} className="w-full" />
+                <OpenAbaAppLink tranId={checkout.tranId} className="w-full" />
               ) : null}
 
               {/* Indeterminate poll indicator (globals.css's

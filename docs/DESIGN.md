@@ -117,15 +117,31 @@ Telegram's WebView drops however it is presented — scripted navigation,
 the app. Embedding is verified, not assumed: ABA's checkout responds with no
 `X-Frame-Options` and no `frame-ancestors` in its CSP.
 
-**The known trade, accepted deliberately.** PayWay's own docs describe
-redirect or popup (`view_type`) and never iframe embedding, and a top-level
-navigation was built and then reverted. iOS raises its "…wants to open…"
-prompt only for a custom scheme reached from the *top* document, so ABA's
-`abamobilebank://` hand-off cannot fire from inside this frame — the customer
-scans the QR instead of tapping through to the ABA app. What embedding buys in
-exchange is that the Mini App is never unloaded: the status poll keeps running
-behind the frame, so the screen resolves itself to Booked with no return trip
+**Why an iframe, when PayWay's docs describe redirect or popup
+(`view_type`) and never embedding.** A top-level navigation was built and then
+reverted: embedding is what keeps the Mini App loaded, so the status poll runs
+behind the frame and the screen resolves itself to Booked with no return trip
 to survive and no state to rebuild.
+
+**The one control we do render over the frame: "Open ABA app to pay."** iOS
+raises its "…wants to open…" prompt only for a custom scheme reached from the
+*top* document of an ordinary browser, so neither the Mini App nor ABA's page
+inside this iframe can fire `abamobilebank://` — verified on-device three ways
+(scripted navigation, `window.open`, a tapped anchor) and confirmed from the
+other side, since the same URL pasted into Safari prompts immediately.
+
+The button therefore opens `/pay/open?tranId=…` — an https page of ours —
+through Telegram's `openLink`, which lands it in a real browser; that page
+fires the scheme from there. It is a plain accelerator for a customer paying
+on the phone they are booking from, who cannot scan their own screen: the QR
+behind it stays the path that always works, and the button sits over the frame
+rather than replacing any of it.
+
+`/pay/open` is unauthenticated by necessity — the browser it opens in carries
+no Telegram init data — so the `tran_id` is the capability, and the redirect
+target is read from `payments.aba_deeplink` rather than from the caller. It
+refuses anything that is not an `abamobilebank://` URL, and refuses a payment
+that is no longer `pending`.
 
 `continue_success_url` and `cancel_url` still point at `/book?tranId=…` rather
 than the app root, so any path that does leave the Mini App lands on the one

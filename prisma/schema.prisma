@@ -576,6 +576,13 @@ model Payment {
   tranId           String        @unique @map("tran_id") @db.VarChar(20)
   abaApv           String?       @map("aba_apv") @db.VarChar(255)
   abaStatusCode    Int?          @map("aba_status_code")
+  // ABA's `abapay_deeplink` for this checkout — an `abamobilebank://` scheme
+  // URL. Stored because the only place it can actually be fired is an
+  // ordinary browser (see app/pay/open), which reaches us without the Mini
+  // App's Telegram session, so it has to be looked up by tran_id rather than
+  // handed in by the caller. Null for checkouts opened before this column,
+  // and for any PayWay response that omitted the field.
+  abaDeeplink      String?       @map("aba_deeplink") @db.VarChar(512)
   attributes       Json?
   expiresAt        DateTime?     @map("expires_at")
   status           String        @db.VarChar(255)
