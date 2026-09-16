@@ -45,7 +45,7 @@ const POLL_INTERVAL_MS = 3000;
  *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
  *  `court`) is captured into this one object at the moment the checkout
  *  starts (or is resumed), so neither has to reach back into wizard state
- *  that a resumed mount may no longer have. `qrString`/`abapayDeeplink`
+ *  that a resumed mount may no longer have. `qrString`/`checkoutUrl`
  *  are absent on a resumed checkout — see `isResumedBookingCheckout` below,
  *  mirroring topup-sheet.tsx's `isResumed`. */
 type BookingCheckout = {
@@ -54,7 +54,7 @@ type BookingCheckout = {
   bookingNo: string;
   court: string;
   qrString?: string;
-  abapayDeeplink?: string;
+  checkoutUrl?: string;
 };
 
 /**
@@ -675,7 +675,7 @@ export function BookClient() {
           payment: {
             tranId: string;
             qrString?: string;
-            abapayDeeplink?: string;
+            checkoutUrl?: string;
             expiresAt: string;
           };
         }>("/api/customer/bookings", {
@@ -690,14 +690,13 @@ export function BookClient() {
           bookingNo: booking.no,
           court: selectedCourt.code,
           qrString: payment.qrString,
-          abapayDeeplink: payment.abapayDeeplink,
+          checkoutUrl: payment.checkoutUrl,
         });
         setStillConfirming(false);
-        // Deliberately no automatic hand-off into the ABA app here: this runs
-        // after an `await`, so it carries no user activation and a scripted
-        // navigation to ABA's `abamobilebank://` scheme is dropped silently.
-        // The customer taps `OpenAbaAppLink` below instead, with the QR as
-        // the fallback.
+        // Deliberately no automatic hand-off into the ABA app here: Telegram
+        // only honours `openLink` from a real tap, and this runs after an
+        // `await`. The customer taps `OpenAbaAppLink` below instead, with the
+        // QR standing as the fallback that always works.
         return;
       }
 
@@ -866,7 +865,7 @@ export function BookClient() {
     const isResumedBookingCheckout =
       bookingCheckout != null &&
       !bookingCheckout.qrString &&
-      !bookingCheckout.abapayDeeplink;
+      !bookingCheckout.checkoutUrl;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
         {bookingCheckout ? (
@@ -944,9 +943,9 @@ export function BookClient() {
           )}
         </p>
 
-        {bookingCheckout?.abapayDeeplink ? (
+        {bookingCheckout?.checkoutUrl ? (
           <OpenAbaAppLink
-            deeplink={bookingCheckout.abapayDeeplink}
+            checkoutUrl={bookingCheckout.checkoutUrl}
             className="mt-5 w-full max-w-xs"
           />
         ) : null}

@@ -28,6 +28,10 @@ export interface TelegramWebApp {
   HapticFeedback?: {
     impactOccurred(style: "light" | "medium" | "heavy"): void;
   };
+  /** Opens an http/https link outside the Mini App's WebView. Optional
+   *  because older Telegram clients (pre Bot API 6.1) do not define it —
+   *  `openExternal` below falls back rather than throwing. */
+  openLink?(url: string, options?: { try_instant_view?: boolean }): void;
 }
 
 declare global {
@@ -60,3 +64,27 @@ export const telegramScriptState: {
   status: "pending" | "loaded" | "error";
   error?: string;
 } = { status: "pending" };
+
+/**
+ * Opens an external URL from inside the Mini App.
+ *
+ * `WebApp.openLink` rather than `window.location`/`window.open`: Telegram's
+ * WebView silently drops navigations it did not sanction, so a plain
+ * navigation here does nothing at all on a real device — no error, no tab.
+ *
+ * http/https ONLY. A custom scheme (ABA's `abamobilebank://`) is dropped by
+ * Telegram whether it arrives by script, by `window.open`, or by a tapped
+ * anchor — all three were tried on-device and none launched the app. The way
+ * out is to open an https page *outside* the WebView and let that page,
+ * running in an ordinary browser, fire the scheme itself.
+ */
+export function openExternal(url: string): void {
+  const webApp = getWebApp();
+  if (webApp?.openLink) {
+    webApp.openLink(url);
+    return;
+  }
+  // Outside Telegram (a plain browser tab, or a client too old to define
+  // openLink) an ordinary new tab is both available and correct.
+  window.open(url, "_blank", "noopener,noreferrer");
+}

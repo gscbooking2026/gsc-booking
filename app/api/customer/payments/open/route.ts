@@ -12,8 +12,9 @@ import {
  * remounts clean.
  *
  * That loss is the normal case, not an edge case: the mobile checkout path
- * hands off to the ABA app via `window.location.assign(abapayDeeplink)`,
- * which navigates away from the Mini App entirely. When the customer returns
+ * hands off to ABA's hosted checkout page via Telegram's `openLink`
+ * (`_components/aba-checkout.tsx`), which takes the customer out of the Mini
+ * App entirely. When the customer returns
  * to Telegram, the Mini App may well have been reloaded or reclaimed, and
  * with it the only place that ever held the tranId. Without this endpoint,
  * nothing would ever poll that payment again — the push-back webhook would

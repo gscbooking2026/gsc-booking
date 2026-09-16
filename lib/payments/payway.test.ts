@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CREATE_TRANSACTION_HASH_ORDER,
+  checkTransaction,
   createTransaction,
   formatReqTime,
   generateTranId,
@@ -240,5 +241,79 @@ describe("PaywayError.definitive — set only at the source of an actual ABA rej
 
     expect(caught).toBeInstanceOf(PaywayError);
     expect((caught as PaywayError).definitive).toBe(true);
+  });
+});
+
+describe("checkTransaction — the reported amount", () => {
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  function stubResponse(body: unknown) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ status: 200, text: () => Promise.resolve(JSON.stringify(body)) }),
+    );
+  }
+
+  /* The exact body check-transaction-2 returned for an APPROVED sandbox
+   * payment. The amount arrives as `total_amount` — a name the parser did not
+   * read, so `total` came back undefined, `amountsAgree` treated that as
+   * disagreement, and a paid booking sat `pending` forever while the Mini App
+   * polled it. This is that response, verbatim. */
+  it("reads total_amount — the name the live API actually uses", async () => {
+    stubResponse({
+      data: {
+        payment_status_code: 0,
+        total_amount: 12,
+        original_amount: 12,
+        refund_amount: 0,
+        discount_amount: 0,
+        payment_amount: 12,
+        payment_currency: "USD",
+        apv: "650341",
+        payment_status: "APPROVED",
+        transaction_date: "2026-09-16 11:04:36",
+      },
+      status: { code: "00", message: "Success!" },
+    });
+
+    const result = await checkTransaction("GSC-260916-TZZZ3158");
+
+    expect(result.paymentStatusCode).toBe(0);
+    expect(result.apv).toBe("650341");
+    expect(result.total).toBe(12);
+  });
+
+  it("still reads the other names PayWay has shipped this figure under", async () => {
+    for (const name of ["total", "amount", "totalAmount", "payment_amount"]) {
+      stubResponse({ data: { payment_status_code: 0, [name]: 20 }, status: { code: "00" } });
+      const result = await checkTransaction("GSC-1");
+      expect(result.total, `reported under "${name}"`).toBe(20);
+    }
+  });
+
+  /* The fail-closed half of the guard, which must survive the fix above: when
+   * PayWay reports no amount at all, `total` stays undefined so amountsAgree
+   * refuses to settle rather than crediting an unknown sum. */
+  it("leaves total undefined when no amount is reported at all", async () => {
+    stubResponse({ data: { payment_status_code: 0, apv: "1" }, status: { code: "00" } });
+
+    const result = await checkTransaction("GSC-1");
+
+    expect(result.total).toBeUndefined();
   });
 });

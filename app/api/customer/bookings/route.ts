@@ -119,7 +119,12 @@ export async function POST(req: NextRequest) {
             // available on every platform rather than only where ABA happens
             // to host one.
             qrString: payment.qrString,
-            abapayDeeplink: payment.abapayDeeplink,
+            // The hosted checkout PAGE, sent as a URL to open — never as an
+            // image source. Tapping "Open ABA app" hands this to Telegram's
+            // openLink so ABA's own page can fire its `abamobilebank://`
+            // hand-off from an ordinary browser, which is the only context
+            // the scheme survives. See _components/aba-checkout.tsx.
+            checkoutUrl: payment.checkoutQrUrl,
             expiresAt: payment.expiresAt.toISOString(),
           },
         },
