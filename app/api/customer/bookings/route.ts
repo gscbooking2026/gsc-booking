@@ -112,7 +112,13 @@ export async function POST(req: NextRequest) {
           booking: { id: booking.id.toString(), no: booking.no },
           payment: {
             tranId: payment.tranId,
-            checkoutQrUrl: payment.checkoutQrUrl,
+            // `qrString`, not `checkoutQrUrl`: PayWay's checkout_qr_url is a
+            // text/html checkout PAGE, not an image, so an <img> pointed at it
+            // renders nothing. qr_string is the raw KHQR payload the Mini App
+            // draws itself (qrcode.react), which is also what makes the QR
+            // available on every platform rather than only where ABA happens
+            // to host one.
+            qrString: payment.qrString,
             abapayDeeplink: payment.abapayDeeplink,
             expiresAt: payment.expiresAt.toISOString(),
           },

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Coins, Smartphone, X } from "lucide-react";
+import { Coins, X } from "lucide-react";
 import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
-import { getWebApp, haptic } from "../_lib/telegram";
+import { haptic } from "../_lib/telegram";
+import { ABA_PAYMENT_OPTION, KhqrCode, OpenAbaAppLink } from "./aba-checkout";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
 
@@ -28,7 +29,6 @@ type Checkout = {
   // a future reader would trust this field.
   credits: number | null;
   qrString?: string;
-  checkoutQrUrl?: string;
   abapayDeeplink?: string;
 };
 
@@ -66,17 +66,6 @@ export function isDefinitivePollFailure(e: unknown): e is CustomerFetchError {
  *  works when the customer is still looking at the screen, and the only one
  *  that works in local development where PayWay cannot reach localhost. */
 const POLL_INTERVAL_MS = 3000;
-
-/** ABA hands back a QR to scan and/or a deeplink into its own app depending
- *  on which `paymentOption` was requested. Telegram's WebApp SDK reports
- *  `platform` (docs/screens reference, `_lib/telegram.ts`) — "ios"/"android"
- *  is the phone build where a deeplink can actually hand off to an installed
- *  app; everything else (desktop Telegram, the browser) can only scan a code,
- *  so it gets the KHQR option instead. */
-export function isMobileTelegram(): boolean {
-  const platform = getWebApp()?.platform;
-  return platform === "ios" || platform === "android";
-}
 
 /** The Round 7 selection-card body shared by every bordered list in the Mini
  *  App (book-client.tsx's court/payment-method rows, booking-card.tsx) —
@@ -311,19 +300,17 @@ export function TopUpSheet({
     haptic();
     setSubmittingId(pkg.id);
     try {
-      const paymentOption = isMobileTelegram() ? "abapay_khqr_deeplink" : "abapay_khqr";
       const result = await customerPost<Checkout>("/api/customer/topup", {
         creditPackageId: pkg.id,
-        paymentOption,
+        paymentOption: ABA_PAYMENT_OPTION,
       });
       setCheckout(result);
       setStillConfirming(false);
-      // On the phone build, ABA's own app is the primary flow — hand off
-      // immediately rather than making the customer tap a second button.
-      // The QR (if ABA also returned one) stays as a fallback below.
-      if (paymentOption === "abapay_khqr_deeplink" && result.abapayDeeplink) {
-        window.location.assign(result.abapayDeeplink);
-      }
+      // Deliberately no automatic hand-off into the ABA app: this runs after
+      // an `await`, so it carries no user activation and a scripted
+      // navigation to ABA's `abamobilebank://` scheme is dropped silently.
+      // The customer taps `OpenAbaAppLink` below instead, with the QR as the
+      // fallback.
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start the payment");
     } finally {
@@ -335,7 +322,7 @@ export function TopUpSheet({
   // carries a QR or deeplink — those lived only in the component state that
   // was lost, not in the payment row. Render a confirming state instead of a
   // blank QR slot for it, rather than treating "no QR" as an error.
-  const isResumed = checkout != null && !checkout.checkoutQrUrl && !checkout.abapayDeeplink;
+  const isResumed = checkout != null && !checkout.qrString && !checkout.abapayDeeplink;
 
   return (
     <div
@@ -391,28 +378,10 @@ export function TopUpSheet({
         <div className="px-5 pb-6 pt-4">
           {checkout ? (
             <div className="flex flex-col items-center gap-4">
-              {checkout.checkoutQrUrl ? (
-                // ABA's checkout QR is a remote image on their domain, not one
-                // next.config.ts allows through next/image's optimizer.
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={checkout.checkoutQrUrl}
-                  alt="ABA KHQR code"
-                  className="card-shadow h-56 w-56 rounded-2xl border border-[#E1DDD3] bg-white p-2"
-                />
-              ) : null}
+              {checkout.qrString ? <KhqrCode qrString={checkout.qrString} /> : null}
 
               {checkout.abapayDeeplink ? (
-                <button
-                  onClick={() => {
-                    haptic();
-                    window.location.assign(checkout.abapayDeeplink!);
-                  }}
-                  className="brand-gradient-bg flex min-h-11 w-full items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
-                >
-                  <Smartphone className="h-4 w-4" />
-                  Open ABA app to pay
-                </button>
+                <OpenAbaAppLink deeplink={checkout.abapayDeeplink} className="w-full" />
               ) : null}
 
               {/* Indeterminate poll indicator (globals.css's
