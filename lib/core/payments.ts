@@ -264,12 +264,18 @@ export async function createBookingPayment(
   const appUrl = process.env.ABA_PAYWAY_CONTINUE_SUCCESS_URL ?? "";
 
   try {
+    // Back to /book, not the app root. The Mini App navigates itself away to
+    // ABA's checkout (book-client.tsx), so these URLs are the whole of the
+    // return path — and only /book asks GET /api/customer/payments/open for
+    // an unfinished payment. Landing on the root would drop the customer on
+    // Home with a paid booking and nothing on screen acknowledging it.
+    const returnUrl = `${appUrl.replace(/\/+$/, "")}/book?tranId=${tranId}`;
     const result = await createTransaction({
       tranId,
       amount,
       paymentOption: input.paymentOption,
-      continueSuccessUrl: `${appUrl}?tranId=${tranId}`,
-      cancelUrl: `${appUrl}?tranId=${tranId}&cancelled=1`,
+      continueSuccessUrl: returnUrl,
+      cancelUrl: `${returnUrl}&cancelled=1`,
       lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES,
     });
 

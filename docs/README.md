@@ -43,8 +43,8 @@ grand-sport-centers-nextjs/
     │     04 Payment Method → 05 Processing → 06 Booked → 07 My Bookings.
     │     (There are no per-screen customer-*.html files; this one file is
     │     the customer mockup. 05 Processing is documented in DESIGN.md but
-    │     is NOT built from this mockup — it is ABA's own web checkout in a
-    │     bare full-page iframe. See "Processing" in DESIGN.md.)
+    │     is NOT built from this mockup — the Mini App navigates to ABA's own
+    │     web checkout. See "Processing" in DESIGN.md.)
     ├── Final - GSC Mini App - Full Flow-selection (6).png  — flow diagram
     ├── admin-01-login.html/png              (Premium Pass)
     ├── admin-02-live-courts.html/png

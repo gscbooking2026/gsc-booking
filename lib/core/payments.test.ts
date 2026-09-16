@@ -711,6 +711,47 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     await pending;
   });
 
+  /* The Mini App navigates ITSELF to ABA's checkout (book-client.tsx), so
+   * these two URLs are the entire way back. Only /book asks
+   * GET /api/customer/payments/open for an unfinished payment, so a return to
+   * the app root would strand the customer on Home with a paid booking and
+   * nothing on screen about it. */
+  it("returns the customer to /book, carrying the tranId, on both success and cancel", async () => {
+    vi.stubEnv("ABA_PAYWAY_CONTINUE_SUCCESS_URL", "https://app.example.com");
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://qr",
+    });
+
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+
+    const [call] = paywayMocks.createTransaction.mock.calls[0];
+    const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
+    expect(call.continueSuccessUrl).toBe(`https://app.example.com/book?tranId=${tranId}`);
+    expect(call.cancelUrl).toBe(`https://app.example.com/book?tranId=${tranId}&cancelled=1`);
+    vi.unstubAllEnvs();
+  });
+
+  it("does not double up the slash when the configured app URL has a trailing one", async () => {
+    vi.stubEnv("ABA_PAYWAY_CONTINUE_SUCCESS_URL", "https://app.example.com/");
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://qr",
+    });
+
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+
+    const [call] = paywayMocks.createTransaction.mock.calls[0];
+    expect(call.continueSuccessUrl).toContain("https://app.example.com/book?tranId=");
+    vi.unstubAllEnvs();
+  });
+
   it("opens the checkout with a 10-minute lifetime — 5 minutes short of the 15-minute hold", async () => {
     paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
     paymentDb.create.mockResolvedValue({ id: BigInt(5) });

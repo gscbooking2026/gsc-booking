@@ -690,10 +690,28 @@ export function BookClient() {
           checkoutUrl: payment.checkoutUrl,
         });
         setStillConfirming(false);
-        // No hand-off of our own from here: `checkoutUrl` puts ABA's web
-        // checkout on screen as the Processing step (see the `step ===
-        // "payment"` branch below), and ABA's page does its own QR and its
-        // own hand-off into the ABA app.
+        // 05 — Processing: leave, and let ABA's checkout BE the screen.
+        //
+        // A top-level navigation, not an iframe. ABA's page hands off to the
+        // ABA app by navigating to `abamobilebank://`, and iOS only raises
+        // its "…wants to open…" prompt for a scheme reached from the TOP
+        // document — from a cross-origin subframe it is dropped silently,
+        // which is why the embedded version showed the QR but never the
+        // prompt. PayWay documents redirect/popup for exactly this reason
+        // and never iframe embedding.
+        //
+        // An https target needs no user activation, so running after this
+        // `await` is fine — unlike the `abamobilebank://` attempts that
+        // preceded it, which needed a gesture they could not have and were
+        // dropped anyway.
+        //
+        // This unloads the Mini App, taking the poll with it. That is what
+        // `continue_success_url` (-> /book?tranId=…) and the resume offer
+        // built on GET /api/customer/payments/open are for: the customer
+        // comes back to this screen and picks the payment up again.
+        if (payment.checkoutUrl) {
+          window.location.assign(payment.checkoutUrl);
+        }
         return;
       }
 
@@ -840,16 +858,18 @@ export function BookClient() {
     );
   }
 
-  // Reference: docs/screens "05 - Processing" — a bare full-page state (no
-  // header) shown while confirmBooking() is in flight (credits), or while an
-  // ABA checkout (`bookingCheckout`) is open or being polled, before either
-  // resolves into "booked" or falls back to the payment step with an error.
+  // docs/screens "05 - Processing" — a bare full-page state (no header).
+  //
+  // On the ABA path this screen is no longer ours at all: `confirmBooking`
+  // navigates the Mini App to ABA's own web checkout, so what the customer
+  // sees for 05 is ABA's page. What remains below is the interim frame
+  // before that navigation lands, and the real screen for the paths that
+  // have no checkout page — credits, and a resumed payment.
+  //
   // Credits skip the reference's "Ref: ABA-…" pill — that's a gateway
   // reference number from the ABA flow, which credits never have — but for
   // ABA we do have one, shown in the same mono treatment topup-sheet.tsx
-  // uses for its own `tranId`. The QR/deeplink render only when present,
-  // exactly as topup-sheet.tsx handles either being absent (a resumed
-  // checkout has neither — see `isResumedBookingCheckout`).
+  // uses for its own `tranId`.
   //
   // C3: unlike before this fix, this screen is never a dead end — a
   // `bookingCheckout` (i.e. this is the ABA flow, not a synchronous credits
@@ -858,36 +878,15 @@ export function BookClient() {
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
-    // 05 — Processing, as a bare full-page state: when ABA has given us a
-    // checkout page, this screen IS that page. We render none of the payment
-    // UI ourselves — no KHQR of our own, no spinner, no hand-off button, no
-    // header. ABA's web checkout owns the QR, the ABA-app hand-off and its
-    // own expiry, inside its own page, where every one of them works; the
-    // three attempts to reproduce that hand-off out here (scripted
-    // navigation, window.open, a tapped anchor) all died against Telegram's
-    // WebView.
+    // The interim and fallback state for the ABA path. `confirmBooking` has
+    // already sent the customer to ABA's own checkout (see the navigation
+    // above), so on that path this is what shows for the moment before the
+    // page unloads — and what shows if the navigation never lands.
     //
-    // Embeddable by measurement, not assumption: ABA's checkout responds with
-    // no `X-Frame-Options` and no `frame-ancestors` in its CSP.
-    //
-    // The poll effect above is keyed on `bookingCheckout`, not on what is
-    // rendered, so it keeps running behind this frame and still flips the
-    // screen to the receipt (or the credited state) the moment ABA confirms.
-    if (bookingCheckout?.checkoutUrl) {
-      return (
-        <iframe
-          src={bookingCheckout.checkoutUrl}
-          title="ABA PayWay checkout"
-          className="fixed inset-0 z-40 h-full w-full border-0 bg-white"
-        />
-      );
-    }
-
-    // Everything else still lands here: the synchronous credits submission,
-    // and a payment resumed from the server (C1/C3), which never carries a
-    // checkout page — that URL lived only in the component state the remount
-    // discarded, so there is nothing to embed and a confirming state is the
-    // honest thing to show.
+    // It is also the whole of the screen for the two cases that have no
+    // checkout page at all: the synchronous credits submission, and a payment
+    // resumed from the server (C1/C3), whose `checkoutUrl` died with the
+    // component state the remount discarded.
     const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
