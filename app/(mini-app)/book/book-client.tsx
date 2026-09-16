@@ -3,10 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode, Smartphone } from "lucide-react";
+import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
-import { isDefinitivePollFailure, isMobileTelegram } from "../_components/topup-sheet";
+import { isDefinitivePollFailure } from "../_components/topup-sheet";
+import { ABA_PAYMENT_OPTION, KhqrCode, OpenAbaAppLink } from "../_components/aba-checkout";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
@@ -44,7 +45,7 @@ const POLL_INTERVAL_MS = 3000;
  *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
  *  `court`) is captured into this one object at the moment the checkout
  *  starts (or is resumed), so neither has to reach back into wizard state
- *  that a resumed mount may no longer have. `checkoutQrUrl`/`abapayDeeplink`
+ *  that a resumed mount may no longer have. `qrString`/`abapayDeeplink`
  *  are absent on a resumed checkout — see `isResumedBookingCheckout` below,
  *  mirroring topup-sheet.tsx's `isResumed`. */
 type BookingCheckout = {
@@ -52,7 +53,7 @@ type BookingCheckout = {
   amount: number;
   bookingNo: string;
   court: string;
-  checkoutQrUrl?: string;
+  qrString?: string;
   abapayDeeplink?: string;
 };
 
@@ -669,17 +670,11 @@ export function BookClient() {
     setResumablePayment(null);
     try {
       if (paymentMethod === "aba") {
-        // Same mobile-vs-desktop detection topup-sheet.tsx uses for its own
-        // ABA checkout — deeplink hands off to the installed ABA app on the
-        // phone build, KHQR is the only option everywhere else.
-        const paymentOption = isMobileTelegram()
-          ? "abapay_khqr_deeplink"
-          : "abapay_khqr";
         const { booking, payment } = await customerPost<{
           booking: { id: string; no: string };
           payment: {
             tranId: string;
-            checkoutQrUrl?: string;
+            qrString?: string;
             abapayDeeplink?: string;
             expiresAt: string;
           };
@@ -687,23 +682,22 @@ export function BookClient() {
           ...selection,
           ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
           paymentMethod: "aba",
-          paymentOption,
+          paymentOption: ABA_PAYMENT_OPTION,
         });
         setBookingCheckout({
           tranId: payment.tranId,
           amount: payable,
           bookingNo: booking.no,
           court: selectedCourt.code,
-          checkoutQrUrl: payment.checkoutQrUrl,
+          qrString: payment.qrString,
           abapayDeeplink: payment.abapayDeeplink,
         });
         setStillConfirming(false);
-        // On the phone build, ABA's own app is the primary flow — hand off
-        // immediately rather than making the customer tap a second button.
-        // The QR (if ABA also returned one) stays as a fallback below.
-        if (paymentOption === "abapay_khqr_deeplink" && payment.abapayDeeplink) {
-          window.location.assign(payment.abapayDeeplink);
-        }
+        // Deliberately no automatic hand-off into the ABA app here: this runs
+        // after an `await`, so it carries no user activation and a scripted
+        // navigation to ABA's `abamobilebank://` scheme is dropped silently.
+        // The customer taps `OpenAbaAppLink` below instead, with the QR as
+        // the fallback.
         return;
       }
 
@@ -871,7 +865,7 @@ export function BookClient() {
     const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
     const isResumedBookingCheckout =
       bookingCheckout != null &&
-      !bookingCheckout.checkoutQrUrl &&
+      !bookingCheckout.qrString &&
       !bookingCheckout.abapayDeeplink;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
@@ -884,16 +878,8 @@ export function BookClient() {
             <ChevronLeft className="h-4 w-4 text-[#16151F]" />
           </button>
         ) : null}
-        {bookingCheckout?.checkoutQrUrl ? (
-          // ABA's checkout QR is a remote image on their domain, not one
-          // next.config.ts allows through next/image's optimizer — same
-          // reason topup-sheet.tsx renders it as a bare <img>.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={bookingCheckout.checkoutQrUrl}
-            alt="ABA KHQR code"
-            className="card-shadow h-56 w-56 rounded-2xl border border-[#E1DDD3] bg-white p-2"
-          />
+        {bookingCheckout?.qrString ? (
+          <KhqrCode qrString={bookingCheckout.qrString} />
         ) : (
           <svg
             viewBox="0 0 100 100"
@@ -959,16 +945,10 @@ export function BookClient() {
         </p>
 
         {bookingCheckout?.abapayDeeplink ? (
-          <button
-            onClick={() => {
-              haptic();
-              window.location.assign(bookingCheckout.abapayDeeplink!);
-            }}
-            className="brand-gradient-bg mt-5 flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
-          >
-            <Smartphone className="h-4 w-4" />
-            Open ABA app to pay
-          </button>
+          <OpenAbaAppLink
+            deeplink={bookingCheckout.abapayDeeplink}
+            className="mt-5 w-full max-w-xs"
+          />
         ) : null}
 
         {bookingCheckout ? (

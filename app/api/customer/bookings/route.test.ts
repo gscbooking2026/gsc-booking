@@ -115,11 +115,13 @@ describe("POST /api/customer/bookings — ABA path", () => {
       tranId: "GSC-260915-TESTMOCK",
       amount: 20,
       expiresAt: new Date("2026-09-15T12:10:00.000Z"),
-      checkoutQrUrl: "https://qr",
-      abapayDeeplink: undefined,
+      qrString: "00020101021230510016abaakhppxxx@abaa",
+      abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
     });
 
-    const res = await post(bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr" }));
+    const res = await post(
+      bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr_deeplink" }),
+    );
     const body = await res.json();
 
     expect(res.status).toBe(201);
@@ -130,17 +132,50 @@ describe("POST /api/customer/bookings — ABA path", () => {
     );
     expect(createBookingPaymentMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: BigInt(101) }),
-      { paymentOption: "abapay_khqr" },
+      { paymentOption: "abapay_khqr_deeplink" },
       BigInt(42),
     );
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
       payment: {
         tranId: "GSC-260915-TESTMOCK",
-        checkoutQrUrl: "https://qr",
+        qrString: "00020101021230510016abaakhppxxx@abaa",
+        abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
     });
+  });
+
+  /* The Mini App draws the KHQR itself from `qr_string`. PayWay's
+   * `checkout_qr_url` is a text/html checkout PAGE, not an image — putting it
+   * in an <img> renders nothing, which is exactly the bug this replaced. The
+   * route must therefore carry `qrString`, and must not resurrect
+   * `checkoutQrUrl` as the thing the client draws. */
+  it("returns qrString for the client to render, never checkoutQrUrl", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101),
+      no: "GSC-0001",
+      status: "pending",
+      subTotal: 20,
+      discountTotal: 0,
+      total: 20,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-1",
+      amount: 20,
+      expiresAt: new Date("2026-09-15T12:10:00.000Z"),
+      qrString: "00020101021230510016abaakhppxxx@abaa",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
+      abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
+    });
+
+    const res = await post(
+      bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr_deeplink" }),
+    );
+    const body = await res.json();
+
+    expect(body.payment.qrString).toBe("00020101021230510016abaakhppxxx@abaa");
+    expect(body.payment).not.toHaveProperty("checkoutQrUrl");
   });
 
   it("never lets the client set an amount — createBookingPayment is called with the booking, not a client-supplied number", async () => {
