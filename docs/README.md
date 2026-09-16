@@ -38,13 +38,14 @@ grand-sport-centers-nextjs/
     │                               files in this folder link to it — keep
     │                               them in the same directory to render)
     ├── logo-mark.png, photo-*.jpg  — real brand assets used in the mockups
-    ├── customer-01-home.html/png            (Premium Pass)
-    ├── customer-02-booking.html/png
-    ├── customer-03-payment-method.html/png
-    ├── customer-04-payment-processing.html/png
-    ├── customer-05-booking-confirmed.html/png
-    ├── customer-06-my-bookings.html/png
-    ├── customer-07-credit-topup.html/png
+    ├── GSC Mini App - Booking Flow.html     — ALL 7 customer screens in one
+    │     prototype: 01 Home → 02 Book a Court → 03 Duration & Courts →
+    │     04 Payment Method → 05 Processing → 06 Booked → 07 My Bookings.
+    │     (There are no per-screen customer-*.html files; this one file is
+    │     the customer mockup. 05 Processing is documented in DESIGN.md but
+    │     is NOT built from this mockup — it is ABA's own web checkout in a
+    │     bare full-page iframe. See "Processing" in DESIGN.md.)
+    ├── Final - GSC Mini App - Full Flow-selection (6).png  — flow diagram
     ├── admin-01-login.html/png              (Premium Pass)
     ├── admin-02-live-courts.html/png
     ├── admin-03-bookings.html/png

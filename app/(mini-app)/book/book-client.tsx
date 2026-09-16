@@ -7,7 +7,7 @@ import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-re
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
-import { ABA_PAYMENT_OPTION, KhqrCode, OpenAbaAppLink } from "../_components/aba-checkout";
+import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
@@ -45,15 +45,14 @@ const POLL_INTERVAL_MS = 3000;
  *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
  *  `court`) is captured into this one object at the moment the checkout
  *  starts (or is resumed), so neither has to reach back into wizard state
- *  that a resumed mount may no longer have. `qrString`/`checkoutUrl`
- *  are absent on a resumed checkout — see `isResumedBookingCheckout` below,
+ *  that a resumed mount may no longer have. `checkoutUrl` is absent on a
+ *  resumed checkout — see `isResumedBookingCheckout` below,
  *  mirroring topup-sheet.tsx's `isResumed`. */
 type BookingCheckout = {
   tranId: string;
   amount: number;
   bookingNo: string;
   court: string;
-  qrString?: string;
   checkoutUrl?: string;
 };
 
@@ -674,7 +673,6 @@ export function BookClient() {
           booking: { id: string; no: string };
           payment: {
             tranId: string;
-            qrString?: string;
             checkoutUrl?: string;
             expiresAt: string;
           };
@@ -689,14 +687,13 @@ export function BookClient() {
           amount: payable,
           bookingNo: booking.no,
           court: selectedCourt.code,
-          qrString: payment.qrString,
           checkoutUrl: payment.checkoutUrl,
         });
         setStillConfirming(false);
-        // Deliberately no automatic hand-off into the ABA app here: Telegram
-        // only honours `openLink` from a real tap, and this runs after an
-        // `await`. The customer taps `OpenAbaAppLink` below instead, with the
-        // QR standing as the fallback that always works.
+        // No hand-off of our own from here: `checkoutUrl` puts ABA's web
+        // checkout on screen as the Processing step (see the `step ===
+        // "payment"` branch below), and ABA's page does its own QR and its
+        // own hand-off into the ABA app.
         return;
       }
 
@@ -861,11 +858,37 @@ export function BookClient() {
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
+    // 05 — Processing, as a bare full-page state: when ABA has given us a
+    // checkout page, this screen IS that page. We render none of the payment
+    // UI ourselves — no KHQR of our own, no spinner, no hand-off button, no
+    // header. ABA's web checkout owns the QR, the ABA-app hand-off and its
+    // own expiry, inside its own page, where every one of them works; the
+    // three attempts to reproduce that hand-off out here (scripted
+    // navigation, window.open, a tapped anchor) all died against Telegram's
+    // WebView.
+    //
+    // Embeddable by measurement, not assumption: ABA's checkout responds with
+    // no `X-Frame-Options` and no `frame-ancestors` in its CSP.
+    //
+    // The poll effect above is keyed on `bookingCheckout`, not on what is
+    // rendered, so it keeps running behind this frame and still flips the
+    // screen to the receipt (or the credited state) the moment ABA confirms.
+    if (bookingCheckout?.checkoutUrl) {
+      return (
+        <iframe
+          src={bookingCheckout.checkoutUrl}
+          title="ABA PayWay checkout"
+          className="fixed inset-0 z-40 h-full w-full border-0 bg-white"
+        />
+      );
+    }
+
+    // Everything else still lands here: the synchronous credits submission,
+    // and a payment resumed from the server (C1/C3), which never carries a
+    // checkout page — that URL lived only in the component state the remount
+    // discarded, so there is nothing to embed and a confirming state is the
+    // honest thing to show.
     const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
-    const isResumedBookingCheckout =
-      bookingCheckout != null &&
-      !bookingCheckout.qrString &&
-      !bookingCheckout.checkoutUrl;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
         {bookingCheckout ? (
@@ -877,34 +900,30 @@ export function BookClient() {
             <ChevronLeft className="h-4 w-4 text-[#16151F]" />
           </button>
         ) : null}
-        {bookingCheckout?.qrString ? (
-          <KhqrCode qrString={bookingCheckout.qrString} />
-        ) : (
-          <svg
-            viewBox="0 0 100 100"
-            className="h-16 w-16 animate-spin"
-            style={{ animationDuration: "0.9s" }}
-          >
-            <circle
-              cx="50"
-              cy="50"
-              r="42"
-              fill="none"
-              stroke="#E4E1F5"
-              strokeWidth="8"
-            />
-            <circle
-              cx="50"
-              cy="50"
-              r="42"
-              fill="none"
-              stroke="#1E3FBF"
-              strokeWidth="8"
-              strokeLinecap="round"
-              strokeDasharray="66 264"
-            />
-          </svg>
-        )}
+        <svg
+          viewBox="0 0 100 100"
+          className="h-16 w-16 animate-spin"
+          style={{ animationDuration: "0.9s" }}
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r="42"
+            fill="none"
+            stroke="#E4E1F5"
+            strokeWidth="8"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r="42"
+            fill="none"
+            stroke="#1E3FBF"
+            strokeWidth="8"
+            strokeLinecap="round"
+            strokeDasharray="66 264"
+          />
+        </svg>
         <h1
           className="mt-6 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
           style={{ fontFamily: "var(--font-display)" }}
@@ -920,18 +939,10 @@ export function BookClient() {
                 itself.
               </>
             ) : bookingCheckout ? (
-              isResumedBookingCheckout ? (
-                <>
-                  We&apos;re still confirming your payment with the bank.
-                  This screen updates by itself once ABA confirms.
-                </>
-              ) : (
-                <>
-                  Pay ${bookingCheckout.amount.toFixed(2)} with any
-                  KHQR-enabled bank app. This screen updates by itself once
-                  ABA confirms — no need to refresh.
-                </>
-              )
+              <>
+                We&apos;re still confirming your payment with the bank.
+                This screen updates by itself once ABA confirms.
+              </>
             ) : (
               <>Starting your ABA PayWay checkout…</>
             )
@@ -942,13 +953,6 @@ export function BookClient() {
             </>
           )}
         </p>
-
-        {bookingCheckout?.checkoutUrl ? (
-          <OpenAbaAppLink
-            checkoutUrl={bookingCheckout.checkoutUrl}
-            className="mt-5 w-full max-w-xs"
-          />
-        ) : null}
 
         {bookingCheckout ? (
           <p className="mt-4 font-mono text-[11px] text-[#8A8598]">
