@@ -38,15 +38,33 @@ export function formatReqTime(now: Date = new Date()): string {
  * rejects a mismatch, so reordering this array breaks every transaction.
  */
 export const CREATE_TRANSACTION_HASH_ORDER = [
-  "req_time", "merchant_id", "tran_id", "amount", "items", "ctid",
-  "firstname", "lastname", "email", "phone", "type", "payment_option",
-  "return_url", "cancel_url", "continue_success_url", "return_deeplink",
-  "currency", "custom_fields", "return_params", "lifetime",
+  "req_time",
+  "merchant_id",
+  "tran_id",
+  "amount",
+  "items",
+  "ctid",
+  "firstname",
+  "lastname",
+  "email",
+  "phone",
+  "type",
+  "payment_option",
+  "return_url",
+  "cancel_url",
+  "continue_success_url",
+  "return_deeplink",
+  "currency",
+  "custom_fields",
+  "return_params",
+  "lifetime",
 ] as const;
 
 /** check-transaction-2 and transaction-detail hash only these three. */
 export const CHECK_TRANSACTION_HASH_ORDER = [
-  "req_time", "merchant_id", "tran_id",
+  "req_time",
+  "merchant_id",
+  "tran_id",
 ] as const;
 
 /**
@@ -67,8 +85,15 @@ export function hashFields(
 }
 
 export type PaywayStatus =
-  | "approved" | "created" | "pending" | "declined"
-  | "refunded" | "cancelled" | "wrong-hash" | "not-found" | "error";
+  | "approved"
+  | "created"
+  | "pending"
+  | "declined"
+  | "refunded"
+  | "cancelled"
+  | "wrong-hash"
+  | "not-found"
+  | "error";
 
 /**
  * PayWay's payment_status_code, per their documented table.
@@ -78,19 +103,29 @@ export type PaywayStatus =
  * predicate that decides whether money moves, and it should be impossible to
  * get subtly wrong by comparing against a misspelled string.
  */
-export function mapStatusCode(
-  code: number | null | undefined,
-): { status: PaywayStatus; isApproved: boolean } {
+export function mapStatusCode(code: number | null | undefined): {
+  status: PaywayStatus;
+  isApproved: boolean;
+} {
   switch (code) {
-    case 0: return { status: "approved", isApproved: true };
-    case 1: return { status: "created", isApproved: false };
-    case 2: return { status: "pending", isApproved: false };
-    case 3: return { status: "declined", isApproved: false };
-    case 4: return { status: "refunded", isApproved: false };
-    case 5: return { status: "wrong-hash", isApproved: false };
-    case 6: return { status: "not-found", isApproved: false };
-    case 7: return { status: "cancelled", isApproved: false };
-    default: return { status: "error", isApproved: false };
+    case 0:
+      return { status: "approved", isApproved: true };
+    case 1:
+      return { status: "created", isApproved: false };
+    case 2:
+      return { status: "pending", isApproved: false };
+    case 3:
+      return { status: "declined", isApproved: false };
+    case 4:
+      return { status: "refunded", isApproved: false };
+    case 5:
+      return { status: "wrong-hash", isApproved: false };
+    case 6:
+      return { status: "not-found", isApproved: false };
+    case 7:
+      return { status: "cancelled", isApproved: false };
+    default:
+      return { status: "error", isApproved: false };
   }
 }
 
@@ -147,7 +182,11 @@ export function generateTranId(now: Date = new Date()): string {
  * a caller must not treat those as proof of rejection.
  */
 export class PaywayError extends Error {
-  constructor(message: string, readonly code?: string, readonly definitive = false) {
+  constructor(
+    message: string,
+    readonly code?: string,
+    readonly definitive = false,
+  ) {
     super(message);
     this.name = "PaywayError";
   }
@@ -180,17 +219,26 @@ export function paywayConfig(): PaywayConfig {
 
   const missing = Object.entries(config)
     .filter(([, value]) => !value)
-    .map(([key]) => `ABA_PAYWAY_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`);
+    .map(
+      ([key]) =>
+        `ABA_PAYWAY_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`,
+    );
 
   if (missing.length > 0) {
-    throw new PaywayError(`ABA PayWay is not configured: missing ${missing.join(", ")}`);
+    throw new PaywayError(
+      `ABA PayWay is not configured: missing ${missing.join(", ")}`,
+    );
   }
 
   return config as PaywayConfig;
 }
 
 /** Posts a field record as multipart form-data and parses the JSON reply. */
-async function postForm(path: string, fields: Record<string, string>, baseUrl: string) {
+async function postForm(
+  path: string,
+  fields: Record<string, string>,
+  baseUrl: string,
+) {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
 
@@ -265,7 +313,11 @@ export async function createTransaction(
     email: input.email ?? "",
   };
 
-  fields.hash = hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, config.apiKey);
+  fields.hash = hashFields(
+    fields,
+    CREATE_TRANSACTION_HASH_ORDER,
+    config.apiKey,
+  );
 
   const body = await postForm("purchase", fields, config.baseUrl);
   const status = (body.status ?? {}) as { code?: string; message?: string };
@@ -273,13 +325,17 @@ export async function createTransaction(
   if (status.code && status.code !== "00" && status.code !== "0") {
     // A parsed JSON body with an explicit non-OK code is ABA on record
     // refusing the request — the one case a caller can treat as final.
-    throw new PaywayError(status.message ?? "PayWay rejected the transaction", status.code, true);
+    throw new PaywayError(
+      status.message ?? "PayWay rejected the transaction",
+      status.code,
+      true,
+    );
   }
 
   return {
     statusCode: status.code ?? "0",
     message: status.message ?? "",
-    qrString: body.qrString as string | undefined,
+    qrString: body.qr_string as string | undefined,
     checkoutQrUrl: body.checkout_qr_url as string | undefined,
     abapayDeeplink: body.abapay_deeplink as string | undefined,
   };
@@ -292,7 +348,9 @@ export type PaywayCheckResult = {
   raw: unknown;
 };
 
-export async function checkTransaction(tranId: string): Promise<PaywayCheckResult> {
+export async function checkTransaction(
+  tranId: string,
+): Promise<PaywayCheckResult> {
   const config = paywayConfig();
   const fields: Record<string, string> = {
     req_time: formatReqTime(),
