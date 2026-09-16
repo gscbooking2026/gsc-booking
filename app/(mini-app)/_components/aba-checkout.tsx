@@ -56,29 +56,28 @@ export function KhqrCode({ qrString }: { qrString: string }) {
 }
 
 /**
- * The hand-off into the ABA app.
+ * The hand-off into the ABA app, over the embedded checkout.
  *
- * It opens ABA's own hosted checkout page — the https `checkout_qr_url` —
- * NOT the `abapay_deeplink` the response also carries. That deeplink is a
- * custom scheme (`abamobilebank://ababank.com?…`), and Telegram's WebView
- * drops a custom scheme however it is presented: by `window.location`, by
- * `window.open`, and by a tapped anchor, all three tried on-device.
+ * Three links in a chain, each one because the shorter version does not work:
  *
- * The https page escapes that entirely. `openExternal` hands it to Telegram's
- * `openLink`, which opens it in an ordinary browser, and ABA's page — which
- * carries the `abamobilebank://` scheme and a store fallback of its own —
- * fires the hand-off from a context where schemes actually work. The problem
- * is delegated to the party whose job it is.
+ *  1. It opens `/pay/open?tranId=…`, an https page of ours, NOT ABA's
+ *     `abamobilebank://` deeplink directly. Telegram's WebView drops a custom
+ *     scheme however it is fired from in here — scripted navigation,
+ *     `window.open`, and a tapped anchor were each tried on-device.
+ *  2. It goes through `openExternal` (Telegram's `openLink`), so that page
+ *     opens in a real browser instead of this WebView. Only a TOP-LEVEL
+ *     document in an ordinary browser can raise the OS "…wants to open…"
+ *     prompt — which is also why ABA's own page, sitting in the iframe behind
+ *     this button, cannot raise it either.
+ *  3. That page then fires the scheme, where it finally works.
  *
- * `checkoutUrl` is absent on a resumed checkout (it lives only in component
- * state), and ABA expires the page ~180s after checkout, so this is an
- * accelerator and never the only way to pay: the KHQR above always stands.
+ * An absolute URL, because `openLink` requires one.
  */
 export function OpenAbaAppLink({
-  checkoutUrl,
+  tranId,
   className = "",
 }: {
-  checkoutUrl: string;
+  tranId: string;
   className?: string;
 }) {
   return (
@@ -86,7 +85,7 @@ export function OpenAbaAppLink({
       type="button"
       onClick={() => {
         haptic();
-        openExternal(checkoutUrl);
+        openExternal(`${window.location.origin}/pay/open?tranId=${encodeURIComponent(tranId)}`);
       }}
       className={`brand-gradient-bg flex min-h-11 items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white ${className}`}
     >

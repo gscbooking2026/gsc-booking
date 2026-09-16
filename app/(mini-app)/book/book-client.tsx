@@ -7,7 +7,7 @@ import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-re
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
-import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
+import { ABA_PAYMENT_OPTION, OpenAbaAppLink } from "../_components/aba-checkout";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
@@ -878,11 +878,25 @@ export function BookClient() {
     // the moment ABA confirms, with no return trip to survive.
     if (bookingCheckout?.checkoutUrl) {
       return (
-        <iframe
-          src={bookingCheckout.checkoutUrl}
-          title="ABA PayWay checkout"
-          className="fixed inset-0 z-40 h-full w-full border-0 bg-white"
-        />
+        <div className="fixed inset-0 z-40 bg-white">
+          <iframe
+            src={bookingCheckout.checkoutUrl}
+            title="ABA PayWay checkout"
+            className="h-full w-full border-0"
+          />
+          {/* The one thing ABA's page cannot do from inside this frame. It
+           *  sits over the frame rather than replacing any of it: the QR
+           *  behind it stays the path that always works, and this is the
+           *  accelerator for a customer paying on the same phone, who cannot
+           *  scan their own screen. `pb-[env(safe-area-inset-bottom)]` keeps
+           *  it clear of the home indicator. */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <OpenAbaAppLink
+              tranId={bookingCheckout.tranId}
+              className="card-shadow-lg pointer-events-auto w-full max-w-xs"
+            />
+          </div>
+        </div>
       );
     }
 
