@@ -269,6 +269,39 @@ async function postForm(
   }
 }
 
+/**
+ * Where ABA sends the payer back to once they have paid in the ABA app.
+ *
+ * PayWay calls this `return_deeplink` and documents it as mandatory for
+ * mobile integration. It is base64 of `{ios_scheme, android_scheme}` — the
+ * field is shaped for native apps with a scheme each, but a Telegram Mini App
+ * is one destination on both platforms, so both carry the same `tg://` link.
+ *
+ * `tg://` rather than `https://t.me/…`: a custom scheme goes straight to the
+ * installed Telegram app, where a universal link can bounce through a browser
+ * first. ABA's own hand-off is `abamobilebank://`, so their app is plainly
+ * able to fire a scheme.
+ *
+ * With a Mini App short name this reopens the Mini App itself; without one the
+ * best available destination is the bot chat, and the customer taps the menu
+ * button to come back in. Returns undefined when no bot is configured at all —
+ * the payment still works, the customer just lands nowhere in particular, so
+ * this must never throw the way `paywayConfig` does.
+ */
+export function buildReturnDeeplink(): string | undefined {
+  const bot = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME;
+  if (!bot) return undefined;
+
+  const shortName = process.env.NEXT_PUBLIC_TELEGRAM_MINI_APP_SHORT_NAME;
+  const scheme = shortName
+    ? `tg://resolve?domain=${bot}&appname=${shortName}`
+    : `tg://resolve?domain=${bot}`;
+
+  return Buffer.from(
+    JSON.stringify({ ios_scheme: scheme, android_scheme: scheme }),
+  ).toString("base64");
+}
+
 export type CreateTransactionInput = {
   tranId: string;
   amount: number;
@@ -305,6 +338,11 @@ export async function createTransaction(
     return_url: Buffer.from(config.returnUrl).toString("base64"),
     cancel_url: input.cancelUrl,
     continue_success_url: input.continueSuccessUrl,
+    // Hashed in this same record (CREATE_TRANSACTION_HASH_ORDER already lists
+    // `return_deeplink` between continue_success_url and currency), so an
+    // unconfigured deployment hashes the empty string exactly as it did
+    // before this field was ever sent.
+    return_deeplink: buildReturnDeeplink() ?? "",
     currency: "USD",
     type: "purchase",
     lifetime: String(input.lifetimeMinutes),

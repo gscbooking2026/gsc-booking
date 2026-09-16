@@ -135,7 +135,9 @@ drive it, all read by `paywayConfig()` in `lib/payments/payway.ts`:
 | `ABA_PAYWAY_MERCHANT_ID` | PayWay merchant portal. |
 | `ABA_PAYWAY_API_KEY` | PayWay merchant portal — the HMAC-SHA512 secret every request and callback is signed with. Never log it, never expose it to the client. |
 | `ABA_PAYWAY_RETURN_URL` | Set by you: the publicly reachable URL PayWay pushes payment results to, i.e. this app's `/api/payments/aba/callback`. Sent to PayWay base64-encoded. |
-| `ABA_PAYWAY_CONTINUE_SUCCESS_URL` | Set by you: where the customer's browser lands after paying, i.e. this app's `/mini-app`. |
+| `ABA_PAYWAY_CONTINUE_SUCCESS_URL` | Set by you: the app's public origin. Booking checkouts append `/book?tranId=…` to it, so the customer lands on the one screen that offers to resume an unfinished payment. |
+| `NEXT_PUBLIC_TELEGRAM_BOT_USERNAME` | The bot the Mini App runs under, without the `@`. Used to build PayWay's `return_deeplink`, which is how the ABA app sends the payer back to Telegram after they pay. Unset means no return link — payments still work, the customer just isn't carried back. |
+| `NEXT_PUBLIC_TELEGRAM_MINI_APP_SHORT_NAME` | The Mini App's short name in BotFather — the last part of `https://t.me/<bot>/<short_name>`. With it, the return link reopens the Mini App itself (`tg://resolve?domain=<bot>&appname=<short_name>`); leave it blank and the return link reopens the bot chat instead, leaving the customer one menu-button tap from being back. |
 
 All five are required — `paywayConfig()` throws listing whichever are
 missing, and both the checkout and callback routes fail closed without them.
