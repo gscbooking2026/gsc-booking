@@ -362,15 +362,27 @@ export async function checkTransaction(
   const body = await postForm("check-transaction-2", fields, config.baseUrl);
   const data = (body.data ?? {}) as Record<string, unknown>;
 
-  // PayWay has shipped this figure under three different names across their API
-  // versions — the reference's own response type declares all of `total`,
-  // `amount` and `totalAmount` (payway.interface.ts:259-261) without committing
-  // to one. Reading a single name would make the amount guard in settlePayment
-  // reject every settlement the moment the sandbox uses a different one, which
-  // fails closed but fails *always*. Taking the first present name keeps the
-  // strictness that matters: if none of the three is reported, this stays
-  // undefined and `amountsAgree` refuses to settle.
-  const reportedAmount = data.total ?? data.amount ?? data.totalAmount;
+  // PayWay has shipped this figure under several names across their API
+  // versions — the reference's own response type declares `total`, `amount`
+  // and `totalAmount` (payway.interface.ts:259-261) without committing to one.
+  //
+  // `total_amount` is the name check-transaction-2 ACTUALLY returns, verified
+  // against a live approved sandbox payment. Its absence here was not
+  // cosmetic: `total` came back undefined, `amountsAgree` treats an absent
+  // amount as disagreement, and so every paid booking was refused settlement
+  // and sat `pending` while the Mini App polled its QR screen forever. Any
+  // name added here must be a *total*, never a partial — `refund_amount` and
+  // `discount_amount` ride along in the same object and must never be read as
+  // what was paid.
+  //
+  // Taking the first present name keeps the strictness that matters: if none
+  // is reported, this stays undefined and `amountsAgree` refuses to settle.
+  const reportedAmount =
+    data.total_amount ??
+    data.total ??
+    data.amount ??
+    data.totalAmount ??
+    data.payment_amount;
 
   const code = data.payment_status_code;
   return {

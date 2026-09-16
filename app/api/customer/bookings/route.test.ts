@@ -116,7 +116,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       amount: 20,
       expiresAt: new Date("2026-09-15T12:10:00.000Z"),
       qrString: "00020101021230510016abaakhppxxx@abaa",
-      abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
     });
 
     const res = await post(
@@ -140,7 +140,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       payment: {
         tranId: "GSC-260915-TESTMOCK",
         qrString: "00020101021230510016abaakhppxxx@abaa",
-        abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
+        checkoutUrl: "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
     });
@@ -148,10 +148,12 @@ describe("POST /api/customer/bookings — ABA path", () => {
 
   /* The Mini App draws the KHQR itself from `qr_string`. PayWay's
    * `checkout_qr_url` is a text/html checkout PAGE, not an image — putting it
-   * in an <img> renders nothing, which is exactly the bug this replaced. The
-   * route must therefore carry `qrString`, and must not resurrect
-   * `checkoutQrUrl` as the thing the client draws. */
-  it("returns qrString for the client to render, never checkoutQrUrl", async () => {
+   * in an <img> renders nothing, which is exactly the bug this replaced. It is
+   * still sent, but as `checkoutUrl`: a page to OPEN (Telegram's openLink), so
+   * ABA can fire its own `abamobilebank://` hand-off from a real browser. The
+   * rename is the guard — nothing downstream can mistake it for an image
+   * source again. */
+  it("sends the QR as qrString and the checkout page as checkoutUrl, never as checkoutQrUrl", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -175,6 +177,9 @@ describe("POST /api/customer/bookings — ABA path", () => {
     const body = await res.json();
 
     expect(body.payment.qrString).toBe("00020101021230510016abaakhppxxx@abaa");
+    expect(body.payment.checkoutUrl).toBe(
+      "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
+    );
     expect(body.payment).not.toHaveProperty("checkoutQrUrl");
   });
 

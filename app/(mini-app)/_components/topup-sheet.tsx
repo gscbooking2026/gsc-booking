@@ -29,7 +29,7 @@ type Checkout = {
   // a future reader would trust this field.
   credits: number | null;
   qrString?: string;
-  abapayDeeplink?: string;
+  checkoutQrUrl?: string;
 };
 
 type PollResult = {
@@ -306,11 +306,10 @@ export function TopUpSheet({
       });
       setCheckout(result);
       setStillConfirming(false);
-      // Deliberately no automatic hand-off into the ABA app: this runs after
-      // an `await`, so it carries no user activation and a scripted
-      // navigation to ABA's `abamobilebank://` scheme is dropped silently.
-      // The customer taps `OpenAbaAppLink` below instead, with the QR as the
-      // fallback.
+      // Deliberately no automatic hand-off into the ABA app: Telegram only
+      // honours `openLink` from a real tap, and this runs after an `await`.
+      // The customer taps `OpenAbaAppLink` below instead, with the QR
+      // standing as the fallback that always works.
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start the payment");
     } finally {
@@ -322,7 +321,7 @@ export function TopUpSheet({
   // carries a QR or deeplink — those lived only in the component state that
   // was lost, not in the payment row. Render a confirming state instead of a
   // blank QR slot for it, rather than treating "no QR" as an error.
-  const isResumed = checkout != null && !checkout.qrString && !checkout.abapayDeeplink;
+  const isResumed = checkout != null && !checkout.qrString && !checkout.checkoutQrUrl;
 
   return (
     <div
@@ -380,8 +379,8 @@ export function TopUpSheet({
             <div className="flex flex-col items-center gap-4">
               {checkout.qrString ? <KhqrCode qrString={checkout.qrString} /> : null}
 
-              {checkout.abapayDeeplink ? (
-                <OpenAbaAppLink deeplink={checkout.abapayDeeplink} className="w-full" />
+              {checkout.checkoutQrUrl ? (
+                <OpenAbaAppLink checkoutUrl={checkout.checkoutQrUrl} className="w-full" />
               ) : null}
 
               {/* Indeterminate poll indicator (globals.css's

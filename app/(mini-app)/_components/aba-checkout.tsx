@@ -3,7 +3,7 @@
 import { Smartphone } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
-import { haptic } from "../_lib/telegram";
+import { haptic, openExternal } from "../_lib/telegram";
 
 /**
  * The two things ABA hands back for a KHQR checkout, rendered the one way
@@ -58,33 +58,40 @@ export function KhqrCode({ qrString }: { qrString: string }) {
 /**
  * The hand-off into the ABA app.
  *
- * An anchor, not a button calling `window.location.assign()`. ABA's
- * `abapay_deeplink` is a custom URI scheme — `abamobilebank://ababank.com?…`,
- * not https — and a scripted navigation to an unknown scheme is dropped
- * silently by Telegram's WebView (and by iOS WKWebView generally). A real
- * anchor the customer taps carries genuine user activation, which is what
- * lets the OS hand the scheme to the installed app.
+ * It opens ABA's own hosted checkout page — the https `checkout_qr_url` —
+ * NOT the `abapay_deeplink` the response also carries. That deeplink is a
+ * custom scheme (`abamobilebank://ababank.com?…`), and Telegram's WebView
+ * drops a custom scheme however it is presented: by `window.location`, by
+ * `window.open`, and by a tapped anchor, all three tried on-device.
  *
- * For the same reason this is never fired automatically after a checkout
- * resolves: that code path runs after an `await`, so it has no user
- * activation left to spend and is blocked outright. The QR above is the
- * fallback whenever the hand-off does not land.
+ * The https page escapes that entirely. `openExternal` hands it to Telegram's
+ * `openLink`, which opens it in an ordinary browser, and ABA's page — which
+ * carries the `abamobilebank://` scheme and a store fallback of its own —
+ * fires the hand-off from a context where schemes actually work. The problem
+ * is delegated to the party whose job it is.
+ *
+ * `checkoutUrl` is absent on a resumed checkout (it lives only in component
+ * state), and ABA expires the page ~180s after checkout, so this is an
+ * accelerator and never the only way to pay: the KHQR above always stands.
  */
 export function OpenAbaAppLink({
-  deeplink,
+  checkoutUrl,
   className = "",
 }: {
-  deeplink: string;
+  checkoutUrl: string;
   className?: string;
 }) {
   return (
-    <a
-      href={deeplink}
-      onClick={() => haptic()}
+    <button
+      type="button"
+      onClick={() => {
+        haptic();
+        openExternal(checkoutUrl);
+      }}
       className={`brand-gradient-bg flex min-h-11 items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white ${className}`}
     >
       <Smartphone className="h-4 w-4" />
       Open ABA app to pay
-    </a>
+    </button>
   );
 }
