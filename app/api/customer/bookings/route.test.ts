@@ -133,7 +133,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
     );
     expect(createBookingPaymentMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: BigInt(101) }),
-      { paymentOption: "abapay_khqr_deeplink" },
+      { paymentOption: "abapay_khqr_deeplink", amount: 20 },
       BigInt(42),
     );
     expect(body).toEqual({

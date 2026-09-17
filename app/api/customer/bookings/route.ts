@@ -104,7 +104,9 @@ export async function POST(req: NextRequest) {
     if (paymentMethod === "aba" && booking.status === "pending") {
       const payment = await createBookingPayment(
         booking,
-        { paymentOption: paymentOption! },
+        // Task 6 replaces this with the actual bankDue from the waterfall;
+        // for now it preserves today's behaviour of charging the full total.
+        { paymentOption: paymentOption!, amount: Number(booking.total) },
         BigInt(session.customerId),
       );
       return NextResponse.json(

@@ -220,7 +220,12 @@ export const bookingPaymentInputSchema = z.object({
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]),
 });
 
-export type BookingPaymentInput = z.infer<typeof bookingPaymentInputSchema>;
+export type BookingPaymentInput = z.infer<typeof bookingPaymentInputSchema> & {
+  /** What to charge the bank — `bankDue`, not the booking total. A split
+   *  booking pays the rest from credit, and charging the total here would
+   *  take that part twice. */
+  amount: number;
+};
 
 type BookingForPayment = {
   id: bigint;
@@ -255,7 +260,7 @@ export async function createBookingPayment(
     throw new PaymentError("This payment method is currently unavailable. Please try again later.", 500);
   }
 
-  const amount = Number(booking.total);
+  const amount = input.amount;
   const tranId = generateTranId();
   const expiresAt = new Date(Date.now() + BOOKING_PAYMENT_LIFETIME_MINUTES * 60_000);
 

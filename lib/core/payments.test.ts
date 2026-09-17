@@ -711,7 +711,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
 
     const pending = createBookingPayment(
       bookingForPayment(),
-      { paymentOption: "abapay_khqr" },
+      { paymentOption: "abapay_khqr", amount: 35 },
       BigInt(7),
     );
 
@@ -753,7 +753,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
@@ -772,7 +772,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     expect(call.continueSuccessUrl).toContain("https://app.example.com/book?tranId=");
@@ -788,7 +788,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     expect(paywayMocks.createTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ lifetimeMinutes: 10 }),
@@ -803,7 +803,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     );
 
     await expect(
-      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7)),
+      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
     expect(paymentDb.updateMany).not.toHaveBeenCalled();
@@ -817,7 +817,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     );
 
     await expect(
-      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7)),
+      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
     expect(paymentDb.updateMany).toHaveBeenCalledWith({
@@ -839,7 +839,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/abc123",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     expect(paymentDb.update).toHaveBeenCalledWith({
       where: { id: BigInt(5) },
@@ -864,7 +864,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
 
     const result = await createBookingPayment(
       bookingForPayment(),
-      { paymentOption: "abapay_khqr" },
+      { paymentOption: "abapay_khqr", amount: 35 },
       BigInt(7),
     );
 
@@ -880,10 +880,36 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const writeData = paymentDb.create.mock.calls[0][0].data;
     expect(writeData.creditsGranted).toBeNull();
+  });
+
+  /* A split booking pays part by credit, so the checkout must be opened for
+   * the remainder alone. Charging the full total here would take the credit
+   * portion twice — and, because refundAmountForCancellation sums the credit
+   * debit and the confirmed payment, would refund more than was ever taken. */
+  it("charges the amount it is given, not the booking total", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/x",
+    });
+
+    // total 35, but only 9 is owed to the bank.
+    await createBookingPayment(
+      bookingForPayment(),
+      { paymentOption: "abapay_khqr", amount: 9 },
+      BigInt(7),
+    );
+
+    expect(paymentDb.create.mock.calls[0][0].data.amount).toBe(9);
+    expect(paywayMocks.createTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 9 }),
+    );
   });
 });
 
