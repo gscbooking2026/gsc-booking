@@ -133,6 +133,8 @@ const {
   settlePayment,
   RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES,
   PaymentError,
+  CREDITED_ACTION_HOLD_EXPIRED,
+  CREDITED_ACTION_BALANCE_SPENT,
 } = await import("./payments");
 
 function resetMocks() {
@@ -267,6 +269,7 @@ describe("settlePayment — the conditional claim", () => {
       reason: "already-settled",
       status: "confirmed",
       settledAs: "topup",
+      creditedReason: null,
     });
   });
 
@@ -325,6 +328,7 @@ describe("settlePayment — the conditional claim", () => {
       reason: "settled",
       status: "confirmed",
       settledAs: "booking",
+      creditedReason: null,
     });
   });
 
@@ -357,11 +361,18 @@ describe("settlePayment — the conditional claim", () => {
       37.5,
       expect.objectContaining({ action: expect.stringContaining("hold expired") }),
     );
+    // Two different things now reach the customer's "you've been credited"
+    // screen, and they are not interchangeable: this one really is the hold
+    // lapsing. The other (below) is the balance being spent by a booking that
+    // settled first, where the hold had NOT lapsed and the customer's credits
+    // were never taken. Telling the second story with the first one's words
+    // states something untrue about the customer's own money.
     expect(result).toEqual({
       settled: true,
       reason: "settled",
       status: "confirmed",
       settledAs: "credit",
+      creditedReason: "hold-expired",
     });
   });
 
@@ -447,6 +458,7 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
         reason: "already-settled",
         status: "confirmed",
         settledAs: "booking",
+        creditedReason: null,
       });
       expect(creditHistoryLogDb.findFirst).toHaveBeenCalledWith({
         where: { paymentId: BigInt(1) },
@@ -457,11 +469,56 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
       paymentDb.findUnique.mockResolvedValue(
         basePayment({ purpose: "booking", status: "confirmed", creditsGranted: null, bookingId: BigInt(9) }),
       );
-      creditHistoryLogDb.findFirst.mockResolvedValue({ id: BigInt(500), paymentId: BigInt(1) });
+      creditHistoryLogDb.findFirst.mockResolvedValue({
+        id: BigInt(500),
+        paymentId: BigInt(1),
+        action: CREDITED_ACTION_HOLD_EXPIRED,
+      });
 
       const result = await settlePayment("TP-1");
 
       expect(result.settledAs).toBe("credit");
+      expect(result.creditedReason).toBe("hold-expired");
+    });
+
+    it("re-derives the balance-spent reason from the ledger row's action, not the hold-expired one", async () => {
+      // The two branches write distinct `action` strings and that is the only
+      // durable trace of which one ran, so a poll that arrives after the fact
+      // reads the reason back from there rather than assuming the commoner
+      // case.
+      paymentDb.findUnique.mockResolvedValue(
+        basePayment({ purpose: "booking", status: "confirmed", creditsGranted: null, bookingId: BigInt(9) }),
+      );
+      creditHistoryLogDb.findFirst.mockResolvedValue({
+        id: BigInt(500),
+        paymentId: BigInt(1),
+        action: CREDITED_ACTION_BALANCE_SPENT,
+      });
+
+      const result = await settlePayment("TP-1");
+
+      expect(result.settledAs).toBe("credit");
+      expect(result.creditedReason).toBe("balance-spent");
+    });
+
+    it("reports a null reason, not a guessed one, for a ledger row whose action it doesn't recognise", async () => {
+      // A row written by some future path, or by staff. "credited" is still
+      // true and still the right screen; the cause is not known, so nothing is
+      // asserted about it and the screen falls back to copy that claims no
+      // cause.
+      paymentDb.findUnique.mockResolvedValue(
+        basePayment({ purpose: "booking", status: "confirmed", creditsGranted: null, bookingId: BigInt(9) }),
+      );
+      creditHistoryLogDb.findFirst.mockResolvedValue({
+        id: BigInt(500),
+        paymentId: BigInt(1),
+        action: "Manual adjustment by staff",
+      });
+
+      const result = await settlePayment("TP-1");
+
+      expect(result.settledAs).toBe("credit");
+      expect(result.creditedReason).toBeNull();
     });
 
     it("never queries creditHistoryLog for a payment that isn't confirmed", async () => {
@@ -486,7 +543,11 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
         purpose: "booking",
         status: "confirmed",
       });
-      txCreditHistoryLog.findFirst.mockResolvedValue({ id: BigInt(501), paymentId: BigInt(1) });
+      txCreditHistoryLog.findFirst.mockResolvedValue({
+        id: BigInt(501),
+        paymentId: BigInt(1),
+        action: CREDITED_ACTION_BALANCE_SPENT,
+      });
 
       const result = await settlePayment("TP-1");
 
@@ -495,6 +556,7 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
         reason: "already-settled",
         status: "confirmed",
         settledAs: "credit",
+        creditedReason: "balance-spent",
       });
       expect(txCreditHistoryLog.findFirst).toHaveBeenCalledWith({ where: { paymentId: BigInt(1) } });
       // The top-level client is never used for this — only the tx client.
@@ -544,6 +606,7 @@ describe("settlePayment — a split booking", () => {
       reason: "settled",
       status: "confirmed",
       settledAs: "booking",
+      creditedReason: null,
     });
     // The real debitCustomerCreditTx's balance guard — proves the credit
     // *allocation's* amount (15) was debited, not the payment's bank amount
@@ -584,6 +647,7 @@ describe("settlePayment — a split booking", () => {
       reason: "settled",
       status: "confirmed",
       settledAs: "credit",
+      creditedReason: "balance-spent",
     });
     // The claim this branch made moments earlier is undone — left pending
     // with an already-past hold, not confirmed, so the court isn't handed
@@ -666,6 +730,7 @@ describe("settlePayment — early exits never reach the transaction", () => {
       reason: "not-approved",
       status: "declined",
       settledAs: null,
+      creditedReason: null,
     });
   });
 
@@ -688,6 +753,7 @@ describe("settlePayment — early exits never reach the transaction", () => {
       reason: "amount-mismatch",
       status: "pending",
       settledAs: null,
+      creditedReason: null,
     });
   });
 });
@@ -732,7 +798,13 @@ describe("settlePayment — the detail fetch is an audit field, not a gate", () 
 
     const result = await settlePayment("TP-1");
 
-    expect(result).toEqual({ settled: true, reason: "settled", status: "confirmed", settledAs: "topup" });
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "topup",
+      creditedReason: null,
+    });
     const writeData = txPayment.updateMany.mock.calls[0][0].data;
     expect(writeData).not.toHaveProperty("attributes");
   });

@@ -89,6 +89,72 @@ export function isTerminalBookingPaymentStatus(status: string): boolean {
   return status === "confirmed" || status === "failed";
 }
 
+/**
+ * Which figure the bold total row shows, and what it is called.
+ *
+ * The spec (docs/superpowers/specs/2026-09-17-split-payment-booking-design.md,
+ * UI section) is binding here: the bank amount belongs IN the total row, and
+ * when there is no bank half that row reads "Paid with credits". The card used
+ * to render "Credits applied −$15.00" and then a bold "Total $21.60" — the
+ * gross figure, the biggest number on screen, directly under the deduction it
+ * ignores. A customer reading that would not believe their credits had been
+ * applied at all. The bold row is the amount to pay NOW, always.
+ *
+ * Pure and exported so it can be pinned by a test: this repo's vitest runs a
+ * node environment with no jsdom and React components are not unit-tested, so
+ * the only way a UI money rule gets a test is to not live in the JSX.
+ */
+export function paymentTotalRow(
+  bankDue: number,
+  payable: number,
+): { label: string; amount: number } {
+  return bankDue > 0
+    ? { label: "Pay with ABA", amount: bankDue }
+    : { label: "Paid with credits", amount: payable };
+}
+
+/** Why a booking payment came back as credit — mirrors `CreditedReason` in
+ *  lib/core/payments.ts, which is where the value is decided. */
+export type CreditedReason = "hold-expired" | "balance-spent" | null;
+
+/**
+ * The words on the "you've been credited" screen, per reason.
+ *
+ * There are two ways to land here and they are not the same story:
+ *
+ *  - `hold-expired` — the hold really did lapse before the bank approved the
+ *    payment. The court was released; the money came back as credit.
+ *  - `balance-spent` — the hold was still perfectly valid. Another split
+ *    booking settled first and spent the balance this one had promised, so
+ *    this booking was released rather than handing over a court for less than
+ *    it cost. The customer's credits were NEVER taken. Telling them a hold
+ *    expired is simply untrue about their own money, and it buries the thing
+ *    they would most want to know.
+ *  - `null` — credited for a cause this client doesn't recognise. Say what
+ *    happened and assert no cause; never guess one.
+ */
+export function creditedScreenCopy(reason: CreditedReason): {
+  body: string;
+  detail: { label: string; value: string } | null;
+} {
+  if (reason === "hold-expired") {
+    return {
+      body: "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
+      detail: { label: "Reason", value: "Hold expired before payment confirmed" },
+    };
+  }
+  if (reason === "balance-spent") {
+    return {
+      body: "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
+      detail: { label: "Your credits", value: "Not taken — still in your balance" },
+    };
+  }
+  return {
+    body: "We couldn't put this payment towards that booking, so we credited your account instead. This court wasn't booked.",
+    detail: null,
+  };
+}
+
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
  *  reused by both court and payment-method selection. */
 function RadioDot({ selected }: { selected: boolean }) {
@@ -237,10 +303,15 @@ export function BookClient() {
     creditApplied: number;
   } | null>(null);
   // C2: the other outcome a "confirmed" ABA booking payment can resolve to —
-  // the hold lapsed before payment landed, so the court was released and the
-  // customer was credited instead. Deliberately carries no booking id or
-  // court code: there is no booking to show, per the fix's requirement.
-  const [creditedInfo, setCreditedInfo] = useState<{ amount: number } | null>(null);
+  // the customer was credited instead of booked. Deliberately carries no
+  // booking id or court code: there is no booking to show, per the fix's
+  // requirement. It DOES carry the reason: two different things land here
+  // (the hold lapsing, and the balance being spent by a booking that settled
+  // first) and only one of them involves a hold expiring at all.
+  const [creditedInfo, setCreditedInfo] = useState<{
+    amount: number;
+    reason: CreditedReason;
+  } | null>(null);
 
   // Resume-on-mount: the server, not this component's state, is the source of
   // truth for "do I have an unsettled booking payment?" The mobile checkout
@@ -308,17 +379,23 @@ export function BookClient() {
     if (!bookingCheckout) return;
     const timer = setInterval(async () => {
       try {
-        const res = await customerFetcher<{ status: string; settledAs: string | null }>(
-          `/api/customer/payments/${bookingCheckout.tranId}`,
-        );
+        const res = await customerFetcher<{
+          status: string;
+          settledAs: string | null;
+          creditedReason: CreditedReason;
+        }>(`/api/customer/payments/${bookingCheckout.tranId}`);
         if (isTerminalBookingPaymentStatus(res.status)) {
           clearInterval(timer);
           if (res.status === "confirmed" && res.settledAs === "credit") {
-            // C2: the hold lapsed before this payment landed — the court was
-            // released and the customer was credited instead. They do NOT
+            // C2: the customer was credited rather than booked. They do NOT
             // hold the court `bookingCheckout` was opened for; showing the
             // ordinary receipt here is exactly the bug this branch fixes.
-            setCreditedInfo({ amount: bookingCheckout.amount });
+            // `creditedReason` decides which of the two true stories the
+            // screen tells — it is never assumed.
+            setCreditedInfo({
+              amount: bookingCheckout.amount,
+              reason: res.creditedReason ?? null,
+            });
             setStep("credited");
             globalMutate("/api/customer/bookings");
             globalMutate("/api/customer/me");
@@ -816,6 +893,14 @@ export function BookClient() {
   const bankDue = appliedPromo
     ? appliedPromo.bankDue
     : Math.round((payable - creditApplied) * 100) / 100;
+  // The bold row of the summary card: what is actually due now, and what to
+  // call it. See `paymentTotalRow` above for why it is not the gross total.
+  const totalRow = paymentTotalRow(bankDue, payable);
+  // A court that was selected and has since vanished from the availability
+  // data SWR keeps revalidating. `courtId` survives; `selectedCourt` does
+  // not — and everything downstream (the card's figures, confirmBooking's own
+  // early return) quietly becomes a no-op. Surfaced rather than silent.
+  const courtGone = courtId != null && selectedCourt == null;
 
   if (step === "booked" && receipt) {
     return (
@@ -884,13 +969,15 @@ export function BookClient() {
   }
 
   // C2: the other outcome a "confirmed" booking payment can resolve to — the
-  // hold lapsed before the payment landed, the court was released, and the
-  // customer was credited instead. Deliberately styled close to the "booked"
-  // receipt above (same icon treatment, same headline/copy pattern, same
-  // summary-card component) but with different content — and, per the fix,
-  // no booking id or court code anywhere on it, since there is no booking to
-  // show.
+  // customer was credited instead of booked. Deliberately styled close to the
+  // "booked" receipt above (same icon treatment, same headline/copy pattern,
+  // same summary-card component) but with different content — and, per the
+  // fix, no booking id or court code anywhere on it, since there is no
+  // booking to show. The words come from `creditedScreenCopy`, which is
+  // pinned by tests, so neither case can drift into asserting the other's
+  // cause.
   if (step === "credited" && creditedInfo) {
+    const credited = creditedScreenCopy(creditedInfo.reason);
     return (
       <div className="flex min-h-screen flex-col justify-center py-10">
         <div className="flex flex-col items-center px-5 text-center">
@@ -903,15 +990,14 @@ export function BookClient() {
           >
             YOU&apos;VE BEEN <span className="brand-gradient-text">CREDITED</span>
           </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            That hold on the court lapsed before your payment was confirmed,
-            so we released it and credited your account instead.
-          </p>
+          <p className="mt-2 text-[13px] text-[#6B685F]">{credited.body}</p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
           <SummaryRow label="Credited to your balance" value={`$${creditedInfo.amount.toFixed(2)}`} />
-          <SummaryRow label="Reason" value="Hold expired before payment confirmed" />
+          {credited.detail ? (
+            <SummaryRow label={credited.detail.label} value={credited.detail.value} />
+          ) : null}
         </div>
 
         <div className="mt-6 px-5 pb-4">
@@ -1477,6 +1563,11 @@ export function BookClient() {
 
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+              {/* Branch first, above the money. It used to sit between the
+               *  split and the total, which broke the one thing the card has
+               *  to do: read as a single uninterrupted arithmetic — court fee,
+               *  less promo, less credits, equals what you pay now. */}
+              <SummaryRow label="Branch" value={branchName} />
               {selectedCourt ? (
                 <SummaryRow
                   label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
@@ -1501,23 +1592,30 @@ export function BookClient() {
                   </p>
                 </>
               ) : null}
-              {bankDue > 0 ? (
-                <SummaryRow label="Pay with ABA" value={`$${bankDue.toFixed(2)}`} />
-              ) : null}
-              <SummaryRow label="Branch" value={branchName} />
+              {/* The bold row IS the bank half when there is one — per the
+               *  spec, and because a gross "Total" sitting under a −$15.00
+               *  credits line reads as though the credits were never applied.
+               *  There is no separate "Pay with ABA" line above it: this is
+               *  that line. */}
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
-                  Total
+                  {totalRow.label}
                 </span>
                 <span
                   className="text-[22px] text-brand-blue"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
-                  ${payable.toFixed(2)}
+                  ${totalRow.amount.toFixed(2)}
                 </span>
               </div>
             </div>
           </section>
+
+          {courtGone ? (
+            <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
+              That court was just taken — go back and pick another.
+            </p>
+          ) : null}
 
           {error ? (
             <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
@@ -1536,8 +1634,17 @@ export function BookClient() {
               onClick={confirmBooking}
               // There's no method to choose any more, and no "insufficient
               // credits" state either — a short balance just produces a bank
-              // remainder, which the breakdown above already shows.
-              disabled={submitting}
+              // remainder, which the breakdown above already shows, and must
+              // never disable this button.
+              //
+              // `!selectedCourt` is a different thing entirely and does have
+              // to disable it. `selectedCourt` is derived from SWR
+              // availability data, so a revalidate-on-focus that drops the
+              // court leaves `courtId` set but `selectedCourt` null — and
+              // `confirmBooking` returns silently in that state. The button
+              // looked live, did nothing, and said nothing. The banner above
+              // says what happened.
+              disabled={submitting || !selectedCourt}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               Confirm booking

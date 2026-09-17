@@ -68,6 +68,13 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
     tranId,
     status: payment?.status ?? "unknown",
     settledAs: settleResult?.settledAs ?? null,
+    // The second axis: WHY a booking payment became credit. `settledAs`
+    // decides which screen the customer sees; both credit reasons show the
+    // same one, and this decides its words. Without it the client can only
+    // tell the commoner story — "that hold lapsed" — which is untrue, and
+    // alarming, for the customer whose hold was fine and whose credits are
+    // still sitting in their balance untouched.
+    creditedReason: settleResult?.creditedReason ?? null,
     credits: payment?.creditsGranted != null ? Number(payment.creditsGranted) : null,
     amount: payment ? Number(payment.amount) : null,
   });
