@@ -35,6 +35,42 @@ import { prisma } from "@/lib/prisma";
  */
 const PAYWAY_DOMAIN = "payway.com.kh";
 
+/**
+ * The only scheme this route will ever put in an `href`.
+ *
+ * A stored deeplink becomes a link on our own domain, so it is checked the
+ * same way the checkout URL is — a row is only as trustworthy as whatever
+ * wrote it. Anything else falls through to the checkout redirect rather than
+ * being rendered: the customer can still pay, and nothing of ours points at
+ * a target we did not recognise.
+ */
+const ABA_SCHEME = "abamobilebank://";
+
+/** Whether a stored value is a deeplink we are willing to put on the page. */
+function isAbaDeeplink(value: string | null | undefined): value is string {
+  return Boolean(value?.startsWith(ABA_SCHEME));
+}
+
+/** For a value going into a double-quoted HTML attribute. */
+function attr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+}
+
+/**
+ * For a value going into a `<script>` body.
+ *
+ * `JSON.stringify` alone is not enough: it leaves `/` bare, so a value
+ * carrying `</script>` would close the tag and turn everything after it into
+ * markup. Escaping `<` closes that off while leaving the string the script
+ * sees unchanged.
+ */
+function inScript(value: string): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
 /** Whether a stored value is a URL we are willing to hand a customer. */
 function isPaywayCheckoutUrl(value: string | null | undefined): value is string {
   if (!value) return false;
@@ -59,6 +95,9 @@ function page(body: string, status = 200) {
       `body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;` +
       `justify-content:center;gap:16px;padding:24px;text-align:center;background:#fff;color:#16151F;` +
       `font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}` +
+      `a.cta{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 24px;` +
+      `border-radius:999px;background:#1E3FBF;color:#fff;font-weight:700;text-decoration:none}` +
+      `a.alt{color:#1E3FBF;font-size:13px}` +
       `p{margin:0;color:#6B685F;font-size:13px}` +
       `</style></head><body>${body}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
@@ -71,7 +110,7 @@ export async function GET(req: NextRequest) {
 
   const payment = await prisma.payment.findUnique({
     where: { tranId },
-    select: { abaCheckoutUrl: true, status: true },
+    select: { abaCheckoutUrl: true, abaDeeplink: true, status: true },
   });
 
   if (!payment) {
@@ -107,6 +146,35 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // The fast path: straight into the ABA app, skipping PayWay's page.
+  //
+  // A page rather than a redirect to the scheme, because a *redirect* to a
+  // custom scheme is what browsers most often drop — where a top-level
+  // document that fires one reaches the OS. Both forms are served together
+  // on purpose: the script covers the browsers that allow the automatic hop,
+  // and the anchor covers the ones that only honour a scheme the customer
+  // taps. Nothing navigates on its own after that first attempt — a timed
+  // fall-through to the checkout would be free to fire while iOS still has
+  // its "…wants to open…" prompt up, and navigate out from under the answer.
+  //
+  // The checkout link below is the path for everyone the scheme cannot serve:
+  // a desktop browser has no ABA app to open, and its QR is the whole way
+  // that customer pays.
+  if (isAbaDeeplink(payment.abaDeeplink)) {
+    const deeplink = payment.abaDeeplink;
+    return page(
+      `<p>Opening the ABA app…</p>` +
+        `<a class="cta" href="${attr(deeplink)}">Open ABA app</a>` +
+        `<p>If nothing happens, tap the button above.</p>` +
+        `<a class="alt" href="${attr(payment.abaCheckoutUrl)}">Pay with QR instead</a>` +
+        `<script>location.replace(${inScript(deeplink)})</script>`,
+    );
+  }
+
+  // No deeplink stored — a PayWay response that omitted it, or a checkout
+  // opened before that column was filled. Nothing changes for those: the
+  // checkout page carries its own hand-off and its own QR.
+  //
   // A bare 302, not the tap-through page the deeplink bridge needed: that
   // page existed only because browsers refuse an automatic hop to a CUSTOM
   // scheme. An https hop needs no fallback, and going straight through means

@@ -582,7 +582,7 @@ model Payment {
   // App's Telegram session, so it has to be looked up by tran_id rather than
   // handed in by the caller. Null for checkouts opened before this column,
   // and for any PayWay response that omitted the field.
-  abaDeeplink      String?       @map("aba_deeplink") @db.VarChar(512)
+  abaDeeplink      String?       @map("aba_deeplink") @db.Text
   // ABA's `checkout_qr_url` for this checkout — the hosted PayWay checkout
   // PAGE (text/html, never an image). Stored for the same reason as the
   // deeplink above: app/pay/open sends the customer here from an ordinary
@@ -590,7 +590,16 @@ model Payment {
   // the component state the checkout was created in, so a tran_id lookup is
   // the only way it can find the page. Null for checkouts opened before this
   // column, and for any PayWay response that omitted the field.
-  abaCheckoutUrl   String?       @map("aba_checkout_url") @db.VarChar(1024)
+  //
+  // Text, not VarChar(n). This URL carries a base64 blob holding the QR
+  // payload, the merchant summary and an auth token — measured at 2973
+  // characters against the sandbox, and variable, since the blob grows with
+  // the order. VARCHAR(1024) was the first guess and Postgres refused it with
+  // P2000; because both hand-off fields are written in one `update`, that
+  // refusal discarded the deeplink too, which is why it is Text as well. A
+  // cap buys nothing here: neither column is filtered on, ordered by, or
+  // indexed, and in Postgres text and varchar are the same storage.
+  abaCheckoutUrl   String?       @map("aba_checkout_url") @db.Text
   attributes       Json?
   expiresAt        DateTime?     @map("expires_at")
   status           String        @db.VarChar(255)
