@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
 import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
 import { haptic } from "../_lib/telegram";
-import { ABA_PAYMENT_OPTION, KhqrCode, OpenAbaAppLink } from "./aba-checkout";
+import { ABA_PAYMENT_OPTION, KhqrCode, OpenAbaCheckout } from "./aba-checkout";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
 
@@ -306,9 +306,9 @@ export function TopUpSheet({
       });
       setCheckout(result);
       setStillConfirming(false);
-      // Deliberately no automatic hand-off into the ABA app: Telegram only
+      // Deliberately no automatic hand-off to ABA's checkout: Telegram only
       // honours `openLink` from a real tap, and this runs after an `await`.
-      // The customer taps `OpenAbaAppLink` below instead, with the QR
+      // The customer taps `OpenAbaCheckout` below instead, with the QR
       // standing as the fallback that always works.
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not start the payment");
@@ -379,8 +379,15 @@ export function TopUpSheet({
             <div className="flex flex-col items-center gap-4">
               {checkout.qrString ? <KhqrCode qrString={checkout.qrString} /> : null}
 
+              {/* The QR above stays the path that always works — scanning
+               *  it from a second device needs nothing of ours. This is the
+               *  accelerator for a customer paying on the same phone, who
+               *  cannot scan their own screen: it leaves the WebView for
+               *  ABA's checkout, the one context where the app hand-off
+               *  fires. Gated on `checkoutQrUrl` because that is what tells
+               *  us PayWay returned a checkout for /pay/open to find. */}
               {checkout.checkoutQrUrl ? (
-                <OpenAbaAppLink tranId={checkout.tranId} className="w-full" />
+                <OpenAbaCheckout tranId={checkout.tranId} className="w-full" />
               ) : null}
 
               {/* Indeterminate poll indicator (globals.css's

@@ -140,20 +140,19 @@ describe("POST /api/customer/bookings — ABA path", () => {
       booking: { id: "101", no: "GSC-0001" },
       payment: {
         tranId: "GSC-260915-TESTMOCK",
-        checkoutUrl: "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
     });
   });
 
-  /* PayWay's `checkout_qr_url` is a text/html checkout PAGE, not an image —
-   * an <img> pointed at it renders nothing, which is exactly the bug this
-   * replaced. It is sent as `checkoutUrl`: a page the Processing step EMBEDS,
-   * so ABA owns the QR and the ABA-app hand-off inside its own page. The
-   * rename is the guard — nothing downstream can mistake it for an image
-   * source again — and `qrString` must not come back, because nothing on the
-   * booking path draws a QR of its own any more. */
-  it("sends the checkout page as checkoutUrl, and neither checkoutQrUrl nor qrString", async () => {
+  /* None of ABA's three hand-off values comes back to the Mini App any more.
+   * The checkout page is reached by leaving the WebView entirely — the app
+   * opens /pay/open?tranId, which looks the URL up on the Payment row — and a
+   * URL sent here as well would be a second copy nothing reads, in the one
+   * place it cannot be used (a custom scheme and an embedded checkout are
+   * both dead inside Telegram's WebView). `qrString` stays out for the same
+   * reason it always was: nothing on the booking path draws its own QR. */
+  it("sends only the reference and the expiry — no checkout URL, deeplink or QR", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -176,11 +175,11 @@ describe("POST /api/customer/bookings — ABA path", () => {
     );
     const body = await res.json();
 
-    expect(body.payment.checkoutUrl).toBe(
-      "https://checkout-sandbox.payway.com.kh/eyJxcl9zdHJpbmci",
-    );
+    expect(Object.keys(body.payment).sort()).toEqual(["expiresAt", "tranId"]);
+    expect(body.payment).not.toHaveProperty("checkoutUrl");
     expect(body.payment).not.toHaveProperty("checkoutQrUrl");
     expect(body.payment).not.toHaveProperty("qrString");
+    expect(body.payment).not.toHaveProperty("abapayDeeplink");
   });
 
   it("never lets the client set an amount — createBookingPayment is called with the booking, not a client-supplied number", async () => {
