@@ -51,7 +51,7 @@ const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
  *  the one that works while the customer is still looking at the screen and
  *  the only one that works against local PayWay sandboxes that can't reach
  *  localhost. */
-export const POLL_INTERVAL_MS = 3000;
+export const POLL_INTERVAL_MS = 1000;
 
 /** How long the confirming screen keeps polling after a poll first reads
  *  `expired`, before it stops waiting and resolves.
@@ -193,13 +193,19 @@ export function creditedScreenCopy(reason: CreditedReason): {
   if (reason === "hold-expired") {
     return {
       body: "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
-      detail: { label: "Reason", value: "Hold expired before payment confirmed" },
+      detail: {
+        label: "Reason",
+        value: "Hold expired before payment confirmed",
+      },
     };
   }
   if (reason === "balance-spent") {
     return {
       body: "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
-      detail: { label: "Your credits", value: "Not taken — still in your balance" },
+      detail: {
+        label: "Your credits",
+        value: "Not taken — still in your balance",
+      },
     };
   }
   return {
@@ -288,7 +294,8 @@ export function BookClient() {
   // "Continue" on the resume prompt below (`resumeBookingPayment`). Setting
   // this back to null (the dismiss control on the confirming screen, or the
   // poll settling) also stops the poll effect below, which is keyed on it.
-  const [bookingCheckout, setBookingCheckout] = useState<BookingCheckout | null>(null);
+  const [bookingCheckout, setBookingCheckout] =
+    useState<BookingCheckout | null>(null);
   // C3: a booking payment the server reports as open, offered as a dismissible
   // prompt on the normal wizard screens rather than forcing the confirming
   // screen on every mount (the C3 fix — see the resume effect below). Set by
@@ -677,7 +684,14 @@ export function BookClient() {
   // rather than clearing the state on change means a customer who changes their
   // mind and changes it back doesn't lose the code they already applied —
   // the same selection is the same price, so the same quote still holds.
-  const selectionKey = [courtId, startTime, duration, date, activeBranchId, activeCourtTypeId].join("|");
+  const selectionKey = [
+    courtId,
+    startTime,
+    duration,
+    date,
+    activeBranchId,
+    activeCourtTypeId,
+  ].join("|");
   const appliedPromo = promo && promo.key === selectionKey ? promo : null;
 
   // `total` is what the court hours cost; `payable` is what the customer is
@@ -800,10 +814,7 @@ export function BookClient() {
         creditApplied: number;
         bankDue: number;
         coupon: { redeemCode: string } | null;
-      }>(
-        "/api/customer/coupons/apply",
-        { ...selection, redeemCode: code },
-      );
+      }>("/api/customer/coupons/apply", { ...selection, redeemCode: code });
       if (!quote.coupon) return;
       setPromo({
         code: quote.coupon.redeemCode,
@@ -814,7 +825,9 @@ export function BookClient() {
       });
       setPromoInput(quote.coupon.redeemCode);
     } catch (e) {
-      setPromoError(e instanceof Error ? e.message : "Couldn't apply that code.");
+      setPromoError(
+        e instanceof Error ? e.message : "Couldn't apply that code.",
+      );
     } finally {
       setApplyingPromo(false);
     }
@@ -922,7 +935,9 @@ export function BookClient() {
         // fails and nothing is lost: the Processing screen below always
         // carries the same hand-off as a button, and its copy is written to
         // read correctly whether or not the checkout opened by itself.
-        openExternal(checkoutBridgeUrl(window.location.origin, res.payment.tranId));
+        openExternal(
+          checkoutBridgeUrl(window.location.origin, res.payment.tranId),
+        );
         return;
       }
 
@@ -1077,15 +1092,22 @@ export function BookClient() {
             className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
             style={{ fontFamily: "var(--font-display)" }}
           >
-            YOU&apos;VE BEEN <span className="brand-gradient-text">CREDITED</span>
+            YOU&apos;VE BEEN{" "}
+            <span className="brand-gradient-text">CREDITED</span>
           </h1>
           <p className="mt-2 text-[13px] text-[#6B685F]">{credited.body}</p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow label="Credited to your balance" value={`$${creditedInfo.amount.toFixed(2)}`} />
+          <SummaryRow
+            label="Credited to your balance"
+            value={`$${creditedInfo.amount.toFixed(2)}`}
+          />
           {credited.detail ? (
-            <SummaryRow label={credited.detail.label} value={credited.detail.value} />
+            <SummaryRow
+              label={credited.detail.label}
+              value={credited.detail.value}
+            />
           ) : null}
         </div>
 
@@ -1134,7 +1156,10 @@ export function BookClient() {
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
           <SummaryRow label="Booking" value={unconfirmedInfo.bookingNo} />
-          <SummaryRow label="Amount" value={`$${unconfirmedInfo.amount.toFixed(2)}`} />
+          <SummaryRow
+            label="Amount"
+            value={`$${unconfirmedInfo.amount.toFixed(2)}`}
+          />
           <SummaryRow label="Ref" value={unconfirmedInfo.tranId} />
         </div>
 
@@ -1230,9 +1255,9 @@ export function BookClient() {
             ) : bookingCheckout ? (
               bookingCheckout.creditApplied > 0 ? (
                 <>
-                  Finish paying ${bookingCheckout.amount.toFixed(2)} in the ABA checkout.
-                  Your ${bookingCheckout.creditApplied.toFixed(2)} of credits are applied
-                  when it completes.
+                  Finish paying ${bookingCheckout.amount.toFixed(2)} in the ABA
+                  checkout. Your ${bookingCheckout.creditApplied.toFixed(2)} of
+                  credits are applied when it completes.
                 </>
               ) : (
                 <>
@@ -1260,7 +1285,10 @@ export function BookClient() {
          *  the same `tranId`, and /pay/open refuses a reference that has
          *  since settled, so it can never start a second payment. */}
         {bookingCheckout ? (
-          <OpenAbaCheckout tranId={bookingCheckout.tranId} className="mt-6 w-full max-w-xs" />
+          <OpenAbaCheckout
+            tranId={bookingCheckout.tranId}
+            className="mt-6 w-full max-w-xs"
+          />
         ) : null}
 
         {bookingCheckout ? (
@@ -1690,7 +1718,9 @@ export function BookClient() {
               />
               <button
                 onClick={appliedPromo ? removePromo : applyPromo}
-                disabled={applyingPromo || (!appliedPromo && !promoInput.trim())}
+                disabled={
+                  applyingPromo || (!appliedPromo && !promoInput.trim())
+                }
                 className={`card-shadow min-h-11 shrink-0 rounded-2xl border border-[#E1DDD3] bg-white px-5 text-[12.5px] font-bold uppercase tracking-wide disabled:opacity-50 ${
                   appliedPromo ? "text-danger-text" : "text-[#16151F]"
                 }`}
@@ -1721,7 +1751,11 @@ export function BookClient() {
               {/* Always shown, "—" until a code is applied — the reference keeps
                *  the line in place so the total's makeup doesn't shift around. */}
               <SummaryRow
-                label={appliedPromo ? `Promo discount (${appliedPromo.code})` : "Promo discount"}
+                label={
+                  appliedPromo
+                    ? `Promo discount (${appliedPromo.code})`
+                    : "Promo discount"
+                }
                 value={discount > 0 ? `−$${discount.toFixed(2)}` : "—"}
               />
               {creditApplied > 0 ? (
