@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-react";
+import { Check, ChevronLeft, Coins, MapPin } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
@@ -123,7 +123,9 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
  * Design System locks in: Book a Court → Duration & Courts → Payment Method,
  * then Booked. Reads real data from /api/customer/* and submits through
  * POST /api/customer/bookings — one court per booking (the real API doesn't
- * support multi-court), credits-only payment (KHQR/ABA has no backend yet).
+ * support multi-court). Payment is a server-owned waterfall (promo, then
+ * credits, then ABA for whatever's left) — this component never chooses a
+ * method, it only renders the breakdown the server returns.
  */
 export function BookClient() {
   const router = useRouter();
@@ -148,7 +150,6 @@ export function BookClient() {
   const [duration, setDuration] = useState(60);
   const [courtId, setCourtId] = useState<string | null>(null);
 
-  const [paymentMethod, setPaymentMethod] = useState<"credits" | "aba" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -185,12 +186,15 @@ export function BookClient() {
   // bar itself — moving a live tap target out from under a finger mid-tap is
   // how the APPLY button would start missing.
   const [promoFocused, setPromoFocused] = useState(false);
-  // Set only by a successful APPLY. `discount` is the server's number, never one
-  // computed in the browser, and `key` records the selection it was quoted
-  // against so a stale quote can be spotted rather than trusted.
+  // Set only by a successful APPLY. `discount`, `creditApplied` and `bankDue`
+  // are the server's numbers, never ones computed in the browser, and `key`
+  // records the selection it was quoted against so a stale quote can be
+  // spotted rather than trusted.
   const [promo, setPromo] = useState<{
     code: string;
     discount: number;
+    creditApplied: number;
+    bankDue: number;
     key: string;
   } | null>(null);
 
@@ -599,12 +603,23 @@ export function BookClient() {
     setApplyingPromo(true);
     setPromoError(null);
     try {
-      const quote = await customerPost<{ discount: number; coupon: { redeemCode: string } | null }>(
+      const quote = await customerPost<{
+        discount: number;
+        creditApplied: number;
+        bankDue: number;
+        coupon: { redeemCode: string } | null;
+      }>(
         "/api/customer/coupons/apply",
         { ...selection, redeemCode: code },
       );
       if (!quote.coupon) return;
-      setPromo({ code: quote.coupon.redeemCode, discount: quote.discount, key: selectionKey });
+      setPromo({
+        code: quote.coupon.redeemCode,
+        discount: quote.discount,
+        creditApplied: quote.creditApplied,
+        bankDue: quote.bankDue,
+        key: selectionKey,
+      });
       setPromoInput(quote.coupon.redeemCode);
     } catch (e) {
       setPromoError(e instanceof Error ? e.message : "Couldn't apply that code.");
@@ -638,7 +653,6 @@ export function BookClient() {
       court: "—",
     });
     setResumablePayment(null);
-    setPaymentMethod("aba");
     setStep("payment");
     setStillConfirming(false);
   }
@@ -672,23 +686,25 @@ export function BookClient() {
     // show the new one instead.
     setResumablePayment(null);
     try {
-      if (paymentMethod === "aba") {
-        const { booking, payment } = await customerPost<{
-          booking: { id: string; no: string };
-          payment: {
-            tranId: string;
-            expiresAt: string;
-          };
-        }>("/api/customer/bookings", {
-          ...selection,
-          ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
-          paymentMethod: "aba",
-          paymentOption: ABA_PAYMENT_OPTION,
-        });
+      // The server owns the numbers: it applies the promo, then the
+      // customer's credits, then prices whatever remains against the bank —
+      // and `res.payment` being present (not any arithmetic here) is what
+      // says a bank remainder is owed.
+      const res = await customerPost<{
+        booking: { id: string; no: string };
+        payment?: { tranId: string; expiresAt: string };
+        breakdown: { total: number; creditApplied: number; bankDue: number };
+      }>("/api/customer/bookings", {
+        ...selection,
+        ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
+        paymentOption: ABA_PAYMENT_OPTION,
+      });
+
+      if (res.payment) {
         setBookingCheckout({
-          tranId: payment.tranId,
-          amount: payable,
-          bookingNo: booking.no,
+          tranId: res.payment.tranId,
+          amount: res.breakdown.bankDue,
+          bookingNo: res.booking.no,
           court: selectedCourt.code,
         });
         setStillConfirming(false);
@@ -707,20 +723,16 @@ export function BookClient() {
         // fails and nothing is lost: the Processing screen below always
         // carries the same hand-off as a button, and its copy is written to
         // read correctly whether or not the checkout opened by itself.
-        openExternal(checkoutBridgeUrl(window.location.origin, payment.tranId));
+        openExternal(checkoutBridgeUrl(window.location.origin, res.payment.tranId));
         return;
       }
 
-      const { booking } = await customerPost<{
-        booking: { id: string; no: string };
-      }>("/api/customer/bookings", {
-        ...selection,
-        ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
-      });
+      // No bank remainder — credits covered it all, and the booking is
+      // already confirmed.
       setReceipt({
-        bookingNo: booking.no,
+        bookingNo: res.booking.no,
         court: selectedCourt.code,
-        total: payable,
+        total: res.breakdown.total,
         paidVia: "credits",
       });
       setStep("booked");
@@ -741,7 +753,6 @@ export function BookClient() {
     setStep("court");
     setStartTime(null);
     setCourtId(null);
-    setPaymentMethod(null);
     setBookingCheckout(null);
     setResumablePayment(null);
     setStillConfirming(false);
@@ -754,6 +765,19 @@ export function BookClient() {
   }
 
   if (!me || !venue) return <LoadingSpinner />;
+
+  // The payment waterfall's own two numbers: credits first, then the bank for
+  // whatever they don't cover. Once a promo has been quoted, these are the
+  // server's own figures from that quote — never recomputed here. Until then
+  // (no promo applied), this is display only: the server re-reads the
+  // balance inside the booking transaction and its numbers win — see the
+  // breakdown handling in confirmBooking.
+  const creditApplied = appliedPromo
+    ? appliedPromo.creditApplied
+    : Math.min(me.customer.creditBalance, payable);
+  const bankDue = appliedPromo
+    ? appliedPromo.bankDue
+    : Math.round((payable - creditApplied) * 100) / 100;
 
   if (step === "booked" && receipt) {
     return (
@@ -875,7 +899,7 @@ export function BookClient() {
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
-    const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
+    const isAbaFlow = bankDue > 0 || bookingCheckout != null;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
         {bookingCheckout ? (
@@ -1355,77 +1379,6 @@ export function BookClient() {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Payment method
-            </p>
-            <div className="space-y-2">
-              <button
-                onClick={() => {
-                  haptic();
-                  setPaymentMethod((current) =>
-                    current === "credits" ? null : "credits",
-                  );
-                }}
-                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
-                  paymentMethod === "credits"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3] bg-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
-                    <CreditCard className="h-4.5 w-4.5 text-brand-blue" />
-                  </span>
-                  <div className="flex-1">
-                    <span className="text-[13.5px] font-bold text-[#16151F]">
-                      Credits
-                    </span>
-                    <p className="text-[11.5px] text-[#6B685F]">
-                      Balance: ${me.customer.creditBalance.toFixed(2)}
-                    </p>
-                  </div>
-                  <RadioDot selected={paymentMethod === "credits"} />
-                </div>
-                <div className="my-2.5 border-t border-[#E1DDD3]" />
-                <p className="text-[11px] text-[#8A8598]">
-                  Covers this ${payable.toFixed(2)} booking — $
-                  {Math.max(0, me.customer.creditBalance - payable).toFixed(2)}{" "}
-                  left after
-                </p>
-              </button>
-
-              <button
-                onClick={() => {
-                  haptic();
-                  setPaymentMethod((current) =>
-                    current === "aba" ? null : "aba",
-                  );
-                }}
-                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
-                  paymentMethod === "aba"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3] bg-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
-                    <QrCode className="h-4.5 w-4.5 text-brand-blue" />
-                  </span>
-                  <div className="flex-1">
-                    <span className="text-[13.5px] font-bold text-[#16151F]">
-                      KHQR / Bank
-                    </span>
-                    <p className="text-[11.5px] text-[#6B685F]">
-                      Pay via ABA PayWay
-                    </p>
-                  </div>
-                  <RadioDot selected={paymentMethod === "aba"} />
-                </div>
-              </button>
-            </div>
-          </section>
-
-          <section className="mt-5 px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Promo code
             </p>
             <div className="flex gap-2" ref={promoFieldRef}>
@@ -1480,6 +1433,21 @@ export function BookClient() {
                 label={appliedPromo ? `Promo discount (${appliedPromo.code})` : "Promo discount"}
                 value={discount > 0 ? `−$${discount.toFixed(2)}` : "—"}
               />
+              {creditApplied > 0 ? (
+                <>
+                  <SummaryRow
+                    label="Credits applied"
+                    value={`−$${creditApplied.toFixed(2)}`}
+                  />
+                  <p className="text-[11px] text-[#8A8598]">
+                    ${(me.customer.creditBalance - creditApplied).toFixed(2)}{" "}
+                    left after
+                  </p>
+                </>
+              ) : null}
+              {bankDue > 0 ? (
+                <SummaryRow label="Pay with ABA" value={`$${bankDue.toFixed(2)}`} />
+              ) : null}
               <SummaryRow label="Branch" value={branchName} />
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
@@ -1510,15 +1478,10 @@ export function BookClient() {
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={confirmBooking}
-              disabled={
-                !selectedCourt ||
-                !paymentMethod ||
-                // Only the credits path needs a covering balance — an ABA
-                // payer with a zero balance is fine, they're paying PayWay
-                // directly, not drawing down the credit ledger.
-                (paymentMethod === "credits" &&
-                  me.customer.creditBalance < payable)
-              }
+              // There's no method to choose any more, and no "insufficient
+              // credits" state either — a short balance just produces a bank
+              // remainder, which the breakdown above already shows.
+              disabled={submitting}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               Confirm booking
