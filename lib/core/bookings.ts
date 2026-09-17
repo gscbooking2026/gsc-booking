@@ -8,7 +8,11 @@ import {
   defaultRateTierForDate,
   rateForTier,
 } from "@/lib/core/court-slots";
-import { debitCustomerCreditTx, refundCustomerCreditTx } from "@/lib/core/customers";
+import {
+  debitCustomerCreditTx,
+  InsufficientCreditError,
+  refundCustomerCreditTx,
+} from "@/lib/core/customers";
 import { refundAmountForCancellation } from "@/lib/core/refund-policy";
 import {
   applyCoupon,
@@ -269,7 +273,13 @@ export async function createWalkInBooking(
         // on the payment step, which can be minutes stale.
         const { creditApplied, bankDue } = options?.holdForPayment
           ? splitPayment(total, Number(customer.creditBalance))
-          : { creditApplied: total, bankDue: 0 };
+          : // No hold means no bank half at all, so `bankDue` is 0 either way —
+            // but the credit half is the whole total ONLY when this booking
+            // actually debits credit. A staff walk-in is settled in person at
+            // the desk (cash/card) and debits nothing, and reporting
+            // `creditApplied: total` for it told every caller that the
+            // customer's credits had paid for a booking they never touched.
+            { creditApplied: options?.debitCreditFromCustomer ? total : 0, bankDue: 0 };
 
         // I5: a coupon can take `total` to 0. ABA will not accept an
         // `amount: "0.00"` checkout — PayWay rejects it — but by the time
@@ -396,7 +406,12 @@ export async function createWalkInBooking(
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
     }
-    if (e instanceof Error && e.message === "Insufficient credit balance.") {
+    // Matched by type, never by message: money code must not decide anything
+    // by string comparison. `InsufficientCreditError` (lib/core/customers.ts)
+    // exists precisely so a reword of the text cannot silently stop this
+    // mapping, and so an unrelated failure that happens to carry the same
+    // text is never laundered into a customer-facing 402.
+    if (e instanceof InsufficientCreditError) {
       throw new BookingError("Insufficient credit balance.", 402);
     }
     throw e;
@@ -823,15 +838,16 @@ export async function cancelBooking(
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
     }
 
-    // What this booking actually paid can come from either of two sources,
-    // and only one of them applies per booking: the credits path debits the
-    // ledger alongside the booking insert (`debitCustomerCreditTx`), while an
-    // ABA-paid booking writes no ledger row at all (by design —
-    // ARCHITECTURE.md line 102) and is instead proven by a `confirmed`
-    // `Payment` row. Both are looked up and handed to
-    // `refundAmountForCancellation`, which sums whichever actually applies
-    // and caps at the booking total — so a booking that somehow carries
-    // evidence of both still refunds at most once.
+    // What this booking actually paid comes from two sources, and a split
+    // booking routinely carries BOTH: the credit half debits the ledger
+    // (`debitCustomerCreditTx` — alongside the booking insert for a
+    // credits-only booking, or at settlement for a split one), while the bank
+    // half writes no ledger row at all (by design — ARCHITECTURE.md line 102)
+    // and is proven by a `confirmed` `Payment` row instead. Both are looked
+    // up and handed to `refundAmountForCancellation`, which SUMS them and
+    // caps at the booking total. Summing is not defensive bookkeeping against
+    // a freak double-payment — it is how a split booking gets refunded in
+    // full. Reading only one source would refund half of every split.
     const creditPayment = await tx.creditHistoryLog.findFirst({
       where: { bookingId: id, amount: { lt: 0 } },
       orderBy: { id: "asc" },

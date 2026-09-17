@@ -86,10 +86,19 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
-vi.mock("@/lib/core/customers", () => ({
-  debitCustomerCreditTx: debitMock,
-  refundCustomerCreditTx: refundMock,
-}));
+// `importOriginal` rather than a bare factory: bookings.ts now matches the
+// balance-guard failure by type (`e instanceof InsufficientCreditError`), so
+// the real class has to come through the mock or that check would be an
+// `instanceof undefined` TypeError at runtime — exactly the regression this
+// mock shape prevents.
+vi.mock("@/lib/core/customers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/core/customers")>();
+  return {
+    ...actual,
+    debitCustomerCreditTx: debitMock,
+    refundCustomerCreditTx: refundMock,
+  };
+});
 
 // I5: a coupon covering the entire subtotal is what drives `total` to 0 —
 // mocked here (rather than exercised through the real coupons module and its
@@ -104,11 +113,21 @@ const couponsMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/core/coupons", () => couponsMocks);
 
-const { createCustomerBooking, cancelBooking, quoteCustomerBooking, BOOKING_HOLD_MINUTES } =
-  await import("./bookings");
+const {
+  createCustomerBooking,
+  createWalkInBooking,
+  cancelBooking,
+  quoteCustomerBooking,
+  BOOKING_HOLD_MINUTES,
+} = await import("./bookings");
+const { InsufficientCreditError } = await import("./customers");
 
 function resetMocks() {
   vi.clearAllMocks();
+  // clearAllMocks clears calls but keeps implementations, and the balance-guard
+  // tests below install a rejecting one — reset it so a rejection can't leak
+  // into the next describe and fail it with an unrelated error.
+  debitMock.mockReset();
   transactionMock.mockImplementation(async (cb: (tx: unknown) => unknown) =>
     cb({
       customer: txCustomer,
@@ -225,6 +244,64 @@ describe("createCustomerBooking — credits path (default, must not change)", ()
 
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("confirmed");
+  });
+});
+
+describe("createWalkInBooking — a staff walk-in reports no credit applied", () => {
+  beforeEach(resetMocks);
+
+  it("reports creditApplied 0 for a walk-in that debits no credit", async () => {
+    // Staff walk-ins are settled in person (cash/card at the desk) — the
+    // booking debits nothing and holds nothing. Reporting `creditApplied:
+    // total` for it told every caller that the customer's credits paid for a
+    // booking their credits never touched.
+    const result = await createWalkInBooking(
+      { ...INPUT, customerId: "7", internalNote: null },
+      BigInt(3),
+    );
+
+    expect(debitMock).not.toHaveBeenCalled();
+    expect(result.creditApplied).toBe(0);
+    expect(result.bankDue).toBe(0);
+  });
+
+  it("still reports the whole total as creditApplied when the booking really does debit credit", async () => {
+    const result = await createWalkInBooking(
+      { ...INPUT, customerId: "7", internalNote: null },
+      BigInt(3),
+      { debitCreditFromCustomer: true },
+    );
+
+    expect(debitMock).toHaveBeenCalledTimes(1);
+    // One half-hour slot at the weekday full-court rate of $20/hour.
+    expect(result.creditApplied).toBe(10);
+    expect(result.bankDue).toBe(0);
+  });
+});
+
+describe("createCustomerBooking — the balance guard is matched by type, not by message", () => {
+  beforeEach(resetMocks);
+
+  it("maps InsufficientCreditError to a 402 BookingError", async () => {
+    debitMock.mockRejectedValue(new InsufficientCreditError());
+
+    await expect(createCustomerBooking(INPUT, BigInt(7))).rejects.toMatchObject({
+      status: 402,
+      message: "Insufficient credit balance.",
+    });
+  });
+
+  it("does NOT map a plain Error that merely happens to carry the same text", async () => {
+    // Money code must not decide anything by string comparison: a reworded
+    // message would silently reopen this, and an unrelated failure wearing
+    // the same text would be laundered into a customer-facing 402. Only the
+    // typed error is the balance guard.
+    debitMock.mockRejectedValue(new Error("Insufficient credit balance."));
+
+    const err = await createCustomerBooking(INPUT, BigInt(7)).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toHaveProperty("status");
+    expect(err.name).toBe("Error");
   });
 });
 

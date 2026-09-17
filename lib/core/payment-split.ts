@@ -15,6 +15,19 @@ import { roundToCents } from "./money";
  * covering the booking) away from PayWay, which rejects an `amount` of
  * "0.00".
  *
+ * PayWay's minimum transaction amount — the spec's one open question — was
+ * measured against the sandbox on 2026-09-17 and needs no rule here. A
+ * `createTransaction` for `amount: "0.01"` on `abapay_khqr_deeplink` (the
+ * `ABA_PAYMENT_OPTION` the Mini App actually sends) was ACCEPTED:
+ * `{"status":{"code":"00","message":"Success!"}}`, with a QR payload carrying
+ * `54040.01` and a `checkTransaction` read-back of
+ * `{"total_amount":0.01,"payment_status":"PENDING"}`. `$0.03` was accepted the
+ * same way. So there is deliberately NO "let credits absorb the whole total
+ * when the remainder is under a minimum" rule: a one-cent remainder opens a
+ * one-cent checkout and PayWay takes it. Do not add a minimum constant on
+ * suspicion — re-measure first. The only amount PayWay refuses is `0.00`,
+ * which `bankDue === 0` already keeps away from the gateway entirely.
+ *
  * Both inputs are guarded against non-finite values (NaN, +/-Infinity),
  * treated as 0. Unreachable through today's callers — `creditBalance` comes
  * off a non-nullable Decimal column — but the failure mode if it ever weren't
