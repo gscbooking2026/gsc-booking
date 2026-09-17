@@ -59,6 +59,7 @@ type BookingDetail = {
   };
   trainer: { name: string } | null;
   coupon: { redeemCode: string; name: string } | null;
+  paymentMethod: { name: string } | null;
   bookingSlots: {
     id: string;
     slotDate: string;
@@ -215,6 +216,21 @@ export function BookingDetailDialog({
               <Fact
                 label="Duration"
                 value={formatDurationMinutes(booking.bookingSlots.length * 30)}
+              />
+
+              {/* Full width, like Customer at the top of this grid: it is the
+                  only fact on its row either way, and a conditional span would
+                  have to track whether the per-person "People" fact is present
+                  just to keep the rows even. Null renders as the same em dash
+                  Start Time and Date use for "nothing to show" — a Mini App
+                  booking settles through ABA or credits (see the Payments and
+                  Credit Ledger sections below) and a walk-in predating this
+                  field genuinely has no answer, so there is no counter method
+                  to name. */}
+              <Fact
+                className="sm:col-span-3"
+                label="Payment Method"
+                value={booking.paymentMethod?.name ?? "—"}
               />
             </div>
 

@@ -74,6 +74,19 @@ export const BOOKING_HOLD_MINUTES = 3;
  * booking is recorded unpaid and settled separately. A court slot can support
  * full-court pricing, per-person pricing, or both — which mode this particular
  * booking uses is the staff's explicit choice, not implied by the slot. */
+/**
+ * The payment methods staff can record against a walk-in, by `PaymentMethod.code`.
+ *
+ * A deliberate subset of the seeded methods, not all of them: `credits` and the
+ * ABA-settled paths belong to the Mini App and are evidenced by real Payment /
+ * CreditHistoryLog rows, so offering them here would let staff assert a
+ * settlement that never happened. `card` and `bank` are seeded but the counter
+ * doesn't take them today — add them here (and nowhere else) when it does.
+ */
+export const WALKIN_PAYMENT_METHOD_CODES = ["cash", "khqr"] as const;
+export type WalkInPaymentMethodCode =
+  (typeof WALKIN_PAYMENT_METHOD_CODES)[number];
+
 export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
@@ -96,6 +109,10 @@ export const walkInBookingInputSchema = z.object({
   // one without a second definition of what a promo code is. Only the Mini App
   // collects it today.
   redeemCode: z.string().trim().toUpperCase().max(255).optional().nullable(),
+  // How the walk-in was settled at the counter. Optional so an edit of an old
+  // booking (or of a Mini App booking) can leave it unrecorded rather than
+  // being forced to invent one — see `paymentMethodIdForCode`.
+  paymentMethod: z.enum(WALKIN_PAYMENT_METHOD_CODES).optional().nullable(),
 });
 
 export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
@@ -209,6 +226,27 @@ async function priceBooking(input: PricingInput, court: PricedCourt) {
 }
 
 /**
+ * Turns the method code the drawer sends into the `payment_methods` row id the
+ * booking stores, or null when staff recorded no method.
+ *
+ * Read outside the booking transaction on purpose: a payment method is
+ * configuration, not contended state, and this transaction runs against a
+ * remote database where every round trip it holds open counts against Prisma's
+ * interactive-transaction timeout (see BOOKING_TRANSACTION_OPTIONS).
+ *
+ * `findUnique` rather than `findUniqueOrThrow`: a missing row is a deployment
+ * problem, and P2025 would surface to staff as a bare 500 with no hint of what
+ * to fix. The 422 below says which code is missing instead.
+ */
+async function paymentMethodIdForCode(code: string | null | undefined) {
+  if (!code) return null;
+  const method = await prisma.paymentMethod.findUnique({ where: { code } });
+  if (!method)
+    throw new BookingError(`Payment method "${code}" isn't configured.`, 422);
+  return method.id;
+}
+
+/**
  * The shared write path for both a customer's Mini App booking and a staff
  * walk-in booking — the exact logic ARCHITECTURE.md calls out as needing to
  * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
@@ -241,6 +279,8 @@ export async function createWalkInBooking(
     : null;
   if (input.redeemCode && !candidate)
     throw new BookingError("That code isn't valid.", 422);
+
+  const paymentMethodId = await paymentMethodIdForCode(input.paymentMethod);
 
   try {
     return await withBookingNo((bookingNo) =>
@@ -314,6 +354,7 @@ export async function createWalkInBooking(
             customerId: customer.id,
             courtId: court.id,
             couponId,
+            paymentMethodId,
             pricingMode,
             rateTier,
             peopleCount: input.peopleCount,
@@ -439,6 +480,7 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
   customerId: true,
   internalNote: true,
   rateTier: true,
+  paymentMethod: true,
 });
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
@@ -455,7 +497,14 @@ export function createCustomerBooking(
   // instead, and the hold is what stands in for payment until that settles.
   const holdForPayment = options?.paymentMethod === "aba";
   return createWalkInBooking(
-    { ...input, customerId: customerId.toString(), internalNote: null },
+    {
+      ...input,
+      customerId: customerId.toString(),
+      internalNote: null,
+      // Counter-only concept: a Mini App booking is settled through ABA or
+      // credits, and both write their own evidence (Payment / CreditHistoryLog).
+      paymentMethod: null,
+    },
     null,
     holdForPayment ? { holdForPayment: true } : { debitCreditFromCustomer: true },
   );
@@ -636,6 +685,7 @@ export async function getBooking(id: bigint) {
       court: { include: { branch: true, courtType: true } },
       trainer: true,
       coupon: true,
+      paymentMethod: true,
       bookingSlots: { orderBy: { hour: "asc" } },
       payments: {
         include: { paymentMethod: true },
@@ -722,6 +772,7 @@ export async function updateBooking(
     input,
     court,
   );
+  const paymentMethodId = await paymentMethodIdForCode(input.paymentMethod);
   // The discount is whatever was already granted — this edit doesn't re-run coupon
   // rules, so a re-priced booking keeps its discount rather than losing it. A
   // discount larger than the new subtotal would otherwise make the total negative.
@@ -754,6 +805,11 @@ export async function updateBooking(
           branchId: court.branchId,
           customerId: customer.id,
           courtId: court.id,
+          // Correcting a mis-tapped method is the point of having this on the
+          // edit form, so clearing it back to "not recorded" has to be possible
+          // too — this is a replacement, not a merge, exactly like every other
+          // field this update rebuilds from the submitted form.
+          paymentMethodId,
           pricingMode,
           rateTier,
           peopleCount: input.peopleCount,

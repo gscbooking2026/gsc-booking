@@ -356,6 +356,7 @@ model PaymentMethod {
 
   payments    Payment[]
   allocations BookingPaymentAllocation[]
+  bookings    Booking[]
 
   @@map("payment_methods")
 }
@@ -489,33 +490,41 @@ model CouponBranch {
 // ─────────────────────────────────────────────────────────────
 
 model Booking {
-  id            BigInt    @id @default(autoincrement())
-  uuid          String    @unique @default(uuid()) @db.Uuid
-  no            String    @unique @db.VarChar(255)
-  branchId      BigInt    @map("branch_id")
-  branch        Branch    @relation(fields: [branchId], references: [id])
-  customerId    BigInt    @map("customer_id")
-  customer      Customer  @relation(fields: [customerId], references: [id])
-  courtId       BigInt    @map("court_id")
-  court         Court     @relation(fields: [courtId], references: [id])
-  trainerId     BigInt?   @map("trainer_id")
-  trainer       Trainer?  @relation(fields: [trainerId], references: [id])
-  couponId      BigInt?   @map("coupon_id")
-  coupon        Coupon?   @relation(fields: [couponId], references: [id])
-  pricingMode   String    @map("pricing_mode") @db.VarChar(255) // full_court | per_person
-  rateTier      String    @map("rate_tier") @db.VarChar(255) // weekday | weekend | holiday
-  peopleCount   Int       @map("people_count") @db.SmallInt
-  billedPeople  Int       @map("billed_people") @db.SmallInt
-  subTotal      Decimal   @map("sub_total") @db.Decimal(8, 2)
-  discountTotal Decimal   @map("discount_total") @db.Decimal(8, 2)
-  total         Decimal   @db.Decimal(8, 2)
-  status        String    @db.VarChar(255)
-  holdExpiresAt DateTime? @map("hold_expires_at") // 15-minute payment hold (T8)
-  internalNote  String?   @map("internal_note") // staff-only, never shown to the customer
-  createdBy     BigInt?   @map("created_by")
-  updatedBy     BigInt?   @map("updated_by")
-  createdAt     DateTime? @default(now()) @map("created_at")
-  updatedAt     DateTime? @updatedAt @map("updated_at")
+  id              BigInt         @id @default(autoincrement())
+  uuid            String         @unique @default(uuid()) @db.Uuid
+  no              String         @unique @db.VarChar(255)
+  branchId        BigInt         @map("branch_id")
+  branch          Branch         @relation(fields: [branchId], references: [id])
+  customerId      BigInt         @map("customer_id")
+  customer        Customer       @relation(fields: [customerId], references: [id])
+  courtId         BigInt         @map("court_id")
+  court           Court          @relation(fields: [courtId], references: [id])
+  trainerId       BigInt?        @map("trainer_id")
+  trainer         Trainer?       @relation(fields: [trainerId], references: [id])
+  couponId        BigInt?        @map("coupon_id")
+  coupon          Coupon?        @relation(fields: [couponId], references: [id])
+  // How a staff-created walk-in was settled at the counter — cash or KHQR.
+  // Recorded on the booking itself rather than as a Payment row: nothing is
+  // reconciled against a gateway here, so this is a note about how money
+  // changed hands, not a transaction. Null for every Mini App booking (those
+  // are evidenced by their own Payment/CreditHistoryLog rows) and for every
+  // walk-in made before this column existed.
+  paymentMethodId BigInt?        @map("payment_method_id")
+  paymentMethod   PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+  pricingMode     String         @map("pricing_mode") @db.VarChar(255) // full_court | per_person
+  rateTier        String         @map("rate_tier") @db.VarChar(255) // weekday | weekend | holiday
+  peopleCount     Int            @map("people_count") @db.SmallInt
+  billedPeople    Int            @map("billed_people") @db.SmallInt
+  subTotal        Decimal        @map("sub_total") @db.Decimal(8, 2)
+  discountTotal   Decimal        @map("discount_total") @db.Decimal(8, 2)
+  total           Decimal        @db.Decimal(8, 2)
+  status          String         @db.VarChar(255)
+  holdExpiresAt   DateTime?      @map("hold_expires_at") // 15-minute payment hold (T8)
+  internalNote    String?        @map("internal_note") // staff-only, never shown to the customer
+  createdBy       BigInt?        @map("created_by")
+  updatedBy       BigInt?        @map("updated_by")
+  createdAt       DateTime?      @default(now()) @map("created_at")
+  updatedAt       DateTime?      @updatedAt @map("updated_at")
 
   bookingSlots       BookingSlot[]
   payments           Payment[]
@@ -557,32 +566,32 @@ model BookingSlot {
 // courtTotal stays non-null because existing rows would otherwise need a
 // default; a credit top-up (no booking) writes 0 into it.
 model Payment {
-  id               BigInt        @id @default(autoincrement())
-  uuid             String        @unique @default(uuid()) @db.Uuid
-  customerId       BigInt        @map("customer_id")
-  customer         Customer      @relation(fields: [customerId], references: [id])
-  bookingId        BigInt?       @map("booking_id")
-  booking          Booking?      @relation(fields: [bookingId], references: [id])
-  paymentMethodId  BigInt        @map("payment_method_id")
-  paymentMethod    PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  id               BigInt         @id @default(autoincrement())
+  uuid             String         @unique @default(uuid()) @db.Uuid
+  customerId       BigInt         @map("customer_id")
+  customer         Customer       @relation(fields: [customerId], references: [id])
+  bookingId        BigInt?        @map("booking_id")
+  booking          Booking?       @relation(fields: [bookingId], references: [id])
+  paymentMethodId  BigInt         @map("payment_method_id")
+  paymentMethod    PaymentMethod  @relation(fields: [paymentMethodId], references: [id])
   creditPackageId  BigInt?        @map("credit_package_id")
   creditPackage    CreditPackage? @relation(fields: [creditPackageId], references: [id])
-  creditsGranted   Decimal?      @map("credits_granted") @db.Decimal(8, 2)
-  purpose          String        @db.VarChar(255)
-  courtTotal       Decimal       @map("court_total") @db.Decimal(8, 2)
-  discountTotal    Decimal?      @map("discount_total") @db.Decimal(8, 2)
-  amount           Decimal       @db.Decimal(8, 2)
-  abaPaymentMethod String?       @map("aba_payment_method") @db.VarChar(255)
-  tranId           String        @unique @map("tran_id") @db.VarChar(20)
-  abaApv           String?       @map("aba_apv") @db.VarChar(255)
-  abaStatusCode    Int?          @map("aba_status_code")
+  creditsGranted   Decimal?       @map("credits_granted") @db.Decimal(8, 2)
+  purpose          String         @db.VarChar(255)
+  courtTotal       Decimal        @map("court_total") @db.Decimal(8, 2)
+  discountTotal    Decimal?       @map("discount_total") @db.Decimal(8, 2)
+  amount           Decimal        @db.Decimal(8, 2)
+  abaPaymentMethod String?        @map("aba_payment_method") @db.VarChar(255)
+  tranId           String         @unique @map("tran_id") @db.VarChar(20)
+  abaApv           String?        @map("aba_apv") @db.VarChar(255)
+  abaStatusCode    Int?           @map("aba_status_code")
   // ABA's `abapay_deeplink` for this checkout — an `abamobilebank://` scheme
   // URL. Stored because the only place it can actually be fired is an
   // ordinary browser (see app/pay/open), which reaches us without the Mini
   // App's Telegram session, so it has to be looked up by tran_id rather than
   // handed in by the caller. Null for checkouts opened before this column,
   // and for any PayWay response that omitted the field.
-  abaDeeplink      String?       @map("aba_deeplink") @db.Text
+  abaDeeplink      String?        @map("aba_deeplink") @db.Text
   // ABA's `checkout_qr_url` for this checkout — the hosted PayWay checkout
   // PAGE (text/html, never an image). Stored for the same reason as the
   // deeplink above: app/pay/open sends the customer here from an ordinary
@@ -599,14 +608,14 @@ model Payment {
   // refusal discarded the deeplink too, which is why it is Text as well. A
   // cap buys nothing here: neither column is filtered on, ordered by, or
   // indexed, and in Postgres text and varchar are the same storage.
-  abaCheckoutUrl   String?       @map("aba_checkout_url") @db.Text
+  abaCheckoutUrl   String?        @map("aba_checkout_url") @db.Text
   attributes       Json?
-  expiresAt        DateTime?     @map("expires_at")
-  status           String        @db.VarChar(255)
-  createdBy        BigInt?       @map("created_by")
-  updatedBy        BigInt?       @map("updated_by")
-  createdAt        DateTime?     @default(now()) @map("created_at")
-  updatedAt        DateTime?     @updatedAt @map("updated_at")
+  expiresAt        DateTime?      @map("expires_at")
+  status           String         @db.VarChar(255)
+  createdBy        BigInt?        @map("created_by")
+  updatedBy        BigInt?        @map("updated_by")
+  createdAt        DateTime?      @default(now()) @map("created_at")
+  updatedAt        DateTime?      @updatedAt @map("updated_at")
 
   creditHistoryLogs CreditHistoryLog[]
 

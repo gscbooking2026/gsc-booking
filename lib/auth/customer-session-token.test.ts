@@ -43,7 +43,21 @@ describe("signCustomerSessionToken / verifyCustomerSessionToken", () => {
       telegramId: "999",
     });
 
-    const claims = await verifyCustomerSessionToken(token.slice(0, -1) + "x");
+    // Tampered at the FRONT of the signature, not the end. An HS256 signature is
+    // 32 bytes, which base64url-encodes to 43 characters — and that last
+    // character carries only 4 significant bits plus 2 padding bits the decoder
+    // throws away. So the previous `token.slice(0, -1) + "x"` decoded to the
+    // very same 32 bytes whenever the original last character was "w" ("w" and
+    // "x" share their top 4 bits), the signature verified, and this test failed
+    // about 1 run in 16. The first signature character carries all 6 of its
+    // bits, so swapping it always changes what the verifier reads.
+    const [header, payload, signature] = token.split(".");
+    const tampered = `${header}.${payload}.${
+      (signature[0] === "A" ? "B" : "A") + signature.slice(1)
+    }`;
+    expect(tampered).not.toBe(token);
+
+    const claims = await verifyCustomerSessionToken(tampered);
 
     expect(claims).toBeNull();
   });
