@@ -1,7 +1,11 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { debitCustomerCreditTx, topUpCustomerCreditTx } from "@/lib/core/customers";
+import {
+  debitCustomerCreditTx,
+  InsufficientCreditError,
+  topUpCustomerCreditTx,
+} from "@/lib/core/customers";
 import {
   checkTransaction,
   createTransaction,
@@ -561,15 +565,30 @@ export async function settlePayment(tranId: string) {
               action: "Booking payment — credit portion",
               bookingId: payment.bookingId!,
             });
-          } catch {
+          } catch (err) {
+            // Only the balance guard losing is a business outcome we want to
+            // absorb here. Anything else — findUniqueOrThrow hitting a
+            // Prisma P2025, the ledger insert failing validation, etc. — is
+            // a real failure that happens AFTER the balance's decrement has
+            // already applied within this still-open transaction, and does
+            // NOT poison the transaction by itself. Swallowing it here would
+            // let the transaction commit with the balance already
+            // decremented, no ledger row for that decrement, and this
+            // catch's own credit-back on top — silent ledger drift on the
+            // money path. So only `InsufficientCreditError` (matched by
+            // type, never by message string — a reword of the text must not
+            // silently reopen this) is absorbed; everything else is
+            // rethrown so the transaction rolls back and the payment stays
+            // claimable for the next poll.
+            if (!(err instanceof InsufficientCreditError)) throw err;
+
             // The balance is gone — spent by another split booking that
-            // settled first (debitCustomerCreditTx throws rather than
-            // returning a count on insufficient balance). Confirming would
-            // hand the customer a court for less than it cost, so the claim
-            // above is undone instead and the bank money becomes credit.
-            // Letting this propagate would roll back the whole transaction
-            // — including the payment claim at the top of it — leaving the
-            // payment claimable forever, which is worse than either outcome.
+            // settled first. Confirming would hand the customer a court for
+            // less than it cost, so the claim above is undone instead and
+            // the bank money becomes credit. Letting this propagate would
+            // roll back the whole transaction — including the payment claim
+            // at the top of it — leaving the payment claimable forever,
+            // which is worse than either outcome.
             //
             // The claim above was deliberately conditional
             // (`where: { status: "pending" }`) to dodge a TOCTOU race with

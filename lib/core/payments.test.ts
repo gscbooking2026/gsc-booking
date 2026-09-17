@@ -622,6 +622,28 @@ describe("settlePayment — a split booking", () => {
     expect(txCustomer.updateMany).not.toHaveBeenCalled();
     expect(topUpMock).not.toHaveBeenCalled();
   });
+
+  /* F1 (review fix): only the balance guard losing (InsufficientCreditError)
+   * is a business outcome this branch is entitled to absorb. Any other
+   * failure inside debitCustomerCreditTx — e.g. the re-read after the
+   * balance's decrement has already applied hitting a Prisma error — must
+   * propagate so the whole transaction rolls back (undoing that decrement
+   * too) and the payment stays claimable for the next poll, rather than the
+   * catch swallowing it, committing a decremented-but-unlogged balance, and
+   * topping the customer back up on top of that. */
+  it("propagates an unrelated throw from the debit instead of converting it into a credit", async () => {
+    mockApprovedBooking(9);
+    // Not the balance guard (txCustomer.updateMany keeps its default
+    // { count: 1 } from resetMocks) — this simulates a failure from
+    // somewhere else inside the real debitCustomerCreditTx, e.g. Prisma's
+    // P2025 from the post-decrement findUniqueOrThrow.
+    txCustomer.findUniqueOrThrow.mockRejectedValue(new Error("Record not found (P2025)"));
+
+    await expect(settlePayment("TP-1")).rejects.toThrow("Record not found (P2025)");
+
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(txBookingPaymentAllocation.updateMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("settlePayment — early exits never reach the transaction", () => {
