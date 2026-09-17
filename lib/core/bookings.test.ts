@@ -12,6 +12,7 @@ const {
   courtSlotDb,
   courtSlotBlockDb,
   bookingFindFirstMock,
+  customerDb,
   transactionMock,
   txBooking,
   txCustomer,
@@ -26,6 +27,10 @@ const {
   const courtSlotDb = { findFirst: vi.fn() };
   const courtSlotBlockDb = { findFirst: vi.fn() };
   const bookingFindFirstMock = vi.fn();
+  // Top-level customer mock — distinct from `txCustomer` below, which only
+  // answers reads made inside `$transaction`. `quoteCustomerBooking` reads
+  // the customer's balance outside any transaction, so it needs this one.
+  const customerDb = { findUniqueOrThrow: vi.fn() };
   const txBooking = { create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
   const txCustomer = { findUniqueOrThrow: vi.fn() };
   const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
@@ -49,6 +54,7 @@ const {
     courtSlotDb,
     courtSlotBlockDb,
     bookingFindFirstMock,
+    customerDb,
     transactionMock,
     txBooking,
     txCustomer,
@@ -67,6 +73,7 @@ vi.mock("@/lib/prisma", () => ({
     courtSlot: courtSlotDb,
     courtSlotBlock: courtSlotBlockDb,
     booking: { findFirst: bookingFindFirstMock },
+    customer: customerDb,
     $transaction: transactionMock,
   },
 }));
@@ -89,7 +96,8 @@ const couponsMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/core/coupons", () => couponsMocks);
 
-const { createCustomerBooking, cancelBooking, BOOKING_HOLD_MINUTES } = await import("./bookings");
+const { createCustomerBooking, cancelBooking, quoteCustomerBooking, BOOKING_HOLD_MINUTES } =
+  await import("./bookings");
 
 function resetMocks() {
   vi.clearAllMocks();
@@ -123,6 +131,9 @@ function resetMocks() {
   courtSlotBlockDb.findFirst.mockResolvedValue(null);
   bookingFindFirstMock.mockResolvedValue(null);
   txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7) });
+  // Default balance for the many tests that never touch credit — individual
+  // quoteCustomerBooking tests override this with their own balance.
+  customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
   txBooking.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
     Promise.resolve({
       id: BigInt(101),
@@ -395,5 +406,34 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
     expect(txPayment.findFirst).not.toHaveBeenCalled();
     expect(txCreditHistoryLog.findFirst).not.toHaveBeenCalled();
     expect(refundMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("quoteCustomerBooking — the credits waterfall", () => {
+  beforeEach(resetMocks);
+
+  it("reports how much credit applies and what the bank is left to take", async () => {
+    // A $24 court fee (rate 48/hr, one half-hour block billed at half that)
+    // against a $15 balance: the customer sees both halves before they
+    // commit to anything.
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      holidayFullCourtRate: 48,
+      holidayPerPersonRate: 5,
+    });
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 15 });
+
+    const quote = await quoteCustomerBooking(
+      { courtId: "1", date: "2026-09-20", hours: ["18:00"], pricingMode: "full_court", peopleCount: 1 },
+      BigInt(7),
+    );
+
+    expect(quote.total).toBe(24);
+    expect(quote.creditApplied).toBe(15);
+    expect(quote.bankDue).toBe(9);
   });
 });

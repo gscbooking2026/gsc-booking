@@ -18,6 +18,7 @@ import {
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
+import { splitPayment } from "./payment-split";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -420,8 +421,24 @@ export async function quoteCustomerBooking(
     court,
   );
 
+  // Preview only — never a reservation, so this never writes and never debits.
+  // The balance is read again inside the booking transaction (Task 4), and
+  // that read is the one that decides; this one only informs what the
+  // customer is shown before they commit.
+  const customer = await prisma.customer.findUniqueOrThrow({
+    where: { id: customerId },
+    select: { creditBalance: true },
+  });
+  const balance = Number(customer.creditBalance);
+
   if (!input.redeemCode) {
-    return { subTotal, discount: 0, total: subTotal, coupon: null };
+    return {
+      subTotal,
+      discount: 0,
+      total: subTotal,
+      coupon: null,
+      ...splitPayment(subTotal, balance),
+    };
   }
 
   const applied = await validateCouponForBooking({
@@ -432,16 +449,19 @@ export async function quoteCustomerBooking(
   });
   if (!applied.ok) throw new BookingError(applied.reason, 422);
 
+  const total = roundToCents(subTotal - applied.discount);
+
   return {
     subTotal,
     discount: applied.discount,
-    total: roundToCents(subTotal - applied.discount),
+    total,
     coupon: {
       redeemCode: applied.redeemCode,
       name: applied.name,
       discountType: applied.discountType,
       discountValue: applied.discountValue,
     },
+    ...splitPayment(total, balance),
   };
 }
 
