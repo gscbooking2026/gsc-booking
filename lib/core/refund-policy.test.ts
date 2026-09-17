@@ -59,8 +59,17 @@ describe("refundAmountForCancellation", () => {
     });
   });
 
-  describe("a booking that somehow carries both a credit debit and a confirmed Payment", () => {
-    it("sums both sources, capped at the booking total — never double-refunded past what was owed", () => {
+  // A split booking carries BOTH, routinely — that is the ordinary shape of
+  // the feature, not an anomaly: credits cover what they can and ABA takes the
+  // rest, so the ledger debit and the confirmed Payment are two halves of one
+  // payment. Summing them is the whole point of this function; treating them
+  // as alternatives would silently refund half of every split booking.
+  describe("a split booking, which carries both a credit debit and a confirmed Payment", () => {
+    it("sums the two halves — the case the spec names: $24 booking, $15 of credit, $9 to the bank", () => {
+      expect(refundAmountForCancellation(24, -15, 9)).toBe(24);
+    });
+
+    it("still caps the sum at the booking total — never refunded past what was owed", () => {
       expect(refundAmountForCancellation(20, -12, 20)).toBe(20);
     });
 

@@ -8,25 +8,32 @@
  * original payment method — there is no ABA refund call to make, ever, just a
  * ledger entry, even for a booking that was paid via ABA PayWay.
  *
- * A booking is paid from exactly one of two sources, and this function is
- * told about both because `cancelBooking` can't always tell which one applies
- * without asking twice:
+ * A booking is paid from two sources, and a split booking routinely carries
+ * BOTH — that is the ordinary shape of the feature, not an anomaly. Summing
+ * them is the point of this function:
  *
- *  - the credits path debits the ledger in the same transaction as the
- *    booking insert, so a negative `credit_history_logs` row is proof of
- *    payment;
- *  - the ABA path (phase 2) writes no ledger row at all (by design —
+ *  - the credits half debits the ledger, so a negative `credit_history_logs`
+ *    row is proof of that part of the payment. For a credits-only booking it
+ *    is written in the same transaction as the booking insert; for a split
+ *    booking it is written at settlement, in the transaction that confirms
+ *    the booking when the bank half lands (`settlePayment`);
+ *  - the bank half writes no ledger row at all (by design —
  *    ARCHITECTURE.md line 102, "does not touch the credit ledger") — its
  *    proof of payment is a `confirmed` `Payment` row instead.
  *
- * Both are summed here (each defensively validated before counting) and
- * capped at the booking total, so a booking that somehow carries evidence of
- * both is still refunded at most once, never twice.
+ * A $24 booking paid with $15 of credit and $9 through ABA is told about
+ * `-15` and `9`, and owes the customer $24 — both halves back, as credit.
+ * Do NOT "simplify" this into an either/or: reading one source and ignoring
+ * the other silently halves the refund on every split booking. The two are
+ * summed (each defensively validated before counting) and capped at the
+ * booking total, so the sum can never pay out more than the booking cost —
+ * which is what protects against double-counting, not a mutual exclusion
+ * that does not exist.
  *
  * @param total the booking's current total
- * @param creditPaymentAmount the amount of the credit debit taken when the
- *   booking was made (negative, as the ledger records it), or `null` if the
- *   booking never debited credit at all
+ * @param creditPaymentAmount the amount of the credit debit taken for this
+ *   booking (negative, as the ledger records it), or `null` if the booking
+ *   never debited credit at all
  * @param confirmedPaymentAmount the amount of a `confirmed` ABA `Payment` row
  *   for the booking (positive), or `null` if there isn't one
  */

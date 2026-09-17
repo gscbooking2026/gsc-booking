@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/auth/customer-auth";
+import { prisma } from "@/lib/prisma";
 import {
   listOpenBookingPaymentForCustomer,
   listOpenTopupForCustomer,
@@ -37,6 +38,32 @@ export async function GET() {
     listOpenBookingPaymentForCustomer(customerId),
   ]);
 
+  // Task 8: a resumed booking payment needs to know whether the booking it
+  // belongs to actually split its total between credits and the bank — the
+  // confirming screen's reassurance copy and the eventual receipt both
+  // depend on it, and both would otherwise understate what the customer
+  // paid (silently dropping the credit half entirely).
+  //
+  // Read straight off the BookingPaymentAllocation row lib/core/bookings.ts
+  // writes for a genuine split — never inferred as
+  // `booking.total - payment.amount`. That would be a second, independent
+  // calculation of a number we already store, and if it ever disagreed with
+  // the allocation the receipt would show a confidently wrong figure, which
+  // is worse than showing none. That write only happens when
+  // `creditApplied > 0 && bankDue > 0`, so a booking with no "pending"
+  // credits allocation is not a split booking — 0 either way, same as a
+  // pure-ABA payment.
+  const creditAllocation = bookingPayment?.bookingId
+    ? await prisma.bookingPaymentAllocation.findFirst({
+        where: {
+          bookingId: bookingPayment.bookingId,
+          status: "pending",
+          paymentMethod: { code: "credits" },
+        },
+        select: { amount: true },
+      })
+    : null;
+
   return NextResponse.json({
     payment: payment
       ? {
@@ -54,6 +81,7 @@ export async function GET() {
           amount: Number(bookingPayment.amount),
           bookingId: bookingPayment.bookingId != null ? bookingPayment.bookingId.toString() : null,
           bookingNo: bookingPayment.booking?.no ?? null,
+          creditApplied: creditAllocation ? Number(creditAllocation.amount) : 0,
         }
       : null,
   });

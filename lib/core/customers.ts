@@ -119,12 +119,32 @@ export const creditAdjustmentInputSchema = z.object({
 });
 
 /**
+ * The specific, named business outcome of `debitCustomerCreditTx`'s balance
+ * guard losing — as opposed to any other failure inside that function (a
+ * Prisma error from the re-read, a validation failure writing the ledger
+ * row, etc). A caller that only wants to catch "not enough credit" and treat
+ * everything else as a real failure needs `instanceof`, not a string match
+ * on `.message` — a future reword of the message would otherwise silently
+ * make that match stop firing, in money code, with nothing failing to say
+ * so. The message text itself is unchanged from before this class existed
+ * (`lib/core/bookings.ts` still matches on it verbatim), so this is purely
+ * additive.
+ */
+export class InsufficientCreditError extends Error {
+  constructor() {
+    super("Insufficient credit balance.");
+    this.name = "InsufficientCreditError";
+  }
+}
+
+/**
  * Debits credit inside a caller-owned transaction — the conditional-update
  * guard `adjustCustomerCredit` uses for a manual deduction, factored out so a
  * booking's payment debit can run in the same transaction as the booking
  * insert itself (both commit or both roll back; a race can't leave a
- * negative balance either way). Throws a plain `Error` on insufficient
- * balance — callers map it to whatever status code fits their surface.
+ * negative balance either way). Throws `InsufficientCreditError` on
+ * insufficient balance — callers map it to whatever status code fits their
+ * surface, or catch it specifically to distinguish it from any other failure.
  */
 export async function debitCustomerCreditTx(
   tx: Prisma.TransactionClient,
@@ -137,7 +157,7 @@ export async function debitCustomerCreditTx(
     data: { creditBalance: { decrement: amount } },
   });
   if (debited.count === 0) {
-    throw new Error("Insufficient credit balance.");
+    throw new InsufficientCreditError();
   }
 
   const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });

@@ -81,7 +81,7 @@ Source: `docs/screens/GSC Mini App - Booking Flow.html` (live prototype, 7 scree
 - **Topbar:** profile avatar (top-left), language toggle + flag and a profile icon (top-right) — no page title here, the screen headline carries that below.
 - **Back button:** `.m-back` — 34px circle, `surface-card` fill, `border-default` border, `card-shadow`, centered stroke-icon chevron.
 - **Step context:** multi-step flows (Duration & Courts, Payment Method) show a small uppercase `STEP N OF 3` label above the headline instead of a progress bar.
-- **Screen headline:** `.m-headline` — Anton, `skewX(-3deg)`, gradient text on the key word (e.g. BOOK A **COURT**, DURATION & **COURTS**, PAYMENT **METHOD**, YOU'RE **BOOKED!**) — one per screen, consistent with the one-gradient-moment rule.
+- **Screen headline:** `.m-headline` — Anton, `skewX(-3deg)`, gradient text on the key word (e.g. BOOK A **COURT**, DURATION & **COURTS**, **PAYMENT**, YOU'RE **BOOKED!**) — one per screen, consistent with the one-gradient-moment rule.
 - **Bottom nav:** `.m-bottomnav` — Home / **Book** (`.m-fab`, circular, `brand-gradient` fill, `card-shadow-lg`, floats above the bar) / My Bookings, per Layout & Components above.
 
 ### Home
@@ -96,70 +96,68 @@ Source: `docs/screens/GSC Mini App - Booking Flow.html` (live prototype, 7 scree
 
 1. **Book a Court** — court-type segmented `chip-row` (Badminton/Pickleball, icon + label, `.chip.active` on selection), horizontal date strip (7 days, day abbreviation over date number, bold filled active state), branch `chip` (pin icon), time-slot grid (3-up, unavailable slots rendered muted/disabled, not hidden), a two-option start-time toggle when a slot spans a half hour. Ends on a full-width `.cta` "CONTINUE".
 2. **Duration & Courts** — duration `chip-row` priced per option (30m/1h/1h30m/2h/2h30m), a hint line stating the resulting end time, then a **multi-select court list**: each row is a bordered card (court name, one-line descriptor like "Nearest to the entrance", price, radio control), `.d-radio-option.selected`-style highlight (blue border + tint) on chosen courts, with a running "Court N" count in the section header. Ends on `.cta` "CONTINUE TO PAYMENT".
-3. **Payment Method** — payment-method radio cards: **Credits** (shows live balance + "$X.XX left after" helper text) and **KHQR/Bank** ("Pay via ABA PayWay"); a promo-code input + inline APPLY button; then the confirmed `summary-card` pattern (`.summary-row` line items, `.summary-row.total` gradient-adjacent bold total). Ends on `.cta` "CONFIRM BOOKING".
+3. **Payment** — no payment-method choice: credits always apply first, and ABA/bank covers only what they can't, so there's nothing to pick between and nothing to render as radio cards. A promo-code input + inline APPLY button, then the confirmed `summary-card` pattern. Branch sits at the top of the card, above the money, so the figures read as one uninterrupted group; below it the `.summary-row` line items — court fee, promo discount when a code is applied, "Credits applied" with its live "$X.XX left after" helper text when any credit is used — and then the `.summary-row.total` gradient-adjacent bold row, which **is** the amount to pay now: "Pay with ABA" / `$bankDue` when a bank remainder is owed, "Paid with credits" / `$total` when credits cover the whole booking. The bold row is never the gross total sitting under a negative credits line — that reads as though the credits were not applied. Ends on `.cta` "CONFIRM BOOKING", disabled while submitting and while no court is selected.
 
 Every step keeps the order-summary/running-total visible or one tap away — nothing about price is revealed only at the end.
 
 ### Processing (KHQR only)
 
-**A bare full-page state that we do not design.** On the ABA path this screen
-is ABA's own web checkout, embedded as a chrome-less full-page iframe of the
-`checkoutUrl` the purchase response returns — no header, no back control, no
-KHQR of ours, no spinner, no hand-off button. ABA's page owns the QR, the
-hand-off into the ABA app, and its own expiry copy.
+**Not a screen ABA's checkout ever appears on.** The Mini App leaves the
+WebView entirely for the payment itself: on the ABA path, confirming the
+booking calls Telegram's `openLink` on `/pay/open?tranId=…`, which lands the
+customer in a real, top-level browser tab. What stays behind in the Mini App
+— the only thing left for us to design — is a bare full-page confirming
+state, not a checkout.
 
-This is a deliberate reversal of the earlier design, and the reason is that
-none of it could be reproduced out here: PayWay's `checkout_qr_url` is a
-`text/html` page rather than an image (so it can never be an `<img>` source),
-and its `abapay_deeplink` is a custom scheme (`abamobilebank://`) that
-Telegram's WebView drops however it is presented — scripted navigation,
-`window.open`, and a tapped anchor were each tried on-device and none launched
-the app. Embedding is verified, not assumed: ABA's checkout responds with no
-`X-Frame-Options` and no `frame-ancestors` in its CSP.
+**Why the hand-off can't be PayWay's own checkout page.** Their docs describe
+redirect or popup (`view_type`), never an in-WebView embed, and for good
+reason: every route to the ABA app in PayWay's checkout bundle ends in
+`window.parent.postMessage({openApp})` — verified by reading their shipped
+bundle, zero `location.href`/`location.replace` in it. That page is built to
+sit inside a merchant's iframe and have the parent navigate; opened standalone
+(or inside Telegram's WebView, which drops the custom scheme outright —
+scripted navigation, `window.open`, and a tapped anchor were each tried
+on-device and none launched the app), `window.parent` is itself, nothing is
+listening, and their "open the app" button does nothing at all.
 
-**Why an iframe, when PayWay's docs describe redirect or popup
-(`view_type`) and never embedding.** A top-level navigation was built and then
-reverted: embedding is what keeps the Mini App loaded, so the status poll runs
-behind the frame and the screen resolves itself to Booked with no return trip
-to survive and no state to rebuild.
+**`/pay/open` is that hand-off, built by us.** It looks up the `tranId` on the
+Payment row and, once it confirms the payment is still `pending`, fires ABA's
+own deeplink as a top-level navigation — the one context where the OS
+"…wants to open…" prompt actually raises. The URL form isn't the same on
+every platform: Android gets an `intent://` wrapper naming the package and a
+Play Store `browser_fallback_url` (Chrome won't hop to an unrecognised custom
+scheme otherwise, and PayWay's own bundle builds this exact form for
+Android), everywhere else gets the bare `abamobilebank://` URL. Underneath the
+automatic attempt sits a tapped "Open ABA app" link doing the same thing, for
+browsers that only honour a scheme the customer taps, and a "Pay with QR
+instead" link to PayWay's own checkout page as the fallback for anyone the
+deeplink can't reach at all — a desktop browser with no ABA app installed,
+principally. `/pay/open` is unauthenticated by necessity (the browser it
+opens in carries no Telegram init data), so the `tranId` is the capability; it
+refuses a payment that is no longer `pending`, and refuses to redirect
+anywhere but a `payway.com.kh` checkout URL or an `abamobilebank://` deeplink
+it read off that same row.
 
-**The one control we do render over the frame: "Open ABA app to pay."** iOS
-raises its "…wants to open…" prompt only for a custom scheme reached from the
-*top* document of an ordinary browser, so neither the Mini App nor ABA's page
-inside this iframe can fire `abamobilebank://` — verified on-device three ways
-(scripted navigation, `window.open`, a tapped anchor) and confirmed from the
-other side, since the same URL pasted into Safari prompts immediately.
-
-The button therefore opens `/pay/open?tranId=…` — an https page of ours —
-through Telegram's `openLink`, which lands it in a real browser; that page
-fires the scheme from there. It is a plain accelerator for a customer paying
-on the phone they are booking from, who cannot scan their own screen: the QR
-behind it stays the path that always works, and the button sits over the frame
-rather than replacing any of it.
-
-`/pay/open` is unauthenticated by necessity — the browser it opens in carries
-no Telegram init data — so the `tran_id` is the capability, and the redirect
-target is read from `payments.aba_deeplink` rather than from the caller. It
-refuses anything that is not an `abamobilebank://` URL, and refuses a payment
-that is no longer `pending`.
-
-`continue_success_url` and `cancel_url` still point at `/book?tranId=…` rather
-than the app root, so any path that does leave the Mini App lands on the one
-screen that asks `GET /api/customer/payments/open` for an unfinished payment
-and offers to resume it.
-
-**The spinner treatment below survives only for the two cases that have no
-checkout page to embed:** a credits payment (synchronous, ~2-3s) and a payment
-resumed from the server after a remount, whose `checkoutUrl` was lost with the
-component state. Both show a centered circular spinner, an Anton headline with
-gradient on the key word ("CONFIRMING YOUR **PAYMENT**"), one line of
-reassurance copy, a small monospace-style payment reference, and a back
-control that leaves without cancelling the payment. No skeleton loaders —
-this is the one screen allowed to just show a spinner.
+**Meanwhile, back in the Mini App, this screen shows a centered circular
+spinner,** an Anton headline with gradient on the key word ("CONFIRMING YOUR
+**PAYMENT**"), one line of reassurance copy, a small monospace-style payment
+reference, and a back control that leaves without cancelling the payment. No
+skeleton loaders — this is the one screen allowed to just show a spinner. It
+polls the payment's status itself (the same webhook-plus-poll pattern as
+everywhere else money changes hands in this app) and resolves itself to
+Booked the moment ABA confirms, with no return trip to survive and no state
+to rebuild. For a split payment — credits covering part of the total, ABA
+covering the rest — the reassurance line says what is still owed in the ABA
+checkout and that the credits are applied only once that payment completes,
+not before: Task 5 debits credits at settlement, so this screen would be
+lying about the customer's own balance if it implied otherwise. A plain
+credits payment (synchronous, ~2-3s) and a payment resumed from the server
+after a remount get the same spinner treatment, with copy that doesn't assert
+a split the resumed case has no way to confirm.
 
 ### Booked (receipt)
 
-Gradient-filled circular checkmark icon, Anton "YOU'RE **BOOKED!**" headline, one line of confirmation copy (mentions the Telegram receipt). Receipt card below is a plain label/value list (Booking ID, Branch, Court, Date & Time, Duration, Paid) — no table, no shadow beyond the card default. Two exit CTAs side by side: `.cta.secondary` "VIEW BOOKING" and `.cta` "BOOK ANOTHER".
+Gradient-filled circular checkmark icon, Anton "YOU'RE **BOOKED!**" headline, one line of confirmation copy (mentions the Telegram receipt). Receipt card below is a plain label/value list (Booking ID, Branch, Court, Date & Time, Duration, then payment) — no table, no shadow beyond the card default. The payment rows are the one place this card branches: a booking that paid one way — all credits, or all ABA — gets the single row it always has, `Paid` against `$X.XX (Credits)` or `$X.XX (ABA PayWay)`. A booking that split gets two rows instead, `Credits` at `−$X.XX` and `ABA` at `$Y.YY`, so the two payment methods the customer actually used are both on the receipt they keep — never a single line that only shows the bank half and silently drops the credits that covered the rest. Two exit CTAs side by side: `.cta.secondary` "VIEW BOOKING" and `.cta` "BOOK ANOTHER".
 
 ### My Bookings
 

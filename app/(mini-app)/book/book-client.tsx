@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-react";
+import { Check, ChevronLeft, Coins, MapPin } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
@@ -58,6 +58,16 @@ type BookingCheckout = {
   amount: number;
   bookingNo: string;
   court: string;
+  /** The credit half of a split payment, in dollars — 0 when nothing was
+   *  applied. Task 5 debits credits at settlement, not at checkout-open time,
+   *  so this is display-only: it tells the confirming screen and the receipt
+   *  what the credit side of the waterfall was, never what has actually left
+   *  the balance yet. A resumed checkout (`resumeBookingPayment`) carries the
+   *  real figure too — GET /api/customer/payments/open (Task 8) reads it off
+   *  the booking's BookingPaymentAllocation row, the same source of truth
+   *  settlePayment itself debits from, so a resumed split payment gets
+   *  exactly the same copy and receipt as a fresh one. */
+  creditApplied: number;
 };
 
 /**
@@ -77,6 +87,72 @@ type BookingCheckout = {
  */
 export function isTerminalBookingPaymentStatus(status: string): boolean {
   return status === "confirmed" || status === "failed";
+}
+
+/**
+ * Which figure the bold total row shows, and what it is called.
+ *
+ * The spec (docs/superpowers/specs/2026-09-17-split-payment-booking-design.md,
+ * UI section) is binding here: the bank amount belongs IN the total row, and
+ * when there is no bank half that row reads "Paid with credits". The card used
+ * to render "Credits applied −$15.00" and then a bold "Total $21.60" — the
+ * gross figure, the biggest number on screen, directly under the deduction it
+ * ignores. A customer reading that would not believe their credits had been
+ * applied at all. The bold row is the amount to pay NOW, always.
+ *
+ * Pure and exported so it can be pinned by a test: this repo's vitest runs a
+ * node environment with no jsdom and React components are not unit-tested, so
+ * the only way a UI money rule gets a test is to not live in the JSX.
+ */
+export function paymentTotalRow(
+  bankDue: number,
+  payable: number,
+): { label: string; amount: number } {
+  return bankDue > 0
+    ? { label: "Pay with ABA", amount: bankDue }
+    : { label: "Paid with credits", amount: payable };
+}
+
+/** Why a booking payment came back as credit — mirrors `CreditedReason` in
+ *  lib/core/payments.ts, which is where the value is decided. */
+export type CreditedReason = "hold-expired" | "balance-spent" | null;
+
+/**
+ * The words on the "you've been credited" screen, per reason.
+ *
+ * There are two ways to land here and they are not the same story:
+ *
+ *  - `hold-expired` — the hold really did lapse before the bank approved the
+ *    payment. The court was released; the money came back as credit.
+ *  - `balance-spent` — the hold was still perfectly valid. Another split
+ *    booking settled first and spent the balance this one had promised, so
+ *    this booking was released rather than handing over a court for less than
+ *    it cost. The customer's credits were NEVER taken. Telling them a hold
+ *    expired is simply untrue about their own money, and it buries the thing
+ *    they would most want to know.
+ *  - `null` — credited for a cause this client doesn't recognise. Say what
+ *    happened and assert no cause; never guess one.
+ */
+export function creditedScreenCopy(reason: CreditedReason): {
+  body: string;
+  detail: { label: string; value: string } | null;
+} {
+  if (reason === "hold-expired") {
+    return {
+      body: "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
+      detail: { label: "Reason", value: "Hold expired before payment confirmed" },
+    };
+  }
+  if (reason === "balance-spent") {
+    return {
+      body: "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
+      detail: { label: "Your credits", value: "Not taken — still in your balance" },
+    };
+  }
+  return {
+    body: "We couldn't put this payment towards that booking, so we credited your account instead. This court wasn't booked.",
+    detail: null,
+  };
 }
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
@@ -123,7 +199,9 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
  * Design System locks in: Book a Court → Duration & Courts → Payment Method,
  * then Booked. Reads real data from /api/customer/* and submits through
  * POST /api/customer/bookings — one court per booking (the real API doesn't
- * support multi-court), credits-only payment (KHQR/ABA has no backend yet).
+ * support multi-court). Payment is a server-owned waterfall (promo, then
+ * credits, then ABA for whatever's left) — this component never chooses a
+ * method, it only renders the breakdown the server returns.
  */
 export function BookClient() {
   const router = useRouter();
@@ -148,7 +226,6 @@ export function BookClient() {
   const [duration, setDuration] = useState(60);
   const [courtId, setCourtId] = useState<string | null>(null);
 
-  const [paymentMethod, setPaymentMethod] = useState<"credits" | "aba" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -169,6 +246,13 @@ export function BookClient() {
     tranId: string;
     amount: number;
     bookingNo: string;
+    // The credit half of the original split, straight from the resume
+    // lookup's own BookingPaymentAllocation read (Task 8) — 0 for a booking
+    // that never split. This is real, not a placeholder: unlike
+    // `BookingCheckout.creditApplied`'s doc comment used to say, the server
+    // now answers this for a resumed payment too, so `resumeBookingPayment`
+    // below carries it straight through instead of guessing.
+    creditApplied: number;
   } | null>(null);
   // Set when a poll reads `expired` back — see `isTerminalBookingPaymentStatus`.
   // A reason to keep polling more calmly, never a reason to stop.
@@ -185,12 +269,15 @@ export function BookClient() {
   // bar itself — moving a live tap target out from under a finger mid-tap is
   // how the APPLY button would start missing.
   const [promoFocused, setPromoFocused] = useState(false);
-  // Set only by a successful APPLY. `discount` is the server's number, never one
-  // computed in the browser, and `key` records the selection it was quoted
-  // against so a stale quote can be spotted rather than trusted.
+  // Set only by a successful APPLY. `discount`, `creditApplied` and `bankDue`
+  // are the server's numbers, never ones computed in the browser, and `key`
+  // records the selection it was quoted against so a stale quote can be
+  // spotted rather than trusted.
   const [promo, setPromo] = useState<{
     code: string;
     discount: number;
+    creditApplied: number;
+    bankDue: number;
     key: string;
   } | null>(null);
 
@@ -207,12 +294,24 @@ export function BookClient() {
     court: string;
     total: number;
     paidVia: "credits" | "aba";
+    // The credit half of the waterfall, in dollars — 0 for a pure-credits or
+    // pure-ABA payment. Only meaningful (and only rendered) alongside
+    // `paidVia === "aba"`: that combination is what makes the payment a
+    // split, and `total` on that path is already the bank half
+    // (`bookingCheckout.amount`), so the two together are exactly the two
+    // receipt rows a split needs — no separate "grand total" field required.
+    creditApplied: number;
   } | null>(null);
   // C2: the other outcome a "confirmed" ABA booking payment can resolve to —
-  // the hold lapsed before payment landed, so the court was released and the
-  // customer was credited instead. Deliberately carries no booking id or
-  // court code: there is no booking to show, per the fix's requirement.
-  const [creditedInfo, setCreditedInfo] = useState<{ amount: number } | null>(null);
+  // the customer was credited instead of booked. Deliberately carries no
+  // booking id or court code: there is no booking to show, per the fix's
+  // requirement. It DOES carry the reason: two different things land here
+  // (the hold lapsing, and the balance being spent by a booking that settled
+  // first) and only one of them involves a hold expiring at all.
+  const [creditedInfo, setCreditedInfo] = useState<{
+    amount: number;
+    reason: CreditedReason;
+  } | null>(null);
 
   // Resume-on-mount: the server, not this component's state, is the source of
   // truth for "do I have an unsettled booking payment?" The mobile checkout
@@ -251,6 +350,7 @@ export function BookClient() {
             amount: number;
             bookingId: string | null;
             bookingNo: string | null;
+            creditApplied: number;
           } | null;
         }>("/api/customer/payments/open");
         if (!cancelled && res.bookingPayment) {
@@ -258,6 +358,7 @@ export function BookClient() {
             tranId: res.bookingPayment.tranId,
             amount: res.bookingPayment.amount,
             bookingNo: res.bookingPayment.bookingNo ?? "—",
+            creditApplied: res.bookingPayment.creditApplied,
           });
         }
       } catch {
@@ -278,17 +379,23 @@ export function BookClient() {
     if (!bookingCheckout) return;
     const timer = setInterval(async () => {
       try {
-        const res = await customerFetcher<{ status: string; settledAs: string | null }>(
-          `/api/customer/payments/${bookingCheckout.tranId}`,
-        );
+        const res = await customerFetcher<{
+          status: string;
+          settledAs: string | null;
+          creditedReason: CreditedReason;
+        }>(`/api/customer/payments/${bookingCheckout.tranId}`);
         if (isTerminalBookingPaymentStatus(res.status)) {
           clearInterval(timer);
           if (res.status === "confirmed" && res.settledAs === "credit") {
-            // C2: the hold lapsed before this payment landed — the court was
-            // released and the customer was credited instead. They do NOT
+            // C2: the customer was credited rather than booked. They do NOT
             // hold the court `bookingCheckout` was opened for; showing the
             // ordinary receipt here is exactly the bug this branch fixes.
-            setCreditedInfo({ amount: bookingCheckout.amount });
+            // `creditedReason` decides which of the two true stories the
+            // screen tells — it is never assumed.
+            setCreditedInfo({
+              amount: bookingCheckout.amount,
+              reason: res.creditedReason ?? null,
+            });
             setStep("credited");
             globalMutate("/api/customer/bookings");
             globalMutate("/api/customer/me");
@@ -298,6 +405,7 @@ export function BookClient() {
               court: bookingCheckout.court,
               total: bookingCheckout.amount,
               paidVia: "aba",
+              creditApplied: bookingCheckout.creditApplied,
             });
             setStep("booked");
             globalMutate("/api/customer/bookings");
@@ -599,12 +707,23 @@ export function BookClient() {
     setApplyingPromo(true);
     setPromoError(null);
     try {
-      const quote = await customerPost<{ discount: number; coupon: { redeemCode: string } | null }>(
+      const quote = await customerPost<{
+        discount: number;
+        creditApplied: number;
+        bankDue: number;
+        coupon: { redeemCode: string } | null;
+      }>(
         "/api/customer/coupons/apply",
         { ...selection, redeemCode: code },
       );
       if (!quote.coupon) return;
-      setPromo({ code: quote.coupon.redeemCode, discount: quote.discount, key: selectionKey });
+      setPromo({
+        code: quote.coupon.redeemCode,
+        discount: quote.discount,
+        creditApplied: quote.creditApplied,
+        bankDue: quote.bankDue,
+        key: selectionKey,
+      });
       setPromoInput(quote.coupon.redeemCode);
     } catch (e) {
       setPromoError(e instanceof Error ? e.message : "Couldn't apply that code.");
@@ -636,9 +755,13 @@ export function BookClient() {
       amount: resumablePayment.amount,
       bookingNo: resumablePayment.bookingNo,
       court: "—",
+      // Task 8: real, not a placeholder — GET /api/customer/payments/open
+      // now reads the booking's BookingPaymentAllocation row itself, so a
+      // resumed split payment gets the same confirming-screen copy and the
+      // same two-row receipt as a fresh one.
+      creditApplied: resumablePayment.creditApplied,
     });
     setResumablePayment(null);
-    setPaymentMethod("aba");
     setStep("payment");
     setStillConfirming(false);
   }
@@ -657,6 +780,7 @@ export function BookClient() {
       tranId: bookingCheckout.tranId,
       amount: bookingCheckout.amount,
       bookingNo: bookingCheckout.bookingNo,
+      creditApplied: bookingCheckout.creditApplied,
     });
     setBookingCheckout(null);
     setStillConfirming(false);
@@ -672,24 +796,27 @@ export function BookClient() {
     // show the new one instead.
     setResumablePayment(null);
     try {
-      if (paymentMethod === "aba") {
-        const { booking, payment } = await customerPost<{
-          booking: { id: string; no: string };
-          payment: {
-            tranId: string;
-            expiresAt: string;
-          };
-        }>("/api/customer/bookings", {
-          ...selection,
-          ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
-          paymentMethod: "aba",
-          paymentOption: ABA_PAYMENT_OPTION,
-        });
+      // The server owns the numbers: it applies the promo, then the
+      // customer's credits, then prices whatever remains against the bank —
+      // and `res.payment` being present (not any arithmetic here) is what
+      // says a bank remainder is owed.
+      const res = await customerPost<{
+        booking: { id: string; no: string };
+        payment?: { tranId: string; expiresAt: string };
+        breakdown: { total: number; creditApplied: number; bankDue: number };
+      }>("/api/customer/bookings", {
+        ...selection,
+        ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
+        paymentOption: ABA_PAYMENT_OPTION,
+      });
+
+      if (res.payment) {
         setBookingCheckout({
-          tranId: payment.tranId,
-          amount: payable,
-          bookingNo: booking.no,
+          tranId: res.payment.tranId,
+          amount: res.breakdown.bankDue,
+          bookingNo: res.booking.no,
           court: selectedCourt.code,
+          creditApplied: res.breakdown.creditApplied,
         });
         setStillConfirming(false);
         // Straight out of the WebView, into ABA's checkout in a real browser.
@@ -707,21 +834,21 @@ export function BookClient() {
         // fails and nothing is lost: the Processing screen below always
         // carries the same hand-off as a button, and its copy is written to
         // read correctly whether or not the checkout opened by itself.
-        openExternal(checkoutBridgeUrl(window.location.origin, payment.tranId));
+        openExternal(checkoutBridgeUrl(window.location.origin, res.payment.tranId));
         return;
       }
 
-      const { booking } = await customerPost<{
-        booking: { id: string; no: string };
-      }>("/api/customer/bookings", {
-        ...selection,
-        ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
-      });
+      // No bank remainder — credits covered it all, and the booking is
+      // already confirmed.
       setReceipt({
-        bookingNo: booking.no,
+        bookingNo: res.booking.no,
         court: selectedCourt.code,
-        total: payable,
+        total: res.breakdown.total,
         paidVia: "credits",
+        // Not a split (there's no `res.payment`, so no bank half) — carried
+        // for shape consistency only, never read: the render below gates the
+        // two-row split display on `paidVia === "aba"`.
+        creditApplied: res.breakdown.creditApplied,
       });
       setStep("booked");
       globalMutate("/api/customer/bookings");
@@ -741,7 +868,6 @@ export function BookClient() {
     setStep("court");
     setStartTime(null);
     setCourtId(null);
-    setPaymentMethod(null);
     setBookingCheckout(null);
     setResumablePayment(null);
     setStillConfirming(false);
@@ -754,6 +880,27 @@ export function BookClient() {
   }
 
   if (!me || !venue) return <LoadingSpinner />;
+
+  // The payment waterfall's own two numbers: credits first, then the bank for
+  // whatever they don't cover. Once a promo has been quoted, these are the
+  // server's own figures from that quote — never recomputed here. Until then
+  // (no promo applied), this is display only: the server re-reads the
+  // balance inside the booking transaction and its numbers win — see the
+  // breakdown handling in confirmBooking.
+  const creditApplied = appliedPromo
+    ? appliedPromo.creditApplied
+    : Math.min(me.customer.creditBalance, payable);
+  const bankDue = appliedPromo
+    ? appliedPromo.bankDue
+    : Math.round((payable - creditApplied) * 100) / 100;
+  // The bold row of the summary card: what is actually due now, and what to
+  // call it. See `paymentTotalRow` above for why it is not the gross total.
+  const totalRow = paymentTotalRow(bankDue, payable);
+  // A court that was selected and has since vanished from the availability
+  // data SWR keeps revalidating. `courtId` survives; `selectedCourt` does
+  // not — and everything downstream (the card's figures, confirmBooking's own
+  // early return) quietly becomes a no-op. Surfaced rather than silent.
+  const courtGone = courtId != null && selectedCourt == null;
 
   if (step === "booked" && receipt) {
     return (
@@ -787,10 +934,20 @@ export function BookClient() {
             label="Duration"
             value={formatDurationMinutes(duration)}
           />
-          <SummaryRow
-            label="Paid"
-            value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
-          />
+          {receipt.paidVia === "aba" && receipt.creditApplied > 0 ? (
+            <>
+              <SummaryRow
+                label="Credits"
+                value={`−$${receipt.creditApplied.toFixed(2)}`}
+              />
+              <SummaryRow label="ABA" value={`$${receipt.total.toFixed(2)}`} />
+            </>
+          ) : (
+            <SummaryRow
+              label="Paid"
+              value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
+            />
+          )}
         </div>
 
         <div className="mt-6 flex gap-2 px-5 pb-4">
@@ -812,13 +969,15 @@ export function BookClient() {
   }
 
   // C2: the other outcome a "confirmed" booking payment can resolve to — the
-  // hold lapsed before the payment landed, the court was released, and the
-  // customer was credited instead. Deliberately styled close to the "booked"
-  // receipt above (same icon treatment, same headline/copy pattern, same
-  // summary-card component) but with different content — and, per the fix,
-  // no booking id or court code anywhere on it, since there is no booking to
-  // show.
+  // customer was credited instead of booked. Deliberately styled close to the
+  // "booked" receipt above (same icon treatment, same headline/copy pattern,
+  // same summary-card component) but with different content — and, per the
+  // fix, no booking id or court code anywhere on it, since there is no
+  // booking to show. The words come from `creditedScreenCopy`, which is
+  // pinned by tests, so neither case can drift into asserting the other's
+  // cause.
   if (step === "credited" && creditedInfo) {
+    const credited = creditedScreenCopy(creditedInfo.reason);
     return (
       <div className="flex min-h-screen flex-col justify-center py-10">
         <div className="flex flex-col items-center px-5 text-center">
@@ -831,15 +990,14 @@ export function BookClient() {
           >
             YOU&apos;VE BEEN <span className="brand-gradient-text">CREDITED</span>
           </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            That hold on the court lapsed before your payment was confirmed,
-            so we released it and credited your account instead.
-          </p>
+          <p className="mt-2 text-[13px] text-[#6B685F]">{credited.body}</p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
           <SummaryRow label="Credited to your balance" value={`$${creditedInfo.amount.toFixed(2)}`} />
-          <SummaryRow label="Reason" value="Hold expired before payment confirmed" />
+          {credited.detail ? (
+            <SummaryRow label={credited.detail.label} value={credited.detail.value} />
+          ) : null}
         </div>
 
         <div className="mt-6 px-5 pb-4">
@@ -875,7 +1033,7 @@ export function BookClient() {
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
-    const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
+    const isAbaFlow = bankDue > 0 || bookingCheckout != null;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
         {bookingCheckout ? (
@@ -926,10 +1084,18 @@ export function BookClient() {
                 itself.
               </>
             ) : bookingCheckout ? (
-              <>
-                Finish paying in the ABA checkout, then come back here — this
-                screen updates by itself once ABA confirms.
-              </>
+              bookingCheckout.creditApplied > 0 ? (
+                <>
+                  Finish paying ${bookingCheckout.amount.toFixed(2)} in the ABA checkout.
+                  Your ${bookingCheckout.creditApplied.toFixed(2)} of credits are applied
+                  when it completes.
+                </>
+              ) : (
+                <>
+                  Finish paying in the ABA checkout, then come back here — this
+                  screen updates by itself once ABA confirms.
+                </>
+              )
             ) : (
               <>Starting your ABA PayWay checkout…</>
             )
@@ -1355,77 +1521,6 @@ export function BookClient() {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Payment method
-            </p>
-            <div className="space-y-2">
-              <button
-                onClick={() => {
-                  haptic();
-                  setPaymentMethod((current) =>
-                    current === "credits" ? null : "credits",
-                  );
-                }}
-                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
-                  paymentMethod === "credits"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3] bg-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
-                    <CreditCard className="h-4.5 w-4.5 text-brand-blue" />
-                  </span>
-                  <div className="flex-1">
-                    <span className="text-[13.5px] font-bold text-[#16151F]">
-                      Credits
-                    </span>
-                    <p className="text-[11.5px] text-[#6B685F]">
-                      Balance: ${me.customer.creditBalance.toFixed(2)}
-                    </p>
-                  </div>
-                  <RadioDot selected={paymentMethod === "credits"} />
-                </div>
-                <div className="my-2.5 border-t border-[#E1DDD3]" />
-                <p className="text-[11px] text-[#8A8598]">
-                  Covers this ${payable.toFixed(2)} booking — $
-                  {Math.max(0, me.customer.creditBalance - payable).toFixed(2)}{" "}
-                  left after
-                </p>
-              </button>
-
-              <button
-                onClick={() => {
-                  haptic();
-                  setPaymentMethod((current) =>
-                    current === "aba" ? null : "aba",
-                  );
-                }}
-                className={`card-shadow w-full rounded-2xl border p-3.5 text-left ${
-                  paymentMethod === "aba"
-                    ? "border-brand-blue bg-[#F3F5FF]"
-                    : "border-[#E1DDD3] bg-white"
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
-                    <QrCode className="h-4.5 w-4.5 text-brand-blue" />
-                  </span>
-                  <div className="flex-1">
-                    <span className="text-[13.5px] font-bold text-[#16151F]">
-                      KHQR / Bank
-                    </span>
-                    <p className="text-[11.5px] text-[#6B685F]">
-                      Pay via ABA PayWay
-                    </p>
-                  </div>
-                  <RadioDot selected={paymentMethod === "aba"} />
-                </div>
-              </button>
-            </div>
-          </section>
-
-          <section className="mt-5 px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Promo code
             </p>
             <div className="flex gap-2" ref={promoFieldRef}>
@@ -1468,6 +1563,11 @@ export function BookClient() {
 
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+              {/* Branch first, above the money. It used to sit between the
+               *  split and the total, which broke the one thing the card has
+               *  to do: read as a single uninterrupted arithmetic — court fee,
+               *  less promo, less credits, equals what you pay now. */}
+              <SummaryRow label="Branch" value={branchName} />
               {selectedCourt ? (
                 <SummaryRow
                   label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
@@ -1480,20 +1580,42 @@ export function BookClient() {
                 label={appliedPromo ? `Promo discount (${appliedPromo.code})` : "Promo discount"}
                 value={discount > 0 ? `−$${discount.toFixed(2)}` : "—"}
               />
-              <SummaryRow label="Branch" value={branchName} />
+              {creditApplied > 0 ? (
+                <>
+                  <SummaryRow
+                    label="Credits applied"
+                    value={`−$${creditApplied.toFixed(2)}`}
+                  />
+                  <p className="text-[11px] text-[#8A8598]">
+                    ${(me.customer.creditBalance - creditApplied).toFixed(2)}{" "}
+                    left after
+                  </p>
+                </>
+              ) : null}
+              {/* The bold row IS the bank half when there is one — per the
+               *  spec, and because a gross "Total" sitting under a −$15.00
+               *  credits line reads as though the credits were never applied.
+               *  There is no separate "Pay with ABA" line above it: this is
+               *  that line. */}
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
-                  Total
+                  {totalRow.label}
                 </span>
                 <span
                   className="text-[22px] text-brand-blue"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
-                  ${payable.toFixed(2)}
+                  ${totalRow.amount.toFixed(2)}
                 </span>
               </div>
             </div>
           </section>
+
+          {courtGone ? (
+            <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
+              That court was just taken — go back and pick another.
+            </p>
+          ) : null}
 
           {error ? (
             <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
@@ -1510,15 +1632,19 @@ export function BookClient() {
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={confirmBooking}
-              disabled={
-                !selectedCourt ||
-                !paymentMethod ||
-                // Only the credits path needs a covering balance — an ABA
-                // payer with a zero balance is fine, they're paying PayWay
-                // directly, not drawing down the credit ledger.
-                (paymentMethod === "credits" &&
-                  me.customer.creditBalance < payable)
-              }
+              // There's no method to choose any more, and no "insufficient
+              // credits" state either — a short balance just produces a bank
+              // remainder, which the breakdown above already shows, and must
+              // never disable this button.
+              //
+              // `!selectedCourt` is a different thing entirely and does have
+              // to disable it. `selectedCourt` is derived from SWR
+              // availability data, so a revalidate-on-focus that drops the
+              // court leaves `courtId` set but `selectedCourt` null — and
+              // `confirmBooking` returns silently in that state. The button
+              // looked live, did nothing, and said nothing. The banner above
+              // says what happened.
+              disabled={submitting || !selectedCourt}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               Confirm booking

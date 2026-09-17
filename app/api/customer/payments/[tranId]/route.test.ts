@@ -131,6 +131,7 @@ describe("GET /api/customer/payments/[tranId]", () => {
       reason: "settled",
       status: "confirmed",
       settledAs: "topup",
+      creditedReason: null,
     });
 
     const res = await callGet("TP-1");
@@ -141,6 +142,7 @@ describe("GET /api/customer/payments/[tranId]", () => {
       tranId: "TP-1",
       status: "confirmed",
       settledAs: "topup",
+      creditedReason: null,
       credits: 150,
       amount: 25,
     });
@@ -163,12 +165,43 @@ describe("GET /api/customer/payments/[tranId]", () => {
       reason: "settled",
       status: "confirmed",
       settledAs: "credit",
+      creditedReason: "hold-expired",
     });
 
     const res = await callGet("GSC-1");
     const body = await res.json();
 
     expect(body.settledAs).toBe("credit");
+    expect(body.creditedReason).toBe("hold-expired");
+  });
+
+  // There are two ways to reach settledAs "credit" and they are NOT
+  // interchangeable: the hold genuinely lapsing, and the balance being spent
+  // by another split booking that settled first. In the second the hold had
+  // not lapsed and the customer's credits were never taken, so the screen
+  // must not tell them a hold expired. The client can only tell them apart if
+  // this route carries the reason through.
+  it("forwards creditedReason: 'balance-spent' distinctly from the hold-expired case", async () => {
+    getPaymentForCustomerMock.mockResolvedValueOnce({ tranId: "GSC-1", status: "pending" });
+    getPaymentForCustomerMock.mockResolvedValueOnce({
+      tranId: "GSC-1",
+      status: "confirmed",
+      creditsGranted: null,
+      amount: { valueOf: () => 9 },
+    });
+    settlePaymentMock.mockResolvedValue({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+      creditedReason: "balance-spent",
+    });
+
+    const res = await callGet("GSC-1");
+    const body = await res.json();
+
+    expect(body.settledAs).toBe("credit");
+    expect(body.creditedReason).toBe("balance-spent");
   });
 
   it("reports settledAs: null when nothing was settled this call", async () => {
@@ -179,11 +212,13 @@ describe("GET /api/customer/payments/[tranId]", () => {
       reason: "not-approved",
       status: "pending",
       settledAs: null,
+      creditedReason: null,
     });
 
     const res = await callGet("GSC-1");
     const body = await res.json();
 
     expect(body.settledAs).toBeNull();
+    expect(body.creditedReason).toBeNull();
   });
 });

@@ -8,7 +8,11 @@ import {
   defaultRateTierForDate,
   rateForTier,
 } from "@/lib/core/court-slots";
-import { debitCustomerCreditTx, refundCustomerCreditTx } from "@/lib/core/customers";
+import {
+  debitCustomerCreditTx,
+  InsufficientCreditError,
+  refundCustomerCreditTx,
+} from "@/lib/core/customers";
 import { refundAmountForCancellation } from "@/lib/core/refund-policy";
 import {
   applyCoupon,
@@ -17,6 +21,8 @@ import {
   validateCouponForBooking,
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
+import { roundToCents } from "./money";
+import { splitPayment } from "./payment-split";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -34,12 +40,6 @@ export const BOOKING_STATUSES = [
  *  config) stays hourly; each half-hour entry is priced against its containing
  *  hour's `CourtSlot` at half that hour's rate — see `priceBooking`. */
 const HALF_HOUR_FRACTION = 0.5;
-
-/** Totals land in Decimal(8,2) columns, so a discounted total has to be resolved
- *  to whole cents before it gets there. */
-function roundToCents(amount: number): number {
-  return Math.round(amount * 100) / 100;
-}
 
 /**
  * Prisma's 5s default interactive-transaction budget is too tight for the
@@ -268,6 +268,19 @@ export async function createWalkInBooking(
         }
         const total = roundToCents(subTotal - discountTotal);
 
+        // Read inside the transaction, from the row this booking is about to
+        // be judged against — never from the preview the customer was shown
+        // on the payment step, which can be minutes stale.
+        const { creditApplied, bankDue } = options?.holdForPayment
+          ? splitPayment(total, Number(customer.creditBalance))
+          : // No hold means no bank half at all, so `bankDue` is 0 either way —
+            // but the credit half is the whole total ONLY when this booking
+            // actually debits credit. A staff walk-in is settled in person at
+            // the desk (cash/card) and debits nothing, and reporting
+            // `creditApplied: total` for it told every caller that the
+            // customer's credits had paid for a booking they never touched.
+            { creditApplied: options?.debitCreditFromCustomer ? total : 0, bankDue: 0 };
+
         // I5: a coupon can take `total` to 0. ABA will not accept an
         // `amount: "0.00"` checkout — PayWay rejects it — but by the time
         // that would happen the booking already exists and is holding the
@@ -279,11 +292,14 @@ export async function createWalkInBooking(
         // $0 (always succeeds; a debit can never fail on a non-negative
         // balance) — regardless of which method was actually chosen. This
         // only ever sends MORE bookings down the credits path than before;
-        // it changes nothing for a booking with any positive total.
-        const holdForPayment = Boolean(options?.holdForPayment) && total > 0;
+        // it changes nothing for a booking with any positive total. Gating on
+        // `bankDue > 0` rather than `total > 0` subsumes this: a coupon
+        // covering the whole booking gives `bankDue === 0` too, so it takes
+        // the same $0-debit credits path.
+        const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
         const debitCreditFromCustomer =
           Boolean(options?.debitCreditFromCustomer) ||
-          (Boolean(options?.holdForPayment) && total === 0);
+          (Boolean(options?.holdForPayment) && bankDue === 0);
 
         const booking = await tx.booking.create({
           data: {
@@ -335,6 +351,43 @@ export async function createWalkInBooking(
           });
         }
 
+        // Only a split booking has credit that is promised but not yet
+        // spent. A credits-only booking is evidenced by its CreditHistoryLog
+        // debit and a pure-ABA booking by its Payment row; neither gains
+        // anything from a second record, so neither writes one. Note what
+        // this does NOT do: it does not touch the customer's balance. That
+        // debit waits for settlePayment (Task 5), inside the transaction
+        // that confirms the booking when the bank half settles — the
+        // customer leaves for the ABA app here and may never come back, and
+        // debiting now would strand their credit against a booking that
+        // expires.
+        if (creditApplied > 0 && bankDue > 0) {
+          const [credits, khqr] = await Promise.all([
+            tx.paymentMethod.findUniqueOrThrow({ where: { code: "credits" } }),
+            tx.paymentMethod.findUniqueOrThrow({ where: { code: "khqr" } }),
+          ]);
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: booking.id,
+              paymentMethodId: credits.id,
+              couponId,
+              amount: creditApplied,
+              status: "pending",
+              isActive: true,
+            },
+          });
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: booking.id,
+              paymentMethodId: khqr.id,
+              couponId: null,
+              amount: bankDue,
+              status: "pending",
+              isActive: true,
+            },
+          });
+        }
+
         // Paying with credit is a customer-only concept for now (walk-ins are
         // settled in person, cash/card) — debited here, inside the same
         // transaction as the booking insert, so a declined debit rolls the
@@ -346,14 +399,19 @@ export async function createWalkInBooking(
           });
         }
 
-        return booking;
+        return { ...booking, creditApplied, bankDue };
       }, BOOKING_TRANSACTION_OPTIONS),
     );
   } catch (e) {
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
     }
-    if (e instanceof Error && e.message === "Insufficient credit balance.") {
+    // Matched by type, never by message: money code must not decide anything
+    // by string comparison. `InsufficientCreditError` (lib/core/customers.ts)
+    // exists precisely so a reword of the text cannot silently stop this
+    // mapping, and so an unrelated failure that happens to carry the same
+    // text is never laundered into a customer-facing 402.
+    if (e instanceof InsufficientCreditError) {
       throw new BookingError("Insufficient credit balance.", 402);
     }
     throw e;
@@ -425,8 +483,24 @@ export async function quoteCustomerBooking(
     court,
   );
 
+  // Preview only — never a reservation, so this never writes and never debits.
+  // The balance is read again inside the booking transaction (Task 4), and
+  // that read is the one that decides; this one only informs what the
+  // customer is shown before they commit.
+  const customer = await prisma.customer.findUniqueOrThrow({
+    where: { id: customerId },
+    select: { creditBalance: true },
+  });
+  const balance = Number(customer.creditBalance);
+
   if (!input.redeemCode) {
-    return { subTotal, discount: 0, total: subTotal, coupon: null };
+    return {
+      subTotal,
+      discount: 0,
+      total: subTotal,
+      coupon: null,
+      ...splitPayment(subTotal, balance),
+    };
   }
 
   const applied = await validateCouponForBooking({
@@ -437,16 +511,19 @@ export async function quoteCustomerBooking(
   });
   if (!applied.ok) throw new BookingError(applied.reason, 422);
 
+  const total = roundToCents(subTotal - applied.discount);
+
   return {
     subTotal,
     discount: applied.discount,
-    total: roundToCents(subTotal - applied.discount),
+    total,
     coupon: {
       redeemCode: applied.redeemCode,
       name: applied.name,
       discountType: applied.discountType,
       discountValue: applied.discountValue,
     },
+    ...splitPayment(total, balance),
   };
 }
 
@@ -761,15 +838,16 @@ export async function cancelBooking(
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
     }
 
-    // What this booking actually paid can come from either of two sources,
-    // and only one of them applies per booking: the credits path debits the
-    // ledger alongside the booking insert (`debitCustomerCreditTx`), while an
-    // ABA-paid booking writes no ledger row at all (by design —
-    // ARCHITECTURE.md line 102) and is instead proven by a `confirmed`
-    // `Payment` row. Both are looked up and handed to
-    // `refundAmountForCancellation`, which sums whichever actually applies
-    // and caps at the booking total — so a booking that somehow carries
-    // evidence of both still refunds at most once.
+    // What this booking actually paid comes from two sources, and a split
+    // booking routinely carries BOTH: the credit half debits the ledger
+    // (`debitCustomerCreditTx` — alongside the booking insert for a
+    // credits-only booking, or at settlement for a split one), while the bank
+    // half writes no ledger row at all (by design — ARCHITECTURE.md line 102)
+    // and is proven by a `confirmed` `Payment` row instead. Both are looked
+    // up and handed to `refundAmountForCancellation`, which SUMS them and
+    // caps at the booking total. Summing is not defensive bookkeeping against
+    // a freak double-payment — it is how a split booking gets refunded in
+    // full. Reading only one source would refund half of every split.
     const creditPayment = await tx.creditHistoryLog.findFirst({
       where: { bookingId: id, amount: { lt: 0 } },
       orderBy: { id: "asc" },

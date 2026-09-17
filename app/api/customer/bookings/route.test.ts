@@ -75,9 +75,13 @@ beforeEach(() => {
   expireStaleBookingHoldsMock.mockResolvedValue({ count: 0 });
 });
 
-describe("POST /api/customer/bookings — credits path (default, unchanged)", () => {
-  it("calls createCustomerBooking with no paymentMethod when the body omits it, and never calls createBookingPayment", async () => {
-    createCustomerBookingMock.mockResolvedValue({ id: BigInt(101), no: "GSC-0001", status: "confirmed" });
+describe("POST /api/customer/bookings — bankDue 0 (credits/promo cover it all)", () => {
+  it("always runs the waterfall (paymentMethod: 'aba' internally) and never calls createBookingPayment when nothing is owed", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 0, total: 20,
+      creditApplied: 20, bankDue: 0,
+    });
 
     const res = await post(bookingBody());
     const body = await res.json();
@@ -86,14 +90,21 @@ describe("POST /api/customer/bookings — credits path (default, unchanged)", ()
     expect(createCustomerBookingMock).toHaveBeenCalledWith(
       expect.objectContaining({ courtId: "1" }),
       BigInt(42),
-      { paymentMethod: "credits" },
+      { paymentMethod: "aba" },
     );
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
-    expect(body).toEqual({ booking: { id: "101", no: "GSC-0001" } });
+    expect(body).toEqual({
+      booking: { id: "101", no: "GSC-0001" },
+      breakdown: { total: 20, creditApplied: 20, bankDue: 0 },
+    });
   });
 
-  it("treats an explicit paymentMethod: 'credits' identically", async () => {
-    createCustomerBookingMock.mockResolvedValue({ id: BigInt(101), no: "GSC-0001", status: "confirmed" });
+  it("treats a paymentMethod sent by the client as a no-op (it's not part of the schema any more)", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 0, total: 20,
+      creditApplied: 20, bankDue: 0,
+    });
 
     await post(bookingBody({ paymentMethod: "credits" }));
 
@@ -101,8 +112,8 @@ describe("POST /api/customer/bookings — credits path (default, unchanged)", ()
   });
 });
 
-describe("POST /api/customer/bookings — ABA path", () => {
-  it("holds the booking, then opens a checkout, and returns tranId/checkout fields plus the booking", async () => {
+describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
+  it("holds the booking, then opens a checkout, and returns tranId/checkout fields plus the booking and breakdown", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -110,6 +121,8 @@ describe("POST /api/customer/bookings — ABA path", () => {
       subTotal: 20,
       discountTotal: 0,
       total: 20,
+      creditApplied: 0,
+      bankDue: 20,
     });
     createBookingPaymentMock.mockResolvedValue({
       tranId: "GSC-260915-TESTMOCK",
@@ -120,9 +133,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
     });
 
-    const res = await post(
-      bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr_deeplink" }),
-    );
+    const res = await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }));
     const body = await res.json();
 
     expect(res.status).toBe(201);
@@ -133,7 +144,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
     );
     expect(createBookingPaymentMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: BigInt(101) }),
-      { paymentOption: "abapay_khqr_deeplink" },
+      { paymentOption: "abapay_khqr_deeplink", amount: 20 },
       BigInt(42),
     );
     expect(body).toEqual({
@@ -142,6 +153,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
         tranId: "GSC-260915-TESTMOCK",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
+      breakdown: { total: 20, creditApplied: 0, bankDue: 20 },
     });
   });
 
@@ -160,6 +172,8 @@ describe("POST /api/customer/bookings — ABA path", () => {
       subTotal: 20,
       discountTotal: 0,
       total: 20,
+      creditApplied: 0,
+      bankDue: 20,
     });
     createBookingPaymentMock.mockResolvedValue({
       tranId: "GSC-1",
@@ -170,9 +184,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
       abapayDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
     });
 
-    const res = await post(
-      bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr_deeplink" }),
-    );
+    const res = await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }));
     const body = await res.json();
 
     expect(Object.keys(body.payment).sort()).toEqual(["expiresAt", "tranId"]);
@@ -182,7 +194,7 @@ describe("POST /api/customer/bookings — ABA path", () => {
     expect(body.payment).not.toHaveProperty("abapayDeeplink");
   });
 
-  it("never lets the client set an amount — createBookingPayment is called with the booking, not a client-supplied number", async () => {
+  it("never lets the client set an amount — createBookingPayment is called with bankDue, not a client-supplied number", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -190,6 +202,8 @@ describe("POST /api/customer/bookings — ABA path", () => {
       subTotal: 20,
       discountTotal: 0,
       total: 20,
+      creditApplied: 0,
+      bankDue: 20,
     });
     createBookingPaymentMock.mockResolvedValue({
       tranId: "GSC-1",
@@ -199,35 +213,63 @@ describe("POST /api/customer/bookings — ABA path", () => {
     });
 
     // A hand-written request trying to smuggle an amount through.
-    await post(bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr", amount: 0.01 }));
+    await post(bookingBody({ paymentOption: "abapay_khqr", amount: 0.01 }));
 
-    const [bookingArg] = createBookingPaymentMock.mock.calls[0];
-    expect(bookingArg).not.toHaveProperty("amount", 0.01);
+    const [, paymentArg] = createBookingPaymentMock.mock.calls[0];
+    expect(paymentArg).toEqual({ paymentOption: "abapay_khqr", amount: 20 });
   });
 
-  it("rejects with 400 when paymentMethod is 'aba' but paymentOption is missing", async () => {
-    const res = await post(bookingBody({ paymentMethod: "aba" }));
+  // paymentOption used to be required whenever the (client-chosen)
+  // paymentMethod was "aba", 400-ing otherwise. The client no longer chooses
+  // a method, and can't know ahead of time whether bankDue will be positive,
+  // so paymentOption is optional now and the route falls back to a sane
+  // default whenever there's a remainder to charge.
+  it("defaults paymentOption to abapay_khqr_deeplink when the client omits it and bankDue > 0", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101),
+      no: "GSC-0001",
+      status: "pending",
+      subTotal: 20,
+      discountTotal: 0,
+      total: 20,
+      creditApplied: 0,
+      bankDue: 20,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-1",
+      amount: 20,
+      expiresAt: new Date("2026-09-15T12:10:00.000Z"),
+    });
 
-    expect(res.status).toBe(400);
-    expect(createCustomerBookingMock).not.toHaveBeenCalled();
+    const res = await post(bookingBody());
+
+    expect(res.status).toBe(201);
+    expect(createBookingPaymentMock).toHaveBeenCalledWith(
+      expect.anything(),
+      { paymentOption: "abapay_khqr_deeplink", amount: 20 },
+      BigInt(42),
+    );
   });
 
   it("calls expireStaleBookingHolds opportunistically so stale holds free up before claiming a slot", async () => {
-    createCustomerBookingMock.mockResolvedValue({ id: BigInt(101), no: "GSC-0001", status: "confirmed" });
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 0, total: 20,
+      creditApplied: 20, bankDue: 0,
+    });
 
     await post(bookingBody());
 
     expect(expireStaleBookingHoldsMock).toHaveBeenCalledTimes(1);
   });
 
-  // I5: createCustomerBooking routes a $0 booking to the credits path
-  // regardless of the requested paymentMethod (lib/core/bookings.ts) — it
-  // comes back already `confirmed`, not `pending`. The route must key
-  // createBookingPayment on the booking's actual status, not on the
+  // I5: the waterfall (lib/core/bookings.ts) routes a $0 booking (a coupon
+  // covering the whole cost) to bankDue === 0 regardless of what the client
+  // sends. The route must key createBookingPayment on bankDue, not on a
   // client-requested paymentMethod, or a zero-value ABA checkout would still
   // be attempted and rejected by PayWay after the booking (and its court
   // hold) already exist.
-  it("never calls createBookingPayment for a zero-total booking, even when paymentMethod: 'aba' was requested", async () => {
+  it("never calls createBookingPayment for a zero-total booking, even when the client sends a paymentMethod", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -235,6 +277,8 @@ describe("POST /api/customer/bookings — ABA path", () => {
       subTotal: 20,
       discountTotal: 20,
       total: 0,
+      creditApplied: 0,
+      bankDue: 0,
     });
 
     const res = await post(bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr" }));
@@ -242,7 +286,64 @@ describe("POST /api/customer/bookings — ABA path", () => {
 
     expect(res.status).toBe(201);
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
-    expect(body).toEqual({ booking: { id: "101", no: "GSC-0001" } });
+    expect(body).toEqual({
+      booking: { id: "101", no: "GSC-0001" },
+      breakdown: { total: 0, creditApplied: 0, bankDue: 0 },
+    });
+  });
+});
+
+describe("POST /api/customer/bookings — the credits waterfall", () => {
+  /* The client no longer chooses. It cannot: the balance that decides is read
+   * server-side, inside the booking transaction. */
+  it("ignores a paymentMethod sent by the client", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "pending",
+      subTotal: 24, discountTotal: 0, total: 24,
+      creditApplied: 15, bankDue: 9,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-1", amount: 9, expiresAt: new Date("2026-09-17T12:10:00.000Z"),
+    });
+
+    await post(bookingBody({ paymentMethod: "credits", paymentOption: "abapay_khqr_deeplink" }));
+
+    // Called for the remainder, regardless of what the client asked for.
+    expect(createBookingPaymentMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ amount: 9 }),
+      BigInt(42),
+    );
+  });
+
+  it("returns the breakdown the server actually applied", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "pending",
+      subTotal: 24, discountTotal: 0, total: 24,
+      creditApplied: 15, bankDue: 9,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-1", amount: 9, expiresAt: new Date("2026-09-17T12:10:00.000Z"),
+    });
+
+    const body = await (await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }))).json();
+
+    expect(body.breakdown).toEqual({ total: 24, creditApplied: 15, bankDue: 9 });
+  });
+
+  /* Credits covered everything: no checkout, and the response keeps the shape
+   * the credits path has always returned. */
+  it("opens no checkout when nothing is owed to the bank", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 24, discountTotal: 0, total: 24,
+      creditApplied: 24, bankDue: 0,
+    });
+
+    const body = await (await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }))).json();
+
+    expect(createBookingPaymentMock).not.toHaveBeenCalled();
+    expect(body.payment).toBeUndefined();
   });
 });
 
@@ -265,12 +366,14 @@ describe("POST /api/customer/bookings — error mapping", () => {
       subTotal: 20,
       discountTotal: 0,
       total: 20,
+      creditApplied: 0,
+      bankDue: 20,
     });
     createBookingPaymentMock.mockRejectedValue(
       new PaymentError("Could not reach the payment gateway. Please try again.", 502),
     );
 
-    const res = await post(bookingBody({ paymentMethod: "aba", paymentOption: "abapay_khqr" }));
+    const res = await post(bookingBody({ paymentOption: "abapay_khqr" }));
     const body = await res.json();
 
     expect(res.status).toBe(502);

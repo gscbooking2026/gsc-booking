@@ -156,6 +156,10 @@ async function main() {
     { name: "Card", code: "card", channel: "staff" },
     { name: "KHQR", code: "khqr", channel: "system" },
     { name: "Bank Transfer", code: "bank", channel: "system" },
+    // The credit half of a split booking is allocated against this. Not a
+    // gateway — it is the customer's own balance — but an allocation needs a
+    // method to point at, and reports group by it.
+    { name: "Credits", code: "credits", channel: "system" },
   ];
   for (const pm of PAYMENT_METHODS) {
     await prisma.paymentMethod.upsert({
