@@ -318,7 +318,6 @@ export type CreateTransactionResult = {
   message: string;
   qrString?: string;
   checkoutQrUrl?: string;
-  checkoutCardUrl?: string;
   abapayDeeplink?: string;
 };
 
@@ -335,7 +334,7 @@ export async function createTransaction(
     tran_id: input.tranId,
     amount: input.amount.toFixed(2),
     // payment_option: input.paymentOption,
-    payment_option: "abapay_khqr",
+    payment_option: input.paymentOption,
     // PayWay expects the push-back URL base64-encoded.
     return_url: Buffer.from(config.returnUrl).toString("base64"),
     cancel_url: input.cancelUrl,
@@ -376,9 +375,7 @@ export async function createTransaction(
     statusCode: status.code ?? "0",
     message: status.message ?? "",
     qrString: body.qr_string as string | undefined,
-    // checkoutQrUrl: body.checkout_qr_url as string | undefined,
-    checkoutQrUrl: body.responseUrl as string | undefined,
-    checkoutCardUrl: body.responseUrl as string | undefined,
+    checkoutQrUrl: body.checkout_qr_url as string | undefined,
     abapayDeeplink: body.abapay_deeplink as string | undefined,
   };
 }
