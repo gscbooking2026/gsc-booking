@@ -333,7 +333,8 @@ export async function createTransaction(
     merchant_id: config.merchantId,
     tran_id: input.tranId,
     amount: input.amount.toFixed(2),
-    payment_option: input.paymentOption,
+    // payment_option: input.paymentOption,
+    payment_option: "abapay_khqr",
     // PayWay expects the push-back URL base64-encoded.
     return_url: Buffer.from(config.returnUrl).toString("base64"),
     cancel_url: input.cancelUrl,
