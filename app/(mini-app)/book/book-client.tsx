@@ -58,6 +58,14 @@ type BookingCheckout = {
   amount: number;
   bookingNo: string;
   court: string;
+  /** The credit half of a split payment, in dollars — 0 when nothing was
+   *  applied. Task 5 debits credits at settlement, not at checkout-open time,
+   *  so this is display-only: it tells the confirming screen and the receipt
+   *  what the credit side of the waterfall was, never what has actually left
+   *  the balance yet. A resumed checkout (`resumeBookingPayment`) has no way
+   *  to know this — the resume lookup doesn't carry it — so it is set to 0
+   *  there, which falls back to today's non-split copy rather than guessing. */
+  creditApplied: number;
 };
 
 /**
@@ -211,6 +219,13 @@ export function BookClient() {
     court: string;
     total: number;
     paidVia: "credits" | "aba";
+    // The credit half of the waterfall, in dollars — 0 for a pure-credits or
+    // pure-ABA payment. Only meaningful (and only rendered) alongside
+    // `paidVia === "aba"`: that combination is what makes the payment a
+    // split, and `total` on that path is already the bank half
+    // (`bookingCheckout.amount`), so the two together are exactly the two
+    // receipt rows a split needs — no separate "grand total" field required.
+    creditApplied: number;
   } | null>(null);
   // C2: the other outcome a "confirmed" ABA booking payment can resolve to —
   // the hold lapsed before payment landed, so the court was released and the
@@ -302,6 +317,7 @@ export function BookClient() {
               court: bookingCheckout.court,
               total: bookingCheckout.amount,
               paidVia: "aba",
+              creditApplied: bookingCheckout.creditApplied,
             });
             setStep("booked");
             globalMutate("/api/customer/bookings");
@@ -651,6 +667,12 @@ export function BookClient() {
       amount: resumablePayment.amount,
       bookingNo: resumablePayment.bookingNo,
       court: "—",
+      // GET /api/customer/payments/open doesn't return the waterfall's
+      // credit half, only the bank amount still owed — so this can't say
+      // whether the original booking split. Defaulting to 0 falls back to
+      // today's plain "finish paying" copy instead of asserting a credit
+      // amount we don't actually know.
+      creditApplied: 0,
     });
     setResumablePayment(null);
     setStep("payment");
@@ -706,6 +728,7 @@ export function BookClient() {
           amount: res.breakdown.bankDue,
           bookingNo: res.booking.no,
           court: selectedCourt.code,
+          creditApplied: res.breakdown.creditApplied,
         });
         setStillConfirming(false);
         // Straight out of the WebView, into ABA's checkout in a real browser.
@@ -734,6 +757,10 @@ export function BookClient() {
         court: selectedCourt.code,
         total: res.breakdown.total,
         paidVia: "credits",
+        // Not a split (there's no `res.payment`, so no bank half) — carried
+        // for shape consistency only, never read: the render below gates the
+        // two-row split display on `paidVia === "aba"`.
+        creditApplied: res.breakdown.creditApplied,
       });
       setStep("booked");
       globalMutate("/api/customer/bookings");
@@ -811,10 +838,20 @@ export function BookClient() {
             label="Duration"
             value={formatDurationMinutes(duration)}
           />
-          <SummaryRow
-            label="Paid"
-            value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
-          />
+          {receipt.paidVia === "aba" && receipt.creditApplied > 0 ? (
+            <>
+              <SummaryRow
+                label="Credits"
+                value={`−$${receipt.creditApplied.toFixed(2)}`}
+              />
+              <SummaryRow label="ABA" value={`$${receipt.total.toFixed(2)}`} />
+            </>
+          ) : (
+            <SummaryRow
+              label="Paid"
+              value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
+            />
+          )}
         </div>
 
         <div className="mt-6 flex gap-2 px-5 pb-4">
@@ -950,10 +987,18 @@ export function BookClient() {
                 itself.
               </>
             ) : bookingCheckout ? (
-              <>
-                Finish paying in the ABA checkout, then come back here — this
-                screen updates by itself once ABA confirms.
-              </>
+              bookingCheckout.creditApplied > 0 ? (
+                <>
+                  Finish paying ${bookingCheckout.amount.toFixed(2)} in the ABA checkout.
+                  Your ${bookingCheckout.creditApplied.toFixed(2)} of credits are applied
+                  when it completes.
+                </>
+              ) : (
+                <>
+                  Finish paying in the ABA checkout, then come back here — this
+                  screen updates by itself once ABA confirms.
+                </>
+              )
             ) : (
               <>Starting your ABA PayWay checkout…</>
             )

@@ -102,60 +102,58 @@ Every step keeps the order-summary/running-total visible or one tap away — not
 
 ### Processing (KHQR only)
 
-**A bare full-page state that we do not design.** On the ABA path this screen
-is ABA's own web checkout, embedded as a chrome-less full-page iframe of the
-`checkoutUrl` the purchase response returns — no header, no back control, no
-KHQR of ours, no spinner, no hand-off button. ABA's page owns the QR, the
-hand-off into the ABA app, and its own expiry copy.
+**Not a screen ABA's checkout ever appears on.** The Mini App leaves the
+WebView entirely for the payment itself: on the ABA path, confirming the
+booking calls Telegram's `openLink` on `/pay/open?tranId=…`, which lands the
+customer in a real, top-level browser tab. What stays behind in the Mini App
+— the only thing left for us to design — is a bare full-page confirming
+state, not a checkout.
 
-This is a deliberate reversal of the earlier design, and the reason is that
-none of it could be reproduced out here: PayWay's `checkout_qr_url` is a
-`text/html` page rather than an image (so it can never be an `<img>` source),
-and its `abapay_deeplink` is a custom scheme (`abamobilebank://`) that
-Telegram's WebView drops however it is presented — scripted navigation,
-`window.open`, and a tapped anchor were each tried on-device and none launched
-the app. Embedding is verified, not assumed: ABA's checkout responds with no
-`X-Frame-Options` and no `frame-ancestors` in its CSP.
+**Why the hand-off can't be PayWay's own checkout page.** Their docs describe
+redirect or popup (`view_type`), never an in-WebView embed, and for good
+reason: every route to the ABA app in PayWay's checkout bundle ends in
+`window.parent.postMessage({openApp})` — verified by reading their shipped
+bundle, zero `location.href`/`location.replace` in it. That page is built to
+sit inside a merchant's iframe and have the parent navigate; opened standalone
+(or inside Telegram's WebView, which drops the custom scheme outright —
+scripted navigation, `window.open`, and a tapped anchor were each tried
+on-device and none launched the app), `window.parent` is itself, nothing is
+listening, and their "open the app" button does nothing at all.
 
-**Why an iframe, when PayWay's docs describe redirect or popup
-(`view_type`) and never embedding.** A top-level navigation was built and then
-reverted: embedding is what keeps the Mini App loaded, so the status poll runs
-behind the frame and the screen resolves itself to Booked with no return trip
-to survive and no state to rebuild.
+**`/pay/open` is that hand-off, built by us.** It looks up the `tranId` on the
+Payment row and, once it confirms the payment is still `pending`, fires ABA's
+own deeplink as a top-level navigation — the one context where the OS
+"…wants to open…" prompt actually raises. The URL form isn't the same on
+every platform: Android gets an `intent://` wrapper naming the package and a
+Play Store `browser_fallback_url` (Chrome won't hop to an unrecognised custom
+scheme otherwise, and PayWay's own bundle builds this exact form for
+Android), everywhere else gets the bare `abamobilebank://` URL. Underneath the
+automatic attempt sits a tapped "Open ABA app" link doing the same thing, for
+browsers that only honour a scheme the customer taps, and a "Pay with QR
+instead" link to PayWay's own checkout page as the fallback for anyone the
+deeplink can't reach at all — a desktop browser with no ABA app installed,
+principally. `/pay/open` is unauthenticated by necessity (the browser it
+opens in carries no Telegram init data), so the `tranId` is the capability; it
+refuses a payment that is no longer `pending`, and refuses to redirect
+anywhere but a `payway.com.kh` checkout URL or an `abamobilebank://` deeplink
+it read off that same row.
 
-**The one control we do render over the frame: "Open ABA app to pay."** iOS
-raises its "…wants to open…" prompt only for a custom scheme reached from the
-*top* document of an ordinary browser, so neither the Mini App nor ABA's page
-inside this iframe can fire `abamobilebank://` — verified on-device three ways
-(scripted navigation, `window.open`, a tapped anchor) and confirmed from the
-other side, since the same URL pasted into Safari prompts immediately.
-
-The button therefore opens `/pay/open?tranId=…` — an https page of ours —
-through Telegram's `openLink`, which lands it in a real browser; that page
-fires the scheme from there. It is a plain accelerator for a customer paying
-on the phone they are booking from, who cannot scan their own screen: the QR
-behind it stays the path that always works, and the button sits over the frame
-rather than replacing any of it.
-
-`/pay/open` is unauthenticated by necessity — the browser it opens in carries
-no Telegram init data — so the `tran_id` is the capability, and the redirect
-target is read from `payments.aba_deeplink` rather than from the caller. It
-refuses anything that is not an `abamobilebank://` URL, and refuses a payment
-that is no longer `pending`.
-
-`continue_success_url` and `cancel_url` still point at `/book?tranId=…` rather
-than the app root, so any path that does leave the Mini App lands on the one
-screen that asks `GET /api/customer/payments/open` for an unfinished payment
-and offers to resume it.
-
-**The spinner treatment below survives only for the two cases that have no
-checkout page to embed:** a credits payment (synchronous, ~2-3s) and a payment
-resumed from the server after a remount, whose `checkoutUrl` was lost with the
-component state. Both show a centered circular spinner, an Anton headline with
-gradient on the key word ("CONFIRMING YOUR **PAYMENT**"), one line of
-reassurance copy, a small monospace-style payment reference, and a back
-control that leaves without cancelling the payment. No skeleton loaders —
-this is the one screen allowed to just show a spinner.
+**Meanwhile, back in the Mini App, this screen shows a centered circular
+spinner,** an Anton headline with gradient on the key word ("CONFIRMING YOUR
+**PAYMENT**"), one line of reassurance copy, a small monospace-style payment
+reference, and a back control that leaves without cancelling the payment. No
+skeleton loaders — this is the one screen allowed to just show a spinner. It
+polls the payment's status itself (the same webhook-plus-poll pattern as
+everywhere else money changes hands in this app) and resolves itself to
+Booked the moment ABA confirms, with no return trip to survive and no state
+to rebuild. For a split payment — credits covering part of the total, ABA
+covering the rest — the reassurance line says what is still owed in the ABA
+checkout and that the credits are applied only once that payment completes,
+not before: Task 5 debits credits at settlement, so this screen would be
+lying about the customer's own balance if it implied otherwise. A plain
+credits payment (synchronous, ~2-3s) and a payment resumed from the server
+after a remount get the same spinner treatment, with copy that doesn't assert
+a split the resumed case has no way to confirm.
 
 ### Booked (receipt)
 
