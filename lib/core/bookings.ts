@@ -264,6 +264,13 @@ export async function createWalkInBooking(
         }
         const total = roundToCents(subTotal - discountTotal);
 
+        // Read inside the transaction, from the row this booking is about to
+        // be judged against — never from the preview the customer was shown
+        // on the payment step, which can be minutes stale.
+        const { creditApplied, bankDue } = options?.holdForPayment
+          ? splitPayment(total, Number(customer.creditBalance))
+          : { creditApplied: total, bankDue: 0 };
+
         // I5: a coupon can take `total` to 0. ABA will not accept an
         // `amount: "0.00"` checkout — PayWay rejects it — but by the time
         // that would happen the booking already exists and is holding the
@@ -275,11 +282,14 @@ export async function createWalkInBooking(
         // $0 (always succeeds; a debit can never fail on a non-negative
         // balance) — regardless of which method was actually chosen. This
         // only ever sends MORE bookings down the credits path than before;
-        // it changes nothing for a booking with any positive total.
-        const holdForPayment = Boolean(options?.holdForPayment) && total > 0;
+        // it changes nothing for a booking with any positive total. Gating on
+        // `bankDue > 0` rather than `total > 0` subsumes this: a coupon
+        // covering the whole booking gives `bankDue === 0` too, so it takes
+        // the same $0-debit credits path.
+        const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
         const debitCreditFromCustomer =
           Boolean(options?.debitCreditFromCustomer) ||
-          (Boolean(options?.holdForPayment) && total === 0);
+          (Boolean(options?.holdForPayment) && bankDue === 0);
 
         const booking = await tx.booking.create({
           data: {
@@ -331,6 +341,43 @@ export async function createWalkInBooking(
           });
         }
 
+        // Only a split booking has credit that is promised but not yet
+        // spent. A credits-only booking is evidenced by its CreditHistoryLog
+        // debit and a pure-ABA booking by its Payment row; neither gains
+        // anything from a second record, so neither writes one. Note what
+        // this does NOT do: it does not touch the customer's balance. That
+        // debit waits for settlePayment (Task 5), inside the transaction
+        // that confirms the booking when the bank half settles — the
+        // customer leaves for the ABA app here and may never come back, and
+        // debiting now would strand their credit against a booking that
+        // expires.
+        if (creditApplied > 0 && bankDue > 0) {
+          const [credits, khqr] = await Promise.all([
+            tx.paymentMethod.findUniqueOrThrow({ where: { code: "credits" } }),
+            tx.paymentMethod.findUniqueOrThrow({ where: { code: "khqr" } }),
+          ]);
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: booking.id,
+              paymentMethodId: credits.id,
+              couponId,
+              amount: creditApplied,
+              status: "pending",
+              isActive: true,
+            },
+          });
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: booking.id,
+              paymentMethodId: khqr.id,
+              couponId: null,
+              amount: bankDue,
+              status: "pending",
+              isActive: true,
+            },
+          });
+        }
+
         // Paying with credit is a customer-only concept for now (walk-ins are
         // settled in person, cash/card) — debited here, inside the same
         // transaction as the booking insert, so a declined debit rolls the
@@ -342,7 +389,7 @@ export async function createWalkInBooking(
           });
         }
 
-        return booking;
+        return { ...booking, creditApplied, bankDue };
       }, BOOKING_TRANSACTION_OPTIONS),
     );
   } catch (e) {

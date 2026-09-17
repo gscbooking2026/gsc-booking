@@ -20,6 +20,8 @@ const {
   txPayment,
   txBookingSlot,
   txCreditHistoryLog,
+  txPaymentMethod,
+  txBookingPaymentAllocation,
   debitMock,
   refundMock,
 } = vi.hoisted(() => {
@@ -37,6 +39,8 @@ const {
   const txPayment = { findFirst: vi.fn() };
   const txBookingSlot = { deleteMany: vi.fn() };
   const txCreditHistoryLog = { findFirst: vi.fn() };
+  const txPaymentMethod = { findUniqueOrThrow: vi.fn() };
+  const txBookingPaymentAllocation = { create: vi.fn() };
   const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
     cb({
       customer: txCustomer,
@@ -45,6 +49,8 @@ const {
       payment: txPayment,
       bookingSlot: txBookingSlot,
       creditHistoryLog: txCreditHistoryLog,
+      paymentMethod: txPaymentMethod,
+      bookingPaymentAllocation: txBookingPaymentAllocation,
     }),
   );
   const debitMock = vi.fn();
@@ -62,6 +68,8 @@ const {
     txPayment,
     txBookingSlot,
     txCreditHistoryLog,
+    txPaymentMethod,
+    txBookingPaymentAllocation,
     debitMock,
     refundMock,
   };
@@ -109,6 +117,8 @@ function resetMocks() {
       payment: txPayment,
       bookingSlot: txBookingSlot,
       creditHistoryLog: txCreditHistoryLog,
+      paymentMethod: txPaymentMethod,
+      bookingPaymentAllocation: txBookingPaymentAllocation,
     }),
   );
   courtDb.findUnique.mockResolvedValue({
@@ -130,10 +140,22 @@ function resetMocks() {
   });
   courtSlotBlockDb.findFirst.mockResolvedValue(null);
   bookingFindFirstMock.mockResolvedValue(null);
-  txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7) });
+  // creditBalance: 0 so splitPayment (now read for every holdForPayment
+  // booking, not just the credits-waterfall tests) never sees `undefined` and
+  // produces NaN — individual credits-waterfall tests override this balance.
+  txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 0 });
   // Default balance for the many tests that never touch credit — individual
   // quoteCustomerBooking tests override this with their own balance.
   customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+  // Two distinct payment-method rows, resolved by the `code` each lookup asks
+  // for — mirrors the real idempotent-upsert seed rows.
+  txPaymentMethod.findUniqueOrThrow.mockImplementation(
+    ({ where }: { where: { code: string } }) =>
+      Promise.resolve({
+        id: where.code === "credits" ? BigInt(900) : BigInt(901),
+        code: where.code,
+      }),
+  );
   txBooking.create.mockImplementation(({ data }: { data: Record<string, unknown> }) =>
     Promise.resolve({
       id: BigInt(101),
@@ -240,6 +262,93 @@ describe("createCustomerBooking — ABA pending+hold path", () => {
     await expect(
       createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("createCustomerBooking — the credits waterfall", () => {
+  beforeEach(() => {
+    resetMocks();
+    // Rate 48/hr so one half-hour block (INPUT's shape) prices to a $24
+    // subtotal — the number every comment below is written against.
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      holidayFullCourtRate: 48,
+      holidayPerPersonRate: 5,
+    });
+  });
+
+  function selection() {
+    return { ...INPUT };
+  }
+
+  /* The balance is read inside the transaction, so this is the number that
+   * decides — not the one the customer was shown on the payment step. */
+  it("spends the balance and leaves the remainder to the bank", async () => {
+    // customer balance 15, booking total 24
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    const booking = await createCustomerBooking(selection(), BigInt(7), {
+      paymentMethod: "aba",
+    });
+
+    expect(booking.creditApplied).toBe(15);
+    expect(booking.bankDue).toBe(9);
+  });
+
+  /* The load-bearing rule. The customer leaves for the ABA app and may never
+   * come back; debiting here would strand their credit against a booking that
+   * expires. settlePayment debits instead (Task 5).
+   *
+   * Asserted against the real seam (`debitCustomerCreditTx`, mocked here as
+   * `debitMock`) rather than `txCustomer`/`txCreditHistoryLog` — the credits
+   * path in this very file (`createCustomerBooking — credits path`, above)
+   * proves `debitMock` is what actually fires when a debit happens, so a
+   * regression that debited here would be caught by this exact assertion. */
+  it("does NOT debit the balance when a bank remainder is still owed", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
+
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("writes one allocation per method for a split booking", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
+
+    const written = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
+    expect(written).toHaveLength(2);
+    // Array.prototype.sort() with no comparator sorts numerically-looking
+    // values as strings ("15" < "9" lexicographically) — an explicit
+    // comparator is what actually orders [9, 15] numerically.
+    expect(written.map((w) => Number(w.amount)).sort((a, b) => a - b)).toEqual([9, 15]);
+    expect(written.every((w) => w.status === "pending")).toBe(true);
+  });
+
+  /* Allocations exist to record credit that has been promised but not yet
+   * spent. A booking paid entirely by credit has no such state — its
+   * CreditHistoryLog debit is the record — so it writes none. */
+  it("writes no allocations when credit covers the whole booking", async () => {
+    // balance 40, total 24
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
+
+    await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
+
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+
+  it("writes no allocations when no credit is used at all", async () => {
+    // balance 0, total 24
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 0 });
+
+    await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
+
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 });
 
