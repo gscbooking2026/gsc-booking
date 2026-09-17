@@ -337,7 +337,7 @@ export function BookClient() {
   // Guards the resume lookup to exactly one attempt per mount, mirroring
   // topup-sheet.tsx's `resumeAttemptedRef` — this component isn't a sheet
   // that opens and closes, so "once per mount" is the whole guard needed.
-  // const resumeAttemptedRef = useRef(false);
+  const resumeAttemptedRef = useRef(false);
 
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
@@ -424,39 +424,39 @@ export function BookClient() {
   // (`RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES`, lib/core/payments.ts), so a
   // very old stuck payment is never offered at all.
 
-  // useEffect(() => {
-  //   if (resumeAttemptedRef.current) return;
-  //   resumeAttemptedRef.current = true;
+  useEffect(() => {
+    if (resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
 
-  //   let cancelled = false;
-  //   (async () => {
-  //     try {
-  //       const res = await customerFetcher<{
-  //         bookingPayment: {
-  //           tranId: string;
-  //           amount: number;
-  //           bookingId: string | null;
-  //           bookingNo: string | null;
-  //           creditApplied: number;
-  //         } | null;
-  //       }>("/api/customer/payments/open");
-  //       if (!cancelled && res.bookingPayment) {
-  //         setResumablePayment({
-  //           tranId: res.bookingPayment.tranId,
-  //           amount: res.bookingPayment.amount,
-  //           bookingNo: res.bookingPayment.bookingNo ?? "—",
-  //           creditApplied: res.bookingPayment.creditApplied,
-  //         });
-  //       }
-  //     } catch {
-  //       // No open booking payment to resume, or a transient failure looking
-  //       // for one — either way the customer just sees the normal wizard.
-  //     }
-  //   })();
-  //   return () => {
-  //     cancelled = true;
-  //   };
-  // }, []);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customerFetcher<{
+          bookingPayment: {
+            tranId: string;
+            amount: number;
+            bookingId: string | null;
+            bookingNo: string | null;
+            creditApplied: number;
+          } | null;
+        }>("/api/customer/payments/open");
+        if (!cancelled && res.bookingPayment) {
+          setResumablePayment({
+            tranId: res.bookingPayment.tranId,
+            amount: res.bookingPayment.amount,
+            bookingNo: res.bookingPayment.bookingNo ?? "—",
+            creditApplied: res.bookingPayment.creditApplied,
+          });
+        }
+      } catch {
+        // No open booking payment to resume, or a transient failure looking
+        // for one — either way the customer just sees the normal wizard.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
