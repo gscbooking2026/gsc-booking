@@ -76,7 +76,7 @@ type BookingCheckout = {
  * `confirmed` and `failed` are the only two — in particular `expired` is
  * deliberately NOT terminal. An expired booking payment stays claimable (see
  * `claimableStatesFor` in lib/core/payments.ts): the customer may already
- * have paid, and our 15-minute hold timer lapsing doesn't unmake that — a
+ * have paid, and our hold timer lapsing doesn't unmake that — a
  * later poll (or the push-back webhook) can still settle it, confirming the
  * booking if the court hold is still valid or crediting the customer instead
  * if it already lapsed. Treating `expired` as a failure here would tell the

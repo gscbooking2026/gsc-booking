@@ -132,10 +132,12 @@ const {
   listOpenTopupForCustomer,
   settlePayment,
   RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES,
+  BOOKING_PAYMENT_LIFETIME_MINUTES,
   PaymentError,
   CREDITED_ACTION_HOLD_EXPIRED,
   CREDITED_ACTION_BALANCE_SPENT,
 } = await import("./payments");
+const { BOOKING_HOLD_MINUTES } = await import("./bookings");
 
 function resetMocks() {
   vi.clearAllMocks();
@@ -183,7 +185,7 @@ function basePayment(overrides: Record<string, unknown> = {}) {
 
 describe("claimableStatesFor", () => {
   it("lets an expired top-up still settle", () => {
-    // The customer's money left their account. Our 15-minute timer lapsing is
+    // The customer's money left their account. Our hold timer lapsing is
     // our problem, not theirs — they get the credits they paid for.
     expect(claimableStatesFor("topup")).toEqual(["pending", "expired"]);
   });
@@ -1027,7 +1029,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     vi.unstubAllEnvs();
   });
 
-  it("opens the checkout with a 10-minute lifetime — 5 minutes short of the 15-minute hold", async () => {
+  it("opens the checkout with a lifetime matching the booking hold", async () => {
     paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
     paymentDb.create.mockResolvedValue({ id: BigInt(5) });
     paywayMocks.createTransaction.mockResolvedValue({
@@ -1039,8 +1041,11 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     expect(paywayMocks.createTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ lifetimeMinutes: 10 }),
+      expect.objectContaining({ lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES }),
     );
+    // The two are currently equal on purpose (no settlement slack) — pinned so
+    // raising one without considering the other is a visible decision.
+    expect(BOOKING_PAYMENT_LIFETIME_MINUTES).toBe(BOOKING_HOLD_MINUTES);
   });
 
   it("leaves the row pending, not failed, on an ambiguous PayWay failure", async () => {

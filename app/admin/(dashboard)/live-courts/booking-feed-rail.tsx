@@ -69,9 +69,14 @@ function relativeTime(createdAt: string | null, now: Date) {
 export function BookingFeedRail({
   bookings,
   now,
+  onOpenBooking,
 }: {
   bookings: FeedBooking[];
   now: Date;
+  /** Opens the shared booking detail dialog — the same one the grid's booked
+   *  cells and the Bookings list use, so the rail is a way into the record
+   *  rather than a dead-end summary of it. */
+  onOpenBooking: (bookingId: string) => void;
 }) {
   const newBookings = useMemo(
     () =>
@@ -84,12 +89,21 @@ export function BookingFeedRail({
 
   return (
     <div className="flex h-full min-h-0 flex-col border-l border-border bg-card">
-      <FeedPane className="flex-1" title="New Bookings" count={newBookings.length}>
+      <FeedPane
+        className="flex-1"
+        title="New Bookings"
+        count={newBookings.length}
+      >
         {newBookings.length === 0 ? (
           <EmptyRow>No bookings yet today.</EmptyRow>
         ) : (
           map(newBookings, (b) => (
-            <NewBookingRow key={b.id} booking={b} now={now} />
+            <NewBookingRow
+              key={b.id}
+              booking={b}
+              now={now}
+              onOpenBooking={onOpenBooking}
+            />
           ))
         )}
       </FeedPane>
@@ -147,7 +161,15 @@ function StatusPill({ status }: { status: string }) {
   );
 }
 
-function NewBookingRow({ booking, now }: { booking: FeedBooking; now: Date }) {
+function NewBookingRow({
+  booking,
+  now,
+  onOpenBooking,
+}: {
+  booking: FeedBooking;
+  now: Date;
+  onOpenBooking: (bookingId: string) => void;
+}) {
   const endHour = minutesToHHMM(
     hhmmToMinutes(booking.startHour) + booking.durationMinutes,
   );
@@ -159,7 +181,15 @@ function NewBookingRow({ booking, now }: { booking: FeedBooking; now: Date }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <div className="flex flex-col items-start gap-0.5 truncate text-[13px]">
-            <span className="font-semibold">{booking.no}</span>
+            <button
+              type="button"
+              onClick={() => onOpenBooking(booking.id)}
+              title={`View ${booking.no}`}
+              aria-label={`View ${booking.no}`}
+              className="cursor-pointer font-semibold text-brand-blue underline-offset-2 hover:underline"
+            >
+              {booking.no}
+            </button>
             <span className="font-semibold">{booking.customerName}</span>
           </div>
           <span className="shrink-0 text-[13px] text-muted-foreground">

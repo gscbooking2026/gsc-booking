@@ -17,7 +17,7 @@ import {
 
 /** How long a top-up checkout stays payable. No court is being held, so this
  *  is only about not leaving pending rows around forever. */
-export const TOPUP_LIFETIME_MINUTES = 15;
+export const TOPUP_LIFETIME_MINUTES = 3;
 
 /** Carries an HTTP status so route handlers can map it without re-deciding —
  *  the same shape `BookingError` uses in lib/core/bookings.ts.
@@ -213,12 +213,12 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
   }
 }
 
-/** How long a booking's ABA checkout stays payable. Deliberately shorter than
- *  the 15-minute hold (`BOOKING_HOLD_MINUTES` in lib/core/bookings.ts),
- *  leaving 5 minutes of settlement slack between "PayWay says this checkout
- *  is closed" and "the hold actually lapses" — so a payment that lands late
- *  in that window still has a live hold to confirm against. */
-export const BOOKING_PAYMENT_LIFETIME_MINUTES = 10;
+/** How long a booking's ABA checkout stays payable. Currently equal to
+ *  `BOOKING_HOLD_MINUTES` (lib/core/bookings.ts) rather than shorter than it,
+ *  so the checkout and the court hold close together and there is no
+ *  settlement slack — see that constant's note for what a late payment does
+ *  instead. */
+export const BOOKING_PAYMENT_LIFETIME_MINUTES = 3;
 
 export const bookingPaymentInputSchema = z.object({
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]),
@@ -752,7 +752,7 @@ export function getPaymentForCustomer(tranId: string, customerId: bigint) {
  *
  * `pending` and `expired` are both open for a top-up (see
  * `claimableStatesFor`) — an `expired` row is exactly the one a customer who
- * paid just before the 15-minute sweep needs resumed, not discarded. `failed`
+ * paid just before the hold sweep needs resumed, not discarded. `failed`
  * and `confirmed` are terminal and excluded. Scoped by customerId like
  * `getPaymentForCustomer`, so this can never surface another customer's
  * payment.
@@ -794,7 +794,7 @@ export const RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES = 30;
  * The customer's own resume hook for a booking's ABA checkout — the booking
  * counterpart of `listOpenTopupForCustomer`. `pending` and `expired` are both
  * open (see `claimableStatesFor`): an `expired` row is exactly the one a
- * customer who paid just before the 15-minute hold swept needs resumed, not
+ * customer who paid just before the hold swept needs resumed, not
  * discarded — `settlePayment`'s nested booking claim is what actually decides
  * confirm-vs-credit, not this list. Scoped by customerId so this can never
  * surface another customer's payment, and bounded to the last
