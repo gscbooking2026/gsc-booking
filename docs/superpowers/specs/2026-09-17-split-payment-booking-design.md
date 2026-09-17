@@ -40,9 +40,11 @@ Two pieces of the codebase were built for split payment and never used:
   Cancellation refunds for split payments work as-is, with no change.
 
 Also relevant: `debitCustomerCreditTx` (`lib/core/customers.ts:129`) debits
-through a conditional `updateMany` guarded by `creditBalance: { gte: amount }`
-and returns a count. That is exactly the compare-and-set primitive step 3 of
-the settlement needs; nothing new has to be invented for it.
+through a conditional `updateMany` guarded by `creditBalance: { gte: amount }`,
+which is exactly the compare-and-set primitive step 3 of the settlement needs.
+Note it **throws** `Error("Insufficient credit balance.")` when the guard
+matches nothing rather than returning a count — settlement must catch that
+rather than test a return value.
 
 ## Scope
 
@@ -121,9 +123,9 @@ nothing to compensate and nothing to reconcile.
 Two bookings started at once can each plan to spend the same $15.
 
 Both hold courts; both record `pending` allocations. At settlement,
-`debitCustomerCreditTx`'s `gte` guard means the second debit returns
-**count 0** rather than overdrawing. That case is then handled with the
-behaviour this file already established for a lapsed hold
+`debitCustomerCreditTx`'s `gte` guard matches nothing for the second debit and
+it **throws** rather than overdrawing. Settlement catches that and handles it
+with the behaviour this file already established for a lapsed hold
 (`payments.ts:553`): the booking is **not** confirmed, and the ABA money the
 customer paid is credited to their balance instead
 (`topUpCustomerCreditTx`, action `"Booking payment credited — credit balance
