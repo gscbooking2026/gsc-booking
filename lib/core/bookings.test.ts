@@ -13,6 +13,7 @@ const {
   courtSlotBlockDb,
   bookingFindFirstMock,
   customerDb,
+  paymentMethodDb,
   transactionMock,
   txBooking,
   txCustomer,
@@ -33,6 +34,10 @@ const {
   // answers reads made inside `$transaction`. `quoteCustomerBooking` reads
   // the customer's balance outside any transaction, so it needs this one.
   const customerDb = { findUniqueOrThrow: vi.fn() };
+  // Top-level payment-method mock — distinct from `txPaymentMethod` below.
+  // The walk-in counter method is resolved OUTSIDE the booking transaction
+  // (it's configuration, not contended state), so it needs its own stand-in.
+  const paymentMethodDb = { findUnique: vi.fn() };
   const txBooking = { create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
   const txCustomer = { findUniqueOrThrow: vi.fn() };
   const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
@@ -61,6 +66,7 @@ const {
     courtSlotBlockDb,
     bookingFindFirstMock,
     customerDb,
+    paymentMethodDb,
     transactionMock,
     txBooking,
     txCustomer,
@@ -82,6 +88,7 @@ vi.mock("@/lib/prisma", () => ({
     courtSlotBlock: courtSlotBlockDb,
     booking: { findFirst: bookingFindFirstMock },
     customer: customerDb,
+    paymentMethod: paymentMethodDb,
     $transaction: transactionMock,
   },
 }));
@@ -166,6 +173,11 @@ function resetMocks() {
   // Default balance for the many tests that never touch credit — individual
   // quoteCustomerBooking tests override this with their own balance.
   customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+  // Resolved by the `code` asked for, mirroring the seeded rows.
+  paymentMethodDb.findUnique.mockImplementation(
+    ({ where }: { where: { code: string } }) =>
+      Promise.resolve({ id: where.code === "cash" ? BigInt(910) : BigInt(911) }),
+  );
   // Two distinct payment-method rows, resolved by the `code` each lookup asks
   // for — mirrors the real idempotent-upsert seed rows.
   txPaymentMethod.findUniqueOrThrow.mockImplementation(
@@ -276,6 +288,68 @@ describe("createWalkInBooking — a staff walk-in reports no credit applied", ()
     // One half-hour slot at the weekday full-court rate of $20/hour.
     expect(result.creditApplied).toBe(10);
     expect(result.bankDue).toBe(0);
+  });
+});
+
+describe("createWalkInBooking — the counter payment method", () => {
+  beforeEach(resetMocks);
+
+  it("stores the resolved payment_methods row id on the booking", async () => {
+    await createWalkInBooking(
+      { ...INPUT, customerId: "7", internalNote: null, paymentMethod: "khqr" },
+      BigInt(3),
+    );
+
+    expect(paymentMethodDb.findUnique).toHaveBeenCalledWith({
+      where: { code: "khqr" },
+    });
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBe(
+      BigInt(911),
+    );
+  });
+
+  it("is resolved outside the booking transaction", async () => {
+    // A payment method is configuration, not contended state, and every round
+    // trip held inside the transaction counts against Prisma's interactive
+    // timeout — the reason BOOKING_TRANSACTION_OPTIONS had to be raised at all.
+    await createWalkInBooking(
+      { ...INPUT, customerId: "7", internalNote: null, paymentMethod: "cash" },
+      BigInt(3),
+    );
+
+    expect(paymentMethodDb.findUnique).toHaveBeenCalled();
+    expect(txPaymentMethod.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("writes null when staff recorded no method", async () => {
+    await createWalkInBooking(
+      { ...INPUT, customerId: "7", internalNote: null },
+      BigInt(3),
+    );
+
+    expect(paymentMethodDb.findUnique).not.toHaveBeenCalled();
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBeNull();
+  });
+
+  it("refuses with a 422 naming the code when the method row is missing", async () => {
+    // A database provisioned without the seed: `findUniqueOrThrow` would have
+    // surfaced P2025 to staff as a bare 500 with nothing to act on.
+    paymentMethodDb.findUnique.mockResolvedValue(null);
+
+    await expect(
+      createWalkInBooking(
+        { ...INPUT, customerId: "7", internalNote: null, paymentMethod: "cash" },
+        BigInt(3),
+      ),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining("cash") });
+    expect(txBooking.create).not.toHaveBeenCalled();
+  });
+
+  it("never records a counter method for a Mini App booking", async () => {
+    await createCustomerBooking(INPUT, BigInt(7));
+
+    expect(paymentMethodDb.findUnique).not.toHaveBeenCalled();
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBeNull();
   });
 });
 

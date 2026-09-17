@@ -165,6 +165,30 @@
     0 4px 8px rgba(22, 21, 31, 0.04),
     0 24px 48px -16px rgba(30, 63, 191, 0.18);
 }
+/* Round 7's two-tier elevation as a state change: a card at rest carries
+   .card-shadow, and lifts to .card-shadow-lg's depth under the pointer. Written
+   here rather than as `hover:card-shadow-lg` because both are plain classes, not
+   Tailwind utilities, so no variant can reach them. */
+.card-lift {
+  transition:
+    transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 4px 8px rgba(22, 21, 31, 0.04),
+    0 24px 48px -16px rgba(30, 63, 191, 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-lift {
+    transition: none;
+  }
+  .card-lift:hover {
+    transform: none;
+  }
+}
+
 /* Indeterminate top bar for background refetches — the poll's duration isn't known
    ahead of time, so the bar travels rather than filling to a percentage. */
 @keyframes progress-slide {
