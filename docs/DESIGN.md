@@ -157,7 +157,7 @@ a split the resumed case has no way to confirm.
 
 ### Booked (receipt)
 
-Gradient-filled circular checkmark icon, Anton "YOU'RE **BOOKED!**" headline, one line of confirmation copy (mentions the Telegram receipt). Receipt card below is a plain label/value list (Booking ID, Branch, Court, Date & Time, Duration, Paid) — no table, no shadow beyond the card default. Two exit CTAs side by side: `.cta.secondary` "VIEW BOOKING" and `.cta` "BOOK ANOTHER".
+Gradient-filled circular checkmark icon, Anton "YOU'RE **BOOKED!**" headline, one line of confirmation copy (mentions the Telegram receipt). Receipt card below is a plain label/value list (Booking ID, Branch, Court, Date & Time, Duration, then payment) — no table, no shadow beyond the card default. The payment rows are the one place this card branches: a booking that paid one way — all credits, or all ABA — gets the single row it always has, `Paid` against `$X.XX (Credits)` or `$X.XX (ABA PayWay)`. A booking that split gets two rows instead, `Credits` at `−$X.XX` and `ABA` at `$Y.YY`, so the two payment methods the customer actually used are both on the receipt they keep — never a single line that only shows the bank half and silently drops the credits that covered the rest. Two exit CTAs side by side: `.cta.secondary` "VIEW BOOKING" and `.cta` "BOOK ANOTHER".
 
 ### My Bookings
 

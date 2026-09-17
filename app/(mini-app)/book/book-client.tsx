@@ -62,9 +62,11 @@ type BookingCheckout = {
    *  applied. Task 5 debits credits at settlement, not at checkout-open time,
    *  so this is display-only: it tells the confirming screen and the receipt
    *  what the credit side of the waterfall was, never what has actually left
-   *  the balance yet. A resumed checkout (`resumeBookingPayment`) has no way
-   *  to know this — the resume lookup doesn't carry it — so it is set to 0
-   *  there, which falls back to today's non-split copy rather than guessing. */
+   *  the balance yet. A resumed checkout (`resumeBookingPayment`) carries the
+   *  real figure too — GET /api/customer/payments/open (Task 8) reads it off
+   *  the booking's BookingPaymentAllocation row, the same source of truth
+   *  settlePayment itself debits from, so a resumed split payment gets
+   *  exactly the same copy and receipt as a fresh one. */
   creditApplied: number;
 };
 
@@ -178,6 +180,13 @@ export function BookClient() {
     tranId: string;
     amount: number;
     bookingNo: string;
+    // The credit half of the original split, straight from the resume
+    // lookup's own BookingPaymentAllocation read (Task 8) — 0 for a booking
+    // that never split. This is real, not a placeholder: unlike
+    // `BookingCheckout.creditApplied`'s doc comment used to say, the server
+    // now answers this for a resumed payment too, so `resumeBookingPayment`
+    // below carries it straight through instead of guessing.
+    creditApplied: number;
   } | null>(null);
   // Set when a poll reads `expired` back — see `isTerminalBookingPaymentStatus`.
   // A reason to keep polling more calmly, never a reason to stop.
@@ -270,6 +279,7 @@ export function BookClient() {
             amount: number;
             bookingId: string | null;
             bookingNo: string | null;
+            creditApplied: number;
           } | null;
         }>("/api/customer/payments/open");
         if (!cancelled && res.bookingPayment) {
@@ -277,6 +287,7 @@ export function BookClient() {
             tranId: res.bookingPayment.tranId,
             amount: res.bookingPayment.amount,
             bookingNo: res.bookingPayment.bookingNo ?? "—",
+            creditApplied: res.bookingPayment.creditApplied,
           });
         }
       } catch {
@@ -667,12 +678,11 @@ export function BookClient() {
       amount: resumablePayment.amount,
       bookingNo: resumablePayment.bookingNo,
       court: "—",
-      // GET /api/customer/payments/open doesn't return the waterfall's
-      // credit half, only the bank amount still owed — so this can't say
-      // whether the original booking split. Defaulting to 0 falls back to
-      // today's plain "finish paying" copy instead of asserting a credit
-      // amount we don't actually know.
-      creditApplied: 0,
+      // Task 8: real, not a placeholder — GET /api/customer/payments/open
+      // now reads the booking's BookingPaymentAllocation row itself, so a
+      // resumed split payment gets the same confirming-screen copy and the
+      // same two-row receipt as a fresh one.
+      creditApplied: resumablePayment.creditApplied,
     });
     setResumablePayment(null);
     setStep("payment");
@@ -693,6 +703,7 @@ export function BookClient() {
       tranId: bookingCheckout.tranId,
       amount: bookingCheckout.amount,
       bookingNo: bookingCheckout.bookingNo,
+      creditApplied: bookingCheckout.creditApplied,
     });
     setBookingCheckout(null);
     setStillConfirming(false);

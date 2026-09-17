@@ -8,10 +8,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // both are mocked so this exercises only the route's own logic — auth
 // gating and the shape of what it hands back — same pattern as
 // app/api/payments/aba/callback/route.test.ts.
-const { requireCustomerMock, listOpenTopupMock, listOpenBookingMock } = vi.hoisted(() => ({
+const {
+  requireCustomerMock,
+  listOpenTopupMock,
+  listOpenBookingMock,
+  findFirstAllocationMock,
+} = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   listOpenTopupMock: vi.fn(),
   listOpenBookingMock: vi.fn(),
+  findFirstAllocationMock: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/customer-auth", () => ({
@@ -23,6 +29,16 @@ vi.mock("@/lib/core/payments", () => ({
   listOpenBookingPaymentForCustomer: listOpenBookingMock,
 }));
 
+// Task 8: the route's own direct query for the split's credit half — see the
+// route's comment on why this is read from the allocation row rather than
+// inferred. Only `bookingPaymentAllocation.findFirst` is exercised here, so
+// that's the only model this mock needs.
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    bookingPaymentAllocation: { findFirst: findFirstAllocationMock },
+  },
+}));
+
 const { GET } = await import("./route");
 
 const UNAUTHORIZED = new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 });
@@ -32,9 +48,12 @@ const SESSION = { customerId: "42", telegramId: "1", name: "Test", creditBalance
 beforeEach(() => {
   vi.clearAllMocks();
   // Default: nothing open on either side, so a test exercising one doesn't
-  // have to know about the other.
+  // have to know about the other. Default to "no pending credits allocation"
+  // too, so a test about the top-up side (or an ABA-only booking payment)
+  // doesn't have to know about the split lookup either.
   listOpenTopupMock.mockResolvedValue(null);
   listOpenBookingMock.mockResolvedValue(null);
+  findFirstAllocationMock.mockResolvedValue(null);
 });
 
 describe("GET /api/customer/payments/open", () => {
@@ -116,7 +135,7 @@ describe("GET /api/customer/payments/open", () => {
     expect(body.payment.credits).toBeNull();
   });
 
-  it("returns tranId, amount and the booking's id/no for an open booking payment, coerced to number", async () => {
+  it("returns tranId, amount, the booking's id/no and creditApplied: 0 for an open, non-split booking payment, coerced to number", async () => {
     requireCustomerMock.mockResolvedValue({ session: SESSION });
     listOpenBookingMock.mockResolvedValue({
       tranId: "GSC-260915-ABCDEFGH",
@@ -124,6 +143,10 @@ describe("GET /api/customer/payments/open", () => {
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
     });
+    // A pure-ABA booking never gets a BookingPaymentAllocation row (see
+    // lib/core/bookings.ts — it's only written when the booking split), so
+    // the allocation lookup finds nothing.
+    findFirstAllocationMock.mockResolvedValue(null);
 
     const res = await GET();
     const body = await res.json();
@@ -134,6 +157,64 @@ describe("GET /api/customer/payments/open", () => {
       amount: 35,
       bookingId: "101",
       bookingNo: "GSC-0001",
+      creditApplied: 0,
     });
+  });
+
+  it("looks up the pending credits allocation scoped to the booking, filtered to pending + the credits method", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenBookingMock.mockResolvedValue({
+      tranId: "GSC-260915-ABCDEFGH",
+      amount: { valueOf: () => 15 },
+      bookingId: BigInt(101),
+      booking: { id: BigInt(101), no: "GSC-0001" },
+    });
+    findFirstAllocationMock.mockResolvedValue({ amount: { valueOf: () => 20 } });
+
+    await GET();
+
+    expect(findFirstAllocationMock).toHaveBeenCalledWith({
+      where: {
+        bookingId: BigInt(101),
+        status: "pending",
+        paymentMethod: { code: "credits" },
+      },
+      select: { amount: true },
+    });
+  });
+
+  it("returns creditApplied from the allocation's amount for a split booking payment, coerced to number", async () => {
+    // Task 4's split write: the booking's total was $35, $20 of it credits,
+    // $15 left as this open ABA payment — creditApplied must come from the
+    // allocation row, not from `booking.total - payment.amount` (this test
+    // doesn't even give the route a booking total to infer from).
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenBookingMock.mockResolvedValue({
+      tranId: "GSC-260915-ABCDEFGH",
+      amount: { valueOf: () => 15 },
+      bookingId: BigInt(101),
+      booking: { id: BigInt(101), no: "GSC-0001" },
+    });
+    findFirstAllocationMock.mockResolvedValue({ amount: { valueOf: () => 20 } });
+
+    const res = await GET();
+    const body = await res.json();
+
+    expect(body.bookingPayment).toEqual({
+      tranId: "GSC-260915-ABCDEFGH",
+      amount: 15,
+      bookingId: "101",
+      bookingNo: "GSC-0001",
+      creditApplied: 20,
+    });
+  });
+
+  it("never queries the allocation table when there is no open booking payment to resume", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenBookingMock.mockResolvedValue(null);
+
+    await GET();
+
+    expect(findFirstAllocationMock).not.toHaveBeenCalled();
   });
 });
