@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  EXPIRED_GRACE_MS,
+  POLL_INTERVAL_MS,
   creditedScreenCopy,
+  hasExhaustedExpiredGrace,
   isTerminalBookingPaymentStatus,
   paymentTotalRow,
 } from "./book-client";
@@ -104,5 +107,51 @@ describe("creditedScreenCopy", () => {
     for (const reason of ["hold-expired", "balance-spent", null] as const) {
       expect(creditedScreenCopy(reason).body.length).toBeGreaterThan(0);
     }
+  });
+});
+
+// `expired` is not terminal (above) — but that used to mean the confirming
+// screen polled forever, spinner and all, telling the customer "no need to do
+// anything; this screen updates by itself" when in fact
+// `expireStaleBookingHolds` had already deleted the booking's slots and
+// released the court. Nothing they waited for could give that court back.
+//
+// So the poll keeps the non-terminal reading and bounds the WAIT instead: a
+// short grace window past the first `expired` read, to catch a payment that
+// settles within seconds of the cutoff, and then the screen resolves. Same
+// principle as RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES in
+// lib/core/payments.ts — about not holding someone hostage in the UI, never
+// about abandoning the money, which the push-back webhook still settles.
+describe("hasExhaustedExpiredGrace", () => {
+  it("has not started until a poll has actually read expired", () => {
+    // The overwhelmingly common case: pending polls, no expiry seen. A null
+    // mark must never resolve the screen, however long it has been open.
+    expect(hasExhaustedExpiredGrace(null, 0)).toBe(false);
+    expect(hasExhaustedExpiredGrace(null, Number.MAX_SAFE_INTEGER)).toBe(false);
+  });
+
+  it("keeps waiting inside the window", () => {
+    expect(hasExhaustedExpiredGrace(1_000, 1_000)).toBe(false);
+    expect(hasExhaustedExpiredGrace(1_000, 1_000 + EXPIRED_GRACE_MS - 1)).toBe(false);
+  });
+
+  it("gives up once the window is exactly used up", () => {
+    expect(hasExhaustedExpiredGrace(1_000, 1_000 + EXPIRED_GRACE_MS)).toBe(true);
+  });
+
+  it("gives up past the window", () => {
+    expect(hasExhaustedExpiredGrace(1_000, 1_000 + EXPIRED_GRACE_MS * 10)).toBe(true);
+  });
+
+  it("keeps waiting if the clock jumps backwards", () => {
+    // A device clock correcting itself mid-checkout must not resolve the
+    // screen early — the elapsed figure goes negative, which is not exhausted.
+    expect(hasExhaustedExpiredGrace(10 * EXPIRED_GRACE_MS, 0)).toBe(false);
+  });
+
+  it("leaves room for at least one more poll before giving up", () => {
+    // A grace shorter than the poll interval would resolve on the very same
+    // read that first saw `expired`, making the window meaningless.
+    expect(EXPIRED_GRACE_MS).toBeGreaterThan(POLL_INTERVAL_MS);
   });
 });

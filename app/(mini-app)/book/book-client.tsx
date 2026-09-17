@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, MapPin } from "lucide-react";
+import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
@@ -32,7 +32,16 @@ import type {
   VenueSummary,
 } from "../_lib/types";
 
-type Step = "court" | "duration-courts" | "payment" | "booked" | "credited";
+type Step =
+  | "court"
+  | "duration-courts"
+  | "payment"
+  | "booked"
+  | "credited"
+  /** The payment expired and nothing settled within `EXPIRED_GRACE_MS` — the
+   *  court is already released. Deliberately distinct from an error: nothing
+   *  says the payment failed, because it may still land as credit. */
+  | "unconfirmed";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
@@ -42,7 +51,51 @@ const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
  *  the one that works while the customer is still looking at the screen and
  *  the only one that works against local PayWay sandboxes that can't reach
  *  localhost. */
-const POLL_INTERVAL_MS = 3000;
+export const POLL_INTERVAL_MS = 3000;
+
+/** How long the confirming screen keeps polling after a poll first reads
+ *  `expired`, before it stops waiting and resolves.
+ *
+ *  `expired` is still not a terminal status (`isTerminalBookingPaymentStatus`
+ *  below) — the payment stays claimable and the push-back webhook can settle
+ *  it whether or not this screen is open. What is bounded here is the WAIT.
+ *  By the time a poll reads `expired`, `expireStaleBookingHolds`
+ *  (lib/core/payments.ts) has already marked the booking expired and deleted
+ *  its `BookingSlot` rows, so the court is gone and no amount of further
+ *  waiting can give it back. Spinning forever under "no need to do anything"
+ *  told the customer to wait for something that could never arrive.
+ *
+ *  The window exists only to catch a payment that settles within seconds of
+ *  the cutoff, so it can be shown here rather than left for the customer to
+ *  discover in their balance. It must stay comfortably longer than
+ *  `POLL_INTERVAL_MS` (pinned by a test) or it would resolve on the very poll
+ *  that first saw `expired`, making the grace meaningless. Same principle as
+ *  `RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES`: not holding someone hostage
+ *  in the UI, never abandoning the money. */
+export const EXPIRED_GRACE_MS = 60_000;
+
+/**
+ * Whether the confirming screen has waited long enough on an `expired`
+ * payment and should resolve.
+ *
+ * `expiredAtMs` is when a poll FIRST read `expired`, or null if none has —
+ * null is never exhausted, however long the screen has been open, because the
+ * grace is measured from the expiry and not from the checkout opening.
+ *
+ * Pure and exported so it can be pinned by a test: this repo's vitest runs a
+ * node environment with no jsdom and React components are not unit-tested, so
+ * the only way a UI rule gets a test is to not live in the JSX.
+ */
+export function hasExhaustedExpiredGrace(
+  expiredAtMs: number | null,
+  nowMs: number,
+): boolean {
+  if (expiredAtMs === null) return false;
+  // Subtraction rather than a `nowMs >= expiredAtMs + GRACE` comparison so a
+  // device clock correcting itself backwards mid-checkout reads as negative
+  // elapsed time — not yet exhausted — instead of resolving the screen early.
+  return nowMs - expiredAtMs >= EXPIRED_GRACE_MS;
+}
 
 /** An ABA booking-payment checkout in flight — the booking counterpart of
  *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
@@ -255,8 +308,17 @@ export function BookClient() {
     creditApplied: number;
   } | null>(null);
   // Set when a poll reads `expired` back — see `isTerminalBookingPaymentStatus`.
-  // A reason to keep polling more calmly, never a reason to stop.
+  // A reason to keep polling more calmly, and (past `EXPIRED_GRACE_MS`) to
+  // resolve the screen, but never a reason to call the payment failed.
   const [stillConfirming, setStillConfirming] = useState(false);
+  // Captured when the grace window runs out, because the screen it drives
+  // outlives `bookingCheckout` — which is cleared at the same moment — and
+  // still has to show the customer their reference.
+  const [unconfirmedInfo, setUnconfirmedInfo] = useState<{
+    bookingNo: string;
+    tranId: string;
+    amount: number;
+  } | null>(null);
   // Guards the resume lookup to exactly one attempt per mount, mirroring
   // topup-sheet.tsx's `resumeAttemptedRef` — this component isn't a sheet
   // that opens and closes, so "once per mount" is the whole guard needed.
@@ -377,6 +439,10 @@ export function BookClient() {
   // same guarantee topup-sheet.tsx's poll makes for its sheet's `open` flag.
   useEffect(() => {
     if (!bookingCheckout) return;
+    // When a poll first read `expired`. Scoped to the effect closure rather
+    // than to state, so a new checkout starts the window over for free and a
+    // re-render never resets it mid-wait.
+    let expiredAt: number | null = null;
     const timer = setInterval(async () => {
       try {
         const res = await customerFetcher<{
@@ -419,8 +485,30 @@ export function BookClient() {
           setResumablePayment(null);
           setStillConfirming(false);
         } else if (res.status === "expired") {
-          // Stays claimable — see isTerminalBookingPaymentStatus. Keep
-          // polling, just say so more calmly.
+          // Stays claimable — see isTerminalBookingPaymentStatus — so this is
+          // never a failure and never says so. But the hold has lapsed by now
+          // (expireStaleBookingHolds deleted the booking's slots), so the wait
+          // is bounded: one grace window to catch a payment settling just
+          // after the cutoff, then resolve rather than spin forever.
+          expiredAt ??= Date.now();
+          if (hasExhaustedExpiredGrace(expiredAt, Date.now())) {
+            clearInterval(timer);
+            setUnconfirmedInfo({
+              bookingNo: bookingCheckout.bookingNo,
+              tranId: bookingCheckout.tranId,
+              amount: bookingCheckout.amount,
+            });
+            setStep("unconfirmed");
+            setBookingCheckout(null);
+            setResumablePayment(null);
+            setStillConfirming(false);
+            // The booking is `expired` and its slots are gone; a late
+            // settlement would have landed as credit. Both lists are stale
+            // either way.
+            globalMutate("/api/customer/bookings");
+            globalMutate("/api/customer/me");
+            return;
+          }
           setStillConfirming(true);
         }
         // Any other status (pending) — and a dropped/errored request below —
@@ -873,6 +961,7 @@ export function BookClient() {
     setStillConfirming(false);
     setReceipt(null);
     setCreditedInfo(null);
+    setUnconfirmedInfo(null);
     setError(null);
     setPromo(null);
     setPromoInput("");
@@ -1006,6 +1095,61 @@ export function BookClient() {
             className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
           >
             Book again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // The payment expired and the grace window ran out — see
+  // `hasExhaustedExpiredGrace`. Deliberately NOT an error screen: nothing here
+  // claims the payment failed, because it may still be settled by the
+  // push-back webhook, in which case it arrives as credit (the booking's slots
+  // are already gone, so it can no longer arrive as a court). What this screen
+  // owes the customer is the two true facts — the court was released, and
+  // their money is not lost — plus a way onward.
+  //
+  // No "Pay with ABA" button, unlike the confirming screen above: the checkout
+  // really is closed at ABA by this point (`BOOKING_PAYMENT_LIFETIME_MINUTES`
+  // has elapsed), so offering it would send the customer to a dead tab.
+  if (step === "unconfirmed" && unconfirmedInfo) {
+    return (
+      <div className="flex min-h-screen flex-col justify-center py-10">
+        <div className="flex flex-col items-center px-5 text-center">
+          <div className="card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full bg-[#F0A202]">
+            <TriangleAlert className="h-7 w-7 text-white" />
+          </div>
+          <h1
+            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            COULDN&apos;T <span className="brand-gradient-text">CONFIRM</span>
+          </h1>
+          <p className="mt-2 text-[13px] text-[#6B685F]">
+            We didn&apos;t hear back from the bank in time, so the court was
+            released. If your payment did go through, it will arrive as credit
+            on your balance — nothing is lost.
+          </p>
+        </div>
+
+        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+          <SummaryRow label="Booking" value={unconfirmedInfo.bookingNo} />
+          <SummaryRow label="Amount" value={`$${unconfirmedInfo.amount.toFixed(2)}`} />
+          <SummaryRow label="Ref" value={unconfirmedInfo.tranId} />
+        </div>
+
+        <div className="mt-6 space-y-3 px-5 pb-4">
+          <button
+            onClick={bookAnother}
+            className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
+          >
+            Try booking again
+          </button>
+          <button
+            onClick={() => router.push("/bookings")}
+            className="min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase text-[#16151F]"
+          >
+            View my bookings
           </button>
         </div>
       </div>
