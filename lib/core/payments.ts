@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { topUpCustomerCreditTx } from "@/lib/core/customers";
+import { debitCustomerCreditTx, topUpCustomerCreditTx } from "@/lib/core/customers";
 import {
   checkTransaction,
   createTransaction,
@@ -543,9 +543,76 @@ export async function settlePayment(tranId: string) {
         : { count: 0 };
 
       if (claimedBooking.count > 0) {
-        // The hold was still valid. Booking confirmed. A direct ABA payment
-        // creates a payments row and does not touch the credit ledger
-        // (ARCHITECTURE.md line 102) — no ledger write here.
+        // The hold was still valid. A plain ABA payment creates a payments
+        // row and does not touch the credit ledger (ARCHITECTURE.md line
+        // 102) — that booking has no pending allocations below and this
+        // whole block is a no-op for it. A SPLIT booking (Task 4) has one
+        // more half to settle: the credit it promised at creation but never
+        // spent.
+        const allocations = await tx.bookingPaymentAllocation.findMany({
+          where: { bookingId: payment.bookingId!, status: "pending" },
+          include: { paymentMethod: true },
+        });
+        const creditAllocation = allocations.find((a) => a.paymentMethod.code === "credits");
+
+        if (creditAllocation) {
+          try {
+            await debitCustomerCreditTx(tx, payment.customerId, Number(creditAllocation.amount), {
+              action: "Booking payment — credit portion",
+              bookingId: payment.bookingId!,
+            });
+          } catch {
+            // The balance is gone — spent by another split booking that
+            // settled first (debitCustomerCreditTx throws rather than
+            // returning a count on insufficient balance). Confirming would
+            // hand the customer a court for less than it cost, so the claim
+            // above is undone instead and the bank money becomes credit.
+            // Letting this propagate would roll back the whole transaction
+            // — including the payment claim at the top of it — leaving the
+            // payment claimable forever, which is worse than either outcome.
+            //
+            // The claim above was deliberately conditional
+            // (`where: { status: "pending" }`) to dodge a TOCTOU race with
+            // expireStaleBookingHolds reading stale state before writing.
+            // That race isn't a risk here: we already hold this exact row's
+            // lock from that very update, inside this same still-open
+            // transaction, so nothing else can have touched it since. The
+            // `status: "confirmed"` guard below is kept anyway, purely as a
+            // self-check that this can only ever undo the write just made —
+            // never an unconditional overwrite of whatever happens to be
+            // sitting at this id.
+            //
+            // Reverting with a bare `status: "pending"` would leave
+            // `holdExpiresAt` at the `null` the claim above just wrote,
+            // which expireStaleBookingHolds's sweep can never match
+            // (`holdExpiresAt: { lt: now }`) — this booking would sit
+            // "pending" forever, its BookingSlot rows blocking the court
+            // with no path left to release them. Setting holdExpiresAt into
+            // the past instead makes it look exactly like any other lapsed
+            // hold, so the very next opportunistic sweep releases the slots
+            // and the coupon redemption the normal way.
+            await tx.booking.updateMany({
+              where: { id: payment.bookingId!, status: "confirmed" },
+              data: { status: "pending", holdExpiresAt: new Date() },
+            });
+            await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+              action: "Booking payment credited — credit balance spent elsewhere",
+              paymentId: payment.id,
+            });
+            return {
+              settled: true,
+              reason: "settled" as SettleReason,
+              status: "confirmed",
+              settledAs: "credit" as SettledAs,
+            };
+          }
+
+          await tx.bookingPaymentAllocation.updateMany({
+            where: { bookingId: payment.bookingId!, status: "pending" },
+            data: { status: "confirmed" },
+          });
+        }
+
         return {
           settled: true,
           reason: "settled" as SettleReason,

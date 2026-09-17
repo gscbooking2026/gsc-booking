@@ -15,8 +15,10 @@ const {
   txPayment,
   txBooking,
   txBookingSlot,
+  txBookingPaymentAllocation,
   txCreditHistoryLog,
   txCouponRedemption,
+  txCustomer,
   transactionMock,
   paywayMocks,
   topUpMock,
@@ -41,15 +43,24 @@ const {
     const txPayment = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
     const txBooking = { updateMany: vi.fn() };
     const txBookingSlot = { deleteMany: vi.fn() };
-    const txCreditHistoryLog = { findFirst: vi.fn() };
+    // Task 5: the two allocation rows Task 4 wrote for a split booking
+    // (findMany to read them, updateMany to close them out once the credit
+    // half is actually spent).
+    const txBookingPaymentAllocation = { findMany: vi.fn(), updateMany: vi.fn() };
+    const txCreditHistoryLog = { findFirst: vi.fn(), create: vi.fn() };
     const txCouponRedemption = { updateMany: vi.fn() };
+    // Backs the REAL debitCustomerCreditTx (see the customers mock below) —
+    // its balance guard (updateMany) and re-read (findUniqueOrThrow).
+    const txCustomer = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
     const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
       cb({
         payment: txPayment,
         booking: txBooking,
         bookingSlot: txBookingSlot,
+        bookingPaymentAllocation: txBookingPaymentAllocation,
         creditHistoryLog: txCreditHistoryLog,
         couponRedemption: txCouponRedemption,
+        customer: txCustomer,
       }),
     );
     const paywayMocks = {
@@ -69,8 +80,10 @@ const {
       txPayment,
       txBooking,
       txBookingSlot,
+      txBookingPaymentAllocation,
       txCreditHistoryLog,
       txCouponRedemption,
+      txCustomer,
       transactionMock,
       paywayMocks,
       topUpMock,
@@ -97,7 +110,17 @@ vi.mock("@/lib/payments/payway", async (importOriginal) => {
   return { ...actual, ...paywayMocks };
 });
 
-vi.mock("@/lib/core/customers", () => ({ topUpCustomerCreditTx: topUpMock }));
+// topUpCustomerCreditTx is replaced with a bare spy (topUpMock) — its own
+// side effects aren't the thing under test here, only that settlePayment
+// calls it with the right arguments (matching the existing "hold expired"
+// branch's tests). debitCustomerCreditTx is left as the REAL implementation
+// so its balance-guard query shape (tx.customer.updateMany) is exercised for
+// real against the txCustomer mock above — that's what proves settlePayment
+// wires the credit debit correctly, not a hand-rolled stand-in.
+vi.mock("@/lib/core/customers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/core/customers")>();
+  return { ...actual, topUpCustomerCreditTx: topUpMock };
+});
 
 const {
   amountsAgree,
@@ -119,8 +142,10 @@ function resetMocks() {
       payment: txPayment,
       booking: txBooking,
       bookingSlot: txBookingSlot,
+      bookingPaymentAllocation: txBookingPaymentAllocation,
       creditHistoryLog: txCreditHistoryLog,
       couponRedemption: txCouponRedemption,
+      customer: txCustomer,
     }),
   );
   paywayMocks.generateTranId.mockImplementation(() => "GSC-260915-TESTMOCK");
@@ -131,6 +156,14 @@ function resetMocks() {
   // bare vi.fn() returns undefined, which would make every checkout in here
   // blow up on a TypeError the production code never sees.
   paymentDb.update.mockResolvedValue({});
+  // Default: an ordinary ABA booking has no pending allocations at all, so
+  // every existing test that doesn't set this up stays exactly on today's
+  // path.
+  txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+  // Defaults so the REAL debitCustomerCreditTx (see the customers mock
+  // above) doesn't blow up on tests that don't care about the credit path.
+  txCustomer.updateMany.mockResolvedValue({ count: 1 });
+  txCustomer.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
 }
 
 function basePayment(overrides: Record<string, unknown> = {}) {
@@ -467,6 +500,127 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
       // The top-level client is never used for this — only the tx client.
       expect(creditHistoryLogDb.findFirst).not.toHaveBeenCalled();
     });
+  });
+});
+
+// Task 5: a split booking (Task 4) leaves two `pending` BookingPaymentAllocation
+// rows — one `credits`, one `khqr` — when it's created. This is where the
+// credit half is actually spent: in the SAME transaction that confirms the
+// booking, so either the customer gets the court and pays both halves, or
+// neither happens.
+describe("settlePayment — a split booking", () => {
+  beforeEach(resetMocks);
+
+  function mockApprovedBooking(amount: number) {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9), amount }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({
+      paymentStatusCode: 0,
+      apv: "APV1",
+      total: amount,
+      raw: {},
+    });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txBookingPaymentAllocation.findMany.mockResolvedValue([
+      { id: BigInt(1), amount: 15, paymentMethod: { code: "credits" } },
+      { id: BigInt(2), amount: 9, paymentMethod: { code: "khqr" } },
+    ]);
+  }
+
+  /* The credit half is spent here and nowhere else, in the same transaction
+   * that confirms the booking: either the customer gets their court and pays
+   * both halves, or neither happens. */
+  it("debits the promised credit and confirms the booking in one transaction", async () => {
+    mockApprovedBooking(9);
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "booking",
+    });
+    // The real debitCustomerCreditTx's balance guard — proves the credit
+    // *allocation's* amount (15) was debited, not the payment's bank amount
+    // (9) and not the booking total.
+    expect(txCustomer.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(7), creditBalance: { gte: 15 } },
+      data: { creditBalance: { decrement: 15 } },
+    });
+    // Both allocation rows — credits and khqr — are closed out together.
+    expect(txBookingPaymentAllocation.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(9), status: "pending" },
+      data: { status: "confirmed" },
+    });
+    // The booking is never reverted on the happy path — only ever claimed
+    // once.
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  /* The concurrency case: the customer started two split bookings against the
+   * same balance and the other one settled first, so the balance is gone by
+   * the time this one tries to spend it. debitCustomerCreditTx throws rather
+   * than returning a count, so settlePayment must catch it — letting it
+   * propagate would roll back the whole transaction (including the payment
+   * claim itself) and leave the payment claimable forever. Confirming the
+   * booking anyway would hand over a court for less than it cost, so it is
+   * left alone and the bank money becomes credit instead — the same posture
+   * this file already takes when a hold has lapsed. */
+  it("credits the customer instead of confirming when the balance is gone", async () => {
+    mockApprovedBooking(9);
+    // The balance guard inside the real debitCustomerCreditTx matches
+    // nothing — this is what makes it throw "Insufficient credit balance.".
+    txCustomer.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+    });
+    // The claim this branch made moments earlier is undone — left pending
+    // with an already-past hold, not confirmed, so the court isn't handed
+    // over for less than it cost, and the next opportunistic sweep
+    // (expireStaleBookingHolds) can release the slots and the coupon
+    // redemption the normal way instead of this booking sitting "pending"
+    // forever with no expiry to match.
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: BigInt(9), status: "confirmed" },
+      data: { status: "pending", holdExpiresAt: expect.any(Date) },
+    });
+    // Credited for what the bank actually took, which is Payment.amount
+    // (the bank-due half), not the booking total and not the credit
+    // allocation's amount.
+    expect(topUpMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      9,
+      expect.objectContaining({
+        action: expect.stringContaining("credit balance spent elsewhere"),
+      }),
+    );
+    // Never confirmed — the allocations stay pending, untouched.
+    expect(txBookingPaymentAllocation.updateMany).not.toHaveBeenCalled();
+  });
+
+  /* A booking with no allocations is a plain ABA booking. Nothing about its
+   * settlement may change. */
+  it("leaves a booking with no allocations exactly as it was", async () => {
+    mockApprovedBooking(35);
+    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("booking");
+    expect(txCustomer.updateMany).not.toHaveBeenCalled();
+    expect(topUpMock).not.toHaveBeenCalled();
   });
 });
 
