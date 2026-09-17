@@ -127,6 +127,12 @@ export async function POST(req: NextRequest) {
           },
           breakdown: {
             total: Number(booking.total),
+            // What the promo actually took off, as the waterfall computed it
+            // inside the transaction — not what the APPLY quote predicted.
+            // The two are computed at different moments against a re-read
+            // price, and only this one was charged, so this is the figure the
+            // receipt screen is allowed to show.
+            discount: Number(booking.discountTotal),
             creditApplied: booking.creditApplied,
             bankDue: booking.bankDue,
           },
@@ -140,6 +146,7 @@ export async function POST(req: NextRequest) {
         booking: { id: booking.id.toString(), no: booking.no },
         breakdown: {
           total: Number(booking.total),
+          discount: Number(booking.discountTotal),
           creditApplied: booking.creditApplied,
           bankDue: 0,
         },

@@ -95,7 +95,7 @@ describe("POST /api/customer/bookings — bankDue 0 (credits/promo cover it all)
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
-      breakdown: { total: 20, creditApplied: 20, bankDue: 0 },
+      breakdown: { total: 20, discount: 0, creditApplied: 20, bankDue: 0 },
     });
   });
 
@@ -153,7 +153,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
         tranId: "GSC-260915-TESTMOCK",
         expiresAt: "2026-09-15T12:10:00.000Z",
       },
-      breakdown: { total: 20, creditApplied: 0, bankDue: 20 },
+      breakdown: { total: 20, discount: 0, creditApplied: 0, bankDue: 20 },
     });
   });
 
@@ -288,7 +288,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
-      breakdown: { total: 0, creditApplied: 0, bankDue: 0 },
+      breakdown: { total: 0, discount: 20, creditApplied: 0, bankDue: 0 },
     });
   });
 });
@@ -328,7 +328,7 @@ describe("POST /api/customer/bookings — the credits waterfall", () => {
 
     const body = await (await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }))).json();
 
-    expect(body.breakdown).toEqual({ total: 24, creditApplied: 15, bankDue: 9 });
+    expect(body.breakdown).toEqual({ total: 24, discount: 0, creditApplied: 15, bankDue: 9 });
   });
 
   /* Credits covered everything: no checkout, and the response keeps the shape
@@ -389,5 +389,79 @@ describe("POST /api/customer/bookings — error mapping", () => {
 
     expect(res.status).toBe(401);
     expect(createCustomerBookingMock).not.toHaveBeenCalled();
+  });
+});
+
+// The receipt screen names the promo and what it took off. The code itself is
+// the client's (it sent it, and a promo the waterfall refuses throws before
+// any receipt is reached), but the AMOUNT has to be the server's: the quote
+// the customer saw at APPLY and the discount actually applied are computed at
+// different moments against a re-read price, and only the second one was
+// charged. So `breakdown.discount` is `booking.discountTotal`, never anything
+// the client believed.
+describe("POST /api/customer/bookings — breakdown.discount", () => {
+  it("reports the server's discountTotal on the zero-bank path", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 4, total: 16,
+      creditApplied: 16, bankDue: 0,
+    });
+
+    const body = await (await post(bookingBody())).json();
+
+    expect(body.breakdown).toEqual({
+      total: 16,
+      discount: 4,
+      creditApplied: 16,
+      bankDue: 0,
+    });
+  });
+
+  it("reports the server's discountTotal on the ABA path too", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "pending",
+      subTotal: 20, discountTotal: 4, total: 16,
+      creditApplied: 0, bankDue: 16,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-260915-TESTMOCK",
+      expiresAt: new Date("2026-09-15T12:10:00.000Z"),
+    });
+
+    const body = await (await post(bookingBody())).json();
+
+    expect(body.breakdown).toEqual({
+      total: 16,
+      discount: 4,
+      creditApplied: 0,
+      bankDue: 16,
+    });
+  });
+
+  it("does not report the client's figure when the server discounted something else", async () => {
+    // The whole point of sourcing this server-side: a coupon re-evaluated at
+    // booking time against a re-read price can take off less than the quote
+    // said. The receipt must show what was actually taken off.
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 2.5, total: 17.5,
+      creditApplied: 17.5, bankDue: 0,
+    });
+
+    const body = await (await post(bookingBody())).json();
+
+    expect(body.breakdown.discount).toBe(2.5);
+  });
+
+  it("is 0, not absent, when no promo was applied", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 0, total: 20,
+      creditApplied: 20, bankDue: 0,
+    });
+
+    const body = await (await post(bookingBody())).json();
+
+    expect(body.breakdown.discount).toBe(0);
   });
 });

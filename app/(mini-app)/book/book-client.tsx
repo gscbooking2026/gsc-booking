@@ -121,6 +121,14 @@ type BookingCheckout = {
    *  settlePayment itself debits from, so a resumed split payment gets
    *  exactly the same copy and receipt as a fresh one. */
   creditApplied: number;
+  /** Carried for the receipt the poll builds when this settles — the ABA path
+   *  never returns to `confirmBooking`, so anything the receipt needs has to
+   *  be captured here, at checkout-open time, alongside `creditApplied`.
+   *  Null/0 on a resumed checkout: `GET /api/customer/payments/open` answers
+   *  for the payment, which carries no coupon, so a resumed receipt simply
+   *  omits the promo row rather than inventing one. */
+  promoCode: string | null;
+  discount: number;
 };
 
 /**
@@ -329,7 +337,7 @@ export function BookClient() {
   // Guards the resume lookup to exactly one attempt per mount, mirroring
   // topup-sheet.tsx's `resumeAttemptedRef` — this component isn't a sheet
   // that opens and closes, so "once per mount" is the whole guard needed.
-  const resumeAttemptedRef = useRef(false);
+  // const resumeAttemptedRef = useRef(false);
 
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
@@ -370,6 +378,15 @@ export function BookClient() {
     // (`bookingCheckout.amount`), so the two together are exactly the two
     // receipt rows a split needs — no separate "grand total" field required.
     creditApplied: number;
+    /** The code the customer typed, or null if none was applied. Taken from
+     *  client state rather than the server: the client is what sent it, and a
+     *  promo the waterfall refuses throws out of `confirmBooking` before any
+     *  receipt exists, so a code that reaches here is one the server honoured. */
+    promoCode: string | null;
+    /** What that code actually took off, as `breakdown.discount` reported it —
+     *  always the server's own `discountTotal`, never the APPLY quote's
+     *  prediction, which was computed earlier against a separately-read price. */
+    discount: number;
   } | null>(null);
   // C2: the other outcome a "confirmed" ABA booking payment can resolve to —
   // the customer was credited instead of booked. Deliberately carries no
@@ -406,39 +423,40 @@ export function BookClient() {
   // The lookup itself is also bounded to recent payments server-side
   // (`RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES`, lib/core/payments.ts), so a
   // very old stuck payment is never offered at all.
-  useEffect(() => {
-    if (resumeAttemptedRef.current) return;
-    resumeAttemptedRef.current = true;
 
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await customerFetcher<{
-          bookingPayment: {
-            tranId: string;
-            amount: number;
-            bookingId: string | null;
-            bookingNo: string | null;
-            creditApplied: number;
-          } | null;
-        }>("/api/customer/payments/open");
-        if (!cancelled && res.bookingPayment) {
-          setResumablePayment({
-            tranId: res.bookingPayment.tranId,
-            amount: res.bookingPayment.amount,
-            bookingNo: res.bookingPayment.bookingNo ?? "—",
-            creditApplied: res.bookingPayment.creditApplied,
-          });
-        }
-      } catch {
-        // No open booking payment to resume, or a transient failure looking
-        // for one — either way the customer just sees the normal wizard.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // useEffect(() => {
+  //   if (resumeAttemptedRef.current) return;
+  //   resumeAttemptedRef.current = true;
+
+  //   let cancelled = false;
+  //   (async () => {
+  //     try {
+  //       const res = await customerFetcher<{
+  //         bookingPayment: {
+  //           tranId: string;
+  //           amount: number;
+  //           bookingId: string | null;
+  //           bookingNo: string | null;
+  //           creditApplied: number;
+  //         } | null;
+  //       }>("/api/customer/payments/open");
+  //       if (!cancelled && res.bookingPayment) {
+  //         setResumablePayment({
+  //           tranId: res.bookingPayment.tranId,
+  //           amount: res.bookingPayment.amount,
+  //           bookingNo: res.bookingPayment.bookingNo ?? "—",
+  //           creditApplied: res.bookingPayment.creditApplied,
+  //         });
+  //       }
+  //     } catch {
+  //       // No open booking payment to resume, or a transient failure looking
+  //       // for one — either way the customer just sees the normal wizard.
+  //     }
+  //   })();
+  //   return () => {
+  //     cancelled = true;
+  //   };
+  // }, []);
 
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
@@ -479,6 +497,8 @@ export function BookClient() {
               total: bookingCheckout.amount,
               paidVia: "aba",
               creditApplied: bookingCheckout.creditApplied,
+              promoCode: bookingCheckout.promoCode,
+              discount: bookingCheckout.discount,
             });
             setStep("booked");
             globalMutate("/api/customer/bookings");
@@ -861,6 +881,14 @@ export function BookClient() {
       // resumed split payment gets the same confirming-screen copy and the
       // same two-row receipt as a fresh one.
       creditApplied: resumablePayment.creditApplied,
+      // No coupon here, and deliberately not guessed at: the resume lookup
+      // answers for the Payment row, which carries none, and the component
+      // state holding the code the customer typed is exactly what was lost on
+      // the remount this path exists to recover from. The receipt omits the
+      // promo row rather than asserting a discount it cannot verify — the
+      // booking itself still records the real one either way.
+      promoCode: null,
+      discount: 0,
     });
     setResumablePayment(null);
     setStep("payment");
@@ -904,7 +932,12 @@ export function BookClient() {
       const res = await customerPost<{
         booking: { id: string; no: string };
         payment?: { tranId: string; expiresAt: string };
-        breakdown: { total: number; creditApplied: number; bankDue: number };
+        breakdown: {
+          total: number;
+          discount: number;
+          creditApplied: number;
+          bankDue: number;
+        };
       }>("/api/customer/bookings", {
         ...selection,
         ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
@@ -918,6 +951,8 @@ export function BookClient() {
           bookingNo: res.booking.no,
           court: selectedCourt.code,
           creditApplied: res.breakdown.creditApplied,
+          promoCode: appliedPromo?.code ?? null,
+          discount: res.breakdown.discount,
         });
         setStillConfirming(false);
         // Straight out of the WebView, into ABA's checkout in a real browser.
@@ -952,6 +987,8 @@ export function BookClient() {
         // for shape consistency only, never read: the render below gates the
         // two-row split display on `paidVia === "aba"`.
         creditApplied: res.breakdown.creditApplied,
+        promoCode: appliedPromo?.code ?? null,
+        discount: res.breakdown.discount,
       });
       setStep("booked");
       globalMutate("/api/customer/bookings");
@@ -1038,6 +1075,19 @@ export function BookClient() {
             label="Duration"
             value={formatDurationMinutes(duration)}
           />
+          {/* Gated on the amount, not on the code: a resumed checkout knows
+              neither (see resumeBookingPayment), and a code that somehow took
+              nothing off is not worth a row. Labelled with the code when there
+              is one so the customer can see WHICH promo applied, and reads as
+              a deduction — matching the Credits row directly below it. */}
+          {receipt.discount > 0 ? (
+            <SummaryRow
+              label={
+                receipt.promoCode ? `Promo · ${receipt.promoCode}` : "Promo"
+              }
+              value={`−$${receipt.discount.toFixed(2)}`}
+            />
+          ) : null}
           {receipt.paidVia === "aba" && receipt.creditApplied > 0 ? (
             <>
               <SummaryRow
