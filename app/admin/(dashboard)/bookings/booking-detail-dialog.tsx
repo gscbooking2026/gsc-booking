@@ -28,7 +28,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { fetcher } from "@/lib/fetcher";
-import { dateToHHMM, formatDurationMinutes, formatHourRanges } from "@/lib/time";
+import {
+  dateToHHMM,
+  formatDurationMinutes,
+  formatHourRanges,
+} from "@/lib/time";
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 
@@ -48,12 +52,34 @@ type BookingDetail = {
   createdByName: string | null;
   updatedByName: string | null;
   customer: { id: string; name: string; telegramId: string | null };
-  court: { code: string; branch: { name: string }; courtType: { name: string } };
+  court: {
+    code: string;
+    branch: { name: string };
+    courtType: { name: string };
+  };
   trainer: { name: string } | null;
   coupon: { redeemCode: string; name: string } | null;
-  bookingSlots: { id: string; slotDate: string; hour: string; rate: string; amount: string }[];
-  payments: { id: string; paymentMethod: { name: string }; amount: string; status: string; createdAt: string | null }[];
-  creditHistoryLogs: { id: string; action: string; amount: string; balanceAfter: string; createdAt: string | null }[];
+  bookingSlots: {
+    id: string;
+    slotDate: string;
+    hour: string;
+    rate: string;
+    amount: string;
+  }[];
+  payments: {
+    id: string;
+    paymentMethod: { name: string };
+    amount: string;
+    status: string;
+    createdAt: string | null;
+  }[];
+  creditHistoryLogs: {
+    id: string;
+    action: string;
+    amount: string;
+    balanceAfter: string;
+    createdAt: string | null;
+  }[];
 };
 
 const STATUS_STYLES: Record<string, string> = {
@@ -91,7 +117,9 @@ export function BookingDetailDialog({
 
   // Same shape the booking form itself works from, so viewing a booking and
   // editing it don't read as two different mental models of what it's made of.
-  const hours = booking ? sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour))) : [];
+  const hours = booking
+    ? sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour)))
+    : [];
   const firstSlotDate = booking?.bookingSlots[0]?.slotDate.slice(0, 10) ?? "—";
 
   async function handleCancel() {
@@ -120,11 +148,19 @@ export function BookingDetailDialog({
       <DialogContent className="sm:max-w-[900px]">
         <DialogHeader className="gap-1 pr-8">
           <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle className="text-[15px]">{booking ? booking.no : "Booking"}</DialogTitle>
-            {booking ? <Badge className={STATUS_STYLES[booking.status] ?? ""}>{formatEnum(booking.status)}</Badge> : null}
+            <DialogTitle className="text-[15px]">
+              {booking ? booking.no : "Booking"}
+            </DialogTitle>
+            {booking ? (
+              <Badge className={STATUS_STYLES[booking.status] ?? ""}>
+                {formatEnum(booking.status)}
+              </Badge>
+            ) : null}
           </div>
           <DialogDescription className="text-[12.5px]">
-            {booking ? `${booking.customer.name} · ${formatCurrency(booking.total)}` : "Loading booking…"}
+            {booking
+              ? `${booking.customer.name} · ${formatCurrency(booking.total)}`
+              : "Loading booking…"}
           </DialogDescription>
         </DialogHeader>
 
@@ -137,40 +173,74 @@ export function BookingDetailDialog({
                 className="sm:col-span-3"
                 label="Customer"
                 value={booking.customer.name}
-                hint={booking.customer.telegramId ? `@${booking.customer.telegramId}` : undefined}
+                hint={
+                  booking.customer.telegramId
+                    ? `@${booking.customer.telegramId}`
+                    : undefined
+                }
               />
 
               <Fact label="Branch" value={booking.court.branch.name} />
-              <Fact label="Court" value={booking.court.code} hint={booking.court.courtType.name} />
+              <Fact
+                label="Court"
+                value={booking.court.code}
+                hint={booking.court.courtType.name}
+              />
               <Fact label="Trainer" value={booking.trainer?.name ?? "None"} />
 
               <Fact
-                className={booking.pricingMode === "per_person" ? "" : "sm:col-span-2"}
+                className={
+                  booking.pricingMode === "per_person" ? "" : "sm:col-span-2"
+                }
                 label="Pricing Mode"
-                value={booking.pricingMode === "per_person" ? "Per Person" : "Full Court"}
+                value={
+                  booking.pricingMode === "per_person"
+                    ? "Per Person"
+                    : "Full Court"
+                }
               />
               <Fact label="Rate Tier" value={formatEnum(booking.rateTier)} />
               {booking.pricingMode === "per_person" ? (
-                <Fact label="People" value={`${booking.peopleCount} (billed ${booking.billedPeople})`} />
+                <Fact
+                  label="People"
+                  value={`${booking.peopleCount} (billed ${booking.billedPeople})`}
+                />
               ) : null}
 
               <Fact label="Date" value={firstSlotDate} />
-              <Fact label="Start Time" value={hours.length ? formatHourRanges(hours) : "—"} />
-              <Fact label="Duration" value={formatDurationMinutes(booking.bookingSlots.length * 30)} />
+              <Fact
+                label="Start Time"
+                value={hours.length ? formatHourRanges(hours) : "—"}
+              />
+              <Fact
+                label="Duration"
+                value={formatDurationMinutes(booking.bookingSlots.length * 30)}
+              />
             </div>
 
             <Section title="Pricing">
               <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                 <div className="space-y-1 text-[13px]">
-                  <Row label="Subtotal" value={formatCurrency(booking.subTotal)} />
+                  <Row
+                    label="Subtotal"
+                    value={formatCurrency(booking.subTotal)}
+                  />
                   {Number(booking.discountTotal) > 0 ? (
                     <Row
-                      label={booking.coupon ? `Discount (${booking.coupon.redeemCode})` : "Discount"}
+                      label={
+                        booking.coupon
+                          ? `Discount (${booking.coupon.redeemCode})`
+                          : "Discount"
+                      }
                       value={`-${formatCurrency(booking.discountTotal)}`}
                     />
                   ) : null}
                   <Separator className="my-1.5" />
-                  <Row label="Total" value={formatCurrency(booking.total)} bold />
+                  <Row
+                    label="Total"
+                    value={formatCurrency(booking.total)}
+                    bold
+                  />
                 </div>
               </div>
             </Section>
@@ -197,7 +267,11 @@ export function BookingDetailDialog({
                       key={l.id}
                       left={l.action}
                       right={formatSignedCurrency(l.amount)}
-                      rightClassName={Number(l.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}
+                      rightClassName={
+                        Number(l.amount) < 0
+                          ? "text-[#C0392B]"
+                          : "text-[#2E6B4F]"
+                      }
                     />
                   ))}
                 </div>
@@ -206,7 +280,9 @@ export function BookingDetailDialog({
 
             {booking.internalNote ? (
               <Section title="Internal Note">
-                <p className="rounded-lg bg-[#F5F6F8] p-3 text-[13px]">{booking.internalNote}</p>
+                <p className="rounded-lg bg-[#F5F6F8] p-3 text-[13px]">
+                  {booking.internalNote}
+                </p>
               </Section>
             ) : null}
           </div>
@@ -217,16 +293,26 @@ export function BookingDetailDialog({
             <p className="text-[11.5px] text-[#8A8598]">
               Created {new Date(booking.createdAt).toLocaleString()}
               {booking.createdByName ? ` by ${booking.createdByName}` : ""}
-              {booking.updatedByName ? ` · edited by ${booking.updatedByName}` : ""}
+              {booking.updatedByName
+                ? ` · edited by ${booking.updatedByName}`
+                : ""}
             </p>
             <div className="flex items-center gap-2">
               {booking.status === "confirmed" ? (
-                <Button variant="outline" size="sm" onClick={() => setConfirmingCancel(true)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConfirmingCancel(true)}
+                >
                   Cancel Booking
                 </Button>
               ) : null}
               {onEdit && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
-                <Button variant="outline" size="sm" onClick={() => onEdit(booking.id)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onEdit(booking.id)}
+                >
                   <Pencil className="h-3.5 w-3.5" />
                   Edit Booking
                 </Button>
@@ -243,8 +329,9 @@ export function BookingDetailDialog({
             <AlertDialogHeader>
               <AlertDialogTitle>Cancel booking {booking?.no}?</AlertDialogTitle>
               <AlertDialogDescription>
-                This frees the slot for rebooking. No refund is issued automatically — use a manual credit
-                adjustment on the customer&apos;s ledger if one is owed.
+                This frees the slot for rebooking. No refund is issued
+                automatically — use a manual credit adjustment on the
+                customer&apos;s ledger if one is owed.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -265,7 +352,10 @@ function DetailSkeleton() {
     <div className="space-y-4">
       <div className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
         {map([0, 1, 2, 3, 5, 6], (i) => (
-          <div key={i} className={`space-y-1.5 border-b border-[#F0EEE9] py-2 ${i === 0 ? "sm:col-span-3" : ""}`}>
+          <div
+            key={i}
+            className={`space-y-1.5 border-b border-[#F0EEE9] py-2 ${i === 0 ? "sm:col-span-3" : ""}`}
+          >
             <Skeleton className="h-3 w-16" />
             <Skeleton className="h-4 w-32" />
           </div>
@@ -278,11 +368,19 @@ function DetailSkeleton() {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
   return (
     <section className="space-y-2">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">{title}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">
+          {title}
+        </span>
         <span className="h-px flex-1 bg-[#E4E1DA]" />
       </div>
       {children}
@@ -327,9 +425,19 @@ function LineItem({
   );
 }
 
-function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
+function Row({
+  label,
+  value,
+  bold,
+}: {
+  label: string;
+  value: string;
+  bold?: boolean;
+}) {
   return (
-    <div className={`flex items-center justify-between ${bold ? "font-semibold" : ""}`}>
+    <div
+      className={`flex items-center justify-between ${bold ? "font-semibold" : ""}`}
+    >
       <span className="text-[#6B685F]">{label}</span>
       <span>{value}</span>
     </div>

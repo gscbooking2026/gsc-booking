@@ -190,7 +190,7 @@ future payment change, too.
 | 4 | The race | Pay while polling, with the webhook reachable | Exactly **one** ledger row — the case the whole design exists for | **Yes** |
 | 5 | Duplicate delivery | Replay the captured callback body | `200 OK`, no second ledger row, balance unchanged | **Yes** |
 | 6 | Declined | Decline in sandbox | `status = failed`, no ledger row | No |
-| 7 | Expired | Open a checkout, wait past 15 min, poll | `status = expired`; a later approval still settles (top-up rule) | No |
+| 7 | Expired | Open a checkout, wait past `TOPUP_LIFETIME_MINUTES` (3 min), poll | `status = expired`; a later approval still settles (top-up rule) | No |
 | 8 | Forged callback | `curl` a fabricated push-back at `/api/payments/aba/callback` | `400`, nothing written | No |
 | 9 | Amount mismatch | Edit the package price mid-checkout, then pay | Refuses to settle, logs the mismatch, **no** ledger row | No |
 

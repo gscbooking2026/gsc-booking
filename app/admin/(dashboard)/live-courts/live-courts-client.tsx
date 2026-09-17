@@ -864,7 +864,11 @@ export function LiveCourtsClient() {
             right edge of the viewport — the grid beside it keeps that same
             horizontal padding untouched. */}
         <aside className="sticky top-0 hidden h-screen w-82.5 shrink-0 -mr-4 lg:-mr-8 xl:block">
-          <BookingFeedRail bookings={feedBookings} now={now} />
+          <BookingFeedRail
+            bookings={feedBookings}
+            now={now}
+            onOpenBooking={setDetailBookingId}
+          />
         </aside>
       </div>
 

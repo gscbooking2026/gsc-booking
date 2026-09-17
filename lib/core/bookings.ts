@@ -57,11 +57,17 @@ const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
 /** How long a pending ABA booking holds its court before the hold lapses and
  *  its slots are freed for someone else to take — see
  *  `expireStaleBookingHolds` in lib/core/payments.ts, which is what actually
- *  enforces this. Deliberately longer than a booking payment's PayWay
- *  checkout lifetime (`BOOKING_PAYMENT_LIFETIME_MINUTES`, 10 minutes, in
- *  lib/core/payments.ts), leaving 5 minutes of settlement slack between "the
- *  checkout closed" and "the hold actually lapses". */
-export const BOOKING_HOLD_MINUTES = 15;
+ *  enforces this.
+ *
+ *  Currently equal to the booking payment's PayWay checkout lifetime
+ *  (`BOOKING_PAYMENT_LIFETIME_MINUTES` in lib/core/payments.ts), so there is
+ *  no settlement slack: a payment that lands after the checkout closes finds
+ *  no live hold and is credited rather than booked. That path is handled
+ *  (`settlePayment`'s credit branch, `CREDITED_ACTION_HOLD_EXPIRED`), so this
+ *  is safe — it just means the credit outcome is the common one for a late
+ *  payment rather than the rare one. Raising this above the lifetime restores
+ *  the slack. */
+export const BOOKING_HOLD_MINUTES = 3;
 
 /** Staff walk-in booking — speed over completeness (per design review, Pass 3):
  * only customer + court/time are required. Payment is not collected here; the

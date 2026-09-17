@@ -259,7 +259,7 @@ export function TopUpSheet({
           setStillConfirming(false);
         } else if (res.status === "expired") {
           // `expired` stays claimable for a top-up: the customer paid, and
-          // our 15-minute timer lapsing doesn't unmake that — a later poll
+          // our expiry timer lapsing doesn't unmake that — a later poll
           // (this one) or push-back can still settle it. Telling the
           // customer it failed and inviting a second payment here would
           // defeat that guarantee at the UI boundary. Keep polling, just say
