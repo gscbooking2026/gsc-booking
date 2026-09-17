@@ -7,9 +7,13 @@ import { Check, ChevronLeft, Coins, CreditCard, MapPin, QrCode } from "lucide-re
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { isDefinitivePollFailure } from "../_components/topup-sheet";
-import { ABA_PAYMENT_OPTION, OpenAbaAppLink } from "../_components/aba-checkout";
+import {
+  ABA_PAYMENT_OPTION,
+  OpenAbaCheckout,
+  checkoutBridgeUrl,
+} from "../_components/aba-checkout";
 import { useClientToday } from "../_lib/use-client-today";
-import { haptic } from "../_lib/telegram";
+import { haptic, openExternal } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
 import {
   SESSION_DURATIONS_MINUTES,
@@ -45,15 +49,15 @@ const POLL_INTERVAL_MS = 3000;
  *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
  *  `court`) is captured into this one object at the moment the checkout
  *  starts (or is resumed), so neither has to reach back into wizard state
- *  that a resumed mount may no longer have. `checkoutUrl` is absent on a
- *  resumed checkout — see `isResumedBookingCheckout` below,
- *  mirroring topup-sheet.tsx's `isResumed`. */
+ *  that a resumed mount may no longer have. Nothing of ABA's is in here any
+ *  more — no checkout URL, no QR, no deeplink: the checkout lives outside
+ *  this WebView entirely, behind /pay/open?tranId, so a resumed checkout and
+ *  a fresh one now carry exactly the same fields and render the same screen. */
 type BookingCheckout = {
   tranId: string;
   amount: number;
   bookingNo: string;
   court: string;
-  checkoutUrl?: string;
 };
 
 /**
@@ -673,7 +677,6 @@ export function BookClient() {
           booking: { id: string; no: string };
           payment: {
             tranId: string;
-            checkoutUrl?: string;
             expiresAt: string;
           };
         }>("/api/customer/bookings", {
@@ -687,13 +690,24 @@ export function BookClient() {
           amount: payable,
           bookingNo: booking.no,
           court: selectedCourt.code,
-          checkoutUrl: payment.checkoutUrl,
         });
         setStillConfirming(false);
-        // No navigation and no hand-off of our own from here: `checkoutUrl`
-        // puts ABA's web checkout on screen as the Processing step (see the
-        // `step === "payment"` branch below), embedded, so the Mini App stays
-        // loaded and the poll above keeps running.
+        // Straight out of the WebView, into ABA's checkout in a real browser.
+        // Not a navigation and not an embed: this Mini App stays loaded
+        // behind the browser, so the poll above keeps running and flips this
+        // screen to the receipt the moment ABA confirms — with no return trip
+        // to survive. See OpenAbaCheckout in _components/aba-checkout.tsx for
+        // why the hand-off cannot happen anywhere but out there.
+        //
+        // Attempted, not relied on. Telegram only reliably honours `openLink`
+        // from a real tap, and this necessarily runs after an `await` — the
+        // tranId it opens does not exist until the POST above comes back (the
+        // same constraint topup-sheet.tsx's startCheckout documents, which is
+        // why that one does not even try). When Telegram drops it, nothing
+        // fails and nothing is lost: the Processing screen below always
+        // carries the same hand-off as a button, and its copy is written to
+        // read correctly whether or not the checkout opened by itself.
+        openExternal(checkoutBridgeUrl(window.location.origin, payment.tranId));
         return;
       }
 
@@ -842,9 +856,12 @@ export function BookClient() {
 
   // docs/screens "05 - Processing" — a bare full-page state (no header).
   //
-  // On the ABA path this screen is no longer ours at all: it is ABA's own web
-  // checkout, embedded full-page. What remains below is the real screen for
-  // the paths that have no checkout page — credits, and a resumed payment.
+  // One screen for every ABA checkout now, fresh or resumed. ABA's own page
+  // used to be embedded here full-page in an iframe; it is opened in a real
+  // browser instead (confirmBooking above), because the checkout's
+  // `abamobilebank://` hand-off cannot fire from a cross-origin subframe —
+  // so what is left on our side is the waiting, which is all this screen was
+  // ever for.
   //
   // Credits skip the reference's "Ref: ABA-…" pill — that's a gateway
   // reference number from the ABA flow, which credits never have — but for
@@ -858,53 +875,6 @@ export function BookClient() {
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
-    // 05 — Processing, as a bare full-page state: when ABA has given us a
-    // checkout page, this screen IS that page, embedded. We render none of
-    // the payment UI ourselves — no KHQR of our own, no spinner, no hand-off
-    // button, no header. ABA's page owns the QR, the ABA-app hand-off and its
-    // own expiry copy.
-    //
-    // Embeddable by measurement, not assumption: ABA's checkout responds with
-    // no `X-Frame-Options` and no `frame-ancestors` in its CSP.
-    //
-    // Embedding is chosen over the top-level navigation PayWay's docs
-    // describe, and the trade is known and accepted: iOS raises its
-    // "…wants to open…" prompt only for a custom scheme reached from the TOP
-    // document, so ABA's `abamobilebank://` hand-off cannot fire from inside
-    // this frame — the customer scans the QR instead. What embedding buys is
-    // that the Mini App is never unloaded: the poll effect above is keyed on
-    // `bookingCheckout`, not on what is rendered, so it keeps running behind
-    // this frame and flips the screen to the receipt (or the credited state)
-    // the moment ABA confirms, with no return trip to survive.
-    if (bookingCheckout?.checkoutUrl) {
-      return (
-        <div className="fixed inset-0 z-40 bg-white">
-          <iframe
-            src={bookingCheckout.checkoutUrl}
-            title="ABA PayWay checkout"
-            className="h-full w-full border-0"
-          />
-          {/* The one thing ABA's page cannot do from inside this frame. It
-           *  sits over the frame rather than replacing any of it: the QR
-           *  behind it stays the path that always works, and this is the
-           *  accelerator for a customer paying on the same phone, who cannot
-           *  scan their own screen. `pb-[env(safe-area-inset-bottom)]` keeps
-           *  it clear of the home indicator. */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <OpenAbaAppLink
-              tranId={bookingCheckout.tranId}
-              className="card-shadow-lg pointer-events-auto w-full max-w-xs"
-            />
-          </div>
-        </div>
-      );
-    }
-
-    // Everything else still lands here: the synchronous credits submission,
-    // and a payment resumed from the server (C1/C3), which never carries a
-    // checkout page — that URL lived only in the component state the remount
-    // discarded, so there is nothing to embed and a confirming state is the
-    // honest thing to show.
     const isAbaFlow = paymentMethod === "aba" || bookingCheckout != null;
     return (
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
@@ -957,8 +927,8 @@ export function BookClient() {
               </>
             ) : bookingCheckout ? (
               <>
-                We&apos;re still confirming your payment with the bank.
-                This screen updates by itself once ABA confirms.
+                Finish paying in the ABA checkout, then come back here — this
+                screen updates by itself once ABA confirms.
               </>
             ) : (
               <>Starting your ABA PayWay checkout…</>
@@ -970,6 +940,18 @@ export function BookClient() {
             </>
           )}
         </p>
+
+        {/* Load-bearing, not a convenience. The checkout is a browser tab
+         *  now rather than an embed, so it can be closed, lost behind
+         *  Telegram, or never have opened at all (confirmBooking's automatic
+         *  `openLink` runs after an `await`, which Telegram may not honour) —
+         *  in every one of those cases this button is the way to the payment,
+         *  and it is a real tap, which Telegram always honours. It reopens
+         *  the same `tranId`, and /pay/open refuses a reference that has
+         *  since settled, so it can never start a second payment. */}
+        {bookingCheckout ? (
+          <OpenAbaCheckout tranId={bookingCheckout.tranId} className="mt-6 w-full max-w-xs" />
+        ) : null}
 
         {bookingCheckout ? (
           <p className="mt-4 font-mono text-[11px] text-[#8A8598]">

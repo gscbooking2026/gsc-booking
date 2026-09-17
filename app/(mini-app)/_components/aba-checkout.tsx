@@ -56,24 +56,38 @@ export function KhqrCode({ qrString }: { qrString: string }) {
 }
 
 /**
- * The hand-off into the ABA app, over the embedded checkout.
+ * The https URL that leads out of the Mini App to ABA's checkout.
+ *
+ * `origin` is a parameter rather than something read off `window` in here so
+ * this stays a pure function the test suite can pin (this repo's vitest runs
+ * a "node" environment with no jsdom). Both of its properties are
+ * load-bearing and neither is obvious from the string: `openLink` rejects a
+ * relative URL, and `tranId` is interpolated into a query string.
+ */
+export function checkoutBridgeUrl(origin: string, tranId: string): string {
+  return `${origin}/pay/open?tranId=${encodeURIComponent(tranId)}`;
+}
+
+/**
+ * The hand-off to ABA's checkout page.
  *
  * Three links in a chain, each one because the shorter version does not work:
  *
  *  1. It opens `/pay/open?tranId=…`, an https page of ours, NOT ABA's
- *     `abamobilebank://` deeplink directly. Telegram's WebView drops a custom
- *     scheme however it is fired from in here — scripted navigation,
- *     `window.open`, and a tapped anchor were each tried on-device.
- *  2. It goes through `openExternal` (Telegram's `openLink`), so that page
- *     opens in a real browser instead of this WebView. Only a TOP-LEVEL
- *     document in an ordinary browser can raise the OS "…wants to open…"
- *     prompt — which is also why ABA's own page, sitting in the iframe behind
- *     this button, cannot raise it either.
- *  3. That page then fires the scheme, where it finally works.
- *
- * An absolute URL, because `openLink` requires one.
+ *     checkout URL directly — that URL is not in the Mini App at all any
+ *     more. The route looks it up on the Payment row, so the only thing this
+ *     button has to know is the reference.
+ *  2. It goes through `openExternal` (Telegram's `openLink`), so the checkout
+ *     opens in a real browser instead of this WebView.
+ *  3. Out there the checkout page is a TOP-LEVEL document in an ordinary
+ *     browser, which is the only context where its own `abamobilebank://`
+ *     hand-off can raise the OS "…wants to open…" prompt. Fired from inside
+ *     the WebView it is dropped (scripted navigation, `window.open` and a
+ *     tapped anchor were each tried on-device); fired from inside an iframe
+ *     of ABA's page it is dropped again, because a cross-origin subframe
+ *     cannot raise the prompt either. That iframe is what this replaced.
  */
-export function OpenAbaAppLink({
+export function OpenAbaCheckout({
   tranId,
   className = "",
 }: {
@@ -85,12 +99,12 @@ export function OpenAbaAppLink({
       type="button"
       onClick={() => {
         haptic();
-        openExternal(`${window.location.origin}/pay/open?tranId=${encodeURIComponent(tranId)}`);
+        openExternal(checkoutBridgeUrl(window.location.origin, tranId));
       }}
       className={`brand-gradient-bg flex min-h-11 items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white ${className}`}
     >
       <Smartphone className="h-4 w-4" />
-      Open ABA app to pay
+      Pay with ABA
     </button>
   );
 }

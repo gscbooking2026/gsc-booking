@@ -583,6 +583,14 @@ model Payment {
   // handed in by the caller. Null for checkouts opened before this column,
   // and for any PayWay response that omitted the field.
   abaDeeplink      String?       @map("aba_deeplink") @db.VarChar(512)
+  // ABA's `checkout_qr_url` for this checkout — the hosted PayWay checkout
+  // PAGE (text/html, never an image). Stored for the same reason as the
+  // deeplink above: app/pay/open sends the customer here from an ordinary
+  // browser opened OUTSIDE the Mini App, with no Telegram session and none of
+  // the component state the checkout was created in, so a tran_id lookup is
+  // the only way it can find the page. Null for checkouts opened before this
+  // column, and for any PayWay response that omitted the field.
+  abaCheckoutUrl   String?       @map("aba_checkout_url") @db.VarChar(1024)
   attributes       Json?
   expiresAt        DateTime?     @map("expires_at")
   status           String        @db.VarChar(255)

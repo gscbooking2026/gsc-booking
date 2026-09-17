@@ -2,39 +2,63 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
 /**
- * The bridge that actually opens the ABA app.
+ * The bridge out of the Mini App and into ABA's own checkout page.
  *
- * ABA's `abapay_deeplink` is an `abamobilebank://` URL, and a custom scheme
- * only reaches the OS from a TOP-LEVEL document in an ordinary browser. Inside
- * Telegram's Mini App WebView it is dropped however it is fired — scripted
- * navigation, `window.open` and a tapped anchor were each tried on-device —
- * and inside the embedded checkout iframe it is dropped again, because a
- * cross-origin subframe cannot raise the prompt either.
+ * ABA's checkout page hands the customer to the ABA app through an
+ * `abamobilebank://` URL, and a custom scheme only reaches the OS from a
+ * TOP-LEVEL document in an ordinary browser. Inside Telegram's Mini App
+ * WebView it is dropped however it is fired — scripted navigation,
+ * `window.open` and a tapped anchor were each tried on-device — and inside an
+ * embedded checkout iframe it is dropped again, because a cross-origin
+ * subframe cannot raise the prompt either.
  *
  * So the Mini App hands THIS https URL to Telegram's `openLink`, which opens
- * it in a real browser, and this page fires the scheme from there.
+ * it in a real browser, and this route sends that browser on to PayWay. From
+ * there the checkout page is top-level in an ordinary browser and its own
+ * hand-off works — which is why nothing of ours needs to fire a scheme any
+ * more (see the retired `aba_deeplink` bridge this replaced).
  *
- * Deliberately unauthenticated: the browser that lands here was opened outside
- * the Mini App and carries no Telegram init data, so there is no session to
- * require. The `tranId` is the capability — 8 random base36 characters, and
- * all it can do is pre-fill ABA with a payment TO this venue. It is never an
- * open redirect: the target comes from our own database, and is refused below
- * unless it is an `abamobilebank://` URL.
+ * Deliberately unauthenticated: the browser that lands here was opened
+ * outside the Mini App and carries no Telegram init data, so there is no
+ * session to require. The `tranId` is the capability — 8 random base36
+ * characters, and all it can do is open a checkout for a payment TO this
+ * venue. It is never an open redirect: the target comes from our own
+ * database, and is refused below unless it is an https PayWay URL.
  */
 
-/** The only scheme this route will ever redirect to. */
-const ALLOWED_PREFIX = "abamobilebank://";
+/**
+ * The only domain this route will ever redirect to.
+ *
+ * Checked as `host === DOMAIN || host.endsWith("." + DOMAIN)` rather than a
+ * bare `includes`/`endsWith` on the raw string, which `evil-payway.com.kh`
+ * and `payway.com.kh.evil.com` would both satisfy.
+ */
+const PAYWAY_DOMAIN = "payway.com.kh";
+
+/** Whether a stored value is a URL we are willing to hand a customer. */
+function isPaywayCheckoutUrl(value: string | null | undefined): value is string {
+  if (!value) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  // https only: the customer is about to type a payment into this page, and a
+  // cleartext hop is not something we will send them on even to the right host.
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  return host === PAYWAY_DOMAIN || host.endsWith(`.${PAYWAY_DOMAIN}`);
+}
 
 function page(body: string, status = 200) {
   return new NextResponse(
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width,initial-scale=1">` +
-      `<title>Open ABA</title><style>` +
+      `<title>ABA payment</title><style>` +
       `body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;` +
       `justify-content:center;gap:16px;padding:24px;text-align:center;background:#fff;color:#16151F;` +
       `font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}` +
-      `a.cta{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 24px;` +
-      `border-radius:999px;background:#1E3FBF;color:#fff;font-weight:700;text-decoration:none}` +
       `p{margin:0;color:#6B685F;font-size:13px}` +
       `</style></head><body>${body}</body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
@@ -47,39 +71,34 @@ export async function GET(req: NextRequest) {
 
   const payment = await prisma.payment.findUnique({
     where: { tranId },
-    select: { abaDeeplink: true, status: true },
+    select: { abaCheckoutUrl: true, status: true },
   });
 
-  if (!payment?.abaDeeplink || !payment.abaDeeplink.startsWith(ALLOWED_PREFIX)) {
+  if (!isPaywayCheckoutUrl(payment?.abaCheckoutUrl)) {
     // Either an unknown reference, a checkout opened before this column
-    // existed, or a PayWay response with no deeplink in it. Never redirect to
-    // whatever happens to be stored — say so plainly and let the customer go
-    // back to the QR.
+    // existed, or a PayWay response with no checkout URL in it. Never
+    // redirect to whatever happens to be stored — say so plainly and send
+    // them back to the app, where starting again is one tap.
     return page(
-      "<p>This payment can’t be opened in the ABA app.<br>Scan the QR on the payment screen instead.</p>",
+      "<p>This payment can’t be opened.<br>Go back to the app and start the payment again.</p>",
       404,
     );
   }
 
   if (payment.status !== "pending") {
-    // Already settled, failed or expired — opening the app would let them pay
-    // a second time against a reference that is no longer waiting for money.
+    // Already settled, failed or expired — opening the checkout would let
+    // them pay a second time against a reference that is no longer waiting
+    // for money.
     return page("<p>This payment is already finished.</p>", 409);
   }
 
-  const deeplink = payment.abaDeeplink;
-  const escaped = deeplink.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-
-  // A page rather than a bare 302. Telegram's in-app browser is one of the
-  // places this may land, and an automatic hop to a custom scheme is exactly
-  // what such a browser may refuse; a visible anchor the customer taps is the
-  // navigation most likely to be honoured. The script tries first so the
-  // common case needs no tap, and the anchor is the fallback that is always
-  // there if it does not.
-  return page(
-    `<p>Opening the ABA app…</p>` +
-      `<a class="cta" href="${escaped}">Open ABA app</a>` +
-      `<p>If nothing happens, tap the button above,<br>or go back and scan the QR.</p>` +
-      `<script>location.replace(${JSON.stringify(deeplink)})</script>`,
-  );
+  // A bare 302, not the tap-through page the deeplink bridge needed: that
+  // page existed only because browsers refuse an automatic hop to a CUSTOM
+  // scheme. An https hop needs no fallback, and going straight through means
+  // one fewer screen between the customer and the QR.
+  const res = NextResponse.redirect(payment.abaCheckoutUrl, 302);
+  // The row's status is re-read on every visit; a cached 302 would send a
+  // later tap to a checkout that has since been paid or expired.
+  res.headers.set("cache-control", "no-store");
+  return res;
 }

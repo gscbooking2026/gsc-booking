@@ -126,6 +126,11 @@ function resetMocks() {
   paywayMocks.generateTranId.mockImplementation(() => "GSC-260915-TESTMOCK");
   creditHistoryLogDb.findFirst.mockResolvedValue(null);
   txCreditHistoryLog.findFirst.mockResolvedValue(null);
+  // Real prisma.payment.update returns a promise, and the ABA hand-off write
+  // in createTopupPayment/createBookingPayment chains .catch() onto it. A
+  // bare vi.fn() returns undefined, which would make every checkout in here
+  // blow up on a TypeError the production code never sees.
+  paymentDb.update.mockResolvedValue({});
 }
 
 function basePayment(overrides: Record<string, unknown> = {}) {
@@ -627,6 +632,28 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
     expect(paymentDb.updateMany).not.toHaveBeenCalled();
   });
 
+  /* Same reason as the booking path: the top-up sheet also hands the customer
+   * to /pay/open, which can only look this up by tran_id. */
+  it("stores ABA's checkout page URL on the row for /pay/open to look up", async () => {
+    creditPackageDb.findFirst.mockResolvedValue({ id: BigInt(1), price: 20, credits: 100 });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/topup9",
+    });
+
+    await createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7));
+
+    expect(paymentDb.update).toHaveBeenCalledWith({
+      where: { id: BigInt(5) },
+      data: expect.objectContaining({
+        abaCheckoutUrl: "https://checkout-sandbox.payway.com.kh/c/topup9",
+      }),
+    });
+  });
+
   it("marks the row failed when PayWay issues a definitive business rejection", async () => {
     creditPackageDb.findFirst.mockResolvedValue({
       id: BigInt(1),
@@ -797,6 +824,51 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       where: { id: BigInt(5), status: "pending" },
       data: { status: "failed" },
     });
+  });
+
+  /* /pay/open is reached from an ordinary browser — opened OUTSIDE the Mini
+   * App, carrying no Telegram session and none of the component state the
+   * checkout was created in. A tran_id lookup is the only way it can find the
+   * page to send the customer to, so the URL has to be on the row. */
+  it("stores ABA's checkout page URL on the row for /pay/open to look up", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/abc123",
+    });
+
+    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr" }, BigInt(7));
+
+    expect(paymentDb.update).toHaveBeenCalledWith({
+      where: { id: BigInt(5) },
+      data: expect.objectContaining({
+        abaCheckoutUrl: "https://checkout-sandbox.payway.com.kh/c/abc123",
+      }),
+    });
+  });
+
+  /* The transaction exists at ABA whether or not our own follow-up write
+   * lands. Failing the checkout over the bookkeeping would throw away a
+   * payment the customer can still complete from the QR. */
+  it("returns the checkout even when storing that URL fails", async () => {
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paymentDb.update.mockRejectedValue(new Error("connection terminated"));
+    paywayMocks.createTransaction.mockResolvedValue({
+      statusCode: "0",
+      message: "ok",
+      checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/abc123",
+    });
+
+    const result = await createBookingPayment(
+      bookingForPayment(),
+      { paymentOption: "abapay_khqr" },
+      BigInt(7),
+    );
+
+    expect(result.checkoutQrUrl).toBe("https://checkout-sandbox.payway.com.kh/c/abc123");
   });
 
   it("creditsGranted stays null — a booking payment's amount is Payment.amount, not credits", async () => {

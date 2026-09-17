@@ -137,16 +137,21 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
       lifetimeMinutes: TOPUP_LIFETIME_MINUTES,
     });
 
-    // Persist the deeplink before handing anything back. app/pay/open is
-    // reached from an ordinary browser — no Telegram session, no Mini App
-    // state — so a tran_id lookup is the only way it can find this. A failure
-    // to store it must not fail the checkout: the QR still works, and the
-    // bridge simply has nothing to redirect to.
-    if (result.abapayDeeplink) {
+    // Persist what ABA handed back before handing anything back ourselves.
+    // app/pay/open is reached from an ordinary browser — no Telegram session,
+    // no Mini App state — so a tran_id lookup is the only way it can find
+    // either of these. A failure to store them must not fail the checkout:
+    // the transaction exists at ABA either way and the QR still works; the
+    // bridge simply has nothing to send the customer to.
+    const handoff = {
+      ...(result.abapayDeeplink ? { abaDeeplink: result.abapayDeeplink } : {}),
+      ...(result.checkoutQrUrl ? { abaCheckoutUrl: result.checkoutQrUrl } : {}),
+    };
+    if (Object.keys(handoff).length > 0) {
       await prisma.payment
-        .update({ where: { id: payment.id }, data: { abaDeeplink: result.abapayDeeplink } })
+        .update({ where: { id: payment.id }, data: handoff })
         .catch((e) => {
-          console.error("[payway] could not store abapay_deeplink", { tranId, error: e });
+          console.error("[payway] could not store the ABA hand-off URLs", { tranId, error: e });
         });
     }
 
@@ -292,16 +297,21 @@ export async function createBookingPayment(
       lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES,
     });
 
-    // Persist the deeplink before handing anything back. app/pay/open is
-    // reached from an ordinary browser — no Telegram session, no Mini App
-    // state — so a tran_id lookup is the only way it can find this. A failure
-    // to store it must not fail the checkout: the QR still works, and the
-    // bridge simply has nothing to redirect to.
-    if (result.abapayDeeplink) {
+    // Persist what ABA handed back before handing anything back ourselves.
+    // app/pay/open is reached from an ordinary browser — no Telegram session,
+    // no Mini App state — so a tran_id lookup is the only way it can find
+    // either of these. A failure to store them must not fail the checkout:
+    // the transaction exists at ABA either way and the QR still works; the
+    // bridge simply has nothing to send the customer to.
+    const handoff = {
+      ...(result.abapayDeeplink ? { abaDeeplink: result.abapayDeeplink } : {}),
+      ...(result.checkoutQrUrl ? { abaCheckoutUrl: result.checkoutQrUrl } : {}),
+    };
+    if (Object.keys(handoff).length > 0) {
       await prisma.payment
-        .update({ where: { id: payment.id }, data: { abaDeeplink: result.abapayDeeplink } })
+        .update({ where: { id: payment.id }, data: handoff })
         .catch((e) => {
-          console.error("[payway] could not store abapay_deeplink", { tranId, error: e });
+          console.error("[payway] could not store the ABA hand-off URLs", { tranId, error: e });
         });
     }
 

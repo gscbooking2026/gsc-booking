@@ -111,22 +111,18 @@ export async function POST(req: NextRequest) {
         {
           booking: { id: booking.id.toString(), no: booking.no },
           payment: {
-            tranId: payment.tranId,
-            // `qrString`, not `checkoutQrUrl`: PayWay's checkout_qr_url is a
-            // text/html checkout PAGE, not an image, so an <img> pointed at it
-            // renders nothing. qr_string is the raw KHQR payload the Mini App
-            // draws itself (qrcode.react), which is also what makes the QR
-            // available on every platform rather than only where ABA happens
-            // to host one.
-            // ABA's hosted checkout PAGE, sent as a URL to embed — never as
-            // an image source (`checkout_qr_url` answers text/html, so an
-            // <img> pointed at it renders nothing). The Mini App's Processing
-            // step is this page, in a bare full-page iframe, so ABA owns the
-            // QR and the app hand-off inside a context where both work.
+            // The reference and the expiry, and nothing else.
             //
-            // `qrString` is deliberately NOT sent: nothing draws a QR of our
-            // own on the booking path any more.
-            checkoutUrl: payment.checkoutQrUrl,
+            // None of ABA's three hand-off values (`checkout_qr_url`,
+            // `qr_string`, `abapay_deeplink`) belongs in this response: every
+            // one of them is unusable in the place it would arrive. Telegram's
+            // WebView drops a custom scheme however it is fired, and an
+            // embedded checkout cannot raise the OS prompt from a cross-origin
+            // subframe either. The Mini App instead leaves the WebView —
+            // `openLink` to /pay/open?tranId — and that route looks the
+            // checkout URL up on the Payment row, which is why `tranId` alone
+            // is all the client needs to carry.
+            tranId: payment.tranId,
             expiresAt: payment.expiresAt.toISOString(),
           },
         },

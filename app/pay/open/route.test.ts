@@ -9,55 +9,68 @@ vi.mock("@/lib/prisma", () => ({
 
 const { GET } = await import("./route");
 
+const CHECKOUT = "https://checkout-sandbox.payway.com.kh/c/abc123";
+
 function get(query: string) {
   return GET(new NextRequest(`https://app.example.com/pay/open${query}`));
 }
 
-describe("GET /pay/open — the ABA app bridge", () => {
+describe("GET /pay/open — the bridge to ABA's checkout page", () => {
   beforeEach(() => {
     findUniqueMock.mockReset();
   });
 
-  it("serves the stored deeplink as both an auto-navigation and a tappable anchor", async () => {
-    // Both, deliberately: the script covers the browsers that allow an
-    // automatic hop to a custom scheme, and the anchor covers the ones that
-    // only honour a scheme the customer taps.
-    findUniqueMock.mockResolvedValue({
-      abaDeeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
-      status: "pending",
-    });
+  /* The whole point of leaving the Mini App: this lands as a TOP-LEVEL
+   * document in an ordinary browser, which is the only context where ABA's
+   * own page can fire `abamobilebank://` and raise the OS prompt. Inside
+   * Telegram's WebView — or inside an iframe of ours — it cannot. */
+  it("redirects to the stored PayWay checkout page", async () => {
+    findUniqueMock.mockResolvedValue({ abaCheckoutUrl: CHECKOUT, status: "pending" });
 
     const res = await get("?tranId=GSC-260916-ABCD1234");
-    const html = await res.text();
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
-    expect(html).toContain('href="abamobilebank://ababank.com?type=payway&amp;qrcode=0002"');
-    expect(html).toContain("location.replace");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(CHECKOUT);
     expect(findUniqueMock).toHaveBeenCalledWith(
       expect.objectContaining({ where: { tranId: "GSC-260916-ABCD1234" } }),
     );
   });
 
-  /* The whole point of looking the target up rather than accepting it: this
-   * route is reachable by anyone, so a caller-supplied destination would make
-   * our own domain a redirector into an arbitrary payee's banking app. */
-  it("never redirects to a target that is not an abamobilebank:// URL", async () => {
+  /* A checkout is single-use and short-lived; a cached 302 would send a
+   * later tap to a dead page instead of re-checking the row's status. */
+  it("is never cached", async () => {
+    findUniqueMock.mockResolvedValue({ abaCheckoutUrl: CHECKOUT, status: "pending" });
+
+    const res = await get("?tranId=GSC-1");
+
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  /* The reason the target is looked up rather than accepted from the caller:
+   * this route is reachable by anyone, so a caller-supplied destination would
+   * turn our own domain into an open redirector. The stored value is checked
+   * too — a row is only as trustworthy as whatever wrote it. */
+  it("never redirects anywhere but an https PayWay host", async () => {
     for (const hostile of [
-      "https://evil.example.com",
+      "https://evil.example.com/c/1",
+      // Right domain, wrong scheme — a downgrade we won't hand a customer.
+      "http://checkout.payway.com.kh/c/1",
       "javascript:alert(1)",
-      "abamobilebank.evil.com://x",
+      // Suffix-match traps: neither of these is payway.com.kh.
+      "https://evil-payway.com.kh/c/1",
+      "https://payway.com.kh.evil.com/c/1",
+      "not a url at all",
       "",
       null,
     ]) {
-      findUniqueMock.mockResolvedValue({ abaDeeplink: hostile, status: "pending" });
+      findUniqueMock.mockResolvedValue({ abaCheckoutUrl: hostile, status: "pending" });
 
       const res = await get("?tranId=GSC-1");
-      const html = await res.text();
+      const body = await res.text();
 
       expect(res.status, `for ${JSON.stringify(hostile)}`).toBe(404);
-      expect(html, `for ${JSON.stringify(hostile)}`).not.toContain("location.replace");
-      expect(html).not.toContain("evil.example.com");
+      expect(res.headers.get("location"), `for ${JSON.stringify(hostile)}`).toBeNull();
+      expect(body, `for ${JSON.stringify(hostile)}`).not.toContain("evil");
     }
   });
 
@@ -67,22 +80,19 @@ describe("GET /pay/open — the ABA app bridge", () => {
     const res = await get("?tranId=GSC-260916-NOPE0000");
 
     expect(res.status).toBe(404);
-    expect(await res.text()).not.toContain("abamobilebank");
+    expect(res.headers.get("location")).toBeNull();
   });
 
-  /* Opening the app for a reference that is no longer waiting for money
+  /* Opening the checkout for a reference that is no longer waiting for money
    * invites a second payment against a booking already paid for. */
   it("refuses a payment that is no longer pending", async () => {
     for (const status of ["confirmed", "failed", "expired"]) {
-      findUniqueMock.mockResolvedValue({
-        abaDeeplink: "abamobilebank://ababank.com?x=1",
-        status,
-      });
+      findUniqueMock.mockResolvedValue({ abaCheckoutUrl: CHECKOUT, status });
 
       const res = await get("?tranId=GSC-1");
 
       expect(res.status, `for status ${status}`).toBe(409);
-      expect(await res.text()).not.toContain("location.replace");
+      expect(res.headers.get("location"), `for status ${status}`).toBeNull();
     }
   });
 
