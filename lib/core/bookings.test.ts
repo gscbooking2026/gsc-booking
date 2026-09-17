@@ -436,4 +436,49 @@ describe("quoteCustomerBooking — the credits waterfall", () => {
     expect(quote.creditApplied).toBe(15);
     expect(quote.bankDue).toBe(9);
   });
+
+  it("computes the split against the discounted total, not the subtotal, when a coupon is applied", async () => {
+    // subTotal $24 (same rate 48/hr as above), a $9 coupon discount brings
+    // total to $15, and a $20 balance sits BETWEEN the two: if the split were
+    // ever computed against subTotal (24) by mistake, creditApplied would
+    // come out 20 and bankDue 4 instead of the correct 15 / 0 — so this
+    // fails loudly if that regresses.
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      holidayFullCourtRate: 48,
+      holidayPerPersonRate: 5,
+    });
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 20 });
+    couponsMocks.validateCouponForBooking.mockResolvedValue({
+      ok: true,
+      couponId: BigInt(88),
+      redeemCode: "SAVE9",
+      name: "$9 off",
+      discountType: "amount",
+      discountValue: 9,
+      discount: 9,
+    });
+
+    const quote = await quoteCustomerBooking(
+      {
+        courtId: "1",
+        date: "2026-09-20",
+        hours: ["18:00"],
+        pricingMode: "full_court",
+        peopleCount: 1,
+        redeemCode: "SAVE9",
+      },
+      BigInt(7),
+    );
+
+    expect(quote.subTotal).toBe(24);
+    expect(quote.discount).toBe(9);
+    expect(quote.total).toBe(15);
+    expect(quote.creditApplied).toBe(15);
+    expect(quote.bankDue).toBe(0);
+  });
 });
