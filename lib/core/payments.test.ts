@@ -1244,7 +1244,7 @@ describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
 describe("listOpenBookingPaymentForCustomer — scoped to customerId", () => {
   beforeEach(resetMocks);
 
-  it("constrains the lookup to the given customer, purpose and open statuses", async () => {
+  it("constrains the lookup to the given customer, purpose and a still-payable status", async () => {
     paymentDb.findFirst.mockResolvedValue(null);
 
     await listOpenBookingPaymentForCustomer(BigInt(7));
@@ -1254,12 +1254,54 @@ describe("listOpenBookingPaymentForCustomer — scoped to customerId", () => {
         where: {
           customerId: BigInt(7),
           purpose: "booking",
-          status: { in: ["pending", "expired"] },
+          status: "pending",
+          expiresAt: { gt: expect.any(Date) },
           createdAt: { gte: expect.any(Date) },
         },
         orderBy: { createdAt: "desc" },
       }),
     );
+  });
+
+  // The resume prompt is an offer to go and PAY. Once the checkout's lifetime
+  // has run out that offer is a dead end in three separate ways: PayWay has
+  // closed the checkout, so /pay/open leads nowhere; expireStaleBookingHolds
+  // has marked the booking expired and deleted its BookingSlot rows, so the
+  // court is gone; and the confirming screen would simply sit through its
+  // grace window and resolve to "couldn't confirm". Offering it anyway spends
+  // a tap and a minute of the customer's time to arrive nowhere.
+  //
+  // This narrows only what the UI SURFACES. The row is untouched and stays
+  // exactly as claimable as before (`claimableStatesFor` still lists expired),
+  // so a payment that really did land late is still settled by the push-back
+  // webhook and still reaches the customer as credit — the same distinction
+  // RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES already draws between "not
+  // holding someone hostage in the UI" and "abandoning the money".
+  it("never offers an expired payment to resume", async () => {
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenBookingPaymentForCustomer(BigInt(7));
+
+    const { where } = paymentDb.findFirst.mock.calls[0][0];
+    expect(where.status).toBe("pending");
+    // Not `{ in: [...] }` with expired smuggled back in.
+    expect(JSON.stringify(where.status)).not.toMatch(/expired/);
+  });
+
+  // expireStalePayments only runs opportunistically, so a row can be past its
+  // expiresAt while still reading `pending`. Filtering on status alone would
+  // offer exactly those — the most recently lapsed ones, which is the case
+  // this change is about.
+  it("excludes a pending row that is already past its expiry", async () => {
+    paymentDb.findFirst.mockResolvedValue(null);
+    const before = Date.now();
+
+    await listOpenBookingPaymentForCustomer(BigInt(7));
+
+    const cutoff = paymentDb.findFirst.mock.calls[0][0].where.expiresAt.gt as Date;
+    expect(cutoff).toBeInstanceOf(Date);
+    expect(cutoff.getTime()).toBeGreaterThan(before - 5000);
+    expect(cutoff.getTime()).toBeLessThan(before + 5000);
   });
 
   // C3: a stuck payment (the Payment row exists but createTransaction never
