@@ -74,22 +74,37 @@ export async function GET(req: NextRequest) {
     select: { abaCheckoutUrl: true, status: true },
   });
 
-  if (!isPaywayCheckoutUrl(payment?.abaCheckoutUrl)) {
-    // Either an unknown reference, a checkout opened before this column
-    // existed, or a PayWay response with no checkout URL in it. Never
-    // redirect to whatever happens to be stored — say so plainly and send
-    // them back to the app, where starting again is one tap.
-    return page(
-      "<p>This payment can’t be opened.<br>Go back to the app and start the payment again.</p>",
-      404,
-    );
+  if (!payment) {
+    return page("<p>We couldn’t find this payment.</p>", 404);
   }
 
+  // Status first, and deliberately before the URL check below.
+  //
+  // Reversing these two is what shipped to staging, and it was wrong: every
+  // payment created before `aba_checkout_url` existed has NULL in it, so the
+  // URL check answered for the whole row and told a customer whose payment
+  // had already gone through that it "can't be opened" — the most alarming
+  // thing we could say to someone who has in fact paid. Whether the payment
+  // is still waiting for money is a fact about the payment; whether we have a
+  // page to open is a fact about us, and the second one cannot be allowed to
+  // speak for the first.
   if (payment.status !== "pending") {
     // Already settled, failed or expired — opening the checkout would let
     // them pay a second time against a reference that is no longer waiting
     // for money.
     return page("<p>This payment is already finished.</p>", 409);
+  }
+
+  if (!isPaywayCheckoutUrl(payment.abaCheckoutUrl)) {
+    // Still waiting for money, but with nothing to open: a checkout created
+    // before this column existed, or a PayWay response that omitted the
+    // field. It cannot be recovered — the token inside that URL lives 180
+    // seconds — and we will never redirect to whatever happens to be stored,
+    // so send them back to start a new one.
+    return page(
+      "<p>This payment can’t be opened.<br>Go back to the app and start the payment again.</p>",
+      404,
+    );
   }
 
   // A bare 302, not the tap-through page the deeplink bridge needed: that
