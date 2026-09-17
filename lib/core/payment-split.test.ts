@@ -40,4 +40,19 @@ describe("splitPayment", () => {
     expect(bankDue).toBe(0.7);
     expect(creditApplied + bankDue).toBeCloseTo(12.3, 10);
   });
+
+  /* Defensive, same spirit as the negative-balance case: a non-finite total
+   * must never fail open into "nothing owed, hold nothing, debit nothing" —
+   * `NaN > 0` and `NaN === 0` are both false, which is exactly the shape a
+   * caller gating on bankDue would misread as a fully-settled $0 booking. */
+  it("treats a non-finite total as zero rather than failing open", () => {
+    expect(splitPayment(NaN, 15)).toEqual({ creditApplied: 0, bankDue: 0 });
+  });
+
+  /* Unreachable today (creditBalance is a non-nullable Decimal), but a
+   * non-finite balance must apply no credit rather than propagate NaN into
+   * both halves of the split. */
+  it("treats a non-finite balance as no credit available", () => {
+    expect(splitPayment(24, NaN)).toEqual({ creditApplied: 0, bankDue: 24 });
+  });
 });

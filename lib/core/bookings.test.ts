@@ -314,32 +314,70 @@ describe("createCustomerBooking — the credits waterfall", () => {
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
     expect(debitMock).not.toHaveBeenCalled();
+    // Anchor: "no debit" only proves something if the split path actually
+    // ran. Without this, a regression that zeroed the balance read (so the
+    // booking silently fell onto the all-bank branch, or worse stopped
+    // splitting entirely) would still leave debitMock uncalled and this test
+    // green for the wrong reason.
+    expect(txBookingPaymentAllocation.create).toHaveBeenCalledTimes(2);
   });
 
-  it("writes one allocation per method for a split booking", async () => {
+  it("writes one allocation per method for a split booking, on the right method and with the coupon on the credit row only", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
     const written = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
     expect(written).toHaveLength(2);
-    // Array.prototype.sort() with no comparator sorts numerically-looking
-    // values as strings ("15" < "9" lexicographically) — an explicit
-    // comparator is what actually orders [9, 15] numerically.
-    expect(written.map((w) => Number(w.amount)).sort((a, b) => a - b)).toEqual([9, 15]);
-    expect(written.every((w) => w.status === "pending")).toBe(true);
+    // Pinned to the rows themselves, not a sorted list of bare amounts —
+    // sorting the amounts would pass even if the credit amount landed on the
+    // khqr row and the bank amount landed on the credits row. The mocked
+    // txPaymentMethod resolves credits -> 900, khqr -> 901 (see resetMocks).
+    expect(written).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          paymentMethodId: BigInt(900),
+          amount: 15,
+          couponId: null,
+          status: "pending",
+          isActive: true,
+        }),
+        expect.objectContaining({
+          paymentMethodId: BigInt(901),
+          amount: 9,
+          couponId: null,
+          status: "pending",
+          isActive: true,
+        }),
+      ]),
+    );
   });
 
   /* Allocations exist to record credit that has been promised but not yet
    * spent. A booking paid entirely by credit has no such state — its
    * CreditHistoryLog debit is the record — so it writes none. */
-  it("writes no allocations when credit covers the whole booking", async () => {
+  it("writes no allocations when credit covers the whole booking — confirms immediately and debits instead", async () => {
     // balance 40, total 24
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+
+    // Positive routing, not just the absence of allocations: re-gating on
+    // bankDue (rather than total) means a balance covering the whole
+    // booking confirms immediately and debits credit, the same as it would
+    // for an explicit `paymentMethod: "credits"` request — it no longer
+    // holds the court for an ABA checkout that bankDue says isn't needed.
+    const data = txBooking.create.mock.calls[0][0].data;
+    expect(data.status).toBe("confirmed");
+    expect(data.holdExpiresAt).toBeNull();
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      24,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
   });
 
   it("writes no allocations when no credit is used at all", async () => {

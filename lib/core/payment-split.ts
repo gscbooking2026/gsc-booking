@@ -14,13 +14,21 @@ import { roundToCents } from "./money";
  * checkout should be opened at all, which also keeps a $0 total (a coupon
  * covering the booking) away from PayWay, which rejects an `amount` of
  * "0.00".
+ *
+ * Both inputs are guarded against non-finite values (NaN, +/-Infinity),
+ * treated as 0. Unreachable through today's callers — `creditBalance` comes
+ * off a non-nullable Decimal column — but the failure mode if it ever weren't
+ * is silent and expensive: `NaN > 0` and `NaN === 0` are both `false`, so a
+ * caller gating on `bankDue` would treat a NaN split as "nothing owed,
+ * nothing to hold, nothing to debit" and give the court away for free rather
+ * than throwing.
  */
 export function splitPayment(
   total: number,
   creditBalance: number,
 ): { creditApplied: number; bankDue: number } {
-  const owed = Math.max(0, total);
-  const available = Math.max(0, creditBalance);
+  const owed = Number.isFinite(total) ? Math.max(0, total) : 0;
+  const available = Number.isFinite(creditBalance) ? Math.max(0, creditBalance) : 0;
 
   const creditApplied = roundToCents(Math.min(available, owed));
   // Subtracted from the rounded figure, not the raw one, so the two halves
