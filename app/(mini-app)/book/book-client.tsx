@@ -129,6 +129,10 @@ type BookingCheckout = {
    *  omits the promo row rather than inventing one. */
   promoCode: string | null;
   discount: number;
+  /** Mirrors `resumablePayment.expiresAtMs` — `dismissConfirming` rebuilds
+   *  the resume offer out of this object, so the expiry has to survive the
+   *  round trip or the restored prompt would have no way to go stale. */
+  expiresAtMs: number | null;
 };
 
 /**
@@ -314,6 +318,14 @@ export function BookClient() {
     tranId: string;
     amount: number;
     bookingNo: string;
+    /** When the checkout this offer points at stops being payable, in epoch
+     *  ms — or null when the server had no expiry to give. The server already
+     *  refuses to hand back a payment past its expiry, but this prompt then
+     *  sits on the wizard for as long as the customer stays there, and a
+     *  lifetime of minutes lapses easily in that time. Null means "no expiry
+     *  known", which keeps the offer rather than hiding it: the server
+     *  vouched for the row by returning it at all. */
+    expiresAtMs: number | null;
     // The credit half of the original split, straight from the resume
     // lookup's own BookingPaymentAllocation read (Task 8) — 0 for a booking
     // that never split. This is real, not a placeholder: unlike
@@ -438,6 +450,7 @@ export function BookClient() {
             bookingId: string | null;
             bookingNo: string | null;
             creditApplied: number;
+            expiresAt: string | null;
           } | null;
         }>("/api/customer/payments/open");
         if (!cancelled && res.bookingPayment) {
@@ -446,6 +459,9 @@ export function BookClient() {
             amount: res.bookingPayment.amount,
             bookingNo: res.bookingPayment.bookingNo ?? "—",
             creditApplied: res.bookingPayment.creditApplied,
+            expiresAtMs: res.bookingPayment.expiresAt
+              ? new Date(res.bookingPayment.expiresAt).getTime()
+              : null,
           });
         }
       } catch {
@@ -457,6 +473,37 @@ export function BookClient() {
       cancelled = true;
     };
   }, []);
+
+  // The resume offer retires itself the moment the checkout it points at
+  // stops being payable.
+  //
+  // `listOpenBookingPaymentForCustomer` already refuses to hand back a payment
+  // past its expiry, so this never fires on arrival — it exists for the offer
+  // that lapses while it sits on the wizard, which a lifetime measured in
+  // minutes makes easy. Past that point the prompt is a trap: PayWay has
+  // closed the checkout, `expireStaleBookingHolds` has released the court, and
+  // "Continue" would buy a spinner and then "couldn't confirm".
+  //
+  // A timer rather than a check during render, because `Date.now()` is impure
+  // there (react-hooks/purity, enforced by the React Compiler) — and it reads
+  // better anyway: the prompt disappears exactly when it goes dead, instead of
+  // lingering until something else happens to re-render.
+  useEffect(() => {
+    const expiresAtMs = resumablePayment?.expiresAtMs;
+    // Null expiry: the server gave none, so nothing says this is dead. Keep
+    // the offer — the server vouched for the row by returning it at all.
+    if (expiresAtMs == null) return;
+    // Clamped rather than branched: an offer that is already dead on arrival
+    // retires on the next tick, through the same timer as every other case.
+    // Clearing it synchronously here would be a setState during the effect
+    // (react-hooks/set-state-in-effect) for no gain — nothing can be tapped
+    // in the intervening tick.
+    const timer = setTimeout(
+      () => setResumablePayment(null),
+      Math.max(0, expiresAtMs - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [resumablePayment?.expiresAtMs]);
 
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
@@ -889,6 +936,7 @@ export function BookClient() {
       // booking itself still records the real one either way.
       promoCode: null,
       discount: 0,
+      expiresAtMs: resumablePayment.expiresAtMs,
     });
     setResumablePayment(null);
     setStep("payment");
@@ -910,6 +958,7 @@ export function BookClient() {
       amount: bookingCheckout.amount,
       bookingNo: bookingCheckout.bookingNo,
       creditApplied: bookingCheckout.creditApplied,
+      expiresAtMs: bookingCheckout.expiresAtMs,
     });
     setBookingCheckout(null);
     setStillConfirming(false);
@@ -953,6 +1002,7 @@ export function BookClient() {
           creditApplied: res.breakdown.creditApplied,
           promoCode: appliedPromo?.code ?? null,
           discount: res.breakdown.discount,
+          expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
         setStillConfirming(false);
         // Straight out of the WebView, into ABA's checkout in a real browser.

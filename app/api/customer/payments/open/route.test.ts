@@ -142,6 +142,7 @@ describe("GET /api/customer/payments/open", () => {
       amount: { valueOf: () => 35 },
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
+      expiresAt: new Date("2026-09-17T12:03:00.000Z"),
     });
     // A pure-ABA booking never gets a BookingPaymentAllocation row (see
     // lib/core/bookings.ts — it's only written when the booking split), so
@@ -158,6 +159,7 @@ describe("GET /api/customer/payments/open", () => {
       bookingId: "101",
       bookingNo: "GSC-0001",
       creditApplied: 0,
+      expiresAt: "2026-09-17T12:03:00.000Z",
     });
   });
 
@@ -194,6 +196,7 @@ describe("GET /api/customer/payments/open", () => {
       amount: { valueOf: () => 15 },
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
+      expiresAt: new Date("2026-09-17T12:03:00.000Z"),
     });
     findFirstAllocationMock.mockResolvedValue({ amount: { valueOf: () => 20 } });
 
@@ -206,6 +209,7 @@ describe("GET /api/customer/payments/open", () => {
       bookingId: "101",
       bookingNo: "GSC-0001",
       creditApplied: 20,
+      expiresAt: "2026-09-17T12:03:00.000Z",
     });
   });
 
@@ -216,5 +220,42 @@ describe("GET /api/customer/payments/open", () => {
     await GET();
 
     expect(findFirstAllocationMock).not.toHaveBeenCalled();
+  });
+});
+
+// `Payment.expiresAt` is nullable in the schema, though createBookingPayment
+// always sets one. The client uses this to drop a resume prompt that goes
+// stale while it is on screen, so an absent expiry must arrive as null rather
+// than as an invented date — the client then simply keeps showing the offer,
+// which is what the server already vouched for by returning the row at all.
+describe("GET /api/customer/payments/open — expiresAt", () => {
+  it("passes the expiry through as an ISO string", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenBookingMock.mockResolvedValue({
+      tranId: "GSC-260915-ABCDEFGH",
+      amount: { valueOf: () => 35 },
+      bookingId: BigInt(101),
+      booking: { id: BigInt(101), no: "GSC-0001" },
+      expiresAt: new Date("2026-09-17T12:03:00.000Z"),
+    });
+
+    const body = await (await GET()).json();
+
+    expect(body.bookingPayment.expiresAt).toBe("2026-09-17T12:03:00.000Z");
+  });
+
+  it("reports null, not a fabricated date, when the row has no expiry", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenBookingMock.mockResolvedValue({
+      tranId: "GSC-260915-ABCDEFGH",
+      amount: { valueOf: () => 35 },
+      bookingId: BigInt(101),
+      booking: { id: BigInt(101), no: "GSC-0001" },
+      expiresAt: null,
+    });
+
+    const body = await (await GET()).json();
+
+    expect(body.bookingPayment.expiresAt).toBeNull();
   });
 });

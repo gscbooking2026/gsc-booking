@@ -792,21 +792,39 @@ export const RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES = 30;
 
 /**
  * The customer's own resume hook for a booking's ABA checkout — the booking
- * counterpart of `listOpenTopupForCustomer`. `pending` and `expired` are both
- * open (see `claimableStatesFor`): an `expired` row is exactly the one a
- * customer who paid just before the hold swept needs resumed, not
- * discarded — `settlePayment`'s nested booking claim is what actually decides
- * confirm-vs-credit, not this list. Scoped by customerId so this can never
- * surface another customer's payment, and bounded to the last
- * `RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES` (C3) so a stuck payment can
- * never be offered — and re-offered, and re-offered — forever.
+ * counterpart of `listOpenTopupForCustomer`.
+ *
+ * Only a payment that is still genuinely payable is offered: `pending` AND
+ * inside its own `expiresAt`. Both halves are needed — `expireStalePayments`
+ * runs opportunistically, so a row can be past its expiry while still reading
+ * `pending`, and those freshly-lapsed ones are precisely the rows this would
+ * otherwise surface.
+ *
+ * This used to include `expired` as well, on the reasoning that such a row is
+ * exactly what a customer who paid just before the sweep needs resumed. That
+ * reasoning still holds for CLAIMING the payment — and nothing here changes
+ * it: `claimableStatesFor` still lists `expired`, the push-back webhook still
+ * settles a late payment, and the customer still receives it as credit. What
+ * it does not justify is the OFFER. The prompt invites the customer to go and
+ * pay, and once the lifetime has run out there is nothing to pay into: PayWay
+ * has closed the checkout, and `expireStaleBookingHolds` has already expired
+ * the booking and deleted its `BookingSlot` rows, so the court is gone. The
+ * tap leads to a confirming screen that waits out its grace window and
+ * resolves to "couldn't confirm" — a minute spent to arrive nowhere.
+ *
+ * Scoped by customerId so this can never surface another customer's payment,
+ * and bounded to the last `RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES` (C3) so
+ * a stuck payment can never be offered — and re-offered, and re-offered —
+ * forever. Like that bound, this is about what the UI is willing to surface,
+ * never about abandoning the money.
  */
 export function listOpenBookingPaymentForCustomer(customerId: bigint) {
   return prisma.payment.findFirst({
     where: {
       customerId,
       purpose: "booking",
-      status: { in: ["pending", "expired"] },
+      status: "pending",
+      expiresAt: { gt: new Date() },
       createdAt: { gte: new Date(Date.now() - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000) },
     },
     orderBy: { createdAt: "desc" },

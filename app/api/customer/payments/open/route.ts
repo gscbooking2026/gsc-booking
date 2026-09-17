@@ -82,6 +82,16 @@ export async function GET() {
           bookingId: bookingPayment.bookingId != null ? bookingPayment.bookingId.toString() : null,
           bookingNo: bookingPayment.booking?.no ?? null,
           creditApplied: creditAllocation ? Number(creditAllocation.amount) : 0,
+          // So the client can drop the resume prompt once the checkout it
+          // offers has closed. `listOpenBookingPaymentForCustomer` already
+          // refuses to return anything past its expiry, so this is never
+          // stale at the moment it is sent — but the prompt it feeds sits on
+          // the wizard for as long as the customer stays there, and with a
+          // lifetime measured in minutes it can easily go stale in place.
+          // Null passes through as null (the column is nullable): an absent
+          // expiry is not a fabricated one, and the client keeps showing an
+          // offer the server already vouched for by returning the row.
+          expiresAt: bookingPayment.expiresAt?.toISOString() ?? null,
         }
       : null,
   });
