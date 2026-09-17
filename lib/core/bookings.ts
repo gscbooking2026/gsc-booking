@@ -17,6 +17,7 @@ import {
   validateCouponForBooking,
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
+import { roundToCents } from "./money";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -34,12 +35,6 @@ export const BOOKING_STATUSES = [
  *  config) stays hourly; each half-hour entry is priced against its containing
  *  hour's `CourtSlot` at half that hour's rate — see `priceBooking`. */
 const HALF_HOUR_FRACTION = 0.5;
-
-/** Totals land in Decimal(8,2) columns, so a discounted total has to be resolved
- *  to whole cents before it gets there. */
-function roundToCents(amount: number): number {
-  return Math.round(amount * 100) / 100;
-}
 
 /**
  * Prisma's 5s default interactive-transaction budget is too tight for the
