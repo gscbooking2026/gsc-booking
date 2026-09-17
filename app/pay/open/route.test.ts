@@ -12,8 +12,18 @@ const { GET } = await import("./route");
 const CHECKOUT = "https://checkout-sandbox.payway.com.kh/c/abc123";
 const DEEPLINK = "abamobilebank://ababank.com?type=payway&qrcode=0002";
 
-function get(query: string) {
-  return GET(new NextRequest(`https://app.example.com/pay/open${query}`));
+/** Real strings, so the Android test fails if the sniff is written too loosely. */
+const IOS_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+const ANDROID_UA =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+
+function get(query: string, ua: string = IOS_UA) {
+  return GET(
+    new NextRequest(`https://app.example.com/pay/open${query}`, {
+      headers: { "user-agent": ua },
+    }),
+  );
 }
 
 describe("GET /pay/open — the bridge to ABA's checkout page", () => {
@@ -124,12 +134,72 @@ describe("GET /pay/open — the bridge to ABA's checkout page", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
-  /* The hand-off into the ABA app belongs to PayWay's page, not to a screen
-   * of ours in front of it. A stored deeplink changes nothing here: the
-   * customer goes straight to the checkout, and that page — top-level in an
-   * ordinary browser — fires `abamobilebank://` itself. An interstitial of
-   * ours could only add a tap to the same journey. */
-  it("redirects to the checkout even when a deeplink is stored", async () => {
+  /* Straight into the ABA app, skipping PayWay's page.
+   *
+   * Not an optimisation — PayWay's page CANNOT do this hand-off when it is the
+   * top-level document. Every route to the app in their checkout bundle ends
+   * in `window.parent.postMessage({openApp})`: it is built to sit in a
+   * merchant's iframe and have the parent navigate. Standalone, `window.parent`
+   * is itself, nothing listens, and their button does nothing at all. So the
+   * navigation has to be ours.
+   *
+   * Both forms are served together: the script covers browsers that allow an
+   * automatic hop to a scheme, the anchor covers the ones that only honour a
+   * scheme the customer taps. */
+  it("serves a page that auto-fires the stored deeplink and offers it as a tap", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1");
+    const html = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(html).toContain("location.replace");
+    expect(html).toContain('href="abamobilebank://ababank.com?type=payway&amp;qrcode=0002"');
+  });
+
+  /* Android is why this page exists in the shape it does. Chrome will not hop
+   * to a bare custom scheme, which is exactly why PayWay's own bundle builds
+   * an `intent://` URL there and never uses the plain one — the package names
+   * the app to open, and `browser_fallback_url` sends a customer without ABA
+   * installed to the Play Store rather than to a dead tab. Derived from the
+   * stored deeplink, which already carries the `qrcode` payload. */
+  it("hands Android an intent:// URL naming the package, with a Play Store fallback", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1", ANDROID_UA)).text();
+
+    expect(html).toContain("intent://ababank.com?type=payway&amp;qrcode=0002#Intent;");
+    expect(html).toContain("package=com.paygo24.ibank;");
+    expect(html).toContain("S.browser_fallback_url=https://play.google.com/store/apps/details?id=com.paygo24.ibank;");
+    expect(html).toContain("scheme=abamobilebank;end;");
+    // The bare scheme must not be what Android is asked to open.
+    expect(html).not.toContain('href="abamobilebank://');
+  });
+
+  /* Nobody on a desktop browser has an ABA app to open. The QR on PayWay's
+   * own page is their whole path to paying, so it has to be reachable here. */
+  it("offers the PayWay checkout on that page as the fallback", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    expect(html).toContain(`href="${CHECKOUT}"`);
+  });
+
+  it("does not cache the deeplink page either", async () => {
     findUniqueMock.mockResolvedValue({
       abaCheckoutUrl: CHECKOUT,
       abaDeeplink: DEEPLINK,
@@ -138,9 +208,65 @@ describe("GET /pay/open — the bridge to ABA's checkout page", () => {
 
     const res = await get("?tranId=GSC-1");
 
-    expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe(CHECKOUT);
-    expect(await res.text()).not.toContain("abamobilebank://");
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  /* The deeplink becomes an `href` on our own domain, so a stored value that
+   * is not ABA's scheme must never reach the page. Falling through to the
+   * checkout redirect is the safe answer: the customer can still pay. */
+  it("falls through to the checkout redirect when the stored deeplink is not ABA's scheme", async () => {
+    for (const hostile of [
+      "https://evil.example.com",
+      "javascript:alert(1)",
+      "abamobilebank.evil.com://x",
+      "  abamobilebank://x",
+      "",
+      null,
+    ]) {
+      findUniqueMock.mockResolvedValue({
+        abaCheckoutUrl: CHECKOUT,
+        abaDeeplink: hostile,
+        status: "pending",
+      });
+
+      const res = await get("?tranId=GSC-1");
+
+      expect(res.status, `for ${JSON.stringify(hostile)}`).toBe(302);
+      expect(res.headers.get("location"), `for ${JSON.stringify(hostile)}`).toBe(CHECKOUT);
+    }
+  });
+
+  /* ABA's deeplink always carries query parameters, so an unescaped `&` in
+   * the href would truncate it at the first one and open the app with a
+   * payload missing everything after `type=payway`. */
+  it("escapes the deeplink's ampersands rather than truncating the href", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: "abamobilebank://ababank.com?a=1&b=2&c=3",
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    expect(html).toContain('href="abamobilebank://ababank.com?a=1&amp;b=2&amp;c=3"');
+    expect(html).not.toContain('href="abamobilebank://ababank.com?a=1&b=2&c=3"');
+  });
+
+  /* JSON.stringify leaves `/` bare, so a value carrying `</script>` would end
+   * the tag and turn the rest into markup. The row is written from PayWay's
+   * response, which is not a place we get to assume about. */
+  it("cannot be broken out of the script tag", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: "abamobilebank://x?q=</script><img src=x onerror=alert(1)>",
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    expect(html.match(/<\/script>/g)).toHaveLength(1);
+    expect(html).toContain("\\u003c/script>");
+    expect(html).not.toContain("<img");
   });
 
   it("400s when no reference is given, without touching the database", async () => {
