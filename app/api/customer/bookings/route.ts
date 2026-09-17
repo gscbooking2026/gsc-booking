@@ -17,11 +17,12 @@ import {
 } from "@/lib/core/payments";
 import { dateToHHMM } from "@/lib/time";
 
-// Payment method — and, when it's "aba", the PayWay checkout variant — are
-// server-validated here like every other field; never an amount, which is
-// always derived from the booking that was just priced, never the client.
+// The customer no longer picks a method: the server applies promo, then
+// credits, then bills whatever is left to the bank. `paymentOption` is still
+// taken because the client cannot know in advance whether a checkout will be
+// needed — the balance that decides is read server-side — so it is sent every
+// time and used only when there is a remainder to charge.
 const createBookingSchema = customerBookingInputSchema.extend({
-  paymentMethod: z.enum(["credits", "aba"]).default("credits"),
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
 });
 
@@ -71,11 +72,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
   }
 
-  const { paymentMethod, paymentOption, ...bookingInput } = parsed.data;
-
-  if (paymentMethod === "aba" && !paymentOption) {
-    return NextResponse.json({ error: "paymentOption is required for ABA payment" }, { status: 400 });
-  }
+  const { paymentOption, ...bookingInput } = parsed.data;
 
   // Opportunistic: frees up any court a lapsed hold is still sitting on
   // before this booking tries to claim a slot. A failure here must never
@@ -89,24 +86,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // Always run the waterfall — promo discount, then credits, then whatever
+    // remains to the bank — inside the booking transaction; the balance it
+    // reads is server-side, so the branch below keys on `booking.bankDue`,
+    // never on anything the client sent.
     const booking = await createCustomerBooking(bookingInput, BigInt(session.customerId), {
-      paymentMethod,
+      paymentMethod: "aba",
     });
 
-    // I5: a booking whose payable total was $0 (a coupon covering the whole
-    // cost) is always routed to the credits path by createCustomerBooking
-    // regardless of `paymentMethod` — it comes back already `confirmed`, not
-    // `pending`. A zero-value ABA checkout is never correct (PayWay rejects
-    // amount: "0.00"), so `createBookingPayment` must never be reached for
-    // one: checking the booking's actual status here, not the
-    // client-requested `paymentMethod`, is what keeps this in sync with that
-    // routing decision regardless of how it's implemented.
-    if (paymentMethod === "aba" && booking.status === "pending") {
+    // I5, generalised: a booking the waterfall fully covered from promo and
+    // credits comes back with `bankDue === 0` (and already `confirmed`, no
+    // hold taken — see holdForPayment in lib/core/bookings.ts). A zero-value
+    // ABA checkout is never correct (PayWay rejects amount: "0.00"), so
+    // `createBookingPayment` must never be reached for one: checking
+    // `bankDue` here, not a client-requested method, is what keeps this in
+    // sync with the routing decision the transaction already made.
+    if (booking.bankDue > 0) {
       const payment = await createBookingPayment(
         booking,
-        // Task 6 replaces this with the actual bankDue from the waterfall;
-        // for now it preserves today's behaviour of charging the full total.
-        { paymentOption: paymentOption!, amount: Number(booking.total) },
+        { paymentOption: paymentOption ?? "abapay_khqr_deeplink", amount: booking.bankDue },
         BigInt(session.customerId),
       );
       return NextResponse.json(
@@ -127,12 +125,27 @@ export async function POST(req: NextRequest) {
             tranId: payment.tranId,
             expiresAt: payment.expiresAt.toISOString(),
           },
+          breakdown: {
+            total: Number(booking.total),
+            creditApplied: booking.creditApplied,
+            bankDue: booking.bankDue,
+          },
         },
         { status: 201 },
       );
     }
 
-    return NextResponse.json({ booking: { id: booking.id.toString(), no: booking.no } }, { status: 201 });
+    return NextResponse.json(
+      {
+        booking: { id: booking.id.toString(), no: booking.no },
+        breakdown: {
+          total: Number(booking.total),
+          creditApplied: booking.creditApplied,
+          bankDue: 0,
+        },
+      },
+      { status: 201 },
+    );
   } catch (e) {
     // A 409 here is the slot being taken between the picker rendering and the
     // tap landing — the Mini App shows it inline on the booking screen (D2).
