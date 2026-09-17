@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => ({
 const { GET } = await import("./route");
 
 const CHECKOUT = "https://checkout-sandbox.payway.com.kh/c/abc123";
+const DEEPLINK = "abamobilebank://ababank.com?type=payway&qrcode=0002";
 
 function get(query: string) {
   return GET(new NextRequest(`https://app.example.com/pay/open${query}`));
@@ -121,6 +122,116 @@ describe("GET /pay/open — the bridge to ABA's checkout page", () => {
 
     expect(res.status).toBe(404);
     expect(res.headers.get("location")).toBeNull();
+  });
+
+  /* The point of the page. A redirect to a custom scheme is what browsers
+   * most often drop; a top-level document that fires it is the shape that
+   * reaches the OS. Both forms are served together — the script covers the
+   * browsers that allow an automatic hop, the anchor covers the ones that
+   * only honour a scheme the customer taps. */
+  it("serves a page that auto-fires the stored deeplink and offers it as a tap", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1");
+    const html = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(html).toContain("location.replace");
+    expect(html).toContain("ababank.com");
+    expect(html).toContain('href="abamobilebank://ababank.com?type=payway&amp;qrcode=0002"');
+  });
+
+  /* Nobody on a desktop browser has an ABA app to open. The QR on PayWay's
+   * own page is their whole path to paying, so it has to be on this page. */
+  it("offers the PayWay checkout on that page as the fallback", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    expect(html).toContain(`href="${CHECKOUT}"`);
+  });
+
+  it("does not cache the deeplink page either", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1");
+
+    expect(res.headers.get("cache-control")).toContain("no-store");
+  });
+
+  /* The deeplink becomes an `href` on our own domain, so a stored value that
+   * is not ABA's scheme must never reach the page. Falling through to the
+   * checkout redirect is the safe answer: the customer can still pay. */
+  it("falls through to the checkout redirect when the stored deeplink is not ABA's scheme", async () => {
+    for (const hostile of [
+      "https://evil.example.com",
+      "javascript:alert(1)",
+      "abamobilebank.evil.com://x",
+      "  abamobilebank://x",
+      "",
+      null,
+    ]) {
+      findUniqueMock.mockResolvedValue({
+        abaCheckoutUrl: CHECKOUT,
+        abaDeeplink: hostile,
+        status: "pending",
+      });
+
+      const res = await get("?tranId=GSC-1");
+
+      expect(res.status, `for ${JSON.stringify(hostile)}`).toBe(302);
+      expect(res.headers.get("location"), `for ${JSON.stringify(hostile)}`).toBe(CHECKOUT);
+    }
+  });
+
+  /* ABA's deeplink always carries query parameters, so an unescaped `&` in
+   * the href would truncate it at the first one and open the app with a
+   * payload missing everything after `type=payway`. */
+  it("escapes the deeplink's ampersands rather than truncating the href", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: "abamobilebank://ababank.com?a=1&b=2&c=3",
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    expect(html).toContain('href="abamobilebank://ababank.com?a=1&amp;b=2&amp;c=3"');
+    expect(html).not.toContain('href="abamobilebank://ababank.com?a=1&b=2&c=3"');
+  });
+
+  /* JSON.stringify leaves `/` bare, so a value carrying `</script>` would end
+   * the tag and turn the rest into markup. The row is written from PayWay's
+   * response, which is not a place we get to assume about. */
+  it("cannot be broken out of the script tag", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: "abamobilebank://x?q=</script><img src=x onerror=alert(1)>",
+      status: "pending",
+    });
+
+    const html = await (await get("?tranId=GSC-1")).text();
+
+    // The one script tag on the page is the one we wrote: the payload's own
+    // `</script>` never survives as markup to close it early.
+    expect(html.match(/<\/script>/g)).toHaveLength(1);
+    expect(html).toContain("\\u003c/script>");
+    // And no angle bracket of the payload's becomes a tag, in the script or
+    // in the href.
+    expect(html).not.toContain("<img");
   });
 
   it("400s when no reference is given, without touching the database", async () => {
