@@ -150,7 +150,8 @@ tunnelled URL. Locally that address is unreachable from PayWay's side, and
 the webhook simply never arrives.
 
 That's fine: the Mini App also polls `/api/customer/payments/[tranId]`
-(`POLL_INTERVAL_MS` in `topup-sheet.tsx`) while the checkout sheet is open,
+(`POLL_INTERVAL_MS` in `topup-confirming.tsx`) while the confirming card is on
+screen,
 and that poll asks ABA directly via `checkTransaction` — a full second
 settlement path, not a fallback shim for the webhook. Either path alone
 settles a payment and writes the ledger row; `settlePayment` is written so
@@ -158,19 +159,22 @@ whichever gets there first wins and the other becomes a no-op. So local
 development works end-to-end on the poll path with no tunnel at all — only a
 webhook-specific scenario (below) needs one.
 
-Precisely: the poll settles independently **whenever the customer reopens the
-top-up sheet** on that top-up — not "the Mini App," and not "on mount":
-`TopUpSheet` stays mounted and renders `null` while closed, and its resume
-effect is gated on `open`, which only `balance-card.tsx`'s "Top up" button
-sets. When it does run, it resumes any unsettled payment via
-`GET /api/customer/payments/open` rather than depending on the in-memory
-`tranId` that a deeplink hand-off to the ABA app (the mobile checkout path)
-can lose. It does nothing for a customer who reopens the Mini App, sees a
-stale balance, and never taps back into the top-up sheet — that's still not
-recovered, and is one case (alongside a customer who never returns at all)
-where the webhook is not a redundant second path but the only one, which is
-exactly why `PUSH_BACK_HASH_ORDER` below matters in
-production even though local dev never needs it.
+Precisely: the poll settles independently **whenever the customer opens the My
+Bookings screen** with an unsettled top-up — not only when they reopen the
+top-up flow. `TopUpConfirming` mounts with that screen and looks an unsettled
+payment up via `GET /api/customer/payments/open` on mount, rather than
+depending on an in-memory `tranId` that the hand-off to ABA's checkout (which
+leaves the Mini App entirely, and is now the only way a top-up is paid) is
+expected to lose.
+
+This is wider than it used to be, and deliberately so. While the top-up was a
+sheet, the resume effect was gated on that sheet being open, so a customer who
+reopened the Mini App, saw a stale balance and never tapped back into the sheet
+was not recovered. Moving the wait out of the sheet and onto the screen closed
+that case. What the poll still cannot do is settle for a customer who never
+returns at all — that one is the webhook's alone, which is exactly why
+`PUSH_BACK_HASH_ORDER` below matters in production even though local dev never
+needs it.
 
 ### Sandbox verification checklist
 
@@ -225,11 +229,12 @@ three must be confirmed (or corrected) during that first sandbox run:
    urlencoded fixtures, which proves the route is internally consistent, not
    that ABA's real push-back is urlencoded — that still needs a captured,
    real delivery to confirm.
-3. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** in the
-   Mini App top-up sheet (`app/(mini-app)/_components/topup-sheet.tsx`) is
+3. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** is
    inferred from how the client threads those fields through, not exercised
-   against real ABA traffic. Confirm both the KHQR and deeplink options
-   actually return the fields the sheet expects.
+   against real ABA traffic. Both are now read by `/pay/open`
+   (`app/pay/open/route.ts`) rather than by the Mini App — the top-up no longer
+   renders a KHQR of its own — so confirm that route gets a usable
+   `abaDeeplink` and a PayWay `abaCheckoutUrl` for a real transaction.
 
 ### Ledger reconciliation
 

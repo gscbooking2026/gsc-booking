@@ -1,14 +1,19 @@
 "use client";
 
 import { Smartphone } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
 
 import { haptic, openExternal } from "../_lib/telegram";
 
 /**
- * The two things ABA hands back for a KHQR checkout, rendered the one way
- * that actually works inside Telegram's WebView. Shared by the booking
- * screen and the top-up sheet because both got the same two things wrong.
+ * The hand-off out of Telegram's WebView and into ABA's own checkout —
+ * the one route to the payment that actually works from in here. Shared by
+ * the booking wizard and the top-up flow, which both reach the bank the
+ * same way.
+ *
+ * No KHQR of ours any more: the top-up used to draw one from ABA's
+ * `qr_string` and wait on it in a sheet, and now both flows hand the
+ * customer to PayWay's checkout page instead, where the QR is ABA's to
+ * draw and desktop customers scan it there.
  */
 
 /**
@@ -24,36 +29,6 @@ import { haptic, openExternal } from "../_lib/telegram";
  * response.
  */
 export const ABA_PAYMENT_OPTION = "abapay_khqr_deeplink" as const;
-
-/**
- * The KHQR, drawn here from ABA's `qr_string`.
- *
- * NOT from `checkout_qr_url`: that field is a `text/html` PayWay checkout
- * *page*, not an image (verified against the sandbox — it answers
- * `content-type: text/html` and a `<!DOCTYPE html>` body), so the `<img>`
- * this replaced could never render anything. The real PNG ABA hosts is
- * reachable only through a `download_qr` field buried in the base64 blob of
- * that page's own URL, and it expires in 180s.
- *
- * `qr_string` is the raw EMV KHQR payload — the thing the QR is *of* — so
- * drawing it locally is both the correct source and the one that works on
- * every platform rather than only where ABA happens to host an image.
- */
-export function KhqrCode({ qrString }: { qrString: string }) {
-  return (
-    <div className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-3">
-      <QRCodeSVG
-        value={qrString}
-        size={200}
-        level="M"
-        marginSize={0}
-        bgColor="#FFFFFF"
-        fgColor="#16151F"
-        aria-label="ABA KHQR code"
-      />
-    </div>
-  );
-}
 
 /**
  * The https URL that leads out of the Mini App to ABA's checkout.

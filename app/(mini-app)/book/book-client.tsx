@@ -6,7 +6,6 @@ import useSWR, { mutate as globalMutate } from "swr";
 import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
-import { isDefinitivePollFailure } from "../_components/topup-sheet";
 import {
   ABA_PAYMENT_OPTION,
   OpenAbaCheckout,
@@ -15,6 +14,7 @@ import {
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic, openExternal } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
+import { isDefinitivePollFailure } from "../_lib/payment-poll";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
