@@ -186,7 +186,7 @@ function NewBookingRow({
               onClick={() => onOpenBooking(booking.id)}
               title={`View ${booking.no}`}
               aria-label={`View ${booking.no}`}
-              className="cursor-pointer font-semibold text-brand-blue underline-offset-2 hover:underline"
+              className="cursor-pointer font-semibold text-brand-blue underline hover:underline"
             >
               {booking.no}
             </button>
