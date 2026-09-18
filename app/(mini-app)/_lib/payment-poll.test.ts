@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CustomerFetchError } from "../_lib/api";
-import { isDefinitivePollFailure } from "./topup-sheet";
+import { CustomerFetchError } from "./api";
+import { isDefinitivePollFailure } from "./payment-poll";
 
 // R1 (final-fix-report, round 2): the poll's catch block used to key "stop
 // polling" on `status === 500` alone, which a transport blip surfaced by the
