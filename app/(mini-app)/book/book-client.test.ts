@@ -36,8 +36,7 @@ describe("isTerminalBookingPaymentStatus", () => {
 });
 
 // Item 3: the spec (docs/superpowers/specs/2026-09-17-split-payment-booking-design.md,
-// UI section) puts the bank amount IN the bold total row, and makes that row
-// read "Paid with credits" when there is no bank half. As shipped, the bold
+// UI section) puts the bank amount IN the bold total row. As shipped, the bold
 // row was the GROSS total sitting directly under a "−$15.00" credits line, so
 // the biggest number on screen was the amount before the deduction — a
 // customer reading it would not believe their credits had been applied.
@@ -46,24 +45,33 @@ describe("isTerminalBookingPaymentStatus", () => {
 // jsdom, deliberately): the decision is a pure function, tested as one, and
 // the JSX below just renders what it returns.
 describe("paymentTotalRow", () => {
-  it("is the bank half, labelled 'Pay with ABA', when a bank remainder is owed", () => {
+  it("is the bank half when a bank remainder is owed", () => {
     // A $24 booking with $15 of credit: the bold row is the $9 actually due
-    // now, never the $24 the booking costs before credits.
-    expect(paymentTotalRow(9, 24)).toEqual({ label: "Pay with ABA", amount: 9 });
+    // now, never the $24 the booking costs before credits. "Total" names that
+    // net figure — the card has no gross-total row for it to be confused with.
+    expect(paymentTotalRow(9, 24)).toEqual({ label: "Total", amount: 9 });
   });
 
-  it("reads 'Paid with credits' for the whole total when nothing is owed to the bank", () => {
-    expect(paymentTotalRow(0, 24)).toEqual({ label: "Paid with credits", amount: 24 });
+  it("falls back to the whole payable when nothing is owed to the bank", () => {
+    expect(paymentTotalRow(0, 24)).toEqual({ label: "Total", amount: 24 });
   });
 
-  it("reads 'Paid with credits' for a $0 booking too — a coupon covering everything", () => {
-    expect(paymentTotalRow(0, 0)).toEqual({ label: "Paid with credits", amount: 0 });
+  it("handles a $0 booking — a coupon covering everything", () => {
+    expect(paymentTotalRow(0, 0)).toEqual({ label: "Total", amount: 0 });
+  });
+
+  it("labels the row 'Total' whichever figure it shows", () => {
+    // One constant word, by the client's call: the row is the last number the
+    // customer reads, and a label that changes shape underneath it makes them
+    // re-parse the row. What the credits did is stated on the credits line.
+    expect(paymentTotalRow(9, 24).label).toBe("Total");
+    expect(paymentTotalRow(0, 24).label).toBe("Total");
   });
 
   it("treats a one-cent remainder as a bank payment, not as paid with credits", () => {
     // PayWay accepts $0.01 (measured against the sandbox — see
     // lib/core/payment-split.ts), so this really does open a checkout.
-    expect(paymentTotalRow(0.01, 24)).toEqual({ label: "Pay with ABA", amount: 0.01 });
+    expect(paymentTotalRow(0.01, 24)).toEqual({ label: "Total", amount: 0.01 });
   });
 });
 

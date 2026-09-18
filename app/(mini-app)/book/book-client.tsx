@@ -15,6 +15,7 @@ import { useClientToday } from "../_lib/use-client-today";
 import { haptic, openExternal } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { isDefinitivePollFailure } from "../_lib/payment-poll";
+import { formatCurrency } from "@/lib/format";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
@@ -155,15 +156,24 @@ export function isTerminalBookingPaymentStatus(status: string): boolean {
 }
 
 /**
- * Which figure the bold total row shows, and what it is called.
+ * Which figure the bold total row shows.
  *
  * The spec (docs/superpowers/specs/2026-09-17-split-payment-booking-design.md,
- * UI section) is binding here: the bank amount belongs IN the total row, and
- * when there is no bank half that row reads "Paid with credits". The card used
- * to render "Credits applied −$15.00" and then a bold "Total $21.60" — the
- * gross figure, the biggest number on screen, directly under the deduction it
- * ignores. A customer reading that would not believe their credits had been
- * applied at all. The bold row is the amount to pay NOW, always.
+ * UI section) is binding on the figure: the bank amount belongs IN the total
+ * row. The card used to render "Credits applied −$15.00" and then a bold
+ * "Total $21.60" — the gross figure, the biggest number on screen, directly
+ * under the deduction it ignores. A customer reading that would not believe
+ * their credits had been applied at all. The bold row is the amount to pay
+ * NOW, always — so "Total" names the net figure, never the pre-credit gross.
+ *
+ * The label is now that one word in both cases. The spec had the row read
+ * "Paid with credits" when nothing was owed to the bank; the client asked for
+ * a single, constant label instead, on the grounds that the row's job is to
+ * be the last number you read and a label that changes shape underneath it
+ * makes the reader re-parse the row. What credits did is stated one line
+ * above, on the credits row, which is where a customer looks for it.
+ *
+ * The branch that remains is the only one that ever mattered: WHICH figure.
  *
  * Pure and exported so it can be pinned by a test: this repo's vitest runs a
  * node environment with no jsdom and React components are not unit-tested, so
@@ -173,9 +183,7 @@ export function paymentTotalRow(
   bankDue: number,
   payable: number,
 ): { label: string; amount: number } {
-  return bankDue > 0
-    ? { label: "Pay with ABA", amount: bankDue }
-    : { label: "Paid with credits", amount: payable };
+  return { label: "Total", amount: bankDue > 0 ? bankDue : payable };
 }
 
 /** Why a booking payment came back as credit — mirrors `CreditedReason` in
@@ -256,11 +264,58 @@ function nowHHMM(): string {
   return `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
 }
 
-function SummaryRow({ label, value }: { label: string; value: string }) {
+/** A label/amount line of a summary card. `hint` rides inline after the
+ *  amount — for the consequence of a figure rather than the figure itself
+ *  ("$5.00 left" after a credits deduction). Same line, so the row keeps its
+ *  rhythm, but set in the regular weight and the secondary colour so the two
+ *  numbers don't read as equally important.
+ *
+ *  The hint is `text-secondary`, NOT `text-tertiary` (#8A8598): tertiary
+ *  measures 3.57:1 on white, under the 4.5:1 WCAG AA floor for text this
+ *  size, and this hint is a figure about the customer's own money — not
+ *  decoration. Weight and colour already separate it from the bold amount
+ *  without taking it below legibility.
+ *
+ *  `tabular-nums` on the amount column so the digits are fixed-width: a
+ *  right-aligned stack of prices only reads as a column you can add up if
+ *  the decimal points line up, and Inter's proportional figures don't.
+ *
+ *  `struck` renders the amount with a line through it, for a figure that has
+ *  been taken off rather than added on. The rule it must not break: a line
+ *  through text is pure styling, and no screen reader announces it — so the
+ *  struck figure is hidden from assistive tech and a spoken "minus $15.00"
+ *  is emitted in its place. Sighted readers get the line, everyone else gets
+ *  the word, and neither is left to infer a deduction from a visual effect
+ *  alone. */
+function SummaryRow({
+  label,
+  value,
+  hint,
+  struck,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  struck?: boolean;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-[13px]">
       <span className="text-[#6B685F]">{label}</span>
-      <span className="text-right font-bold text-[#16151F]">{value}</span>
+      <span className="text-right font-bold text-[#16151F] tabular-nums">
+        {struck ? (
+          <>
+            <span aria-hidden="true" className="line-through decoration-1">
+              {value}
+            </span>
+            <span className="sr-only">minus {value}</span>
+          </>
+        ) : (
+          value
+        )}
+        {hint ? (
+          <span className="ml-1.5 font-normal text-[#6B685F]">{hint}</span>
+        ) : null}
+      </span>
     </div>
   );
 }
@@ -804,6 +859,15 @@ export function BookClient() {
     date && startTime
       ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)} · ${branchName}`
       : undefined;
+  // The summary card's own when-line. The header eyebrow above it is a
+  // breadcrumb the customer scrolls past; this card is the thing they read
+  // before paying, so the slot they are buying — day, start AND end — is
+  // stated inside it rather than left to be reconstructed from the header
+  // plus the duration on the court row.
+  const whenLine =
+    date && startTime
+      ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
+      : undefined;
 
   function pickBranch(id: string) {
     haptic();
@@ -1084,6 +1148,11 @@ export function BookClient() {
   const bankDue = appliedPromo
     ? appliedPromo.bankDue
     : Math.round((payable - creditApplied) * 100) / 100;
+  // What the customer still has after this booking takes its bite. Named
+  // rather than computed inline, because the credits row states it as a fact
+  // about their balance and the subtraction is the whole of that fact.
+  const creditsLeft =
+    Math.round((me.customer.creditBalance - creditApplied) * 100) / 100;
   // The bold row of the summary card: what is actually due now, and what to
   // call it. See `paymentTotalRow` above for why it is not the gross total.
   const totalRow = paymentTotalRow(bankDue, payable);
@@ -1135,21 +1204,21 @@ export function BookClient() {
               label={
                 receipt.promoCode ? `Promo · ${receipt.promoCode}` : "Promo"
               }
-              value={`−$${receipt.discount.toFixed(2)}`}
+              value={`−${formatCurrency(receipt.discount)}`}
             />
           ) : null}
           {receipt.paidVia === "aba" && receipt.creditApplied > 0 ? (
             <>
               <SummaryRow
                 label="Credits"
-                value={`−$${receipt.creditApplied.toFixed(2)}`}
+                value={`−${formatCurrency(receipt.creditApplied)}`}
               />
-              <SummaryRow label="ABA" value={`$${receipt.total.toFixed(2)}`} />
+              <SummaryRow label="ABA" value={formatCurrency(receipt.total)} />
             </>
           ) : (
             <SummaryRow
               label="Paid"
-              value={`$${receipt.total.toFixed(2)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
+              value={`${formatCurrency(receipt.total)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
             />
           )}
         </div>
@@ -1201,7 +1270,7 @@ export function BookClient() {
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
           <SummaryRow
             label="Credited to your balance"
-            value={`$${creditedInfo.amount.toFixed(2)}`}
+            value={formatCurrency(creditedInfo.amount)}
           />
           {credited.detail ? (
             <SummaryRow
@@ -1258,7 +1327,7 @@ export function BookClient() {
           <SummaryRow label="Booking" value={unconfirmedInfo.bookingNo} />
           <SummaryRow
             label="Amount"
-            value={`$${unconfirmedInfo.amount.toFixed(2)}`}
+            value={formatCurrency(unconfirmedInfo.amount)}
           />
           <SummaryRow label="Ref" value={unconfirmedInfo.tranId} />
         </div>
@@ -1355,9 +1424,10 @@ export function BookClient() {
             ) : bookingCheckout ? (
               bookingCheckout.creditApplied > 0 ? (
                 <>
-                  Finish paying ${bookingCheckout.amount.toFixed(2)} in the ABA
-                  checkout. Your ${bookingCheckout.creditApplied.toFixed(2)} of
-                  credits are applied when it completes.
+                  Finish paying {formatCurrency(bookingCheckout.amount)} in the
+                  ABA checkout. Your{" "}
+                  {formatCurrency(bookingCheckout.creditApplied)} of credits are
+                  applied when it completes.
                 </>
               ) : (
                 <>
@@ -1407,15 +1477,18 @@ export function BookClient() {
           step === "duration-courts"
             ? "DURATION &"
             : step === "payment"
-              ? "PAYMENT"
+              ? "BOOKING"
               : undefined
         }
+        // Payment carries no gradient accent: the card below it already owns
+        // the screen's one emphatic moment (the bold total), and a second
+        // gradient on the headline competes with it.
         accent={
           step === "court"
             ? undefined
             : step === "duration-courts"
               ? "COURTS"
-              : "METHOD"
+              : "SUMMARY"
         }
         step={
           step === "court"
@@ -1424,7 +1497,11 @@ export function BookClient() {
               ? "STEP 2 OF 3"
               : "STEP 3 OF 3"
         }
-        eyebrow={step === "court" ? undefined : contextLine}
+        // Step 2 only. On payment the summary card below states the day,
+        // time and branch itself, so the eyebrow would be the same facts
+        // twice on one screen — and the card is the copy that counts, since
+        // it is what the customer checks before paying.
+        eyebrow={step === "duration-courts" ? contextLine : undefined}
         onBack={
           step === "court"
             ? () => router.push("/")
@@ -1447,8 +1524,8 @@ export function BookClient() {
               Payment in progress
             </p>
             <p className="truncate text-[11.5px] text-[#6B685F]">
-              Booking {resumablePayment.bookingNo} · $
-              {resumablePayment.amount.toFixed(2)}
+              Booking {resumablePayment.bookingNo} ·{" "}
+              {formatCurrency(resumablePayment.amount)}
             </p>
           </div>
           <button
@@ -1677,7 +1754,7 @@ export function BookClient() {
                     </span>
                     {price != null ? (
                       <span className="block text-[11px] opacity-80">
-                        ${price.toFixed(2)}
+                        {formatCurrency(price)}
                       </span>
                     ) : null}
                   </button>
@@ -1704,7 +1781,7 @@ export function BookClient() {
                 </span>
                 {durationPrice != null ? (
                   <span className="block text-[11px] text-[#6B685F]">
-                    ${durationPrice.toFixed(2)}
+                    {formatCurrency(durationPrice)}
                   </span>
                 ) : null}
               </div>
@@ -1766,7 +1843,7 @@ export function BookClient() {
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="text-[13px] font-bold text-[#16151F]">
-                          ${courtTotal(court).toFixed(2)}
+                          {formatCurrency(courtTotal(court))}
                         </span>
                         <RadioDot selected={isSelected} />
                       </div>
@@ -1845,45 +1922,68 @@ export function BookClient() {
               {selectedCourt ? (
                 <SummaryRow
                   label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
-                  value={`$${total.toFixed(2)}`}
+                  value={formatCurrency(total)}
                 />
+              ) : null}
+              {whenLine ? (
+                <SummaryRow label="Date & time" value={whenLine} />
               ) : null}
               {/* Always shown, "—" until a code is applied — the reference keeps
                *  the line in place so the total's makeup doesn't shift around. */}
               <SummaryRow
                 label={
                   appliedPromo
-                    ? `Promo discount (${appliedPromo.code})`
-                    : "Promo discount"
+                    ? `Promo code (${appliedPromo.code})`
+                    : "Promo code"
                 }
-                value={discount > 0 ? `−$${discount.toFixed(2)}` : "—"}
+                value={discount > 0 ? `−${formatCurrency(discount)}` : "—"}
               />
-              {creditApplied > 0 ? (
-                <>
-                  <SummaryRow
-                    label="Credits applied"
-                    value={`−$${creditApplied.toFixed(2)}`}
-                  />
-                  <p className="text-[11px] text-[#8A8598]">
-                    ${(me.customer.creditBalance - creditApplied).toFixed(2)}{" "}
-                    left after
-                  </p>
-                </>
-              ) : null}
+              {/* The deduction is the row's own bold figure, struck through
+               *  rather than signed: the credits are spent, and a line through
+               *  the amount says so at a glance without the reader having to
+               *  spot a minus sign among a column of similar figures. The
+               *  spoken form is restored in `SummaryRow` — a strikethrough is
+               *  silent to a screen reader, so the row emits "minus $15.00".
+               *  What's left of the balance rides inline behind it in the
+               *  regular weight, on the same line, so the two numbers don't
+               *  read as equally important.
+               *
+               *  "credits left", not "left". Sitting at the end of a column of
+               *  money on a payment screen, a bare "$5.00 left" reads just as
+               *  naturally as "$5.00 still to pay" — the single thing it must
+               *  never be mistaken for here. Naming the noun costs a word and
+               *  removes the ambiguity outright; repeating the row's own label
+               *  is the right trade for customers reading English as a second
+               *  language (see the bilingual note in docs/DESIGN.md).
+               *
+               *  Holds its place like the promo row above rather than vanishing
+               *  on an empty balance, so the card's makeup doesn't change shape
+               *  between customers — and someone with no credits still learns
+               *  they exist and are spent here automatically. */}
+              <SummaryRow
+                label="Credits"
+                value={creditApplied > 0 ? formatCurrency(creditApplied) : "—"}
+                struck={creditApplied > 0}
+                hint={
+                  me.customer.creditBalance > 0
+                    ? `${formatCurrency(creditsLeft)} credits left`
+                    : undefined
+                }
+              />
               {/* The bold row IS the bank half when there is one — per the
                *  spec, and because a gross "Total" sitting under a −$15.00
                *  credits line reads as though the credits were never applied.
-               *  There is no separate "Pay with ABA" line above it: this is
-               *  that line. */}
+               *  There is no separate bank line above it: this IS that
+               *  line, which is why it is labelled "Total". */}
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
                   {totalRow.label}
                 </span>
                 <span
-                  className="text-[22px] text-brand-blue"
+                  className="text-[22px] text-brand-blue tabular-nums"
                   style={{ fontFamily: "var(--font-display)" }}
                 >
-                  ${totalRow.amount.toFixed(2)}
+                  {formatCurrency(totalRow.amount)}
                 </span>
               </div>
             </div>
@@ -1923,9 +2023,20 @@ export function BookClient() {
               // looked live, did nothing, and said nothing. The banner above
               // says what happened.
               disabled={submitting || !selectedCourt}
-              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white tabular-nums disabled:opacity-50"
             >
-              Confirm booking
+              {/* The figure, not just the verb. A bare "Pay" asks the customer
+               *  to carry the amount in their head from the card above while
+               *  their thumb is already on the button — the one moment in the
+               *  flow where being sure matters most, and the moment they are
+               *  least likely to scroll back up to check.
+               *
+               *  Deliberately `totalRow.amount`, the same expression the bold
+               *  Total row renders: a button and a total that can disagree by
+               *  so much as a cent is worse than a button with no figure at
+               *  all. `tabular-nums` above keeps the label from reflowing when
+               *  a promo code changes the amount under it. */}
+              Pay {formatCurrency(totalRow.amount)}
             </button>
           </div>
         </>
