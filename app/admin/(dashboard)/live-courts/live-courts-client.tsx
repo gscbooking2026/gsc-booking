@@ -682,6 +682,7 @@ export function LiveCourtsClient() {
             <StatCard
               label="Bookings Pasted"
               value={summary ? bookingsPlayed.toString() : undefined}
+              tone="done"
               hint="Bookings that have already finished"
             />
             <StatCard
@@ -1238,12 +1239,26 @@ function LegendSwatch({
  *  "brand" also renders its figure in the brand gradient — reserved for the two
  *  headline numbers, since making all four gradient would flatten the
  *  distinction it exists to draw. */
-type StatTone = "brand" | "active" | "neutral";
+type StatTone = "brand" | "active" | "done" | "neutral";
 
 const TONE_RAILS: Record<StatTone, string> = {
   brand: "brand-gradient-bg",
   active: "bg-court-green",
+  done: "bg-muted-foreground/40",
   neutral: "bg-border",
+};
+
+/** The figure itself carries the same colour as the rail beside it, so the four
+ *  cards read as four different things from across the counter rather than as
+ *  one grey row with a stripe. Deliberately only the value: the card stays on
+ *  the neutral surface every other card in the admin uses, and tinting the whole
+ *  box would make the summary row shout over the board it summarises. */
+const TONE_VALUES: Record<StatTone, string> = {
+  brand: "brand-gradient-text",
+  active: "text-court-green",
+  // Finished work, stated but not competing with what is still to come.
+  done: "text-muted-foreground",
+  neutral: "text-foreground",
 };
 
 /** `value` is undefined until the snapshot lands — that renders as a skeleton
@@ -1313,8 +1328,11 @@ function StatCard({
 
         <div
           className={`mt-2 text-[32px] leading-[1.05] ${
-            tone === "brand" && !masked ? "brand-gradient-text" : ""
-          } ${masked ? "text-muted-foreground" : ""}`}
+            // A covered figure is dots, not a number — colouring those the
+            // tone's colour would draw the eye to exactly the card the mask
+            // exists to keep quiet.
+            masked ? "text-muted-foreground" : TONE_VALUES[tone]
+          }`}
           style={{
             fontFamily: "var(--font-display)",
             // The board re-polls every 30 seconds; proportional digits make the
