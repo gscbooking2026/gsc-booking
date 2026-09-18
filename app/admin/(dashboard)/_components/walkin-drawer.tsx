@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
@@ -22,7 +22,6 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { Separator } from "@/components/ui/separator";
 import { DatePicker } from "@/components/ui/date-picker";
 import {
   Select,
@@ -115,6 +114,7 @@ type EditableBooking = {
   peopleCount: number;
   internalNote: string | null;
   paymentMethod: { code: string } | null;
+  paymentReference: string | null;
   customer: Customer;
   court: { id: string; branch: { id: string } };
   bookingSlots: { slotDate: string; hour: string }[];
@@ -159,6 +159,7 @@ function emptyForm(prefill?: Prefill) {
     // starts there rather than on an empty choice staff must clear before they
     // can save — walk-in speed over completeness.
     paymentMethod: "cash" as PaymentMethodChoice,
+    paymentReference: "",
     internalNote: "",
   };
 }
@@ -302,6 +303,7 @@ export function WalkInDrawer({
       )
         ? (editBooking.paymentMethod!.code as WalkInPaymentMethodCode)
         : "",
+      paymentReference: editBooking.paymentReference ?? "",
       internalNote: editBooking.internalNote ?? "",
     });
   }
@@ -540,6 +542,7 @@ export function WalkInDrawer({
           customerId: selectedCustomer?.id,
           peopleCount: form.peopleCount,
           paymentMethod: form.paymentMethod || null,
+          paymentReference: form.paymentReference.trim() || null,
           internalNote: form.internalNote || null,
         }),
       },
@@ -577,7 +580,7 @@ export function WalkInDrawer({
 
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
-      <DialogContent className="sm:max-w-[900px]">
+      <DialogContent className="sm:max-w-[1040px]">
         <DialogHeader className="pr-8">
           <DialogTitle className="text-[15px]">
             {editBookingId
@@ -585,378 +588,416 @@ export function WalkInDrawer({
               : "New Booking"}
           </DialogTitle>
         </DialogHeader>
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-1.5 sm:col-span-3">
-              <Label required>Customer</Label>
-              <div className="flex items-center gap-2">
-                <Popover
-                  open={customerPickerOpen}
-                  onOpenChange={setCustomerPickerOpen}
-                >
-                  <PopoverTrigger
-                    render={
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-9 flex-1 justify-between px-2 font-normal"
-                      />
-                    }
+        {/* 70 / 30: what is being booked on the left, how it is paid for on
+            the right. A 10-column grid rather than a 7/3 fraction, so the left
+            side keeps its own 3-up field grid without fighting a fractional
+            parent. Stacks under lg — a counter tablet in portrait cannot carry
+            two columns and still fit a full row of slot chips. */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
+          <section className="min-w-0 space-y-3 lg:col-span-7">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label required>Customer</Label>
+                <div className="flex items-center gap-2">
+                  <Popover
+                    open={customerPickerOpen}
+                    onOpenChange={setCustomerPickerOpen}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Avatar size="sm">
-                        <AvatarFallback>
-                          {initials(selectedCustomer?.name ?? "?")}
-                        </AvatarFallback>
-                      </Avatar>
-                      <span className="truncate text-[13px]">
-                        {selectedCustomer?.name ?? "Select a customer"}
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="h-9 flex-1 justify-between px-2 font-normal"
+                        />
+                      }
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Avatar size="sm">
+                          <AvatarFallback>
+                            {initials(selectedCustomer?.name ?? "?")}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span className="truncate text-[13px]">
+                          {selectedCustomer?.name ?? "Select a customer"}
+                        </span>
                       </span>
-                    </span>
-                    <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="start"
-                    className="w-(--anchor-width) p-0"
-                  >
-                    {/* Filtering happens server-side via ?q= — cmdk must not filter again. */}
-                    <Command shouldFilter={false}>
-                      <CommandInput
-                        value={customerQuery}
-                        onValueChange={setCustomerQuery}
-                        placeholder="Search by name…"
-                      />
-                      <CommandList>
-                        {customersLoading ? (
-                          <div className="space-y-2 p-2">
-                            {map([0, 1, 2], (i) => (
-                              <div key={i} className="flex items-center gap-2">
-                                <Skeleton className="h-6 w-6 rounded-full" />
-                                <div className="flex-1 space-y-1">
-                                  <Skeleton className="h-3 w-2/5" />
-                                  <Skeleton className="h-2.5 w-3/5" />
+                      <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      className="w-(--anchor-width) p-0"
+                    >
+                      {/* Filtering happens server-side via ?q= — cmdk must not filter again. */}
+                      <Command shouldFilter={false}>
+                        <CommandInput
+                          value={customerQuery}
+                          onValueChange={setCustomerQuery}
+                          placeholder="Search by name…"
+                        />
+                        <CommandList>
+                          {customersLoading ? (
+                            <div className="space-y-2 p-2">
+                              {map([0, 1, 2], (i) => (
+                                <div
+                                  key={i}
+                                  className="flex items-center gap-2"
+                                >
+                                  <Skeleton className="h-6 w-6 rounded-full" />
+                                  <div className="flex-1 space-y-1">
+                                    <Skeleton className="h-3 w-2/5" />
+                                    <Skeleton className="h-2.5 w-3/5" />
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
-                          </div>
-                        ) : (
-                          <CommandEmpty>No matching customers.</CommandEmpty>
-                        )}
-                        {map(customers, (c) => (
-                          <CommandItem
-                            key={c.id}
-                            value={c.id}
-                            data-checked={selectedCustomer?.id === c.id}
-                            onSelect={() => {
-                              setSelectedCustomer(c);
-                              setCustomerPickerOpen(false);
-                            }}
-                          >
-                            <Avatar size="sm">
-                              <AvatarFallback>
-                                {initials(c.name)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <span className="flex min-w-0 flex-col">
-                              <span className="truncate text-[13px] font-medium">
-                                {c.name}
+                              ))}
+                            </div>
+                          ) : (
+                            <CommandEmpty>No matching customers.</CommandEmpty>
+                          )}
+                          {map(customers, (c) => (
+                            <CommandItem
+                              key={c.id}
+                              value={c.id}
+                              data-checked={selectedCustomer?.id === c.id}
+                              onSelect={() => {
+                                setSelectedCustomer(c);
+                                setCustomerPickerOpen(false);
+                              }}
+                            >
+                              <Avatar size="sm">
+                                <AvatarFallback>
+                                  {initials(c.name)}
+                                </AvatarFallback>
+                              </Avatar>
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate text-[13px] font-medium">
+                                  {c.name}
+                                </span>
+                                <span className="truncate text-[11.5px] text-[#8A8598]">
+                                  {c.telegramId
+                                    ? `@${c.telegramId}`
+                                    : "No telegram"}{" "}
+                                  · {formatCurrency(c.creditBalance)} credit
+                                </span>
                               </span>
-                              <span className="truncate text-[11.5px] text-[#8A8598]">
-                                {c.telegramId
-                                  ? `@${c.telegramId}`
-                                  : "No telegram"}{" "}
-                                · {formatCurrency(c.creditBalance)} credit
-                              </span>
-                            </span>
-                          </CommandItem>
-                        ))}
-                      </CommandList>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  className="h-9 w-9"
-                  onClick={() => setNewCustomerOpen(true)}
-                  aria-label="Add a new customer"
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
+                            </CommandItem>
+                          ))}
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="h-9 w-9"
+                    onClick={() => setNewCustomerOpen(true)}
+                    aria-label="Add a new customer"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <Label required>Branch</Label>
-              {branchesLoading ? (
-                <OptionsSkeleton className="rounded-lg border border-[#E4E1DA] p-1.5" />
-              ) : (
-                <ButtonGroup
-                  value={form.branchId}
-                  onChange={(branchId) =>
-                    setForm({ ...form, branchId, courtId: "" })
-                  }
-                  options={map(branches, (b) => ({
-                    value: b.id,
-                    label: b.name,
-                  }))}
-                />
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <Label required>Court</Label>
-              <Select
-                value={form.courtId}
-                onValueChange={(v) => v && setForm({ ...form, courtId: v })}
-                items={Object.fromEntries(
-                  map(courtsInBranch, (c) => [c.id, c.code]),
+              <div className="space-y-1.5">
+                <Label required>Branch</Label>
+                {branchesLoading ? (
+                  <OptionsSkeleton className="rounded-lg border border-[#E4E1DA] p-1.5" />
+                ) : (
+                  <ButtonGroup
+                    value={form.branchId}
+                    onChange={(branchId) =>
+                      setForm({ ...form, branchId, courtId: "" })
+                    }
+                    options={map(branches, (b) => ({
+                      value: b.id,
+                      label: b.name,
+                    }))}
+                  />
                 )}
-              >
-                <SelectTrigger
-                  className="w-full"
-                  disabled={!form.branchId || courtsLoading}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label required>Court</Label>
+                <Select
+                  value={form.courtId}
+                  onValueChange={(v) => v && setForm({ ...form, courtId: v })}
+                  items={Object.fromEntries(
+                    map(courtsInBranch, (c) => [c.id, c.code]),
+                  )}
                 >
-                  <SelectValue
-                    placeholder={
-                      courtsLoading
-                        ? "Loading courts…"
-                        : form.branchId
-                          ? "Select a court"
-                          : "Select a branch first"
+                  <SelectTrigger
+                    className="w-full"
+                    disabled={!form.branchId || courtsLoading}
+                  >
+                    <SelectValue
+                      placeholder={
+                        courtsLoading
+                          ? "Loading courts…"
+                          : form.branchId
+                            ? "Select a court"
+                            : "Select a branch first"
+                      }
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {map(courtsInBranch, (c) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.code}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label required>Pricing Mode</Label>
+                <ButtonGroup
+                  value={form.pricingMode}
+                  onChange={setPricingMode}
+                  options={[
+                    { value: "full_court" as const, label: "Full Court" },
+                    { value: "per_person" as const, label: "Per Person" },
+                  ]}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="wi-date" required>
+                  Date
+                </Label>
+                <DatePicker
+                  value={form.date}
+                  onChange={(date) =>
+                    setForm({
+                      ...form,
+                      date,
+                      rateTier: defaultRateTierForDate(date),
+                    })
+                  }
+                  className="w-full"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Rate Tier</Label>
+                <ButtonGroup
+                  value={form.rateTier}
+                  onChange={(rateTier) => setForm({ ...form, rateTier })}
+                  options={[
+                    { value: "weekday" as const, label: "Weekday" },
+                    { value: "weekend" as const, label: "Weekend" },
+                    { value: "holiday" as const, label: "Holiday" },
+                  ]}
+                />
+              </div>
+              {form.pricingMode === "per_person" ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="wi-people" required>
+                    People
+                  </Label>
+                  <Input
+                    id="wi-people"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={form.peopleCount}
+                    onChange={(e) =>
+                      setForm({ ...form, peopleCount: e.target.value })
                     }
                   />
-                </SelectTrigger>
-                <SelectContent>
-                  {map(courtsInBranch, (c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.code}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                </div>
+              ) : null}
 
-            <div className="space-y-1.5">
-              <Label required>Pricing Mode</Label>
-              <ButtonGroup
-                value={form.pricingMode}
-                onChange={setPricingMode}
-                options={[
-                  { value: "full_court" as const, label: "Full Court" },
-                  { value: "per_person" as const, label: "Per Person" },
-                ]}
-              />
-            </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label required>Start Time</Label>
+                <p className="text-[11.5px] text-[#8A8598]">
+                  Same colours as Live Courts.
+                </p>
+                {hoursLoading ? (
+                  <OptionsSkeleton count={8} />
+                ) : displayCells.length === 0 ? (
+                  <p className="text-[12px] text-[#8A8598]">
+                    No slot rules configured for this court.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {/* Two half-hour chips plus the gap between them span exactly
+                      one hour chip (44 + 6 + 44 = 94), so a split hour still
+                      lines up with its neighbours — and both are wide enough for
+                      a full "$12.00", where the old 74/35 truncated the cents. */}
+                    {map(displayCells, (cell) => (
+                      <div
+                        key={cell.hour}
+                        className={
+                          cell.durationMinutes === 60 ? "w-23.5" : "w-11"
+                        }
+                      >
+                        <SlotButton
+                          slot={cell}
+                          past={isPastHour(
+                            form.date,
+                            cell.hour,
+                            now,
+                            cell.durationMinutes,
+                          )}
+                          selected={cellHalfHours(cell).includes(
+                            sessionStart ?? "",
+                          )}
+                          onClick={() => pickCell(cell)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="inline-flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
+                  {(["00", "30"] as const).map((half) => {
+                    const ok =
+                      !!selectedHourPart &&
+                      halfSlotOk(`${selectedHourPart}:${half}`);
+                    const selected = selectedHalfPart === half;
+                    // The real time, not a bare ":00"/":30" — on its own that read as
+                    // unclear which hour it applied to.
+                    const label = selectedHourPart
+                      ? `${selectedHourPart}:${half}`
+                      : `--:${half}`;
+                    return (
+                      <button
+                        key={half}
+                        type="button"
+                        disabled={!ok}
+                        onClick={() => pickSessionHalf(half)}
+                        title={
+                          !selectedHourPart
+                            ? "Pick an hour first"
+                            : !ok
+                              ? `${label} isn't available`
+                              : undefined
+                        }
+                        className={`w-20 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                          selected
+                            ? "bg-[#1E3FBF] text-white"
+                            : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="wi-date" required>
-                Date
-              </Label>
-              <DatePicker
-                value={form.date}
-                onChange={(date) =>
-                  setForm({
-                    ...form,
-                    date,
-                    rateTier: defaultRateTierForDate(date),
-                  })
-                }
-                className="w-full"
-              />
-            </div>
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label required>Duration</Label>
+                <div className="flex flex-wrap gap-1.5">
+                  {map(SESSION_DURATIONS_MINUTES, (duration) => {
+                    const fits =
+                      !!sessionStart && sessionFits(sessionStart, duration);
+                    const selected = sessionDuration === duration;
+                    return (
+                      <button
+                        key={duration}
+                        type="button"
+                        disabled={!fits}
+                        onClick={() => setSessionDuration(duration)}
+                        title={
+                          !sessionStart
+                            ? "Pick a start time first"
+                            : !fits
+                              ? "Runs into an unavailable time"
+                              : undefined
+                        }
+                        className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold ${
+                          !fits
+                            ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
+                            : selected
+                              ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
+                              : "cursor-pointer border-[#E4E1DA] text-[#16151F] hover:bg-[#F5F6F8]"
+                        }`}
+                      >
+                        {formatDurationMinutes(duration)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <div className="space-y-1.5">
-              <Label>Rate Tier</Label>
-              <ButtonGroup
-                value={form.rateTier}
-                onChange={(rateTier) => setForm({ ...form, rateTier })}
-                options={[
-                  { value: "weekday" as const, label: "Weekday" },
-                  { value: "weekend" as const, label: "Weekend" },
-                  { value: "holiday" as const, label: "Holiday" },
-                ]}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label required>Payment Method</Label>
-              <ButtonGroup
-                value={form.paymentMethod}
-                onChange={(paymentMethod) =>
-                  setForm({ ...form, paymentMethod })
-                }
-                options={PAYMENT_METHOD_OPTIONS}
-              />
-            </div>
-
-            {form.pricingMode === "per_person" ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="wi-people" required>
-                  People
-                </Label>
-                <Input
-                  id="wi-people"
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={form.peopleCount}
+              <div className="space-y-1.5 sm:col-span-3">
+                <Label htmlFor="wi-note">Internal Note</Label>
+                <Textarea
+                  id="wi-note"
+                  value={form.internalNote}
                   onChange={(e) =>
-                    setForm({ ...form, peopleCount: e.target.value })
+                    setForm({ ...form, internalNote: e.target.value })
                   }
+                  rows={2}
+                  placeholder="Staff-only, never shown to the customer"
                 />
               </div>
-            ) : null}
+            </div>
+          </section>
 
-            <div className="space-y-1.5 sm:col-span-3">
-              <Label required>Start Time</Label>
-              <p className="text-[11.5px] text-[#8A8598]">
-                Same colours as Live Courts.
-              </p>
-              {hoursLoading ? (
-                <OptionsSkeleton count={8} />
-              ) : displayCells.length === 0 ? (
-                <p className="text-[12px] text-[#8A8598]">
-                  No slot rules configured for this court.
+          {/* The money column, kept whole and to one side rather than trailing
+              the form: staff read the method and the total back to the customer
+              together, and a reference typed in beside the amount it belongs to
+              is harder to mis-file than one buried under the slot picker. */}
+          <section className="min-w-0 space-y-3 lg:col-span-3 lg:border-l lg:border-[#E4E1DA] lg:pl-5">
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <Label required>Payment Method</Label>
+                <ButtonGroup
+                  value={form.paymentMethod}
+                  onChange={(paymentMethod) =>
+                    setForm({ ...form, paymentMethod })
+                  }
+                  options={PAYMENT_METHOD_OPTIONS}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="wi-payment-ref">
+                  Reference / Transaction ID
+                </Label>
+                <Input
+                  id="wi-payment-ref"
+                  value={form.paymentReference}
+                  onChange={(e) =>
+                    setForm({ ...form, paymentReference: e.target.value })
+                  }
+                  placeholder="From the receipt"
+                />
+                {/* Spelled out rather than left to the label: a blank field on a
+                    form full of required ones reads as something staff forgot. */}
+                <p className="text-[11.5px] text-[#8A8598]">
+                  Optional — the bank or KHQR transaction id, if you have the
+                  receipt. Cash has none.
                 </p>
+              </div>
+
+              {priceLines.length > 0 ? (
+                <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
+                  <div className="text-[12.5px] text-[#6B685F]">
+                    {formatHourRanges(form.hours)} ·{" "}
+                    {formatDurationMinutes(sessionDuration)}
+                    {form.pricingMode === "per_person"
+                      ? ` · ${people} people`
+                      : " · full court"}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
+                    <span>Total</span>
+                    <span>{formatCurrency(total)}</span>
+                  </div>
+                </div>
               ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {/* Two half-hour chips plus the gap between them span exactly
-                    one hour chip (44 + 6 + 44 = 94), so a split hour still
-                    lines up with its neighbours — and both are wide enough for
-                    a full "$12.00", where the old 74/35 truncated the cents. */}
-                  {map(displayCells, (cell) => (
-                    <div
-                      key={cell.hour}
-                      className={
-                        cell.durationMinutes === 60 ? "w-23.5" : "w-11"
-                      }
-                    >
-                      <SlotButton
-                        slot={cell}
-                        past={isPastHour(
-                          form.date,
-                          cell.hour,
-                          now,
-                          cell.durationMinutes,
-                        )}
-                        selected={cellHalfHours(cell).includes(
-                          sessionStart ?? "",
-                        )}
-                        onClick={() => pickCell(cell)}
-                      />
-                    </div>
-                  ))}
-                </div>
+                // The total is the last thing staff check before saving, so the
+                // column says why it is missing rather than leaving a gap that
+                // reads as $0.
+                <p className="rounded-lg border border-dashed border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
+                  Pick a court and a time to see the total.
+                </p>
               )}
-              <div className="inline-flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
-                {(["00", "30"] as const).map((half) => {
-                  const ok =
-                    !!selectedHourPart &&
-                    halfSlotOk(`${selectedHourPart}:${half}`);
-                  const selected = selectedHalfPart === half;
-                  // The real time, not a bare ":00"/":30" — on its own that read as
-                  // unclear which hour it applied to.
-                  const label = selectedHourPart
-                    ? `${selectedHourPart}:${half}`
-                    : `--:${half}`;
-                  return (
-                    <button
-                      key={half}
-                      type="button"
-                      disabled={!ok}
-                      onClick={() => pickSessionHalf(half)}
-                      title={
-                        !selectedHourPart
-                          ? "Pick an hour first"
-                          : !ok
-                            ? `${label} isn't available`
-                            : undefined
-                      }
-                      className={`w-20 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                        selected
-                          ? "bg-[#1E3FBF] text-white"
-                          : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
-
-            <div className="space-y-1.5 sm:col-span-3">
-              <Label required>Duration</Label>
-              <div className="flex flex-wrap gap-1.5">
-                {map(SESSION_DURATIONS_MINUTES, (duration) => {
-                  const fits =
-                    !!sessionStart && sessionFits(sessionStart, duration);
-                  const selected = sessionDuration === duration;
-                  return (
-                    <button
-                      key={duration}
-                      type="button"
-                      disabled={!fits}
-                      onClick={() => setSessionDuration(duration)}
-                      title={
-                        !sessionStart
-                          ? "Pick a start time first"
-                          : !fits
-                            ? "Runs into an unavailable time"
-                            : undefined
-                      }
-                      className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold ${
-                        !fits
-                          ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
-                          : selected
-                            ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                            : "cursor-pointer border-[#E4E1DA] text-[#16151F] hover:bg-[#F5F6F8]"
-                      }`}
-                    >
-                      {formatDurationMinutes(duration)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <Separator />
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div
-              className={`space-y-1.5 ${priceLines.length > 0 ? "sm:col-span-2" : "sm:col-span-3"}`}
-            >
-              <Label htmlFor="wi-note">Internal Note</Label>
-              <Textarea
-                id="wi-note"
-                value={form.internalNote}
-                onChange={(e) =>
-                  setForm({ ...form, internalNote: e.target.value })
-                }
-                rows={2}
-                placeholder="Staff-only, never shown to the customer"
-              />
-            </div>
-
-            {priceLines.length > 0 ? (
-              <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
-                <div className="text-[12.5px] text-[#6B685F]">
-                  {formatHourRanges(form.hours)} ·{" "}
-                  {formatDurationMinutes(sessionDuration)}
-                  {form.pricingMode === "per_person"
-                    ? ` · ${people} people`
-                    : " · full court"}
-                </div>
-                <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                  <span>Total</span>
-                  <span>{formatCurrency(total)}</span>
-                </div>
-              </div>
-            ) : null}
-          </div>
+          </section>
         </div>
         <DialogFooter>
           <Button

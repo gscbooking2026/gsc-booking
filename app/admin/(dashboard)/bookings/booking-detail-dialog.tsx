@@ -60,6 +60,7 @@ type BookingDetail = {
   trainer: { name: string } | null;
   coupon: { redeemCode: string; name: string } | null;
   paymentMethod: { name: string } | null;
+  paymentReference: string | null;
   bookingSlots: {
     id: string;
     slotDate: string;
@@ -232,6 +233,18 @@ export function BookingDetailDialog({
                 label="Payment Method"
                 value={booking.paymentMethod?.name ?? "—"}
               />
+
+              {/* Only when there is one. Unlike the method above, a missing
+                  reference is the ordinary case — cash never has one — so an
+                  em-dash row here would put a permanent blank on every cash
+                  booking's detail for no information. */}
+              {booking.paymentReference ? (
+                <Fact
+                  className="sm:col-span-3"
+                  label="Reference / Transaction ID"
+                  value={booking.paymentReference}
+                />
+              ) : null}
             </div>
 
             <Section title="Pricing">

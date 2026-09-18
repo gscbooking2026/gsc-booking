@@ -113,6 +113,12 @@ export const walkInBookingInputSchema = z.object({
   // booking (or of a Mini App booking) can leave it unrecorded rather than
   // being forced to invent one — see `paymentMethodIdForCode`.
   paymentMethod: z.enum(WALKIN_PAYMENT_METHOD_CODES).optional().nullable(),
+  // The bank/terminal transaction id for a KHQR (or other referenced) counter
+  // payment. Always optional — cash has none, and a staff member who hasn't got
+  // the receipt in hand must still be able to save the booking — and never
+  // validated against a format: the string comes off whatever terminal the
+  // branch uses, so any shape check here would reject a real reference.
+  paymentReference: z.string().trim().max(255).optional().nullable(),
 });
 
 export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
@@ -373,6 +379,7 @@ export async function createWalkInBooking(
             holdExpiresAt: holdForPayment
               ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
               : null,
+            paymentReference: input.paymentReference || null,
             internalNote: input.internalNote || null,
             createdBy: createdById,
             bookingSlots: { create: slots },
@@ -481,6 +488,7 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
   internalNote: true,
   rateTier: true,
   paymentMethod: true,
+  paymentReference: true,
 });
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
@@ -504,6 +512,7 @@ export function createCustomerBooking(
       // Counter-only concept: a Mini App booking is settled through ABA or
       // credits, and both write their own evidence (Payment / CreditHistoryLog).
       paymentMethod: null,
+      paymentReference: null,
     },
     null,
     holdForPayment ? { holdForPayment: true } : { debitCreditFromCustomer: true },
@@ -810,6 +819,11 @@ export async function updateBooking(
           // too — this is a replacement, not a merge, exactly like every other
           // field this update rebuilds from the submitted form.
           paymentMethodId,
+          // Cleared alongside the method it belongs to: switching a booking
+          // from KHQR back to Cash must not leave the old KHQR reference
+          // attached to it. Same replace-not-merge rule as every other field
+          // this update rebuilds from the submitted form.
+          paymentReference: input.paymentReference || null,
           pricingMode,
           rateTier,
           peopleCount: input.peopleCount,
