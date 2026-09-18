@@ -678,16 +678,17 @@ export function LiveCourtsClient() {
             />
             {/* Court green: the day's live half — what the venue still has to
                 deliver — against the neutral grey of what it already has. */}
+
+            <StatCard
+              label="Bookings Pasted"
+              value={summary ? bookingsPlayed.toString() : undefined}
+              hint="Bookings that have already finished"
+            />
             <StatCard
               label="Bookings Remaining"
               value={summary ? bookingsRemaining.toString() : undefined}
               tone="active"
               hint="Bookings that haven't finished yet — on court now or still to come"
-            />
-            <StatCard
-              label="Bookings Played"
-              value={summary ? bookingsPlayed.toString() : undefined}
-              hint="Bookings that have already finished"
             />
             {/* The one figure on the board a customer at the counter can read over
                 a staff member's shoulder, so it stays covered until asked for. */}
