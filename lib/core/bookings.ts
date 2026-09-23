@@ -23,6 +23,7 @@ import {
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
 import { splitPayment } from "./payment-split";
+import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -87,6 +88,24 @@ export const WALKIN_PAYMENT_METHOD_CODES = ["cash", "khqr"] as const;
 export type WalkInPaymentMethodCode =
   (typeof WALKIN_PAYMENT_METHOD_CODES)[number];
 
+/** The customer's stored credit balance, spendable at the counter.
+ *
+ *  Kept OUT of `WALKIN_PAYMENT_METHOD_CODES` rather than appended to it: that
+ *  list means "money handed over at the desk", and it is what the remainder of
+ *  a part-credit booking must be collected in. Credit is a different kind of
+ *  thing — it is drawn from a balance this transaction debits, it is only
+ *  available to a real customer record, and unlike cash it can run out
+ *  mid-booking. The two lists are composed where a surface needs both. */
+export const WALKIN_CREDIT_METHOD_CODE = "credits" as const;
+
+/** Everything the walk-in drawer may record as *the* method on a booking. */
+export const WALKIN_SETTLEMENT_METHOD_CODES = [
+  ...WALKIN_PAYMENT_METHOD_CODES,
+  WALKIN_CREDIT_METHOD_CODE,
+] as const;
+export type WalkInSettlementMethodCode =
+  (typeof WALKIN_SETTLEMENT_METHOD_CODES)[number];
+
 export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
@@ -112,7 +131,15 @@ export const walkInBookingInputSchema = z.object({
   // How the walk-in was settled at the counter. Optional so an edit of an old
   // booking (or of a Mini App booking) can leave it unrecorded rather than
   // being forced to invent one — see `paymentMethodIdForCode`.
-  paymentMethod: z.enum(WALKIN_PAYMENT_METHOD_CODES).optional().nullable(),
+  paymentMethod: z.enum(WALKIN_SETTLEMENT_METHOD_CODES).optional().nullable(),
+  // Which counter method covers the part of a `credits` booking the balance
+  // couldn't. Never `credits` itself — a remainder is by definition what credit
+  // did not cover, so offering it here would describe a booking paid twice over
+  // by the same balance. Ignored unless the booking actually splits.
+  remainderPaymentMethod: z
+    .enum(WALKIN_PAYMENT_METHOD_CODES)
+    .optional()
+    .nullable(),
   // The bank/terminal transaction id for a KHQR (or other referenced) counter
   // payment. Always optional — cash has none, and a staff member who hasn't got
   // the receipt in hand must still be able to save the booking — and never
@@ -261,7 +288,18 @@ async function paymentMethodIdForCode(code: string | null | undefined) {
 export async function createWalkInBooking(
   input: WalkInBookingInput,
   createdById: bigint | null,
-  options?: { debitCreditFromCustomer?: boolean; holdForPayment?: boolean },
+  options?: {
+    /** Credit pays the ENTIRE total, or the balance guard refuses the booking.
+     *  The Mini App's credits path depends on this all-or-nothing meaning. */
+    debitCreditFromCustomer?: boolean;
+    /** ABA: hold the court, settle later. */
+    holdForPayment?: boolean;
+    /** Staff walk-in paid with the customer's credit at the desk: credit pays
+     *  what it can and staff collect the rest in person, right now. Separate
+     *  from `debitCreditFromCustomer` precisely because partial payment is
+     *  acceptable here and unacceptable there. */
+    counterSplitWithCredit?: boolean;
+  },
 ) {
   const court = await prisma.court.findUnique({
     where: { id: BigInt(input.courtId) },
@@ -323,15 +361,61 @@ export async function createWalkInBooking(
         // Read inside the transaction, from the row this booking is about to
         // be judged against — never from the preview the customer was shown
         // on the payment step, which can be minutes stale.
-        const { creditApplied, bankDue } = options?.holdForPayment
-          ? splitPayment(total, Number(customer.creditBalance))
-          : // No hold means no bank half at all, so `bankDue` is 0 either way —
-            // but the credit half is the whole total ONLY when this booking
-            // actually debits credit. A staff walk-in is settled in person at
-            // the desk (cash/card) and debits nothing, and reporting
-            // `creditApplied: total` for it told every caller that the
-            // customer's credits had paid for a booking they never touched.
-            { creditApplied: options?.debitCreditFromCustomer ? total : 0, bankDue: 0 };
+        const { creditApplied, bankDue } =
+          options?.holdForPayment || options?.counterSplitWithCredit
+            ? // Both of these spend whatever the balance covers and leave the
+              // rest to be collected — the difference is only WHEN and by whom
+              // (ABA, minutes later, vs staff at the desk, now), which is
+              // settled further down rather than here.
+              splitPayment(total, Number(customer.creditBalance))
+            : // No hold means no bank half at all, so `bankDue` is 0 either way —
+              // but the credit half is the whole total ONLY when this booking
+              // actually debits credit. A staff walk-in is settled in person at
+              // the desk (cash/card) and debits nothing, and reporting
+              // `creditApplied: total` for it told every caller that the
+              // customer's credits had paid for a booking they never touched.
+              { creditApplied: options?.debitCreditFromCustomer ? total : 0, bankDue: 0 };
+
+        // The seeded placeholder stands in for every anonymous guest, so its
+        // balance belongs to nobody in particular — spending it would let one
+        // guest's top-up pay for the next guest's court, with no ledger anyone
+        // could dispute. Enforced here rather than only in the drawer: this is
+        // a money path, and a hand-written request must not be able to reach
+        // it by omitting the UI.
+        if (
+          options?.counterSplitWithCredit &&
+          customer.uuid === WALKIN_CUSTOMER_UUID
+        ) {
+          throw new BookingError(
+            "Pick a real customer to pay with credit.",
+            422,
+          );
+        }
+        // Credit that contributes nothing is not a payment method. Without
+        // this, saving a `credits` booking for a customer with an empty balance
+        // would record a $0 credit allocation and quietly leave the entire
+        // total owed at the desk with nothing saying so.
+        if (options?.counterSplitWithCredit && creditApplied <= 0) {
+          throw new BookingError(
+            "This customer has no credit balance to pay with.",
+            422,
+          );
+        }
+        // A remainder with no method chosen would be money collected and
+        // attributed to nothing — the allocation row below has nowhere to land,
+        // and the day's cash-vs-KHQR reconciliation silently loses it. Refused
+        // rather than defaulted to cash: which drawer the money went into is a
+        // fact about the world, not one this function may invent.
+        if (
+          options?.counterSplitWithCredit &&
+          bankDue > 0 &&
+          !input.remainderPaymentMethod
+        ) {
+          throw new BookingError(
+            "Choose how the remaining balance is collected.",
+            422,
+          );
+        }
 
         // I5: a coupon can take `total` to 0. ABA will not accept an
         // `amount: "0.00"` checkout — PayWay rejects it — but by the time
@@ -351,7 +435,14 @@ export async function createWalkInBooking(
         const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
         const debitCreditFromCustomer =
           Boolean(options?.debitCreditFromCustomer) ||
-          (Boolean(options?.holdForPayment) && bankDue === 0);
+          (Boolean(options?.holdForPayment) && bankDue === 0) ||
+          // A counter split always debits, remainder or not: unlike the ABA
+          // path there is no "customer walks away and never returns" window to
+          // protect against — staff are standing at the desk with the rest of
+          // the money in hand, and the booking confirms in this same
+          // transaction. Deferring the debit would leave credit promised
+          // against a booking nothing would ever come back to settle.
+          Boolean(options?.counterSplitWithCredit);
 
         const booking = await tx.booking.create({
           data: {
@@ -416,9 +507,23 @@ export async function createWalkInBooking(
         // debiting now would strand their credit against a booking that
         // expires.
         if (creditApplied > 0 && bankDue > 0) {
-          const [credits, khqr] = await Promise.all([
-            tx.paymentMethod.findUniqueOrThrow({ where: { code: "credits" } }),
-            tx.paymentMethod.findUniqueOrThrow({ where: { code: "khqr" } }),
+          // A counter split's two halves are both in hand the moment staff
+          // save, so they are written `confirmed` — there is nothing left for
+          // `settlePayment` to come back and claim, and leaving them `pending`
+          // would show up in every "awaiting payment" reading of this table as
+          // money still owed on a booking that is fully paid. The ABA split is
+          // the opposite case and keeps `pending`.
+          const settledAtCounter = Boolean(options?.counterSplitWithCredit);
+          const bankCode = settledAtCounter
+            ? input.remainderPaymentMethod!
+            : "khqr";
+          const allocationStatus = settledAtCounter ? "confirmed" : "pending";
+
+          const [credits, bank] = await Promise.all([
+            tx.paymentMethod.findUniqueOrThrow({
+              where: { code: WALKIN_CREDIT_METHOD_CODE },
+            }),
+            tx.paymentMethod.findUniqueOrThrow({ where: { code: bankCode } }),
           ]);
           await tx.bookingPaymentAllocation.create({
             data: {
@@ -426,17 +531,17 @@ export async function createWalkInBooking(
               paymentMethodId: credits.id,
               couponId,
               amount: creditApplied,
-              status: "pending",
+              status: allocationStatus,
               isActive: true,
             },
           });
           await tx.bookingPaymentAllocation.create({
             data: {
               bookingId: booking.id,
-              paymentMethodId: khqr.id,
+              paymentMethodId: bank.id,
               couponId: null,
               amount: bankDue,
-              status: "pending",
+              status: allocationStatus,
               isActive: true,
             },
           });
@@ -447,7 +552,12 @@ export async function createWalkInBooking(
         // transaction as the booking insert, so a declined debit rolls the
         // booking back too rather than leaving an unpaid confirmed booking.
         if (debitCreditFromCustomer) {
-          await debitCustomerCreditTx(tx, customer.id, total, {
+          // `creditApplied`, not `total`. They are the same number on every
+          // path that reaches here except the counter split, where the balance
+          // deliberately covers only part of the booking — debiting `total`
+          // there would trip the balance guard and refuse a booking staff are
+          // about to collect the remainder for in cash.
+          await debitCustomerCreditTx(tx, customer.id, creditApplied, {
             action: "Booking payment",
             bookingId: booking.id,
           });
@@ -488,6 +598,7 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
   internalNote: true,
   rateTier: true,
   paymentMethod: true,
+  remainderPaymentMethod: true,
   paymentReference: true,
 });
 
@@ -528,8 +639,8 @@ export function createCustomerBooking(
  * coupon is validated again, for real and under a row lock, when the booking is
  * actually created.
  */
-export async function quoteCustomerBooking(
-  input: CustomerBookingInput,
+async function quoteBooking(
+  input: CustomerBookingInput & { rateTier?: WalkInBookingInput["rateTier"] },
   customerId: bigint,
 ) {
   const court = await prisma.court.findUnique({
@@ -540,12 +651,7 @@ export async function quoteCustomerBooking(
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
-  // A customer's booking always takes the tier its date implies — holiday
-  // pricing is a staff call, same as in createCustomerBooking.
-  const { subTotal } = await priceBooking(
-    { ...input, rateTier: undefined },
-    court,
-  );
+  const { subTotal } = await priceBooking(input, court);
 
   // Preview only — never a reservation, so this never writes and never debits.
   // The balance is read again inside the booking transaction (Task 4), and
@@ -587,8 +693,38 @@ export async function quoteCustomerBooking(
       discountType: applied.discountType,
       discountValue: applied.discountValue,
     },
+    // The split is taken against the DISCOUNTED total, not the subtotal —
+    // quoting credit against a price the booking will never be charged would
+    // overstate what the balance covers.
     ...splitPayment(total, balance),
   };
+}
+
+export function quoteCustomerBooking(
+  input: CustomerBookingInput,
+  customerId: bigint,
+) {
+  // A customer's booking always takes the tier its date implies — holiday
+  // pricing is a staff call, same as in createCustomerBooking.
+  return quoteBooking({ ...input, rateTier: undefined }, customerId);
+}
+
+/**
+ * Read-only price preview behind the admin walk-in drawer's promo-code APPLY
+ * button — the staff-side twin of `quoteCustomerBooking`.
+ *
+ * Shares one copy of the rate card and the coupon rules with the Mini App, so
+ * a code cannot be worth one thing at the counter and another in the app. It
+ * differs only where the two surfaces genuinely do: staff name the customer
+ * (rather than it coming from a session) and may override the rate tier to
+ * holiday, which the customer path deliberately cannot.
+ *
+ * Nothing is written and no use is reserved. The coupon is validated again,
+ * under a row lock, when the booking is actually created — that is the check
+ * that decides.
+ */
+export function quoteWalkInBooking(input: WalkInBookingInput) {
+  return quoteBooking(input, BigInt(input.customerId));
 }
 
 /** A customer sees their own bookings and nothing else — the id comes from the
@@ -701,6 +837,17 @@ export async function getBooking(id: bigint) {
         orderBy: { createdAt: "desc" },
       },
       creditHistoryLogs: { orderBy: { createdAt: "desc" } },
+      // How a split booking's total was divided between credit and the bank
+      // or desk. A counter split's desk half (cash/KHQR taken alongside credit)
+      // has no Payment row — its confirmed allocation is the only record it
+      // was collected, which the edit drawer needs to not show it as owed.
+      // Pending ones (an ABA split still awaiting the bank) are returned too,
+      // for display; callers filter on status before counting any as paid.
+      paymentAllocations: {
+        where: { isActive: true },
+        include: { paymentMethod: true },
+        orderBy: { createdAt: "asc" },
+      },
     },
   });
   if (!booking) return null;

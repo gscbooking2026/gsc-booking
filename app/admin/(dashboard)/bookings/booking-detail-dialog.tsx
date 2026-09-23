@@ -5,7 +5,6 @@ import useSWR from "swr";
 import { includes, map, sortBy } from "lodash-es";
 import { toast } from "sonner";
 import { Pencil } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,6 +34,7 @@ import {
 } from "@/lib/time";
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
+import { BookingStatusBadge } from "../_components/booking-status-badge";
 
 type BookingDetail = {
   id: string;
@@ -82,15 +82,6 @@ type BookingDetail = {
     balanceAfter: string;
     createdAt: string | null;
   }[];
-};
-
-const STATUS_STYLES: Record<string, string> = {
-  confirmed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
-  completed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
-  pending: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",
-  cancelled: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
-  expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
-  failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
 };
 
 export function BookingDetailDialog({
@@ -153,11 +144,7 @@ export function BookingDetailDialog({
             <DialogTitle className="text-[15px]">
               {booking ? booking.no : "Booking"}
             </DialogTitle>
-            {booking ? (
-              <Badge className={STATUS_STYLES[booking.status] ?? ""}>
-                {formatEnum(booking.status)}
-              </Badge>
-            ) : null}
+            {booking ? <BookingStatusBadge status={booking.status} /> : null}
           </div>
           <DialogDescription className="text-[12.5px]">
             {booking

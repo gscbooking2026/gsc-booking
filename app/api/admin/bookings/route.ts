@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { BookingError, createWalkInBooking, listBookings, walkInBookingInputSchema } from "@/lib/core/bookings";
+import {
+  BookingError,
+  WALKIN_CREDIT_METHOD_CODE,
+  createWalkInBooking,
+  listBookings,
+  walkInBookingInputSchema,
+} from "@/lib/core/bookings";
 import { parseIdParam } from "@/lib/params";
 
 export async function GET(req: NextRequest) {
@@ -37,7 +43,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const booking = await createWalkInBooking(parsed.data, BigInt(session.userId));
+    // Choosing Credit at the counter is what opts this booking into spending
+    // the customer's balance — the option is derived from the recorded method
+    // rather than accepted as a separate flag, so the two can never disagree
+    // about whether a booking marked `credits` actually debited any.
+    const booking = await createWalkInBooking(parsed.data, BigInt(session.userId), {
+      counterSplitWithCredit: parsed.data.paymentMethod === WALKIN_CREDIT_METHOD_CODE,
+    });
     return NextResponse.json({ booking }, { status: 201 });
   } catch (e) {
     if (e instanceof BookingError) {

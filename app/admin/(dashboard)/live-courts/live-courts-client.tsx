@@ -59,7 +59,6 @@ import { BrandLoader } from "../_components/brand-loader";
 import { RefreshBar } from "../_components/refresh-bar";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { useConfirmClose } from "../_components/confirm-close";
-import { BookingDetailDialog } from "../bookings/booking-detail-dialog";
 import { BookingFeedRail } from "./booking-feed-rail";
 import {
   type Branch,
@@ -197,7 +196,6 @@ export function LiveCourtsClient() {
     courtId: string;
     hours: string[];
   } | null>(null);
-  const [detailBookingId, setDetailBookingId] = useState<string | null>(null);
   const [editBookingId, setEditBookingId] = useState<string | null>(null);
   // Booking selection is a single start slot (duration lives in the walk-in
   // drawer), but a maintenance block still needs to cover a whole evening in one
@@ -542,9 +540,9 @@ export function LiveCourtsClient() {
 
   function handleSlotClick(court: CourtSnapshot, slot: SlotHour) {
     // Opening a booking comes first and is never gated: an hour that has passed, or a
-    // court since taken out of service, doesn't make its booking any less viewable.
+    // court since taken out of service, doesn't make its booking any less editable.
     if (slot.booking) {
-      setDetailBookingId(slot.booking.id);
+      setEditBookingId(slot.booking.id);
       return;
     }
 
@@ -859,7 +857,7 @@ export function LiveCourtsClient() {
           <BookingFeedRail
             bookings={feedBookings}
             now={now}
-            onOpenBooking={setDetailBookingId}
+            onOpenBooking={setEditBookingId}
           />
         </aside>
       </div>
@@ -950,22 +948,16 @@ export function LiveCourtsClient() {
       />
 
       {/* Editing an existing booking is the same drawer in its edit mode — kept
-          separate from the walk-in one above so neither re-seeds the other. */}
+          separate from the walk-in one above so neither re-seeds the other.
+          Every way into an existing booking from this board (a booked cell, a
+          row in the feed rail) lands here rather than on a read-only dialog:
+          staff open a booking to change it, and the extra step to get from
+          viewing to editing was the whole of what that dialog added. */}
       <WalkInDrawer
         open={!!editBookingId}
         onOpenChange={(open) => !open && setEditBookingId(null)}
         onSaved={mutate}
         editBookingId={editBookingId}
-      />
-
-      <BookingDetailDialog
-        bookingId={detailBookingId}
-        onOpenChange={(open) => !open && setDetailBookingId(null)}
-        onEdit={(id) => {
-          setDetailBookingId(null);
-          setEditBookingId(id);
-        }}
-        onCancelled={mutate}
       />
 
       {/* Same full-screen splash the route-level loading.tsx shows, reused for the

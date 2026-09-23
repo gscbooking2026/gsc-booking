@@ -1,0 +1,89 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+// Same mocked-boundary shape as app/api/customer/bookings/route.test.ts: the
+// one write boundary (createWalkInBooking) is stood in for, while BookingError
+// and the real walkInBookingInputSchema come through importOriginal so the
+// route's actual validation and error mapping are exercised rather than faked.
+const { requireApiPermissionMock, createWalkInBookingMock } = vi.hoisted(() => ({
+  requireApiPermissionMock: vi.fn(),
+  createWalkInBookingMock: vi.fn(),
+}));
+
+// lib/core/bookings.ts pulls in the real Prisma client at module scope.
+// Mocking it also removes the BigInt.prototype.toJSON patch that module
+// installs, so the stub booking below carries plain ids — what this file
+// asserts is the wiring into createWalkInBooking, not response serialisation.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+vi.mock("@/lib/auth/admin-auth", () => ({
+  requireApiPermission: requireApiPermissionMock,
+}));
+
+vi.mock("@/lib/core/bookings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/core/bookings")>();
+  return { ...actual, createWalkInBooking: createWalkInBookingMock };
+});
+
+const { POST } = await import("./route");
+
+function body(overrides: Record<string, unknown> = {}) {
+  return {
+    courtId: "1",
+    date: "2026-09-20",
+    hours: ["18:00"],
+    pricingMode: "full_court",
+    peopleCount: 1,
+    customerId: "7",
+    ...overrides,
+  };
+}
+
+function post(payload: Record<string, unknown>) {
+  return POST(
+    new NextRequest("http://localhost/api/admin/bookings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  );
+}
+
+describe("POST /api/admin/bookings — how the counter settled the booking", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requireApiPermissionMock.mockResolvedValue({ session: { userId: "3" } });
+    createWalkInBookingMock.mockResolvedValue({ id: "1", no: "GSC-0001" });
+  });
+
+  it("spends the customer's credit when staff chose Credit", async () => {
+    await post(body({ paymentMethod: "credits", remainderPaymentMethod: "cash" }));
+
+    expect(createWalkInBookingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethod: "credits" }),
+      BigInt(3),
+      { counterSplitWithCredit: true },
+    );
+  });
+
+  it("spends no credit for a cash booking", async () => {
+    // The guard that keeps every ordinary walk-in exactly as it was: a cash or
+    // KHQR booking must not reach the balance at all.
+    await post(body({ paymentMethod: "cash" }));
+
+    const options = createWalkInBookingMock.mock.calls[0][2];
+    expect(options?.counterSplitWithCredit).toBeFalsy();
+  });
+
+  it("passes the promo code through for the write path to re-judge", async () => {
+    await post(body({ redeemCode: "weekend20" }));
+
+    expect(createWalkInBookingMock).toHaveBeenCalledWith(
+      // Upper-cased by the shared schema, not by the drawer — a code typed in
+      // lower case at the counter has to match one typed in upper case in the
+      // Mini App.
+      expect.objectContaining({ redeemCode: "WEEKEND20" }),
+      BigInt(3),
+      expect.anything(),
+    );
+  });
+});

@@ -73,9 +73,9 @@ export function BookingFeedRail({
 }: {
   bookings: FeedBooking[];
   now: Date;
-  /** Opens the shared booking detail dialog — the same one the grid's booked
-   *  cells and the Bookings list use, so the rail is a way into the record
-   *  rather than a dead-end summary of it. */
+  /** Opens the booking in the edit drawer — the same place the grid's booked
+   *  cells go, so the rail is a way into the record rather than a dead-end
+   *  summary of it. */
   onOpenBooking: (bookingId: string) => void;
 }) {
   const newBookings = useMemo(
@@ -184,8 +184,8 @@ function NewBookingRow({
             <button
               type="button"
               onClick={() => onOpenBooking(booking.id)}
-              title={`View ${booking.no}`}
-              aria-label={`View ${booking.no}`}
+              title={`Edit ${booking.no}`}
+              aria-label={`Edit ${booking.no}`}
               className="cursor-pointer font-semibold text-brand-blue underline hover:underline"
             >
               {booking.no}
