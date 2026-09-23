@@ -151,6 +151,9 @@ type EditableBooking = {
   // than re-running the coupon (see `updateBooking`), so the drawer has to
   // apply the same number or its total disagrees with what gets saved.
   discountTotal: string;
+  // The saved total, before this edit — what "Pay more"/"Refund" is measured
+  // against when staff change the session.
+  total: string;
   coupon: { redeemCode: string } | null;
   customer: Customer;
   // Money already taken against this booking, read-only here — an edit never
@@ -547,13 +550,20 @@ export function WalkInDrawer({
   const creditUsed = roundToCents(
     Math.max(-sumBy(creditLogs, (l) => Number(l.amount)), 0),
   );
+  /** An edit's price before and after: how much the change in session moves
+   *  the total. Positive is extra to collect, negative is owed back. Measured
+   *  on the total, not the amount after credit, so a cheaper session refunds
+   *  the whole drop even when part of the booking was paid with credit. */
+  const originalTotal = Number(editBooking?.total ?? total);
+  const priceChange = editBookingId ? roundToCents(total - originalTotal) : 0;
   /** The one number the summary ends on: the booking's total less the credit
    *  that pays for part of it — i.e. what the customer pays in money. A new
-   *  booking takes off the credit being applied now, an edit the credit it
-   *  was already paid with; never below zero. */
+   *  booking takes off the credit being applied now. An edit keeps the amount
+   *  as it was BEFORE the change, and shows the difference on its own line
+   *  (`priceChange`), so staff see both what was agreed and what is new. */
   const amountToPay = !editBookingId
     ? dueAtCounter
-    : roundToCents(Math.max(total - creditUsed, 0));
+    : roundToCents(Math.max(originalTotal - creditUsed, 0));
   /** Staff must say which drawer the remainder went into before it can be
    *  attributed to one — see the matching 422 in `createWalkInBooking`. The
    *  method group is that choice whenever credit is applied. */
@@ -1572,9 +1582,10 @@ export function WalkInDrawer({
                         </div>
                       </div>
                     ) : null}
-                    {/* Same shape as a new booking: the price, the credit
-                        taken off it, and Booking Amount below as the rest. */}
-                    {hasSettlementHistory && creditUsed > 0 ? (
+                    {/* Same shape as a new booking: the (edited) price and the
+                        credit taken off it. Booking Amount and Pay more below
+                        then add back up to what is left of it. */}
+                    {editBookingId && (creditUsed > 0 || priceChange !== 0) ? (
                       <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
                         <div className="flex items-center justify-between text-[#6B685F]">
                           <span>Total</span>
@@ -1582,12 +1593,14 @@ export function WalkInDrawer({
                             {formatCurrency(total)}
                           </span>
                         </div>
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Credit applied</span>
-                          <span className="tabular-nums">
-                            -{formatCurrency(Math.min(creditUsed, total))}
-                          </span>
-                        </div>
+                        {creditUsed > 0 ? (
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span>Credit applied</span>
+                            <span className="tabular-nums">
+                              -{formatCurrency(creditUsed)}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     {payingWithCredit ? (
@@ -1617,6 +1630,24 @@ export function WalkInDrawer({
                         {formatCurrency(amountToPay)}
                       </span>
                     </div>
+                    {/* An edit that moved the price: the original amount stays
+                        above, and the difference is the one thing to act on.
+                        Saving doesn't collect or refund it — it tells staff. */}
+                    {priceChange > 0 ? (
+                      <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#C0362C]">
+                        <span>Pay more</span>
+                        <span className="tabular-nums">
+                          {formatCurrency(priceChange)}
+                        </span>
+                      </div>
+                    ) : priceChange < 0 ? (
+                      <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#1E3FBF]">
+                        <span>Refund to customer</span>
+                        <span className="tabular-nums">
+                          {formatCurrency(-priceChange)}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
                 ) : (
                   // The total is the last thing staff check before saving, so the
