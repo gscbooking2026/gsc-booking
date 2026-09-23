@@ -12,6 +12,7 @@ const {
   courtSlotDb,
   courtSlotBlockDb,
   bookingFindFirstMock,
+  bookingFindUniqueMock,
   customerDb,
   paymentMethodDb,
   transactionMock,
@@ -30,6 +31,9 @@ const {
   const courtSlotDb = { findFirst: vi.fn() };
   const courtSlotBlockDb = { findFirst: vi.fn() };
   const bookingFindFirstMock = vi.fn();
+  // updateBooking reads the booking it is about to rebuild before opening its
+  // transaction — the existing discount and status come from here.
+  const bookingFindUniqueMock = vi.fn();
   // Top-level customer mock — distinct from `txCustomer` below, which only
   // answers reads made inside `$transaction`. `quoteCustomerBooking` reads
   // the customer's balance outside any transaction, so it needs this one.
@@ -38,7 +42,12 @@ const {
   // The walk-in counter method is resolved OUTSIDE the booking transaction
   // (it's configuration, not contended state), so it needs its own stand-in.
   const paymentMethodDb = { findUnique: vi.fn() };
-  const txBooking = { create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
+  const txBooking = {
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    findUniqueOrThrow: vi.fn(),
+  };
   const txCustomer = { findUniqueOrThrow: vi.fn() };
   const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
   const txPayment = { findFirst: vi.fn() };
@@ -65,6 +74,7 @@ const {
     courtSlotDb,
     courtSlotBlockDb,
     bookingFindFirstMock,
+    bookingFindUniqueMock,
     customerDb,
     paymentMethodDb,
     transactionMock,
@@ -86,7 +96,7 @@ vi.mock("@/lib/prisma", () => ({
     court: courtDb,
     courtSlot: courtSlotDb,
     courtSlotBlock: courtSlotBlockDb,
-    booking: { findFirst: bookingFindFirstMock },
+    booking: { findFirst: bookingFindFirstMock, findUnique: bookingFindUniqueMock },
     customer: customerDb,
     paymentMethod: paymentMethodDb,
     $transaction: transactionMock,
@@ -123,11 +133,14 @@ vi.mock("@/lib/core/coupons", () => couponsMocks);
 const {
   createCustomerBooking,
   createWalkInBooking,
+  updateBooking,
   cancelBooking,
   quoteCustomerBooking,
+  quoteWalkInBooking,
   BOOKING_HOLD_MINUTES,
 } = await import("./bookings");
 const { InsufficientCreditError } = await import("./customers");
+const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
 
 function resetMocks() {
   vi.clearAllMocks();
@@ -166,6 +179,19 @@ function resetMocks() {
   });
   courtSlotBlockDb.findFirst.mockResolvedValue(null);
   bookingFindFirstMock.mockResolvedValue(null);
+  // A plain confirmed booking with no discount already granted — the edit tests
+  // that care about either override it.
+  bookingFindUniqueMock.mockResolvedValue({
+    id: BigInt(101),
+    status: "confirmed",
+    discountTotal: 0,
+  });
+  txBooking.update.mockResolvedValue({
+    id: BigInt(101),
+    bookingSlots: [],
+    customer: { id: BigInt(7) },
+    court: { branch: {} },
+  });
   // creditBalance: 0 so splitPayment (now read for every holdForPayment
   // booking, not just the credits-waterfall tests) never sees `undefined` and
   // produces NaN — individual credits-waterfall tests override this balance.
@@ -180,10 +206,18 @@ function resetMocks() {
   );
   // Two distinct payment-method rows, resolved by the `code` each lookup asks
   // for — mirrors the real idempotent-upsert seed rows.
+  // Three distinct rows, not two: a counter split writes its bank half on the
+  // method staff actually chose, so `cash` has to be distinguishable from
+  // `khqr` or an allocation landing on the wrong one would still pass.
   txPaymentMethod.findUniqueOrThrow.mockImplementation(
     ({ where }: { where: { code: string } }) =>
       Promise.resolve({
-        id: where.code === "credits" ? BigInt(900) : BigInt(901),
+        id:
+          where.code === "credits"
+            ? BigInt(900)
+            : where.code === "khqr"
+              ? BigInt(901)
+              : BigInt(902),
         code: where.code,
       }),
   );
@@ -778,5 +812,327 @@ describe("quoteCustomerBooking — the credits waterfall", () => {
     expect(quote.total).toBe(15);
     expect(quote.creditApplied).toBe(15);
     expect(quote.bankDue).toBe(0);
+  });
+});
+
+/* Paying a walk-in with the customer's credit balance at the counter.
+ *
+ * Deliberately a DIFFERENT option from `debitCreditFromCustomer`: that one
+ * means "credit pays the entire total, or the balance guard refuses the
+ * booking", which is what the Mini App's credits path relies on. A counter
+ * split means "credit pays what it can, staff collect the rest in person" —
+ * folding the two together would let a Mini App customer confirm a booking
+ * their balance only half covers. */
+describe("createWalkInBooking — paying at the counter with credit", () => {
+  beforeEach(() => {
+    resetMocks();
+    // 48/hr so INPUT's single half-hour block prices to a $24 subtotal — the
+    // number every comment below is written against.
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      holidayFullCourtRate: 48,
+      holidayPerPersonRate: 5,
+    });
+  });
+
+  function walkIn(over: Record<string, unknown> = {}) {
+    return {
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+      paymentMethod: "credits" as const,
+      ...over,
+    };
+  }
+
+  it("debits only what the balance covers and leaves the rest for the counter", async () => {
+    // balance 15, total 24
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    const booking = await createWalkInBooking(
+      walkIn({ remainderPaymentMethod: "cash" }),
+      BigInt(3),
+      { counterSplitWithCredit: true },
+    );
+
+    expect(booking.creditApplied).toBe(15);
+    expect(booking.bankDue).toBe(9);
+    // The debit is for the credit half only. Debiting `total` here would
+    // overdraw — or, with the balance guard, refuse a booking staff are about
+    // to collect the remainder for in cash.
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      15,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
+  });
+
+  it("confirms the booking rather than holding a court for a payment already taken", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    await createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
+      counterSplitWithCredit: true,
+    });
+
+    const data = txBooking.create.mock.calls[0][0].data;
+    expect(data.status).toBe("confirmed");
+    expect(data.holdExpiresAt).toBeNull();
+  });
+
+  it("writes the bank half on the counter method staff chose, both halves already settled", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    await createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
+      counterSplitWithCredit: true,
+    });
+
+    const written = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
+    expect(written).toHaveLength(2);
+    // credits -> 900, cash -> 902 (see resetMocks). Pinned to the rows rather
+    // than to a sorted list of amounts, so a bank amount landing on the credit
+    // row can't pass. `confirmed`, not `pending`: unlike an ABA split, both
+    // halves are in hand the moment staff save.
+    expect(written).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          paymentMethodId: BigInt(900),
+          amount: 15,
+          status: "confirmed",
+          isActive: true,
+        }),
+        expect.objectContaining({
+          paymentMethodId: BigInt(902),
+          amount: 9,
+          status: "confirmed",
+          isActive: true,
+        }),
+      ]),
+    );
+  });
+
+  it("writes no allocations when the balance covers the whole booking", async () => {
+    // balance 40, total 24 — nothing is left for the counter, so there is no
+    // split to record. The CreditHistoryLog debit is the whole story.
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
+
+    const booking = await createWalkInBooking(walkIn(), BigInt(3), {
+      counterSplitWithCredit: true,
+    });
+
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+    expect(booking.creditApplied).toBe(24);
+    expect(booking.bankDue).toBe(0);
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      24,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
+  });
+
+  it("refuses a 422 when the customer has no credit at all", async () => {
+    // Credit that contributes nothing is not a payment method — saving this
+    // would record a `credits` booking with a $0 credit allocation and the
+    // entire total quietly owed at the desk.
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 0 });
+
+    await expect(
+      createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
+        counterSplitWithCredit: true,
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("refuses a 422 when a remainder is due but staff chose no method for it", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+
+    await expect(
+      createWalkInBooking(walkIn(), BigInt(3), { counterSplitWithCredit: true }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("refuses the shared walk-in placeholder customer", async () => {
+    // The seeded placeholder stands in for every anonymous guest, so its
+    // balance belongs to nobody. Spending it would let one guest's top-up pay
+    // for the next guest's court, with no ledger anyone could dispute.
+    txCustomer.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(1),
+      uuid: WALKIN_CUSTOMER_UUID,
+      creditBalance: 100,
+    });
+
+    await expect(
+      createWalkInBooking(
+        walkIn({ customerId: "1", remainderPaymentMethod: "cash" }),
+        BigInt(3),
+        { counterSplitWithCredit: true },
+      ),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves the whole-total meaning of debitCreditFromCustomer alone", async () => {
+    // The Mini App's guarantee: `debitCreditFromCustomer` still debits the
+    // FULL total, so a balance that doesn't cover it is refused by the guard
+    // rather than silently half-paying the booking. If this ever starts
+    // debiting only `creditApplied`, a customer confirms a court they part-paid.
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 1 });
+
+    await createWalkInBooking(walkIn({ paymentMethod: null }), BigInt(3), {
+      debitCreditFromCustomer: true,
+    });
+
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      24,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("updateBooking — a credit booking keeps its method", () => {
+  beforeEach(resetMocks);
+
+  it("records credits as the method without debiting anything", async () => {
+    // Editing a booking never re-settles it (`updateBooking` leaves collected
+    // money alone by design). Before `credits` was accepted here, re-saving a
+    // credit booking from the drawer wrote paymentMethodId: null and lost the
+    // record of how it was paid.
+    await updateBooking(
+      BigInt(101),
+      {
+        ...INPUT,
+        customerId: "7",
+        internalNote: null,
+        paymentMethod: "credits" as const,
+      },
+      BigInt(3),
+    );
+
+    expect(paymentMethodDb.findUnique).toHaveBeenCalledWith({ where: { code: "credits" } });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+});
+
+/* The admin-side twin of quoteCustomerBooking, behind the walk-in drawer's
+ * promo APPLY button. Same rate card and the same coupon rules — the only
+ * differences are the ones the two surfaces genuinely have: staff name the
+ * customer and may override the rate tier. */
+describe("quoteWalkInBooking — the promo preview behind the drawer's APPLY", () => {
+  beforeEach(() => {
+    resetMocks();
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      // Distinct from the weekday rate, so a quote that silently ignored the
+      // staff's tier override would price at 24 instead of 30 and fail below.
+      holidayFullCourtRate: 60,
+      holidayPerPersonRate: 9,
+    });
+  });
+
+  it("prices the selection at the rate tier staff chose", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+
+    const quote = await quoteWalkInBooking({
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+      rateTier: "holiday" as const,
+    });
+
+    expect(quote.subTotal).toBe(30);
+    expect(quote.total).toBe(30);
+    expect(quote.discount).toBe(0);
+    expect(quote.coupon).toBeNull();
+  });
+
+  it("reports how much of the total the customer's credit would cover", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
+
+    const quote = await quoteWalkInBooking({
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+    });
+
+    expect(quote.creditApplied).toBe(10);
+    expect(quote.bankDue).toBe(14);
+  });
+
+  it("splits against the discounted total, not the subtotal, when a code applies", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
+    couponsMocks.validateCouponForBooking.mockResolvedValue({
+      ok: true,
+      discount: 4,
+      redeemCode: "WEEKEND20",
+      name: "Weekend 20%",
+      discountType: "fixed",
+      discountValue: 4,
+    });
+
+    const quote = await quoteWalkInBooking({
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+      redeemCode: "WEEKEND20",
+    });
+
+    expect(quote.total).toBe(20);
+    expect(quote.creditApplied).toBe(10);
+    // 10 against the $20 discounted total, not the $24 subtotal.
+    expect(quote.bankDue).toBe(10);
+  });
+
+  it("refuses a 422 carrying the reason when the code doesn't apply", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+    couponsMocks.validateCouponForBooking.mockResolvedValue({
+      ok: false,
+      reason: "That code has expired.",
+    });
+
+    await expect(
+      quoteWalkInBooking({
+        ...INPUT,
+        customerId: "7",
+        internalNote: null,
+        redeemCode: "OLD",
+      }),
+    ).rejects.toMatchObject({ status: 422, message: "That code has expired." });
+  });
+
+  it("judges the code against the customer staff picked, not the signed-in user", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+    couponsMocks.validateCouponForBooking.mockResolvedValue({
+      ok: true,
+      discount: 4,
+      redeemCode: "WEEKEND20",
+      name: "Weekend 20%",
+      discountType: "fixed",
+      discountValue: 4,
+    });
+
+    await quoteWalkInBooking({
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+      redeemCode: "WEEKEND20",
+    });
+
+    // `usePerUser` is counted per customer, so quoting against anyone else
+    // would show staff a discount the save then refuses.
+    expect(couponsMocks.validateCouponForBooking).toHaveBeenCalledWith(
+      expect.objectContaining({ customerId: BigInt(7) }),
+    );
   });
 });
