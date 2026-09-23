@@ -233,11 +233,61 @@ export function paywayConfig(): PaywayConfig {
   return config as PaywayConfig;
 }
 
-/** Posts a field record as multipart form-data and parses the JSON reply. */
+/** Whether a URL is an https page on PayWay's own domain. Checked as
+ *  `host === domain || host.endsWith("." + domain)`, never a bare substring,
+ *  which `payway.com.kh.evil.com` would satisfy. */
+function isPaywayPage(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase();
+  return (
+    url.protocol === "https:" &&
+    (host === "payway.com.kh" || host.endsWith(".payway.com.kh"))
+  );
+}
+
+/**
+ * The reply PayWay packs into its checkout page's URL: the last path segment
+ * of `/checkout/<segment>` is base64 JSON holding the same fields the JSON API
+ * sends (`status`, `qr_string`, …). Best-effort — PayWay's page format isn't
+ * a documented contract, so anything unreadable yields an empty record and
+ * the caller still has the URL itself.
+ */
+function decodeCheckoutPayload(pageUrl: string): Record<string, unknown> {
+  try {
+    const segment = new URL(pageUrl).pathname.split("/").filter(Boolean).pop();
+    if (!segment) return {};
+    const json = Buffer.from(decodeURIComponent(segment), "base64").toString(
+      "utf8",
+    );
+    const parsed: unknown = JSON.parse(json);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Posts a field record as multipart form-data and parses the JSON reply.
+ *
+ * `acceptCheckoutRedirect` is for `purchase` only: with `abapay_khqr` PayWay
+ * answers by redirecting to its hosted checkout page instead of sending JSON,
+ * and `fetch` follows it. That page — `res.url` — is the checkout to hand the
+ * customer, returned as `checkout_qr_url` alongside whatever reply its URL
+ * carries. Refused unless it landed on an https PayWay page, so a redirect
+ * elsewhere still fails like any other non-JSON answer.
+ */
 async function postForm(
   path: string,
   fields: Record<string, string>,
   baseUrl: string,
+  { acceptCheckoutRedirect = false }: { acceptCheckoutRedirect?: boolean } = {},
 ) {
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
@@ -250,9 +300,24 @@ async function postForm(
 
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", body: form });
+    res = await fetch(url, {
+      method: "POST",
+      body: form,
+    });
   } catch {
     throw new PaywayError(`PayWay ${path} was unreachable`, "transport");
+  }
+
+  if (
+    acceptCheckoutRedirect &&
+    res.ok &&
+    res.redirected &&
+    isPaywayPage(res.url)
+  ) {
+    // The page's HTML is never read — release it rather than leave the
+    // connection holding an unconsumed body.
+    await res.body?.cancel().catch(() => {});
+    return { ...decodeCheckoutPayload(res.url), checkout_qr_url: res.url };
   }
 
   const text = await res.text();
@@ -334,7 +399,7 @@ export async function createTransaction(
     tran_id: input.tranId,
     amount: input.amount.toFixed(2),
     // payment_option: input.paymentOption,
-    payment_option: input.paymentOption,
+    payment_option: "abapay_khqr",
     // PayWay expects the push-back URL base64-encoded.
     return_url: Buffer.from(config.returnUrl).toString("base64"),
     cancel_url: input.cancelUrl,
@@ -358,7 +423,9 @@ export async function createTransaction(
     config.apiKey,
   );
 
-  const body = await postForm("purchase", fields, config.baseUrl);
+  const body = await postForm("purchase", fields, config.baseUrl, {
+    acceptCheckoutRedirect: true,
+  });
   const status = (body.status ?? {}) as { code?: string; message?: string };
 
   if (status.code && status.code !== "00" && status.code !== "0") {

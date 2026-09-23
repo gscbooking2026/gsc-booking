@@ -245,6 +245,105 @@ describe("PaywayError.definitive — set only at the source of an actual ABA rej
   });
 });
 
+describe("createTransaction — PayWay answering with a redirect to its checkout page", () => {
+  // With `payment_option: "abapay_khqr"` PayWay doesn't answer `purchase`
+  // with JSON: it 302s to its hosted checkout page, `fetch` follows it, and
+  // the final `res.url` is that page. Its last path segment is base64 JSON
+  // carrying the same reply the JSON API would have sent.
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  const input: CreateTransactionInput = {
+    tranId: "GSC-260923-EU9SJ54W",
+    amount: 18,
+    paymentOption: "abapay_khqr",
+    continueSuccessUrl: "https://example.com/continue?tranId=GSC-1",
+    cancelUrl: "https://example.com/continue?tranId=GSC-1&cancelled=1",
+    lifetimeMinutes: 5,
+  };
+
+  function checkoutUrl(payload: unknown) {
+    const encoded = Buffer.from(JSON.stringify(payload)).toString("base64");
+    return `https://checkout-sandbox.payway.com.kh/checkout/${encoded}`;
+  }
+
+  function stubRedirect(url: string) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        status: 200,
+        ok: true,
+        redirected: true,
+        url,
+        text: () => Promise.resolve("<!doctype html><html>checkout</html>"),
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("returns the page it landed on as the checkout URL, with the reply decoded from it", async () => {
+    const url = checkoutUrl({
+      qr_string: "000201010212",
+      status: { code: "00", message: "Success!", tran_id: input.tranId },
+    });
+    stubRedirect(url);
+
+    const result = await createTransaction(input);
+
+    expect(result.checkoutQrUrl).toBe(url);
+    expect(result.qrString).toBe("000201010212");
+    expect(result.statusCode).toBe("00");
+    expect(result.message).toBe("Success!");
+  });
+
+  it("still returns the checkout URL when the page's payload can't be decoded", async () => {
+    const url = "https://checkout-sandbox.payway.com.kh/checkout/not-base64-json";
+    stubRedirect(url);
+
+    const result = await createTransaction(input);
+
+    expect(result.checkoutQrUrl).toBe(url);
+    expect(result.qrString).toBeUndefined();
+  });
+
+  it("treats a non-OK status inside the payload as ABA's definitive rejection", async () => {
+    stubRedirect(checkoutUrl({ status: { code: "1", message: "Rejected" } }));
+
+    const caught = await createTransaction(input).catch((e) => e);
+
+    expect(caught).toBeInstanceOf(PaywayError);
+    expect((caught as PaywayError).definitive).toBe(true);
+  });
+
+  it("refuses a redirect that lands anywhere but an https PayWay page", async () => {
+    for (const url of [
+      "https://evil.example.com/checkout/x",
+      "http://checkout-sandbox.payway.com.kh/checkout/x",
+      "https://payway.com.kh.evil.com/checkout/x",
+    ]) {
+      stubRedirect(url);
+
+      const caught = await createTransaction(input).catch((e) => e);
+
+      expect(caught, url).toBeInstanceOf(PaywayError);
+      expect((caught as PaywayError).definitive, url).toBe(false);
+    }
+  });
+});
+
 describe("checkTransaction — the reported amount", () => {
   const envVars = {
     ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
