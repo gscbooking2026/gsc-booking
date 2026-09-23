@@ -120,23 +120,21 @@ scripted navigation, `window.open`, and a tapped anchor were each tried
 on-device and none launched the app), `window.parent` is itself, nothing is
 listening, and their "open the app" button does nothing at all.
 
-**`/pay/open` is that hand-off, built by us.** It looks up the `tranId` on the
-Payment row and, once it confirms the payment is still `pending`, fires ABA's
-own deeplink as a top-level navigation — the one context where the OS
-"…wants to open…" prompt actually raises. The URL form isn't the same on
-every platform: Android gets an `intent://` wrapper naming the package and a
-Play Store `browser_fallback_url` (Chrome won't hop to an unrecognised custom
-scheme otherwise, and PayWay's own bundle builds this exact form for
-Android), everywhere else gets the bare `abamobilebank://` URL. Underneath the
-automatic attempt sits a tapped "Open ABA app" link doing the same thing, for
-browsers that only honour a scheme the customer taps, and a "Pay with QR
-instead" link to PayWay's own checkout page as the fallback for anyone the
-deeplink can't reach at all — a desktop browser with no ABA app installed,
-principally. `/pay/open` is unauthenticated by necessity (the browser it
-opens in carries no Telegram init data), so the `tranId` is the capability; it
-refuses a payment that is no longer `pending`, and refuses to redirect
-anywhere but a `payway.com.kh` checkout URL or an `abamobilebank://` deeplink
-it read off that same row.
+**`/pay/open` sends the customer straight to PayWay's checkout page.** It
+looks up the `tranId` on the Payment row and, once it confirms the payment is
+still `pending`, 302-redirects to the stored `abaCheckoutUrl`; the customer
+pays on PayWay's own page (its QR, and whatever else it offers). There is no
+page of ours in between: an earlier "Opening the ABA app… / Open ABA app"
+interstitial that fired ABA's deeplink itself (an `intent://` wrapper on
+Android, the bare `abamobilebank://` URL elsewhere) was retired on
+2026-09-23. The trade-off, per the paragraph above: from PayWay's standalone
+page the customer may not be able to jump into the ABA app, and pays by QR
+instead. `aba_deeplink` is still written at checkout creation, so the
+interstitial can return without a migration. `/pay/open` is unauthenticated
+by necessity (the browser it opens in carries no Telegram init data), so the
+`tranId` is the capability; it refuses a payment that is no longer `pending`,
+and refuses to redirect anywhere but an https `payway.com.kh` checkout URL
+read off that same row.
 
 **Meanwhile, back in the Mini App, this screen shows a centered circular
 spinner,** an Anton headline with gradient on the key word ("CONFIRMING YOUR
