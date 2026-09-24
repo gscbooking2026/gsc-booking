@@ -37,13 +37,17 @@ export async function GET() {
   return NextResponse.json({
     bookings: map(bookings, (booking) => {
       const startsAt = booking.bookingSlots[0]
-        ? bookingSlotStartsAt(booking.bookingSlots[0].slotDate, booking.bookingSlots[0].hour)
+        ? bookingSlotStartsAt(
+            booking.bookingSlots[0].slotDate,
+            booking.bookingSlots[0].hour,
+          )
         : null;
       // Same rule cancelCustomerBooking enforces — computed here too so the
       // list view can grey out Modify/Cancel before a customer taps and gets
       // refused, rather than only finding out from the error.
       const locked = startsAt
-        ? startsAt.getTime() - now < CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
+        ? startsAt.getTime() - now <
+          CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
         : false;
 
       return {
@@ -67,9 +71,14 @@ export async function POST(req: NextRequest) {
   const { error, session } = await requireCustomer();
   if (error) return error;
 
-  const parsed = createBookingSchema.safeParse(await req.json().catch(() => null));
+  const parsed = createBookingSchema.safeParse(
+    await req.json().catch(() => null),
+  );
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
   }
 
   const { paymentOption, ...bookingInput } = parsed.data;
@@ -82,7 +91,10 @@ export async function POST(req: NextRequest) {
   try {
     await expireStaleBookingHolds();
   } catch (e) {
-    console.error("[bookings] expireStaleBookingHolds failed opportunistically", e);
+    console.error(
+      "[bookings] expireStaleBookingHolds failed opportunistically",
+      e,
+    );
   }
 
   try {
@@ -90,9 +102,13 @@ export async function POST(req: NextRequest) {
     // remains to the bank — inside the booking transaction; the balance it
     // reads is server-side, so the branch below keys on `booking.bankDue`,
     // never on anything the client sent.
-    const booking = await createCustomerBooking(bookingInput, BigInt(session.customerId), {
-      paymentMethod: "aba",
-    });
+    const booking = await createCustomerBooking(
+      bookingInput,
+      BigInt(session.customerId),
+      {
+        paymentMethod: "aba",
+      },
+    );
 
     // I5, generalised: a booking the waterfall fully covered from promo and
     // credits comes back with `bankDue === 0` (and already `confirmed`, no
@@ -104,7 +120,10 @@ export async function POST(req: NextRequest) {
     if (booking.bankDue > 0) {
       const payment = await createBookingPayment(
         booking,
-        { paymentOption: paymentOption ?? "abapay_khqr_deeplink", amount: booking.bankDue },
+        {
+          paymentOption: paymentOption ?? "abapay_khqr",
+          amount: booking.bankDue,
+        },
         BigInt(session.customerId),
       );
       return NextResponse.json(

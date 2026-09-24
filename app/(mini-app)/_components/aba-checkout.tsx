@@ -28,7 +28,7 @@ import { haptic, openExternal } from "../_lib/telegram";
  * through to the ABA app, everything else scans the QR drawn from the same
  * response.
  */
-export const ABA_PAYMENT_OPTION = "abapay_khqr_deeplink" as const;
+export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
 
 /**
  * The https URL that leads out of the Mini App to ABA's checkout.

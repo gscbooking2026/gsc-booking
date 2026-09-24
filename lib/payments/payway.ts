@@ -398,8 +398,7 @@ export async function createTransaction(
     merchant_id: config.merchantId,
     tran_id: input.tranId,
     amount: input.amount.toFixed(2),
-    // payment_option: input.paymentOption,
-    payment_option: "abapay_khqr",
+    payment_option: input.paymentOption,
     // PayWay expects the push-back URL base64-encoded.
     return_url: Buffer.from(config.returnUrl).toString("base64"),
     cancel_url: input.cancelUrl,
@@ -426,6 +425,8 @@ export async function createTransaction(
   const body = await postForm("purchase", fields, config.baseUrl, {
     acceptCheckoutRedirect: true,
   });
+
+  console.log("body", body);
   const status = (body.status ?? {}) as { code?: string; message?: string };
 
   if (status.code && status.code !== "00" && status.code !== "0") {
