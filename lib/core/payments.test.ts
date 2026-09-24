@@ -130,8 +130,7 @@ const {
   expireStaleBookingHolds,
   listOpenBookingPaymentForCustomer,
   listOpenTopupForCustomer,
-  RESUMABLE_TOPUP_MAX_AGE_MINUTES,
-  TOPUP_LIFETIME_MINUTES,
+  RESUMABLE_TOPUP_GRACE_MS,
   settlePayment,
   RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES,
   BOOKING_PAYMENT_LIFETIME_MINUTES,
@@ -1389,12 +1388,13 @@ describe("listOpenTopupForCustomer — scoped to customerId", () => {
     });
   });
 
-  /* An `expired` top-up stays claimable (the customer may have paid at the
-   * last second), but offering it for resume with no age limit brought an
-   * unpaid, 26-minute-old top-up back as a forever-spinning card on every
-   * visit to My Bookings (on-device, 2026-09-24). Resume is a UI concern; a
-   * late payment still settles through the push-back webhook or staff. */
-  it("only resumes a top-up created within RESUMABLE_TOPUP_MAX_AGE_MINUTES", async () => {
+  /* Resume must stop exactly when the confirming card gives up: 60 s
+   * (EXPIRED_GRACE_MS) after the checkout expires. The first cut bounded it
+   * by age instead (10 min from creation), so after the card closed itself,
+   * leaving My Bookings and coming back resumed the same unpaid top-up and
+   * it spun again (on-device, 2026-09-24). Keyed on `expiresAt`, not status:
+   * a lapsed row may still read `pending` until the next expiry sweep. */
+  it("only resumes a top-up until RESUMABLE_TOPUP_GRACE_MS after it expires", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-24T09:25:00.000Z"));
     paymentDb.findFirst.mockResolvedValue(null);
@@ -1402,14 +1402,15 @@ describe("listOpenTopupForCustomer — scoped to customerId", () => {
     await listOpenTopupForCustomer(BigInt(7));
 
     const where = paymentDb.findFirst.mock.calls[0][0].where;
-    expect(where.createdAt).toEqual({
-      gte: new Date(Date.parse("2026-09-24T09:25:00.000Z") - RESUMABLE_TOPUP_MAX_AGE_MINUTES * 60_000),
+    expect(where.expiresAt).toEqual({
+      gte: new Date(Date.parse("2026-09-24T09:25:00.000Z") - RESUMABLE_TOPUP_GRACE_MS),
     });
+    expect(where.createdAt).toBeUndefined();
     vi.useRealTimers();
   });
 
-  it("allows the whole checkout lifetime plus a margin for a late confirmation", () => {
-    expect(RESUMABLE_TOPUP_MAX_AGE_MINUTES).toBeGreaterThan(TOPUP_LIFETIME_MINUTES);
-    expect(RESUMABLE_TOPUP_MAX_AGE_MINUTES).toBeLessThanOrEqual(15);
+  it("stops resuming at the same moment the confirming card gives up", async () => {
+    const { EXPIRED_GRACE_MS } = await import("@/app/(mini-app)/_lib/payment-poll");
+    expect(RESUMABLE_TOPUP_GRACE_MS).toBe(EXPIRED_GRACE_MS);
   });
 });
