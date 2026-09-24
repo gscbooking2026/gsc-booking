@@ -12,6 +12,7 @@ import {
 import { toast } from "sonner";
 import {
   createDeferredCheckout,
+  fillCheckoutForm,
   installQuietClose,
   interceptOpenApp,
   quietClose,
@@ -104,25 +105,20 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   /** Set once the plugin is known not to be coming (load error/timeout). */
   const failedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
-  const tranIdRef = useRef<HTMLInputElement>(null);
 
   /** Shows ABA's popup for `tranId`. Only ever called once the plugin is
    *  ready (via the deferred checkout below). */
   const showCheckout = useCallback((tranId: string) => {
     const aba = abaPayway();
     const form = formRef.current;
-    const input = tranIdRef.current;
-    if (typeof aba?.checkout !== "function" || !form || !input) {
+    if (typeof aba?.checkout !== "function" || !form) {
       toast.error(OPEN_FAILED);
       return;
     }
     form.action = `${window.location.origin}/pay/open`;
-    input.value = tranId;
-    // checkout() appends an `is_plugin_js` input on every call; drop the
-    // previous one so a reopen doesn't send it twice.
-    form
-      .querySelectorAll('input[name="is_plugin_js"]')
-      .forEach((el) => el.remove());
+    // Not React-rendered inputs — see fillCheckoutForm for the re-render
+    // that wiped the tranId before the plugin submitted.
+    fillCheckoutForm<HTMLInputElement>(form, document, tranId);
     // ABA's own ✕ and close message would otherwise confirm() or reload
     // the Mini App — see installQuietClose.
     installQuietClose(
@@ -232,18 +228,15 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
           if (deferred().giveUp() !== null) toast.error(OPEN_FAILED);
         }}
       />
+      {/* No children: its fields are written by fillCheckoutForm when the
+       *  checkout opens, so no React re-render can reset them. */}
       <form
         ref={formRef}
         id="aba_merchant_request"
         method="GET"
         target="aba_webservice"
         hidden
-      >
-        <input ref={tranIdRef} type="hidden" name="tranId" defaultValue="" />
-        {/* Tells /pay/open it is inside the popup: PayWay's page, never the
-         *  iPhone "Open ABA app" page, which can't work in a subframe. */}
-        <input type="hidden" name="embed" value="1" />
-      </form>
+      />
     </>
   ) : null;
 
