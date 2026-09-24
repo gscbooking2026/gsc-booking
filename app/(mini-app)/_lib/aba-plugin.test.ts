@@ -1,0 +1,209 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  createDeferredCheckout,
+  installQuietClose,
+  interceptOpenApp,
+  quietClose,
+  type AbaPaywayPlugin,
+} from "./aba-plugin";
+
+// ABA's popup overlay is `position: fixed; z-index: 99999` over the whole
+// Mini App, so its own exits are the only way out — and as shipped both are
+// wrong for us: its ✕ calls `closeCheckout(true)`, which needs a
+// `window.confirm()` the Telegram WebView may suppress, and its iframe's
+// `{close}` message calls `closeCheckout(false)`, which runs
+// `location.reload()` and wipes the waiting screen. Both reach the method
+// through the `AbaPayway` instance, so replacing it there is enough.
+function fakePlugin() {
+  const original = vi.fn();
+  const plugin: AbaPaywayPlugin = {
+    checkout: vi.fn(),
+    closeCheckout: original,
+    closeCheckoutByContinueUrl: vi.fn(),
+  };
+  return { plugin, original };
+}
+
+describe("installQuietClose", () => {
+  it.each([true, false])(
+    "closes through closeCheckoutByContinueUrl, never the original, for closeCheckout(%s)",
+    (isAsk) => {
+      const { plugin, original } = fakePlugin();
+
+      installQuietClose(plugin, () => {});
+      plugin.closeCheckout?.(isAsk);
+
+      expect(original).not.toHaveBeenCalled();
+      expect(plugin.closeCheckoutByContinueUrl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("tells the owner the popup is gone", () => {
+    const { plugin } = fakePlugin();
+    const onClosed = vi.fn();
+
+    installQuietClose(plugin, onClosed);
+    plugin.closeCheckout?.(true);
+
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it("still tells the owner when the plugin's DOM is already gone", () => {
+    const { plugin } = fakePlugin();
+    plugin.closeCheckoutByContinueUrl = vi.fn(() => {
+      throw new TypeError("Cannot read properties of null");
+    });
+    const onClosed = vi.fn();
+
+    installQuietClose(plugin, onClosed);
+
+    expect(() => plugin.closeCheckout?.(false)).not.toThrow();
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+});
+
+// On phones the plugin's close path is `_abaCheckoutDestroyDrawer()`, which
+// navigates the page to the cancel_url ABA stored in `#payway_cancel_url` —
+// a reload that would wipe the receipt the poll just rendered. Removing that
+// input first leaves the drawer with nowhere to go.
+describe("quietClose", () => {
+  it("removes ABA's stored cancel URL before closing, so the drawer can't navigate", () => {
+    const order: string[] = [];
+    const input = { remove: vi.fn(() => order.push("remove cancel url")) };
+    const doc = { getElementById: vi.fn(() => input) };
+    const plugin: AbaPaywayPlugin = {
+      closeCheckoutByContinueUrl: vi.fn(() => order.push("close")),
+    };
+
+    quietClose(plugin, doc);
+
+    expect(doc.getElementById).toHaveBeenCalledWith("payway_cancel_url");
+    expect(order).toEqual(["remove cancel url", "close"]);
+  });
+
+  it("closes when ABA never stored a cancel URL", () => {
+    const plugin: AbaPaywayPlugin = { closeCheckoutByContinueUrl: vi.fn() };
+
+    quietClose(plugin, { getElementById: () => null });
+
+    expect(plugin.closeCheckoutByContinueUrl).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ABA's sheet asks its parent to open the app by posting `{openApp}`, and
+// the plugin answers with `window.location = openApp` — dropped inside
+// Telegram's WebView on iOS and an "Oops" page on Android (spike,
+// 2026-09-24). Wrapping the plugin's own `window.onmessage` keeps openApp
+// away from it entirely and hands it to us instead.
+describe("interceptOpenApp", () => {
+  const PAYWAY = "https://checkout-sandbox.payway.com.kh";
+
+  function target() {
+    const original = vi.fn();
+    const win: { onmessage: ((e: { origin: string; data: unknown }) => void) | null } = {
+      onmessage: original,
+    };
+    return { win, original };
+  }
+
+  it("hands ABA's openApp to us and never to the plugin", () => {
+    const { win, original } = target();
+    const onOpenApp = vi.fn();
+
+    interceptOpenApp(win, onOpenApp);
+    win.onmessage?.({ origin: PAYWAY, data: { openApp: "abamobilebank://x" } });
+
+    expect(onOpenApp).toHaveBeenCalledWith("abamobilebank://x");
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("passes every other message through to the plugin unchanged", () => {
+    const { win, original } = target();
+    const onOpenApp = vi.fn();
+    const event = { origin: PAYWAY, data: { frameHeight: 480 } };
+
+    interceptOpenApp(win, onOpenApp);
+    win.onmessage?.(event);
+
+    expect(original).toHaveBeenCalledWith(event);
+    expect(onOpenApp).not.toHaveBeenCalled();
+  });
+
+  it("drops an openApp from anywhere but PayWay without acting on it", () => {
+    const { win, original } = target();
+    const onOpenApp = vi.fn();
+
+    interceptOpenApp(win, onOpenApp);
+    win.onmessage?.({ origin: "https://evil.example", data: { openApp: "abamobilebank://x" } });
+
+    expect(onOpenApp).not.toHaveBeenCalled();
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("wraps only once, however often the popup is opened", () => {
+    const { win, original } = target();
+    const onOpenApp = vi.fn();
+
+    interceptOpenApp(win, onOpenApp);
+    interceptOpenApp(win, onOpenApp);
+    win.onmessage?.({ origin: PAYWAY, data: { frameHeight: 1 } });
+
+    expect(original).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The checkout never leaves Telegram (user decision, 2026-09-24): a Pay tap
+// that lands before ABA's script is ready — it arrives ~1 s after load — is
+// held and opened the moment the plugin is ready, never sent to a browser.
+describe("createDeferredCheckout", () => {
+  it("opens straight away once the plugin is ready", () => {
+    const openNow = vi.fn();
+    const checkout = createDeferredCheckout(openNow);
+
+    checkout.markReady();
+    checkout.request("GSC-1");
+
+    expect(openNow).toHaveBeenCalledWith("GSC-1");
+  });
+
+  it("holds a request made before the plugin is ready and opens it on ready", () => {
+    const openNow = vi.fn();
+    const checkout = createDeferredCheckout(openNow);
+
+    checkout.request("GSC-1");
+    expect(openNow).not.toHaveBeenCalled();
+
+    checkout.markReady();
+    expect(openNow).toHaveBeenCalledTimes(1);
+    expect(openNow).toHaveBeenCalledWith("GSC-1");
+  });
+
+  it("opens only the latest held request", () => {
+    const openNow = vi.fn();
+    const checkout = createDeferredCheckout(openNow);
+
+    checkout.request("GSC-1");
+    checkout.request("GSC-2");
+    checkout.markReady();
+
+    expect(openNow).toHaveBeenCalledTimes(1);
+    expect(openNow).toHaveBeenCalledWith("GSC-2");
+  });
+
+  it("gives up on a held request, reporting it, and never opens it later", () => {
+    const openNow = vi.fn();
+    const checkout = createDeferredCheckout(openNow);
+
+    checkout.request("GSC-1");
+    expect(checkout.giveUp()).toBe("GSC-1");
+    checkout.markReady();
+
+    expect(openNow).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing to give up when no request is held", () => {
+    const checkout = createDeferredCheckout(vi.fn());
+
+    expect(checkout.giveUp()).toBeNull();
+  });
+});

@@ -224,7 +224,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
   // a method, and can't know ahead of time whether bankDue will be positive,
   // so paymentOption is optional now and the route falls back to a sane
   // default whenever there's a remainder to charge.
-  it("defaults paymentOption to abapay_khqr_deeplink when the client omits it and bankDue > 0", async () => {
+  it("defaults paymentOption to abapay_khqr when the client omits it and bankDue > 0", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -246,7 +246,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
     expect(res.status).toBe(201);
     expect(createBookingPaymentMock).toHaveBeenCalledWith(
       expect.anything(),
-      { paymentOption: "abapay_khqr_deeplink", amount: 20 },
+      { paymentOption: "abapay_khqr", amount: 20 },
       BigInt(42),
     );
   });

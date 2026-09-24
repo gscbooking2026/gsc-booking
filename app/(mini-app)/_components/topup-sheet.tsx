@@ -5,8 +5,9 @@ import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
 import { customerPost, customerFetcher } from "../_lib/api";
-import { haptic, openExternal } from "../_lib/telegram";
-import { ABA_PAYMENT_OPTION, checkoutBridgeUrl } from "./aba-checkout";
+import { haptic } from "../_lib/telegram";
+import { ABA_PAYMENT_OPTION } from "./aba-checkout";
+import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
@@ -22,7 +23,8 @@ type CreditPackage = {
 /** What POST /api/customer/topup answers. `qrString`/`checkoutQrUrl` are
  *  still in that response and deliberately unread here: the KHQR is ABA's to
  *  draw on its own checkout page now, not ours to render inside the Mini
- *  App. Only the reference travels on, to `/pay/open`. */
+ *  App. Only the reference travels on, to `/pay/open` — in a browser or
+ *  inside ABA's popup. */
 type CheckoutResponse = {
   tranId: string;
   amount: number;
@@ -96,6 +98,7 @@ export function TopUpSheet({
   open,
   onClose,
   onStarted,
+  abaPopup,
 }: {
   open: boolean;
   onClose: () => void;
@@ -103,6 +106,8 @@ export function TopUpSheet({
    *  state. Called before `onClose`, so the wait is already on screen by the
    *  time the sheet is gone. */
   onStarted: (checkout: TopUpCheckout) => void;
+  /** Owned by BalanceCard, which outlives this sheet. */
+  abaPopup: AbaPopupCheckout;
 }) {
   const { data } = useSWR<{ creditPackages: CreditPackage[] }>(
     open ? "/api/customer/credit-packages" : null,
@@ -156,20 +161,17 @@ export function TopUpSheet({
         paymentOption: ABA_PAYMENT_OPTION,
       });
 
-      // Straight out of the WebView and into ABA's checkout in a real
-      // browser. This Mini App stays loaded behind that browser, so
-      // TopUpConfirming's poll keeps running and settles the balance the
-      // moment ABA confirms — with no return trip to survive.
+      // Telegram Desktop/Web: ABA's checkout popup inside the Mini App.
+      // Phones: ABA's checkout in a real browser; this Mini App stays loaded
+      // behind it, so TopUpConfirming's poll keeps running and settles the
+      // balance the moment ABA confirms.
       //
-      // Attempted, not relied on. Telegram only reliably honours `openLink`
-      // from a real tap, and this necessarily runs after an `await` — the
-      // tranId it opens does not exist until the POST above comes back (the
-      // same constraint book-client.tsx's confirmBooking documents). When
-      // Telegram drops it, nothing fails and nothing is lost: the confirming
-      // card always carries the same hand-off as a button, and its copy is
-      // written to read correctly whether or not the checkout opened by
-      // itself.
-      openExternal(checkoutBridgeUrl(window.location.origin, result.tranId));
+      // The phone hand-off is attempted, not relied on: Telegram only
+      // reliably honours `openLink` from a real tap, and this necessarily
+      // runs after an `await` (the tranId doesn't exist until the POST above
+      // returns). When Telegram drops it, nothing is lost: the confirming
+      // card always carries the same hand-off as a button.
+      abaPopup.open(result.tranId);
 
       onStarted({
         tranId: result.tranId,

@@ -1,0 +1,221 @@
+"use client";
+
+import Script from "next/script";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { toast } from "sonner";
+import {
+  createDeferredCheckout,
+  installQuietClose,
+  interceptOpenApp,
+  quietClose,
+  type AbaPaywayPlugin,
+  type MessageTarget,
+} from "../_lib/aba-plugin";
+import { isPhonePlatform, usesInAppCheckout } from "./aba-checkout";
+import { useTelegram } from "./telegram-provider";
+
+/**
+ * ABA PayWay's own checkout popup, inside the Mini App — the pattern
+ * lt-marketplace-revamp uses (components/Evaluer/Page/Payment/index.vue): a
+ * modal on Telegram Desktop/Web, ABA's bottom sheet on phones.
+ *
+ * The checkout never leaves Telegram (user decision, 2026-09-24): no
+ * browser fallback of any kind. A Pay tap before the plugin is ready is held
+ * until it is; if the plugin never arrives, a toast says so. ABA's in-sheet
+ * "open the app" (only shown for `abapay_khqr_deeplink`) would navigate the
+ * Mini App to abamobilebank:// — dropped on iOS, an "Oops" page on Android —
+ * so it is intercepted and ignored.
+ *
+ * How the plugin works, as read from its source (2026-09-24):
+ *  - checkout2-0.js is a loader. It injects checkout.prod.js after a 1 s
+ *    setTimeout, and that declares `const AbaPayway = new AbaPay()` at the top
+ *    level of a classic script: a global binding that is NOT a property of
+ *    `window`. It is read by bare name below, guarded by `typeof`.
+ *  - `AbaPayway.checkout()` builds its own modal and iframe
+ *    (`name="aba_webservice"`) and submits `#aba_merchant_request` into it.
+ *    The page only has to provide that form. None of it uses jQuery.
+ *  - The form GETs our /pay/open, which 302s to PayWay's hosted checkout —
+ *    so the iframe inherits its guards (refuses a settled payment, only ever
+ *    redirects to an https payway.com.kh URL) and no API has to expose the
+ *    checkout URL. The transaction is created server-side, which is also why
+ *    ABA's domain whitelist (Error 6) never applies: that only rejects
+ *    signed fields posted from a browser.
+ *  - When the customer pays or closes, ABA's page may navigate the Mini App
+ *    itself to continue_success_url / cancel_url (lib/core/payments.ts);
+ *    those land on /book or /bookings, which resume the payment.
+ */
+
+declare const AbaPayway: AbaPaywayPlugin | undefined;
+
+function abaPayway() {
+  return typeof AbaPayway !== "undefined" ? AbaPayway : undefined;
+}
+
+const PLUGIN_SRC = "https://checkout.payway.com.kh/plugins/checkout2-0.js";
+/** How often to look for `AbaPayway` once the loader has run, and for how
+ *  long before giving up (then Pay shows OPEN_FAILED — never a browser). */
+const READY_POLL_MS = 200;
+const READY_TIMEOUT_MS = 10_000;
+
+const OPEN_FAILED =
+  "Couldn't open the ABA checkout. Check your connection and try again.";
+
+export type AbaPopupCheckout = {
+  /** True on every Telegram client: `open` shows ABA's popup here. */
+  inApp: boolean;
+  /** True on Telegram's phone clients — they can't scan the QR they are
+   *  showing, so the "Scan the QR code…" copy is desktop-only. */
+  phone: boolean;
+  /** Shows ABA's popup for `tranId` — at once, or as soon as the plugin is
+   *  ready. Never opens a browser: if the popup can't be shown it says so
+   *  with a toast. Stable identity. */
+  open: (tranId: string) => void;
+  /** Removes the popup if this hook opened it. No-op otherwise. Stable
+   *  identity. */
+  close: () => void;
+  /** The plugin script and its form. Render exactly once per page. */
+  element: ReactNode;
+};
+
+export function useAbaPopupCheckout(): AbaPopupCheckout {
+  const { webApp } = useTelegram();
+  const inApp = usesInAppCheckout(webApp?.platform);
+  const phone = isPhonePlatform(webApp?.platform);
+
+  const [scriptReady, setScriptReady] = useState(false);
+  // Refs, not state: `open`/`close` must keep one identity for the effects
+  // that list them, yet always read the latest values.
+  const inAppRef = useRef(inApp);
+  const openedRef = useRef(false);
+  /** Set once the plugin is known not to be coming (load error/timeout). */
+  const failedRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const tranIdRef = useRef<HTMLInputElement>(null);
+
+  /** Shows ABA's popup for `tranId`. Only ever called once the plugin is
+   *  ready (via the deferred checkout below). */
+  const showCheckout = useCallback((tranId: string) => {
+    const aba = abaPayway();
+    const form = formRef.current;
+    const input = tranIdRef.current;
+    if (typeof aba?.checkout !== "function" || !form || !input) {
+      toast.error(OPEN_FAILED);
+      return;
+    }
+    form.action = `${window.location.origin}/pay/open`;
+    input.value = tranId;
+    // checkout() appends an `is_plugin_js` input on every call; drop the
+    // previous one so a reopen doesn't send it twice.
+    form
+      .querySelectorAll('input[name="is_plugin_js"]')
+      .forEach((el) => el.remove());
+    // ABA's own ✕ and close message would otherwise confirm() or reload
+    // the Mini App — see installQuietClose.
+    installQuietClose(
+      aba,
+      () => {
+        openedRef.current = false;
+      },
+      document,
+    );
+    // ABA's "open the app" would navigate the Mini App to
+    // abamobilebank:// (dropped on iOS, an "Oops" page on Android). Taken
+    // away from the plugin and deliberately ignored: nothing here leaves
+    // Telegram. (Plain `abapay_khqr` shows no such button anyway.)
+    interceptOpenApp(window as unknown as MessageTarget, () => {});
+    aba.checkout();
+    openedRef.current = true;
+  }, []);
+
+  // Never out of Telegram (user decision, 2026-09-24): a Pay tap before the
+  // plugin is ready is held and shown once it is — see createDeferredCheckout.
+  // Created on first use, from callbacks and effects only, never in render.
+  const deferredRef = useRef<ReturnType<typeof createDeferredCheckout> | null>(
+    null,
+  );
+  const deferred = useCallback(() => {
+    deferredRef.current ??= createDeferredCheckout(showCheckout);
+    return deferredRef.current;
+  }, [showCheckout]);
+
+  useEffect(() => {
+    inAppRef.current = inApp;
+  }, [inApp]);
+
+  // The loader has run; AbaPayway appears ~1 s later (see above).
+  useEffect(() => {
+    if (!scriptReady) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      if (typeof abaPayway()?.checkout === "function") {
+        window.clearInterval(timer);
+        deferred().markReady();
+      } else if (Date.now() - startedAt > READY_TIMEOUT_MS) {
+        window.clearInterval(timer);
+        failedRef.current = true;
+        if (deferred().giveUp() !== null) toast.error(OPEN_FAILED);
+      }
+    }, READY_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [scriptReady, deferred]);
+
+  const open = useCallback(
+    (tranId: string) => {
+      // Outside Telegram there is no popup, and nothing here opens a
+      // browser; if the plugin is known not to be coming, say so now.
+      if (!inAppRef.current || failedRef.current) {
+        toast.error(OPEN_FAILED);
+        return;
+      }
+      deferred().request(tranId);
+    },
+    [deferred],
+  );
+
+  const close = useCallback(() => {
+    if (!openedRef.current) return;
+    openedRef.current = false;
+    // NOT closeCheckout(false): despite reading like "close without
+    // asking", its false branch calls location.reload(), which would wipe
+    // the receipt the poll just put on screen. See quietClose.
+    const aba = abaPayway();
+    if (aba) quietClose(aba, document);
+  }, []);
+
+  const element = inApp ? (
+    <>
+      <Script
+        src={PLUGIN_SRC}
+        strategy="afterInteractive"
+        // onReady, not onLoad: it also fires when this mounts again after a
+        // client-side navigation, when the script has long since loaded.
+        onReady={() => setScriptReady(true)}
+        onError={() => {
+          failedRef.current = true;
+          if (deferred().giveUp() !== null) toast.error(OPEN_FAILED);
+        }}
+      />
+      <form
+        ref={formRef}
+        id="aba_merchant_request"
+        method="GET"
+        target="aba_webservice"
+        hidden
+      >
+        <input ref={tranIdRef} type="hidden" name="tranId" defaultValue="" />
+        {/* Tells /pay/open it is inside the popup: PayWay's page, never the
+         *  iPhone "Open ABA app" page, which can't work in a subframe. */}
+        <input type="hidden" name="embed" value="1" />
+      </form>
+    </>
+  ) : null;
+
+  return { inApp, phone, open, close, element };
+}

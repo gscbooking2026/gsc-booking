@@ -1,0 +1,155 @@
+/**
+ * The slice of ABA's checkout.prod.js instance (`AbaPayway`) the Mini App
+ * touches. Methods are optional because it is a third-party script read at
+ * runtime; nothing here may assume its shape.
+ */
+export type AbaPaywayPlugin = {
+  checkout?: () => void;
+  closeCheckout?: (isAsk?: boolean) => void;
+  closeCheckoutByContinueUrl?: () => void;
+};
+
+/**
+ * Replaces the plugin's `closeCheckout` on this instance with a quiet close.
+ *
+ * The popup's overlay covers the whole Mini App (`position: fixed;
+ * z-index: 99999`), so its own exits are the customer's only way out, and as
+ * shipped neither suits us:
+ *  - its ✕ calls `closeCheckout(true)`, which asks `window.confirm()` first —
+ *    a WebView that suppresses `confirm()` answers false and the popup never
+ *    closes; when it does close, it navigates to cancel_url or reloads;
+ *  - its iframe's `{close}` message (e.g. the OK on ABA's own error screens,
+ *    which also delete the ✕) calls `closeCheckout(false)`, which runs
+ *    `location.reload()` and wipes the waiting screen and its poll.
+ * Both reach the method through the `AbaPayway` instance, so an own property
+ * there wins over the prototype. The quiet version only clears the plugin's
+ * DOM — the waiting screen underneath and its poll stay as they were.
+ */
+export function installQuietClose(
+  plugin: AbaPaywayPlugin,
+  onClosed: () => void,
+  doc?: ElementLookup,
+): void {
+  plugin.closeCheckout = () => {
+    onClosed();
+    quietClose(plugin, doc);
+  };
+}
+
+/** The one DOM call quietClose makes — a parameter so node tests can fake it. */
+export type ElementLookup = {
+  getElementById(id: string): { remove(): void } | null;
+};
+
+/**
+ * Removes ABA's popup without navigating anywhere.
+ *
+ * On desktop `closeCheckoutByContinueUrl()` only clears the plugin's DOM. On
+ * a phone it runs `_abaCheckoutDestroyDrawer()`, which then sends the page to
+ * the cancel_url ABA stashed in `#payway_cancel_url` — a reload that would
+ * wipe the receipt the poll just put on screen. Removing that input first
+ * leaves the drawer nowhere to go.
+ */
+export function quietClose(plugin: AbaPaywayPlugin, doc?: ElementLookup): void {
+  try {
+    doc?.getElementById("payway_cancel_url")?.remove();
+    plugin.closeCheckoutByContinueUrl?.();
+  } catch {
+    // The plugin's container is already gone — nothing left to close.
+  }
+}
+
+/** What interceptOpenApp needs of `window`. */
+export type MessageTarget = {
+  onmessage: ((event: { origin: string; data: unknown }) => void) | null;
+};
+
+const INTERCEPT = "__gscOpenAppIntercept";
+
+function isPaywayOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin);
+    const host = url.hostname.toLowerCase();
+    return (
+      url.protocol === "https:" &&
+      (host === "payway.com.kh" || host.endsWith(".payway.com.kh"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Takes ABA's "open the app" request away from the plugin.
+ *
+ * The sheet's app button posts `{openApp: "abamobilebank://…"}` to its
+ * parent, and the plugin's `window.onmessage` answers with
+ * `window.location = openApp`. Inside Telegram that is dropped on iOS and
+ * lands on an "Oops" page on Android (spike, 2026-09-24). So the plugin's
+ * handler is wrapped: an openApp from PayWay goes to `onOpenApp` instead,
+ * an openApp from anywhere else is dropped, and every other message reaches
+ * the plugin untouched. Idempotent — reopening the popup only swaps the
+ * callback.
+ */
+export function interceptOpenApp(
+  target: MessageTarget,
+  onOpenApp: (deeplink: string) => void,
+): void {
+  const current = target.onmessage as
+    | (NonNullable<MessageTarget["onmessage"]> & {
+        [INTERCEPT]?: { onOpenApp: (deeplink: string) => void };
+      })
+    | null;
+  if (current?.[INTERCEPT]) {
+    current[INTERCEPT].onOpenApp = onOpenApp;
+    return;
+  }
+
+  const original = current;
+  const state = { onOpenApp };
+  const wrapper = (event: { origin: string; data: unknown }) => {
+    const data = event.data;
+    if (data !== null && typeof data === "object" && "openApp" in data) {
+      const openApp = (data as { openApp: unknown }).openApp;
+      if (isPaywayOrigin(event.origin) && typeof openApp === "string") {
+        state.onOpenApp(openApp);
+      }
+      return;
+    }
+    original?.call(target, event);
+  };
+  target.onmessage = Object.assign(wrapper, { [INTERCEPT]: state });
+}
+
+/**
+ * Holds a checkout requested before ABA's plugin is ready.
+ *
+ * The checkout never leaves Telegram (user decision, 2026-09-24), so a Pay
+ * tap that lands before `AbaPayway` exists — it appears ~1 s after the
+ * script loads — can't fall back to a browser. It is held instead and opened
+ * on `markReady()`; only the latest request is kept. `giveUp()` drops it
+ * (the plugin never arrived) and reports which one was dropped.
+ */
+export function createDeferredCheckout(openNow: (tranId: string) => void) {
+  let ready = false;
+  let pending: string | null = null;
+  return {
+    request(tranId: string) {
+      if (ready) openNow(tranId);
+      else pending = tranId;
+    },
+    markReady() {
+      ready = true;
+      if (pending !== null) {
+        const tranId = pending;
+        pending = null;
+        openNow(tranId);
+      }
+    },
+    giveUp(): string | null {
+      const tranId = pending;
+      pending = null;
+      return tranId;
+    },
+  };
+}

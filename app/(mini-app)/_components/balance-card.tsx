@@ -4,20 +4,23 @@ import { useCallback, useState } from "react";
 import { useSWRConfig } from "swr";
 import { TopUpSheet } from "./topup-sheet";
 import { TopUpConfirming, type TopUpCheckout } from "./topup-confirming";
+import { useAbaPopupCheckout } from "./aba-popup-checkout";
 
 /** The brand card: the one solid-gradient fill on My Bookings, with the
  *  balance as its hero number in the display face. Lives here, not Home —
  *  the mockup's screen 01 has no balance card at all.
  *
- *  Owns the top-up in two halves, because the payment itself happens outside
- *  the Mini App now: the sheet picks a package and hands off to ABA PayWay's
- *  checkout, and `TopUpConfirming` below the card carries the wait — on the
- *  page rather than in an overlay, so it is still there after the round trip
- *  through a browser. */
+ *  Owns the top-up in two halves: the sheet picks a package and hands off to
+ *  ABA PayWay's checkout — a browser on phones, ABA's popup on Telegram
+ *  Desktop/Web — and `TopUpConfirming` below the card carries the wait, on
+ *  the page rather than in an overlay, so it is still there after a round
+ *  trip through a browser. The popup lives here, not in the sheet, because
+ *  the sheet closes the moment the checkout starts. */
 export function BalanceCard({ balance }: { balance: number }) {
   const [open, setOpen] = useState(false);
   const [checkout, setCheckout] = useState<TopUpCheckout | null>(null);
   const { mutate } = useSWRConfig();
+  const abaPopup = useAbaPopupCheckout();
 
   // Stable identities, not inline closures: TopUpConfirming's poll effect
   // lists these in its dependency array, and an unrelated re-render higher up
@@ -55,7 +58,14 @@ export function BalanceCard({ balance }: { balance: number }) {
         </div>
       </div>
 
-      <TopUpSheet open={open} onClose={handleClose} onStarted={setCheckout} />
+      {abaPopup.element}
+
+      <TopUpSheet
+        open={open}
+        onClose={handleClose}
+        onStarted={setCheckout}
+        abaPopup={abaPopup}
+      />
 
       <TopUpConfirming
         checkout={checkout}
@@ -63,6 +73,7 @@ export function BalanceCard({ balance }: { balance: number }) {
         // The balance shown above came from /api/customer/me — revalidate
         // that key so the hero number reflects the credits that just landed.
         onSettled={handleSettled}
+        abaPopup={abaPopup}
       />
     </>
   );

@@ -17,6 +17,8 @@ const IOS_UA =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 const ANDROID_UA =
   "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+const DESKTOP_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 function get(query: string, ua: string = IOS_UA) {
   return GET(
@@ -134,28 +136,117 @@ describe("GET /pay/open — the bridge to ABA's checkout page", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
-  /* The customer is always shown PayWay's own checkout page — its QR, and
-   * whatever else PayWay offers there — never an interstitial of ours. A
-   * stored deeplink is still written by checkout creation, but no longer
-   * changes where this route sends anyone, nor ever reaches the response. */
-  it("redirects to the checkout page even when a deeplink is stored", async () => {
-    for (const deeplink of [DEEPLINK, "javascript:alert(1)", "", null]) {
+  /* iPhone: PayWay's checkout page is QR-only, and a QR can't be scanned
+   * from the phone showing it. So an iPhone with a stored ABA deeplink gets
+   * our "Open ABA app" page instead — fired on load and offered as a tap,
+   * with PayWay's QR page one tap away. Verified end to end on 2026-09-24
+   * (Safari "Open in …?" → ABA → approved). */
+  it("serves iPhones the Open-ABA-app page when a deeplink is stored", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1", IOS_UA);
+    const body = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(body).toContain("Open ABA app");
+    expect(body).toContain(`href="${DEEPLINK.replace(/&/g, "&amp;")}"`);
+    expect(body).toContain(`location.replace(${JSON.stringify(DEEPLINK)})`);
+    expect(body).toContain(`href="${CHECKOUT}"`);
+    expect(body).toContain("Pay with QR instead");
+  });
+
+  /* Android is deliberately left on PayWay's page for now: its hand-off
+   * (intent://) reached the Play Store in the spike but could not be taken
+   * to a completed sandbox payment. Desktop never gets the app page either —
+   * there is no ABA app there, and this route is loaded inside ABA's popup on
+   * Telegram Desktop/Web, where a scheme can't fire. */
+  it.each([
+    ["Android", ANDROID_UA],
+    ["desktop", DESKTOP_UA],
+    ["no user agent", ""],
+  ])("keeps redirecting %s to PayWay's page even with a deeplink", async (_label, ua) => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1", ua);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(CHECKOUT);
+    expect(await res.text()).not.toContain("abamobilebank");
+  });
+
+  /* Inside ABA's popup (bottom sheet on phones) this route is loaded in an
+   * iframe — with the phone's own user agent. The app page can't work there
+   * (a scheme is dropped inside Telegram's WebView and a subframe), and it
+   * would replace PayWay's page, whose own app button is what the popup
+   * intercepts. So the popup's form says `embed=1`, and embedded always means
+   * PayWay's page. Found on-device, 2026-09-24. */
+  it("redirects to PayWay's page when embedded in ABA's popup, even on an iPhone", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "pending",
+    });
+
+    const res = await get("?tranId=GSC-1&embed=1", IOS_UA);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(CHECKOUT);
+    expect(await res.text()).not.toContain("abamobilebank");
+  });
+
+  /* A row is only as trustworthy as whatever wrote it: only the ABA scheme
+   * is ever put on the page. Anything else — or nothing — is PayWay's page. */
+  it("redirects an iPhone to PayWay's page when the stored deeplink is missing or not ABA's", async () => {
+    for (const deeplink of ["javascript:alert(1)", "https://evil.example", "", null, undefined]) {
       findUniqueMock.mockResolvedValue({
         abaCheckoutUrl: CHECKOUT,
         abaDeeplink: deeplink,
         status: "pending",
       });
 
-      for (const ua of [IOS_UA, ANDROID_UA]) {
-        const res = await get("?tranId=GSC-1", ua);
-        const label = `for ${JSON.stringify(deeplink)} on ${ua === IOS_UA ? "iOS" : "Android"}`;
+      const res = await get("?tranId=GSC-1", IOS_UA);
+      const label = `for ${JSON.stringify(deeplink)}`;
 
-        expect(res.status, label).toBe(302);
-        expect(res.headers.get("location"), label).toBe(CHECKOUT);
-        expect(res.headers.get("cache-control"), label).toContain("no-store");
-        expect(await res.text(), label).not.toContain("abamobilebank");
-      }
+      expect(res.status, label).toBe(302);
+      expect(res.headers.get("location"), label).toBe(CHECKOUT);
     }
+  });
+
+  it("never serves the app page for a payment that is no longer pending", async () => {
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: DEEPLINK,
+      status: "confirmed",
+    });
+
+    const res = await get("?tranId=GSC-1", IOS_UA);
+
+    expect(res.status).toBe(409);
+    expect(await res.text()).not.toContain("abamobilebank");
+  });
+
+  it("keeps a deeplink carrying markup inert on the page", async () => {
+    const hostile = 'abamobilebank://x?q="></a><script>alert(1)</script>';
+    findUniqueMock.mockResolvedValue({
+      abaCheckoutUrl: CHECKOUT,
+      abaDeeplink: hostile,
+      status: "pending",
+    });
+
+    const body = await (await get("?tranId=GSC-1", IOS_UA)).text();
+
+    expect(body).not.toContain("<script>alert(1)</script>");
+    expect(body).not.toContain('"></a>');
   });
 
   it("400s when no reference is given, without touching the database", async () => {
@@ -163,5 +254,24 @@ describe("GET /pay/open — the bridge to ABA's checkout page", () => {
 
     expect(res.status).toBe(400);
     expect(findUniqueMock).not.toHaveBeenCalled();
+  });
+
+  /* On Telegram Desktop/Web this route is loaded inside ABA's checkout popup
+   * (aba-popup-checkout.tsx). The plugin covers its iframe with a white
+   * loading spinner and only removes it when the framed page posts
+   * `{frameHeight}` — PayWay's own pages do; ours must too, or a refusal
+   * ("already finished", "can't be opened") sits hidden under a spinner
+   * forever. Only when framed: a top-level browser tab has no parent to tell. */
+  it.each([
+    ["an already-finished payment (409)", { abaCheckoutUrl: CHECKOUT, status: "confirmed" }],
+    ["a pending payment with no URL (404)", { abaCheckoutUrl: null, status: "pending" }],
+    ["an unknown reference (404)", null],
+  ])("tells ABA's popup its height on %s", async (_label, row) => {
+    findUniqueMock.mockResolvedValue(row);
+
+    const body = await (await get("?tranId=GSC-1")).text();
+
+    expect(body).toContain("parent !== window");
+    expect(body).toContain("parent.postMessage({ frameHeight:");
   });
 });

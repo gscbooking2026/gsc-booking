@@ -226,10 +226,21 @@ No new settlement path.
   a code change. The popup flow creates transactions server-side, so it never
   depends on ABA's domain whitelist (Error 6 only hits browser-posted purchase
   fields).
-- **ABA's own ✕ calls `closeCheckout(true)`, which uses `window.confirm()`.**
-  If Telegram Desktop's WebView suppresses `confirm()`, it returns false and the
-  popup can't be closed from ✕. Verify in the manual pass; the waiting screen's
-  back/dismiss controls stay usable underneath regardless.
+- **ABA's own exits are the only way out of the popup** — its overlay is
+  `position: fixed; z-index: 99999` over the whole Mini App. As shipped, its ✕
+  calls `closeCheckout(true)` (needs `window.confirm()`, then navigates or
+  reloads) and its `{close}` message calls `closeCheckout(false)` (reloads).
+  Resolved in the final review: `installQuietClose` (`_lib/aba-plugin.ts`)
+  replaces `closeCheckout` on the instance with a DOM-only close. Still verify
+  ✕ and ABA's error-screen "OK" on each desktop client in the manual pass.
+- **Our `/pay/open` refusal pages inside the popup** would sit under the
+  plugin's loading spinner (removed only on a `{frameHeight}` message).
+  Resolved: `page()` posts `{frameHeight}` when framed.
+- **Telegram Web in a phone browser** reports `weba`/`webk` but has a mobile
+  UA, which makes the plugin use its phone sheet and a navigating close.
+  Resolved: `usesInAppCheckout(platform, userAgent)` also requires a
+  non-mobile UA (the plugin's own `_abaCheckoutIsMobile` pattern). `macos`,
+  `weba`, `webk`, `unigram` were not in the spike — cover them manually.
 - **Plugin is a third-party script loaded from ABA at runtime**, desktop only.
   If it fails to load, `open` falls back to the external hand-off.
 
@@ -246,3 +257,43 @@ No new settlement path.
 - **Manual regression, iPhone + Android:** booking and top-up still hand off to
   the external browser exactly as before; `checkout2-0.js` is not requested
   (network tab / no plugin DOM).
+
+## Amendment (2026-09-24, later): bottom sheet on phones
+
+The user reversed the phones-stay-external decision: phones now get ABA's
+bottom sheet inside the Mini App too (`usesInAppCheckout` includes `ios`,
+`android`, `android_x`; the mobile-UA gate from the final review is removed).
+
+- **Payment option** is `abapay_khqr` (user decision, final). Its PayWay page
+  is QR-only and it returns no `abapay_deeplink`, so on phones the sheet shows
+  the KHQR (+ "Download QR") with no app button, and /pay/open's iPhone
+  "Open ABA app" page never triggers. `abapay_khqr_deeplink` is the option
+  that would restore the app hand-off; the interception and the iPhone page
+  remain in code for that case.
+- **ABA's in-sheet app button** posts `{openApp}`; the plugin would answer with
+  `window.location = openApp` (dropped on iOS, an "Oops" page on Android).
+  `interceptOpenApp` wraps the plugin's `window.onmessage`: openApp from
+  PayWay goes out through `openLink` → `/pay/open`; nothing else changes.
+- **`/pay/open` on iPhone** serves an "Opening the ABA app…" page (fire on
+  load + tap + "Pay with QR instead"), verified end to end in the sandbox.
+  Android and desktop still get PayWay's page.
+- **Phone close** removes `#payway_cancel_url` before
+  `closeCheckoutByContinueUrl()` (`quietClose`), since the phone path
+  (`_abaCheckoutDestroyDrawer`) would otherwise navigate to cancel_url.
+- **Waiting screens have no action button at all** (user decision): no "Pay
+  with ABA", no "Show QR code". This supersedes §4 and the
+  `AbaCheckoutButton` / `OpenAbaCheckout` parts of §2, both now deleted. The
+  popup opens automatically when the checkout starts; the waiting screen only
+  waits (copy + poll). The "Scan the QR code…" copy is desktop-only.
+  Consequences: a customer who closes the popup can't reopen it — they wait
+  for the poll, dismiss, or start a new payment; and `openLink` from ABA's
+  in-sheet app button is not a user gesture, so if Telegram refuses it a
+  phone customer's only routes are the QR ("Download QR") or another device.
+- **Unverified:** whether Telegram honours that `openLink`; Android's app
+  hand-off (lands on PayWay's QR page).
+- **Never leaves Telegram** (user decision, final): `open()` has no browser
+  fallback. A Pay tap before the plugin is ready is held and shown once it is
+  (`createDeferredCheckout`); if the plugin fails to load or isn't ready
+  within 10 s, or outside Telegram, a toast says the checkout couldn't open.
+  ABA's in-sheet `openApp` is intercepted and ignored. Verified on-device:
+  the sheet opens on Pay and closes when the payment confirms.

@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 import { customerFetcher } from "../_lib/api";
 import { isDefinitivePollFailure } from "../_lib/payment-poll";
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
-import { OpenAbaCheckout } from "./aba-checkout";
+import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import { formatCurrency } from "@/lib/format";
 
 export type { TopUpCheckout };
@@ -46,10 +46,13 @@ export function TopUpConfirming({
   checkout,
   onDismiss,
   onSettled,
+  abaPopup,
 }: {
   checkout: TopUpCheckout | null;
   onDismiss: () => void;
   onSettled: () => void;
+  /** Owned by BalanceCard; the same popup TopUpSheet opened. */
+  abaPopup: AbaPopupCheckout;
 }) {
   // Adopted from GET /api/customer/payments/open when the prop is empty —
   // held separately so a resumed payment is never mistaken for one this
@@ -172,6 +175,13 @@ export function TopUpConfirming({
     return () => clearInterval(timer);
   }, [active, onDismiss, onSettled]);
 
+  // ABA's popup shows the QR for `active`. Settled, failed, or dismissed, it
+  // clears — and the QR is stale. A no-op when the popup was never opened.
+  const closeAbaPopup = abaPopup.close;
+  useEffect(() => {
+    if (!active) closeAbaPopup();
+  }, [active, closeAbaPopup]);
+
   function dismiss() {
     setResumed(null);
     setStillConfirming(false);
@@ -228,6 +238,12 @@ export function TopUpConfirming({
             We&apos;re still confirming your payment with the bank. This updates
             by itself once ABA confirms.
           </>
+        ) : abaPopup.inApp && !abaPopup.phone ? (
+          <>
+            Scan the QR code to pay {formatCurrency(active.amount)} with ABA
+            Mobile or any KHQR banking app — this updates by itself once ABA
+            confirms.
+          </>
         ) : (
           <>
             Finish paying {formatCurrency(active.amount)} in the ABA checkout,
@@ -235,16 +251,6 @@ export function TopUpConfirming({
           </>
         )}
       </p>
-
-      {/* Load-bearing, not a convenience. The checkout is a browser tab, so it
-       *  can be closed, lost behind Telegram, or never have opened at all
-       *  (startCheckout's automatic `openLink` runs after an `await`, which
-       *  Telegram may not honour) — in every one of those cases this button is
-       *  the way to the payment, and it is a real tap, which Telegram always
-       *  honours. It reopens the same `tranId`, and /pay/open refuses a
-       *  reference that has since settled, so it can never start a second
-       *  payment. */}
-      <OpenAbaCheckout tranId={active.tranId} className="mt-4 w-full" />
 
       <p className="mt-3 text-center font-mono text-[11px] text-[#8A8598]">
         Ref: {active.tranId}

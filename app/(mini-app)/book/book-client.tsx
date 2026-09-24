@@ -6,13 +6,13 @@ import useSWR, { mutate as globalMutate } from "swr";
 import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
+import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
 import {
-  ABA_PAYMENT_OPTION,
-  OpenAbaCheckout,
-  checkoutBridgeUrl,
-} from "../_components/aba-checkout";
+  useAbaPopupCheckout,
+  type AbaPopupCheckout,
+} from "../_components/aba-popup-checkout";
 import { useClientToday } from "../_lib/use-client-today";
-import { haptic, openExternal } from "../_lib/telegram";
+import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { isDefinitivePollFailure } from "../_lib/payment-poll";
 import { formatCurrency } from "@/lib/format";
@@ -329,7 +329,19 @@ function SummaryRow({
  * credits, then ABA for whatever's left) — this component never chooses a
  * method, it only renders the breakdown the server returns.
  */
+/** Owns ABA's checkout popup (Telegram Desktop/Web) so its script and form
+ *  stay mounted whichever screen BookWizard returns early with. */
 export function BookClient() {
+  const abaPopup = useAbaPopupCheckout();
+  return (
+    <>
+      {abaPopup.element}
+      <BookWizard abaPopup={abaPopup} />
+    </>
+  );
+}
+
+function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const presetCourtTypeId = searchParams.get("courtTypeId");
@@ -662,6 +674,15 @@ export function BookClient() {
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [bookingCheckout]);
+
+  // ABA's popup shows the QR for `bookingCheckout`. Every way that ends —
+  // settled, failed, the back control, "book another" — clears it, so this
+  // one effect covers them all. A no-op when the popup was never opened
+  // (phones, credits-only bookings).
+  const closeAbaPopup = abaPopup.close;
+  useEffect(() => {
+    if (!bookingCheckout) closeAbaPopup();
+  }, [bookingCheckout, closeAbaPopup]);
 
   const { data: me } = useSWR<{ customer: CustomerProfile }>(
     "/api/customer/me",
@@ -1069,24 +1090,13 @@ export function BookClient() {
           expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
         setStillConfirming(false);
-        // Straight out of the WebView, into ABA's checkout in a real browser.
-        // Not a navigation and not an embed: this Mini App stays loaded
-        // behind the browser, so the poll above keeps running and flips this
-        // screen to the receipt the moment ABA confirms — with no return trip
-        // to survive. See OpenAbaCheckout in _components/aba-checkout.tsx for
-        // why the hand-off cannot happen anywhere but out there.
-        //
-        // Attempted, not relied on. Telegram only reliably honours `openLink`
-        // from a real tap, and this necessarily runs after an `await` — the
-        // tranId it opens does not exist until the POST above comes back (the
-        // same constraint topup-sheet.tsx's startCheckout documents, which is
-        // why that one does not even try). When Telegram drops it, nothing
-        // fails and nothing is lost: the Processing screen below always
-        // carries the same hand-off as a button, and its copy is written to
-        // read correctly whether or not the checkout opened by itself.
-        openExternal(
-          checkoutBridgeUrl(window.location.origin, res.payment.tranId),
-        );
+        // ABA's checkout popup, right here in the Mini App — a modal on
+        // Telegram Desktop/Web, ABA's bottom sheet on phones. Not a Telegram
+        // call, so running after the `await` is fine. The poll above keeps
+        // running underneath and flips this screen to the receipt the moment
+        // ABA confirms. (Outside Telegram this falls back to opening the
+        // checkout in a new tab — see useAbaPopupCheckout.)
+        abaPopup.open(res.payment.tranId);
         return;
       }
 
@@ -1300,9 +1310,9 @@ export function BookClient() {
   // owes the customer is the two true facts — the court was released, and
   // their money is not lost — plus a way onward.
   //
-  // No "Pay with ABA" button, unlike the confirming screen above: the checkout
-  // really is closed at ABA by this point (`BOOKING_PAYMENT_LIFETIME_MINUTES`
-  // has elapsed), so offering it would send the customer to a dead tab.
+  // No way back to the checkout here: it really is closed at ABA by this
+  // point (`BOOKING_PAYMENT_LIFETIME_MINUTES` has elapsed), so offering it
+  // would send the customer to a dead page.
   if (step === "unconfirmed" && unconfirmedInfo) {
     return (
       <div className="flex min-h-screen flex-col justify-center py-10">
@@ -1352,12 +1362,12 @@ export function BookClient() {
 
   // docs/screens "05 - Processing" — a bare full-page state (no header).
   //
-  // One screen for every ABA checkout now, fresh or resumed. ABA's own page
-  // used to be embedded here full-page in an iframe; it is opened in a real
-  // browser instead (confirmBooking above), because the checkout's
-  // `abamobilebank://` hand-off cannot fire from a cross-origin subframe —
-  // so what is left on our side is the waiting, which is all this screen was
-  // ever for.
+  // One screen for every ABA checkout, fresh or resumed. On phones the
+  // checkout is opened in a real browser (confirmBooking above), because its
+  // `abamobilebank://` hand-off cannot fire from inside Telegram's WebView or
+  // a cross-origin subframe. On Telegram Desktop/Web it is ABA's popup over
+  // this screen, where the customer scans the QR with their phone. Either
+  // way, what is left on our side is the waiting.
   //
   // Credits skip the reference's "Ref: ABA-…" pill — that's a gateway
   // reference number from the ABA flow, which credits never have — but for
@@ -1424,10 +1434,16 @@ export function BookClient() {
             ) : bookingCheckout ? (
               bookingCheckout.creditApplied > 0 ? (
                 <>
-                  Finish paying {formatCurrency(bookingCheckout.amount)} in the
-                  ABA checkout. Your{" "}
-                  {formatCurrency(bookingCheckout.creditApplied)} of credits are
-                  applied when it completes.
+                  {abaPopup.inApp && !abaPopup.phone
+                    ? `Scan the QR code to pay ${formatCurrency(bookingCheckout.amount)}.`
+                    : `Finish paying ${formatCurrency(bookingCheckout.amount)} in the ABA checkout.`}{" "}
+                  Your {formatCurrency(bookingCheckout.creditApplied)} of
+                  credits are applied when it completes.
+                </>
+              ) : abaPopup.inApp && !abaPopup.phone ? (
+                <>
+                  Scan the QR code with ABA Mobile or any KHQR banking app —
+                  this screen updates by itself once ABA confirms.
                 </>
               ) : (
                 <>
@@ -1446,20 +1462,6 @@ export function BookClient() {
           )}
         </p>
 
-        {/* Load-bearing, not a convenience. The checkout is a browser tab
-         *  now rather than an embed, so it can be closed, lost behind
-         *  Telegram, or never have opened at all (confirmBooking's automatic
-         *  `openLink` runs after an `await`, which Telegram may not honour) —
-         *  in every one of those cases this button is the way to the payment,
-         *  and it is a real tap, which Telegram always honours. It reopens
-         *  the same `tranId`, and /pay/open refuses a reference that has
-         *  since settled, so it can never start a second payment. */}
-        {bookingCheckout ? (
-          <OpenAbaCheckout
-            tranId={bookingCheckout.tranId}
-            className="mt-6 w-full max-w-xs"
-          />
-        ) : null}
 
         {bookingCheckout ? (
           <p className="mt-4 font-mono text-[11px] text-[#8A8598]">

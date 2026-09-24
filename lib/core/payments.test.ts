@@ -904,6 +904,41 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
     });
   });
 
+  /* A popup checkout (Telegram Desktop/Web) is navigated by ABA's plugin to
+   * these URLs INSIDE the Mini App. TopUpConfirming — the only thing that
+   * resumes an unsettled top-up — mounts on /bookings (via BalanceCard), so a
+   * return to the app root would land the customer on Home with nothing
+   * acknowledging the top-up. */
+  it("returns the customer to /bookings, carrying the tranId, on both success and cancel", async () => {
+    vi.stubEnv("ABA_PAYWAY_CONTINUE_SUCCESS_URL", "https://app.example.com");
+    creditPackageDb.findFirst.mockResolvedValue({ id: BigInt(1), price: 20, credits: 100 });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({ statusCode: "0", message: "ok" });
+
+    await createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7));
+
+    const [call] = paywayMocks.createTransaction.mock.calls[0];
+    const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
+    expect(call.continueSuccessUrl).toBe(`https://app.example.com/bookings?tranId=${tranId}`);
+    expect(call.cancelUrl).toBe(`https://app.example.com/bookings?tranId=${tranId}&cancelled=1`);
+    vi.unstubAllEnvs();
+  });
+
+  it("does not double up the slash when the configured app URL has a trailing one (top-up)", async () => {
+    vi.stubEnv("ABA_PAYWAY_CONTINUE_SUCCESS_URL", "https://app.example.com/");
+    creditPackageDb.findFirst.mockResolvedValue({ id: BigInt(1), price: 20, credits: 100 });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+    paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+    paywayMocks.createTransaction.mockResolvedValue({ statusCode: "0", message: "ok" });
+
+    await createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7));
+
+    const [call] = paywayMocks.createTransaction.mock.calls[0];
+    expect(call.continueSuccessUrl).toContain("https://app.example.com/bookings?tranId=");
+    vi.unstubAllEnvs();
+  });
+
   it("marks the row failed when PayWay issues a definitive business rejection", async () => {
     creditPackageDb.findFirst.mockResolvedValue({
       id: BigInt(1),

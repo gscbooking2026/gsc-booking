@@ -1,34 +1,67 @@
 "use client";
 
-import { Smartphone } from "lucide-react";
-
-import { haptic, openExternal } from "../_lib/telegram";
-
 /**
- * The hand-off out of Telegram's WebView and into ABA's own checkout —
- * the one route to the payment that actually works from in here. Shared by
- * the booking wizard and the top-up flow, which both reach the bank the
- * same way.
+ * The pure, node-testable pieces of the ABA checkout hand-off, shared by the
+ * booking wizard and the top-up flow (the popup itself lives in
+ * aba-popup-checkout.tsx).
  *
- * No KHQR of ours any more: the top-up used to draw one from ABA's
- * `qr_string` and wait on it in a sheet, and now both flows hand the
- * customer to PayWay's checkout page instead, where the QR is ABA's to
- * draw and desktop customers scan it there.
+ * No KHQR of ours: both flows show PayWay's checkout page, where the QR is
+ * ABA's to draw — inside ABA's own popup in Telegram (modal on desktop,
+ * bottom sheet on phones), or in a browser via /pay/open outside Telegram.
  */
 
 /**
- * The one payment option the Mini App asks PayWay for.
+ * The one payment option the Mini App asks PayWay for: `abapay_khqr`
+ * (user decision, 2026-09-24).
  *
- * Not branched on platform any more. `abapay_khqr` — what the non-mobile
- * branch used to send — answers the purchase endpoint with an HTML checkout
- * page rather than JSON, which `postForm` in lib/payments/payway.ts can only
- * treat as a gateway error, so desktop Telegram checkouts failed outright.
- * `abapay_khqr_deeplink` returns `qr_string`, `checkout_qr_url` AND
- * `abapay_deeplink` on every platform, so one option serves both: phones tap
- * through to the ABA app, everything else scans the QR drawn from the same
- * response.
+ * PayWay answers it by redirecting to its hosted KHQR page, recorded as
+ * `checkout_qr_url` — the page shown inside ABA's popup (modal on desktop,
+ * bottom sheet on phones). It returns no `abapay_deeplink` (spike,
+ * 2026-09-24), so /pay/open's iPhone "Open ABA app" page never triggers and
+ * phones pay from the QR. `abapay_khqr_deeplink` is the option that returns
+ * one. Card payments (`cards`) were declined for this product: KHQR only.
  */
 export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
+
+/** Telegram `WebApp.platform` values for its phone clients. */
+const PHONE_PLATFORMS: ReadonlySet<string> = new Set([
+  "ios",
+  "android",
+  "android_x",
+]);
+
+/** …and for its desktop and web clients. */
+const DESKTOP_PLATFORMS: ReadonlySet<string> = new Set([
+  "tdesktop",
+  "macos",
+  "weba",
+  "webk",
+  "unigram",
+]);
+
+/**
+ * Whether this Telegram client pays inside the Mini App, in ABA's own
+ * checkout popup (see aba-popup-checkout.tsx): a modal on desktop/web, ABA's
+ * bottom sheet on phones (user decision, 2026-09-24).
+ *
+ * An allow-list: an unrecognised client, or no Telegram at all
+ * (`undefined`), gets the external hand-off that works everywhere.
+ */
+export function usesInAppCheckout(platform: string | undefined): boolean {
+  return (
+    platform !== undefined &&
+    (DESKTOP_PLATFORMS.has(platform) || PHONE_PLATFORMS.has(platform))
+  );
+}
+
+/**
+ * Whether this is a phone client — one that can't scan the QR it is
+ * showing, and so needs ABA's in-sheet app button (intercepted in
+ * aba-popup-checkout.tsx) rather than "Scan the QR code…" copy.
+ */
+export function isPhonePlatform(platform: string | undefined): boolean {
+  return platform !== undefined && PHONE_PLATFORMS.has(platform);
+}
 
 /**
  * The https URL that leads out of the Mini App to ABA's checkout.
@@ -41,45 +74,4 @@ export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
  */
 export function checkoutBridgeUrl(origin: string, tranId: string): string {
   return `${origin}/pay/open?tranId=${encodeURIComponent(tranId)}`;
-}
-
-/**
- * The hand-off to ABA's checkout page.
- *
- * Three links in a chain, each one because the shorter version does not work:
- *
- *  1. It opens `/pay/open?tranId=…`, an https page of ours, NOT ABA's
- *     checkout URL directly — that URL is not in the Mini App at all any
- *     more. The route looks it up on the Payment row, so the only thing this
- *     button has to know is the reference.
- *  2. It goes through `openExternal` (Telegram's `openLink`), so the checkout
- *     opens in a real browser instead of this WebView.
- *  3. Out there the checkout page is a TOP-LEVEL document in an ordinary
- *     browser, which is the only context where its own `abamobilebank://`
- *     hand-off can raise the OS "…wants to open…" prompt. Fired from inside
- *     the WebView it is dropped (scripted navigation, `window.open` and a
- *     tapped anchor were each tried on-device); fired from inside an iframe
- *     of ABA's page it is dropped again, because a cross-origin subframe
- *     cannot raise the prompt either. That iframe is what this replaced.
- */
-export function OpenAbaCheckout({
-  tranId,
-  className = "",
-}: {
-  tranId: string;
-  className?: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        haptic();
-        openExternal(checkoutBridgeUrl(window.location.origin, tranId));
-      }}
-      className={`brand-gradient-bg flex min-h-11 items-center justify-center gap-2 rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white ${className}`}
-    >
-      <Smartphone className="h-4 w-4" />
-      Pay with ABA
-    </button>
-  );
 }
