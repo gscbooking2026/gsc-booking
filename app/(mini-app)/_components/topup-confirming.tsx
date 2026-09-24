@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { X } from "lucide-react";
 import { customerFetcher } from "../_lib/api";
-import { isDefinitivePollFailure } from "../_lib/payment-poll";
+import {
+  hasExhaustedExpiredGrace,
+  isDefinitivePollFailure,
+} from "../_lib/payment-poll";
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import { formatCurrency } from "@/lib/format";
@@ -117,6 +120,9 @@ export function TopUpConfirming({
   useEffect(() => {
     if (!active) return;
     const tranId = active.tranId;
+    // When a poll first read `expired` — scoped to this effect so a new
+    // top-up starts the window over. See the `expired` branch below.
+    let expiredAt: number | null = null;
     const timer = setInterval(async () => {
       try {
         const res = await customerFetcher<PollResult>(
@@ -139,12 +145,30 @@ export function TopUpConfirming({
           setStillConfirming(false);
           onDismiss();
         } else if (res.status === "expired") {
-          // `expired` stays claimable for a top-up: the customer paid, and
-          // our expiry timer lapsing doesn't unmake that — a later poll
-          // (this one) or push-back can still settle it. Telling the
-          // customer it failed and inviting a second payment here would
-          // defeat that guarantee at the UI boundary. Keep polling, just say
-          // so more calmly.
+          // `expired` stays claimable for a top-up: the customer may have
+          // paid at the last second, and our expiry timer lapsing doesn't
+          // unmake that — a later poll or the push-back can still settle it.
+          // So never "failed", and never an invitation to pay twice.
+          //
+          // But bounded, like the booking screen: one grace window
+          // (EXPIRED_GRACE_MS) to catch a payment landing just after the
+          // cutoff, then stop. Unbounded, an unpaid top-up that merely
+          // expired spun here forever (on-device, 2026-09-24). A payment
+          // that did go through still settles server-side and shows up in
+          // the balance.
+          expiredAt ??= Date.now();
+          if (hasExhaustedExpiredGrace(expiredAt, Date.now())) {
+            clearInterval(timer);
+            toast(
+              "We couldn't confirm this top-up with ABA. If you were charged, your credits will be added automatically.",
+            );
+            setResumed(null);
+            setStillConfirming(false);
+            // Keep this mount's resume lookup from adopting it again.
+            setDismissed(true);
+            onDismiss();
+            return;
+          }
           setStillConfirming(true);
         }
         // Any other status (pending) — and a dropped/errored request below —

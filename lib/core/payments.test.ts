@@ -130,6 +130,8 @@ const {
   expireStaleBookingHolds,
   listOpenBookingPaymentForCustomer,
   listOpenTopupForCustomer,
+  RESUMABLE_TOPUP_MAX_AGE_MINUTES,
+  TOPUP_LIFETIME_MINUTES,
   settlePayment,
   RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES,
   BOOKING_PAYMENT_LIFETIME_MINUTES,
@@ -1378,12 +1380,36 @@ describe("listOpenTopupForCustomer — scoped to customerId", () => {
     await listOpenTopupForCustomer(BigInt(7));
 
     expect(paymentDb.findFirst).toHaveBeenCalledWith({
-      where: {
+      where: expect.objectContaining({
         customerId: BigInt(7),
         purpose: "topup",
         status: { in: ["pending", "expired"] },
-      },
+      }),
       orderBy: { createdAt: "desc" },
     });
+  });
+
+  /* An `expired` top-up stays claimable (the customer may have paid at the
+   * last second), but offering it for resume with no age limit brought an
+   * unpaid, 26-minute-old top-up back as a forever-spinning card on every
+   * visit to My Bookings (on-device, 2026-09-24). Resume is a UI concern; a
+   * late payment still settles through the push-back webhook or staff. */
+  it("only resumes a top-up created within RESUMABLE_TOPUP_MAX_AGE_MINUTES", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-24T09:25:00.000Z"));
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenTopupForCustomer(BigInt(7));
+
+    const where = paymentDb.findFirst.mock.calls[0][0].where;
+    expect(where.createdAt).toEqual({
+      gte: new Date(Date.parse("2026-09-24T09:25:00.000Z") - RESUMABLE_TOPUP_MAX_AGE_MINUTES * 60_000),
+    });
+    vi.useRealTimers();
+  });
+
+  it("allows the whole checkout lifetime plus a margin for a late confirmation", () => {
+    expect(RESUMABLE_TOPUP_MAX_AGE_MINUTES).toBeGreaterThan(TOPUP_LIFETIME_MINUTES);
+    expect(RESUMABLE_TOPUP_MAX_AGE_MINUTES).toBeLessThanOrEqual(15);
   });
 });
