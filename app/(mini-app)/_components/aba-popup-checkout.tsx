@@ -53,6 +53,8 @@ import { useTelegram } from "./telegram-provider";
  */
 
 declare const AbaPayway: AbaPaywayPlugin | undefined;
+/** bs.js's sheet sizer — also a top-level `const`, so read by bare name. */
+declare const abaCheckoutSetSheetHeight: ((height: number) => void) | undefined;
 
 function abaPayway() {
   return typeof AbaPayway !== "undefined" ? AbaPayway : undefined;
@@ -63,6 +65,9 @@ const PLUGIN_SRC = "https://checkout.payway.com.kh/plugins/checkout2-0.js";
  *  long before giving up (then Pay shows OPEN_FAILED — never a browser). */
 const READY_POLL_MS = 200;
 const READY_TIMEOUT_MS = 10_000;
+/** After the plugin's phone path hard-sets the sheet to 400px (300 ms +
+ *  1 s after checkout()), with margin: when PayWay's real height is put back. */
+const SHEET_HEIGHT_FIX_MS = 1_600;
 
 const OPEN_FAILED =
   "Couldn't open the ABA checkout. Check your connection and try again.";
@@ -94,6 +99,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   // that list them, yet always read the latest values.
   const inAppRef = useRef(inApp);
   const openedRef = useRef(false);
+  /** PayWay's latest reported page height, for the sheet-height fix below. */
+  const frameHeightRef = useRef<number | null>(null);
   /** Set once the plugin is known not to be coming (load error/timeout). */
   const failedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -129,9 +136,32 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     // abamobilebank:// (dropped on iOS, an "Oops" page on Android). Taken
     // away from the plugin and deliberately ignored: nothing here leaves
     // Telegram. (Plain `abapay_khqr` shows no such button anyway.)
-    interceptOpenApp(window as unknown as MessageTarget, () => {});
+    frameHeightRef.current = null;
+    interceptOpenApp(
+      window as unknown as MessageTarget,
+      () => {},
+      (height) => {
+        frameHeightRef.current = height;
+      },
+    );
     aba.checkout();
     openedRef.current = true;
+
+    // On phones the plugin hard-sets the sheet to 400px ~1.3 s after
+    // opening. When PayWay's page reported its real height sooner, that
+    // overwrites it and the sheet is cut off — "Download QR" and the rest
+    // out of reach (intermittent, on-device 2026-09-24). Put the real height
+    // back once that timer has fired; a later report sizes itself as usual.
+    window.setTimeout(() => {
+      const height = frameHeightRef.current;
+      if (
+        openedRef.current &&
+        height !== null &&
+        typeof abaCheckoutSetSheetHeight === "function"
+      ) {
+        abaCheckoutSetSheetHeight(height);
+      }
+    }, SHEET_HEIGHT_FIX_MS);
   }, []);
 
   // Never out of Telegram (user decision, 2026-09-24): a Pay tap before the

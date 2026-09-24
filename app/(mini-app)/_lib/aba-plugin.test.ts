@@ -140,6 +140,34 @@ describe("interceptOpenApp", () => {
     expect(original).not.toHaveBeenCalled();
   });
 
+  // The plugin's phone path hard-sets the sheet to 400px ~1.3 s after
+  // opening. When PayWay's page reports its real height sooner, that fixed
+  // value overwrites it and the sheet is cut off (on-device, 2026-09-24). The
+  // wrapper records the latest height so the hook can put it back.
+  it("reports PayWay's frameHeight while still passing it to the plugin", () => {
+    const { win, original } = target();
+    const onFrameHeight = vi.fn();
+    const event = { origin: PAYWAY, data: { frameHeight: 612 } };
+
+    interceptOpenApp(win, vi.fn(), onFrameHeight);
+    win.onmessage?.(event);
+
+    expect(onFrameHeight).toHaveBeenCalledWith(612);
+    expect(original).toHaveBeenCalledWith(event);
+  });
+
+  it("ignores a frameHeight that isn't a positive number or isn't from PayWay", () => {
+    const { win } = target();
+    const onFrameHeight = vi.fn();
+
+    interceptOpenApp(win, vi.fn(), onFrameHeight);
+    win.onmessage?.({ origin: PAYWAY, data: { frameHeight: "612" } });
+    win.onmessage?.({ origin: PAYWAY, data: { frameHeight: 0 } });
+    win.onmessage?.({ origin: "https://evil.example", data: { frameHeight: 612 } });
+
+    expect(onFrameHeight).not.toHaveBeenCalled();
+  });
+
   it("wraps only once, however often the popup is opened", () => {
     const { win, original } = target();
     const onOpenApp = vi.fn();
