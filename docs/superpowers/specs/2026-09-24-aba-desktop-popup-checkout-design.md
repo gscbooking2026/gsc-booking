@@ -204,14 +204,19 @@ No new settlement path.
   ABA's own expired/error screen inside the popup — the same limit today's
   "Pay with ABA" reopen has. Verify the actual behaviour during the manual pass;
   not fixed here.
-- **Where `ABA_PAYWAY_CONTINUE_SUCCESS_URL` points.** Must be the Mini App's
-  public origin for the redirect-first path to land in the Mini App. Verify in
-  the manual pass.
-- **Go-live dependency.** The sandbox credentials in `.env` are Pointer's
-  merchant ("POINTER" on the checkout). Production needs GSC's own merchant
-  account with GSC's production domain whitelisted at ABA. The popup flow
-  creates transactions server-side, so it does not hit Error 6 itself, but the
-  domain should be whitelisted regardless.
+- **`ABA_PAYWAY_CONTINUE_SUCCESS_URL` = `https://gsc-booking-dev-ev2di.ondigitalocean.app`**
+  (confirmed 2026-09-24) — the Mini App's own deployed origin, so a
+  redirect-first completion is a same-origin navigation and the Telegram SDK's
+  per-origin `sessionStorage` launch data keeps the customer signed in. **Test
+  caveat:** when the Mini App runs from an ngrok tunnel, that redirect crosses
+  to the DigitalOcean origin and arrives without a Telegram session. Run the
+  redirect-first manual cases on the DigitalOcean deploy, or temporarily point
+  the variable at the tunnel.
+- **Merchant account is Pointer's** (confirmed 2026-09-24) — ABA's checkout
+  shows the merchant as "POINTER" to GSC's customers. A client-facing note, not
+  a code change. The popup flow creates transactions server-side, so it never
+  depends on ABA's domain whitelist (Error 6 only hits browser-posted purchase
+  fields).
 - **Plugin is a third-party script loaded from ABA at runtime**, desktop only.
   If it fails to load, `open` falls back to the external hand-off.
 
