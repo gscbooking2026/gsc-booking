@@ -89,24 +89,33 @@ function isPaywayOrigin(origin: string): boolean {
  * handler is wrapped: an openApp from PayWay goes to `onOpenApp` instead,
  * an openApp from anywhere else is dropped, and every other message reaches
  * the plugin untouched. Idempotent — reopening the popup only swaps the
- * callback.
+ * callbacks.
+ *
+ * `onFrameHeight` also hears PayWay's `{frameHeight}` (still passed on to
+ * the plugin): on phones the plugin hard-sets the sheet to 400px ~1.3 s after
+ * opening, overwriting a real height that arrived sooner and cutting the
+ * sheet off — the hook re-applies the latest one afterwards.
  */
 export function interceptOpenApp(
   target: MessageTarget,
   onOpenApp: (deeplink: string) => void,
+  onFrameHeight: (height: number) => void = () => {},
 ): void {
+  type Callbacks = {
+    onOpenApp: (deeplink: string) => void;
+    onFrameHeight: (height: number) => void;
+  };
   const current = target.onmessage as
-    | (NonNullable<MessageTarget["onmessage"]> & {
-        [INTERCEPT]?: { onOpenApp: (deeplink: string) => void };
-      })
+    | (NonNullable<MessageTarget["onmessage"]> & { [INTERCEPT]?: Callbacks })
     | null;
   if (current?.[INTERCEPT]) {
     current[INTERCEPT].onOpenApp = onOpenApp;
+    current[INTERCEPT].onFrameHeight = onFrameHeight;
     return;
   }
 
   const original = current;
-  const state = { onOpenApp };
+  const state: Callbacks = { onOpenApp, onFrameHeight };
   const wrapper = (event: { origin: string; data: unknown }) => {
     const data = event.data;
     if (data !== null && typeof data === "object" && "openApp" in data) {
@@ -115,6 +124,12 @@ export function interceptOpenApp(
         state.onOpenApp(openApp);
       }
       return;
+    }
+    if (data !== null && typeof data === "object" && "frameHeight" in data) {
+      const height = (data as { frameHeight: unknown }).frameHeight;
+      if (isPaywayOrigin(event.origin) && typeof height === "number" && height > 0) {
+        state.onFrameHeight(height);
+      }
     }
     original?.call(target, event);
   };
