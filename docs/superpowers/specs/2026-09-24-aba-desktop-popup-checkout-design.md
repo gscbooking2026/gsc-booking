@@ -100,7 +100,9 @@ Read from `useTelegram().webApp?.platform`.
 
 ### 2. `AbaPopupCheckout` component
 
-Lives beside `OpenAbaCheckout` in `_components/aba-checkout.tsx`. Client-only.
+New file `_components/aba-popup-checkout.tsx`, next to `aba-checkout.tsx`
+(which keeps the pure, node-testable pieces: `usesInAppCheckout`,
+`checkoutBridgeUrl`, `OpenAbaCheckout`). Client-only.
 
 - Loads `https://checkout.payway.com.kh/plugins/checkout2-0.js` via
   `next/script`, rendered **only when `usesInAppCheckout` is true** — phones
@@ -115,10 +117,17 @@ Lives beside `OpenAbaCheckout` in `_components/aba-checkout.tsx`. Client-only.
 - `open(tranId)`: sets the input, calls `AbaPayway.checkout()`. If the plugin
   isn't ready (script blocked, still loading after a timeout), falls back to
   `openExternal(checkoutBridgeUrl(...))` so the customer is never stuck.
-- `close()`: `AbaPayway.closeCheckout(false)` (no confirm prompt) when present.
-- Exposed as a hook + element pair (e.g. `useAbaPopupCheckout()` returning
-  `{ element, open, close, enabled }`) so each screen renders the element once
-  and calls `open` from its own handlers. Exact shape settled in the plan.
+- `close()`: `AbaPayway.closeCheckoutByContinueUrl()`, only if this hook opened
+  the popup. **Not** `closeCheckout(false)` — despite reading like "close
+  without asking", its `false` branch calls `location.reload()`, which would
+  wipe the receipt the poll just rendered. `closeCheckoutByContinueUrl()` only
+  clears the plugin's own DOM on desktop.
+- Exposed as a hook, `useAbaPopupCheckout()` returning
+  `{ inApp, open, close, element }`: the screen renders `element` once and
+  calls `open` / `close` from its own handlers. `open` on a phone is the
+  existing `openExternal` hand-off, so call sites don't branch themselves.
+- `AbaCheckoutButton` in the same file: "Show QR code" (reopens the popup) when
+  `inApp`, otherwise the existing `OpenAbaCheckout`.
 
 **Why the form targets `/pay/open`, not PayWay directly:** zero API changes
 (neither `POST /api/customer/bookings` nor `payments/open` has to expose the
@@ -134,15 +143,15 @@ payment that is no longer `pending` and only ever redirects to an https
 `openExternal(checkoutBridgeUrl(origin, tranId))` after the POST returns.
 Each becomes:
 
-- desktop → `popup.open(tranId)`
-- otherwise → unchanged `openExternal(...)`
+- `popup.open(tranId)` — which on desktop opens the popup and otherwise does
+  exactly the existing `openExternal(checkoutBridgeUrl(...))`.
 
 Opening the popup after an `await` is reliable — unlike `openLink` it isn't a
 Telegram call and needs no user gesture.
 
 `topup-sheet.tsx` closes itself after starting the checkout; the popup element
 therefore must live in the parent that outlives it (`balance-card.tsx`), and be
-passed down / shared with `TopUpConfirming`. Settled in the plan.
+passed as a prop to both `TopUpSheet` and `TopUpConfirming`.
 
 ### 4. Waiting screens (desktop only)
 
@@ -217,6 +226,10 @@ No new settlement path.
   a code change. The popup flow creates transactions server-side, so it never
   depends on ABA's domain whitelist (Error 6 only hits browser-posted purchase
   fields).
+- **ABA's own ✕ calls `closeCheckout(true)`, which uses `window.confirm()`.**
+  If Telegram Desktop's WebView suppresses `confirm()`, it returns false and the
+  popup can't be closed from ✕. Verify in the manual pass; the waiting screen's
+  back/dismiss controls stay usable underneath regardless.
 - **Plugin is a third-party script loaded from ABA at runtime**, desktop only.
   If it fails to load, `open` falls back to the external hand-off.
 
@@ -225,7 +238,7 @@ No new settlement path.
 - **Unit (vitest, node env):** `usesInAppCheckout` across every platform value
   above plus `undefined`. A new test in `lib/core/payments.test.ts` asserting
   `createTopupPayment` passes `continueSuccessUrl` / `cancelUrl` ending in
-  `/bookings?tranId=…` (no existing test asserts either payment's return URLs).
+  `/bookings?tranId=…`, mirroring the existing booking-payment return-URL tests.
 - **Existing suite** stays green (`pnpm test`, `pnpm lint`, `tsc`).
 - **Manual, Telegram Desktop, ABA sandbox:** booking with a bank remainder —
   pay by scanning, cancel via ✕, reopen via "Show QR code"; top-up — same three,
