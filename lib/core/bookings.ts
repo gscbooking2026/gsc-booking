@@ -299,6 +299,10 @@ export async function createWalkInBooking(
      *  from `debitCreditFromCustomer` precisely because partial payment is
      *  acceptable here and unacceptable there. */
     counterSplitWithCredit?: boolean;
+    /** Mini App: record the booking's method from the waterfall — `khqr` when
+     *  the bank covers any of it, `credits` when the balance covers it all —
+     *  so the admin drawer shows how it was paid rather than nothing. */
+    recordMethodFromWaterfall?: boolean;
   },
 ) {
   const court = await prisma.court.findUnique({
@@ -444,6 +448,16 @@ export async function createWalkInBooking(
           // against a booking nothing would ever come back to settle.
           Boolean(options?.counterSplitWithCredit);
 
+        const recordedMethodId = options?.recordMethodFromWaterfall
+          ? (
+              await tx.paymentMethod.findUniqueOrThrow({
+                where: {
+                  code: bankDue > 0 ? "khqr" : WALKIN_CREDIT_METHOD_CODE,
+                },
+              })
+            ).id
+          : paymentMethodId;
+
         const booking = await tx.booking.create({
           data: {
             no: bookingNo,
@@ -451,7 +465,7 @@ export async function createWalkInBooking(
             customerId: customer.id,
             courtId: court.id,
             couponId,
-            paymentMethodId,
+            paymentMethodId: recordedMethodId,
             pricingMode,
             rateTier,
             peopleCount: input.peopleCount,
@@ -620,13 +634,15 @@ export function createCustomerBooking(
       ...input,
       customerId: customerId.toString(),
       internalNote: null,
-      // Counter-only concept: a Mini App booking is settled through ABA or
-      // credits, and both write their own evidence (Payment / CreditHistoryLog).
+      // Not chosen by the customer — `recordMethodFromWaterfall` sets it from
+      // what the waterfall actually billed (khqr or credits).
       paymentMethod: null,
       paymentReference: null,
     },
     null,
-    holdForPayment ? { holdForPayment: true } : { debitCreditFromCustomer: true },
+    holdForPayment
+      ? { holdForPayment: true, recordMethodFromWaterfall: true }
+      : { debitCreditFromCustomer: true, recordMethodFromWaterfall: true },
   );
 }
 
