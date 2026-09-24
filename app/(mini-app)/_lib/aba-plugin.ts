@@ -168,3 +168,42 @@ export function createDeferredCheckout(openNow: (tranId: string) => void) {
     },
   };
 }
+
+/** The DOM calls fillCheckoutForm makes — parameters so node tests can fake them. */
+export type CheckoutFormLike<T> = {
+  replaceChildren(): void;
+  appendChild(node: T): unknown;
+};
+export type InputFactory<T extends { type: string; name: string; value: string }> = {
+  createElement(tag: "input"): T;
+};
+
+/**
+ * Writes the fields ABA's plugin submits into its iframe: our tranId, and
+ * `embed=1` so /pay/open answers with PayWay's page (never the top-level
+ * iPhone app page) inside the popup.
+ *
+ * Written straight into the form, replacing whatever it held — including
+ * the `is_plugin_js` input checkout() appends on every call — rather than as
+ * React-rendered inputs. On phones the plugin submits 300 ms after
+ * checkout(); a React re-render in between (the top-up's BalanceCard updates
+ * right then) restored a hidden input's `defaultValue=""` and the sheet
+ * showed "Missing payment reference" (on-device, 2026-09-24).
+ */
+export function fillCheckoutForm<T extends { type: string; name: string; value: string }>(
+  form: CheckoutFormLike<T>,
+  doc: InputFactory<T>,
+  tranId: string,
+): void {
+  form.replaceChildren();
+  for (const [name, value] of [
+    ["tranId", tranId],
+    ["embed", "1"],
+  ] as const) {
+    const input = doc.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.appendChild(input);
+  }
+}

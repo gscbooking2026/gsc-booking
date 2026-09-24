@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createDeferredCheckout,
+  fillCheckoutForm,
   installQuietClose,
   interceptOpenApp,
   quietClose,
@@ -233,5 +234,60 @@ describe("createDeferredCheckout", () => {
     const checkout = createDeferredCheckout(vi.fn());
 
     expect(checkout.giveUp()).toBeNull();
+  });
+});
+
+// The form ABA's plugin submits into its iframe must carry the tranId at the
+// moment it submits — 300 ms after checkout() on phones. As a React-rendered
+// hidden input (`defaultValue=""`) it didn't: a re-render of the top-up's
+// BalanceCard in between restored the empty default, and /pay/open answered
+// "Missing payment reference" inside the sheet (on-device, 2026-09-24). So
+// the fields are written straight into the form, owned by nothing else.
+describe("fillCheckoutForm", () => {
+  type FakeInput = { type: string; name: string; value: string };
+
+  function fakes(initial: FakeInput[] = []) {
+    let children: FakeInput[] = [...initial];
+    const form = {
+      replaceChildren: vi.fn(() => {
+        children = [];
+      }),
+      appendChild: vi.fn((node: FakeInput) => {
+        children.push(node);
+        return node;
+      }),
+      get children() {
+        return children;
+      },
+    };
+    const doc = {
+      createElement: vi.fn(() => ({ type: "", name: "", value: "" })),
+    };
+    return { form, doc };
+  }
+
+  it("writes the tranId and the embed flag as hidden fields", () => {
+    const { form, doc } = fakes();
+
+    fillCheckoutForm(form, doc, "GSC-260924-HFJZQWRI");
+
+    expect(form.children).toEqual([
+      { type: "hidden", name: "tranId", value: "GSC-260924-HFJZQWRI" },
+      { type: "hidden", name: "embed", value: "1" },
+    ]);
+  });
+
+  it("replaces whatever the form held before, including the plugin's is_plugin_js", () => {
+    const { form, doc } = fakes([
+      { type: "hidden", name: "tranId", value: "GSC-OLD" },
+      { type: "hidden", name: "is_plugin_js", value: "true" },
+    ]);
+
+    fillCheckoutForm(form, doc, "GSC-NEW");
+
+    expect(form.children.map((c) => `${c.name}=${c.value}`)).toEqual([
+      "tranId=GSC-NEW",
+      "embed=1",
+    ]);
   });
 });
