@@ -19,6 +19,14 @@ import {
  *  is only about not leaving pending rows around forever. */
 export const TOPUP_LIFETIME_MINUTES = 3;
 
+/** How far back GET /api/customer/payments/open still resumes a top-up: the
+ *  checkout's lifetime plus room for a last-second payment to confirm.
+ *  Without a bound, an unpaid top-up that merely expired came back as a
+ *  forever-spinning card on every visit to My Bookings (on-device,
+ *  2026-09-24). Purely a UI bound, like the booking one — an older payment
+ *  that did go through still settles via the push-back webhook or staff. */
+export const RESUMABLE_TOPUP_MAX_AGE_MINUTES = 10;
+
 /** Carries an HTTP status so route handlers can map it without re-deciding —
  *  the same shape `BookingError` uses in lib/core/bookings.ts.
  *
@@ -769,6 +777,7 @@ export function listOpenTopupForCustomer(customerId: bigint) {
       customerId,
       purpose: "topup",
       status: { in: ["pending", "expired"] },
+      createdAt: { gte: new Date(Date.now() - RESUMABLE_TOPUP_MAX_AGE_MINUTES * 60_000) },
     },
     orderBy: { createdAt: "desc" },
   });
