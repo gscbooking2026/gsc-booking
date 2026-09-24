@@ -503,12 +503,11 @@ model Booking {
   trainer         Trainer?       @relation(fields: [trainerId], references: [id])
   couponId        BigInt?        @map("coupon_id")
   coupon          Coupon?        @relation(fields: [couponId], references: [id])
-  // How a staff-created walk-in was settled at the counter — cash or KHQR.
-  // Recorded on the booking itself rather than as a Payment row: nothing is
-  // reconciled against a gateway here, so this is a note about how money
-  // changed hands, not a transaction. Null for every Mini App booking (those
-  // are evidenced by their own Payment/CreditHistoryLog rows) and for every
-  // walk-in made before this column existed.
+  // How the booking was paid — cash or KHQR at the counter, or for a Mini App
+  // booking `khqr` (any bank remainder) / `credits` (balance covered it all).
+  // A note about how money changed hands, not a transaction: the Mini App's
+  // Payment/CreditHistoryLog rows remain the evidence. Null for walk-ins made
+  // before this column existed.
   paymentMethodId BigInt?        @map("payment_method_id")
   paymentMethod   PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
   // The transaction id staff copy off a KHQR/bank terminal receipt, so a
@@ -516,7 +515,7 @@ model Booking {
   // and always optional: cash has no reference, and staff must be able to save
   // a booking without one rather than being blocked at the counter. A note
   // about a settlement, not a settlement record — same standing as
-  // `paymentMethodId` above, and null for every Mini App booking.
+  // `paymentMethodId` above. Always null for a Mini App booking.
   paymentReference String?       @map("payment_reference") @db.VarChar(255)
   pricingMode     String         @map("pricing_mode") @db.VarChar(255) // full_court | per_person
   rateTier        String         @map("rate_tier") @db.VarChar(255) // weekday | weekend | holiday

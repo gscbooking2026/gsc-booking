@@ -379,11 +379,14 @@ describe("createWalkInBooking — the counter payment method", () => {
     expect(txBooking.create).not.toHaveBeenCalled();
   });
 
-  it("never records a counter method for a Mini App booking", async () => {
+  it("never records a counter method for a Mini App booking — only what the waterfall billed", async () => {
     await createCustomerBooking(INPUT, BigInt(7));
 
     expect(paymentMethodDb.findUnique).not.toHaveBeenCalled();
-    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBeNull();
+    // The all-credits path: `credits`, never cash.
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBe(
+      BigInt(900),
+    );
   });
 });
 
@@ -447,6 +450,45 @@ describe("createCustomerBooking — ABA pending+hold path", () => {
     await expect(
       createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" }),
     ).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("createCustomerBooking — records how the booking was paid", () => {
+  // The admin Edit Booking drawer seeds its Cash/KHQR control from
+  // `booking.paymentMethod`. A Mini App booking used to be written with it
+  // null, so staff opened a KHQR-paid booking and saw nothing selected.
+  beforeEach(resetMocks);
+
+  it("records khqr when there is a bank remainder", async () => {
+    await createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" });
+
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBe(
+      BigInt(901),
+    );
+  });
+
+  it("records khqr on a credits + bank split too", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(7),
+      creditBalance: 5,
+    });
+    await createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" });
+
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBe(
+      BigInt(901),
+    );
+  });
+
+  it("records credits when the balance covers the whole total", async () => {
+    txCustomer.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(7),
+      creditBalance: 100,
+    });
+    await createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" });
+
+    expect(txBooking.create.mock.calls[0][0].data.paymentMethodId).toBe(
+      BigInt(900),
+    );
   });
 });
 

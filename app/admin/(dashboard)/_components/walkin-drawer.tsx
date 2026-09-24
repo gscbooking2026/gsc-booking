@@ -176,8 +176,8 @@ type EditableBooking = {
 };
 type RateTier = "weekday" | "weekend" | "holiday";
 /** "" is "not recorded" — only reachable in edit mode, for a booking made
- *  before staff were asked how it was paid (or one made in the Mini App, which
- *  settles through ABA/credits and never has a counter method). */
+ *  before staff were asked how it was paid. Mini App bookings record `khqr`
+ *  or `credits` from the payment waterfall (see createCustomerBooking). */
 type PaymentMethodChoice = WalkInSettlementMethodCode | "";
 
 const PAYMENT_METHOD_LABELS: Record<WalkInPaymentMethodCode, string> = {
