@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   canCancelBooking,
   drawerMode,
+  createPaymentFields,
   drawerCredit,
   formFromBooking,
+  issuedLine,
   isReadOnlyExempt,
+  markPaidSummary,
   maxCreditFor,
 } from "./walkin-drawer";
 
@@ -199,5 +202,139 @@ describe("isReadOnlyExempt", () => {
   it("blocks when the target isn't an element (text node, null)", () => {
     expect(isReadOnlyExempt(null)).toBe(false);
     expect(isReadOnlyExempt({})).toBe(false);
+  });
+});
+
+/* Phone bookings (2026-09-25): "Pay later" saves a booking pending; Mark as
+ * Paid confirms it. The drawer rules below are what staff can do with one. */
+/* Mark as Paid (2026-09-25): what is due after a promo code, credit spent
+ * when the booking was made, and credit spent now. Never negative. */
+describe("markPaidSummary", () => {
+  it("is the whole total when nothing is applied", () => {
+    expect(markPaidSummary({ total: 24, creditUsedBefore: 0, promoDiscount: 0, creditNow: 0 })).toEqual({
+      dueBeforeCredit: 24,
+      dueNow: 24,
+    });
+  });
+
+  it("takes off a promo, earlier credit and credit now", () => {
+    expect(markPaidSummary({ total: 24, creditUsedBefore: 5, promoDiscount: 4.8, creditNow: 10 })).toEqual({
+      dueBeforeCredit: 14.2,
+      dueNow: 4.2,
+    });
+  });
+
+  it("is never negative", () => {
+    expect(markPaidSummary({ total: 10, creditUsedBefore: 15, promoDiscount: 0, creditNow: 0 })).toEqual({
+      dueBeforeCredit: 0,
+      dueNow: 0,
+    });
+  });
+});
+
+describe("canCancelBooking — pay-later bookings", () => {
+  it("allows cancelling a staff pay-later booking", () => {
+    expect(canCancelBooking("pending", { createdBy: "3", holdExpiresAt: null })).toBe(true);
+  });
+
+  it("still refuses a Mini App booking waiting for ABA", () => {
+    expect(
+      canCancelBooking("pending", { createdBy: null, holdExpiresAt: "2026-09-25T10:00:00Z" }),
+    ).toBe(false);
+    expect(canCancelBooking("pending")).toBe(false);
+  });
+});
+
+describe("formFromBooking — pay-later bookings", () => {
+  it("loads a staff pay-later booking with no method selected", () => {
+    const booking = {
+      id: "42", no: "GSC-0250", status: "pending", createdBy: "3", holdExpiresAt: null,
+      pricingMode: "full_court", rateTier: "weekday", peopleCount: 1,
+      internalNote: null, paymentMethod: null, paymentReference: null,
+      discountTotal: "0", total: "24", coupon: null, customer: { id: "7", name: "A" },
+      payments: [], creditHistoryLogs: [], paymentAllocations: [],
+      court: { id: "c5", branch: { id: "b1" } },
+      bookingSlots: [{ slotDate: "2026-09-26T00:00:00.000Z", hour: "1970-01-01T18:00:00.000Z" }],
+    } as unknown as Parameters<typeof formFromBooking>[0];
+
+    // No method yet: the Payment Method group shows nothing selected.
+    expect(formFromBooking(booking).paymentMethod).toBe("");
+  });
+});
+
+/* New Booking (2026-09-25, revised): Payment Method is optional and starts
+ * unselected — no method picked means "pay later", so the booking is saved
+ * pending and settled later with Mark as Paid. The drawer sends the server's
+ * explicit `pay_later` for that. */
+describe("createPaymentFields", () => {
+  it("sends the picked counter method", () => {
+    expect(createPaymentFields({ paymentMethod: "cash", payingWithCredit: false, needsRemainder: false })).toEqual({
+      paymentMethod: "cash",
+      remainderPaymentMethod: null,
+    });
+  });
+
+  it("sends pay_later when no method is picked", () => {
+    expect(createPaymentFields({ paymentMethod: "", payingWithCredit: false, needsRemainder: false })).toEqual({
+      paymentMethod: "pay_later",
+      remainderPaymentMethod: null,
+    });
+  });
+
+  it("with credit and a remainder, sends the picked method for the rest", () => {
+    expect(createPaymentFields({ paymentMethod: "khqr", payingWithCredit: true, needsRemainder: true })).toEqual({
+      paymentMethod: "credits",
+      remainderPaymentMethod: "khqr",
+    });
+  });
+
+  it("with credit and a remainder but no method, leaves the rest for later", () => {
+    expect(createPaymentFields({ paymentMethod: "", payingWithCredit: true, needsRemainder: true })).toEqual({
+      paymentMethod: "credits",
+      remainderPaymentMethod: "pay_later",
+    });
+  });
+
+  it("with credit covering it all, sends no remainder", () => {
+    expect(createPaymentFields({ paymentMethod: "", payingWithCredit: true, needsRemainder: false })).toEqual({
+      paymentMethod: "credits",
+      remainderPaymentMethod: null,
+    });
+  });
+});
+
+/* Edit Booking shows when the booking was created and by whom (2026-09-25):
+ * "Created 9/25/2026, 3:52:49 PM by Admin" for staff, no "by" for the Mini
+ * App — in the venue's timezone (Asia/Phnom_Penh, UTC+7) whatever the
+ * browser's. */
+describe("issuedLine", () => {
+  it("names the staff member who created it, in venue time", () => {
+    // 08:52:49 UTC is 3:52:49 PM in Phnom Penh.
+    expect(
+      issuedLine({ createdAt: "2026-09-25T08:52:49.163Z", createdBy: "1", createdByName: "Admin" }),
+    ).toBe("Created 9/25/2026, 3:52:49 PM by Admin");
+  });
+
+  it("has no 'by' for a Mini App booking", () => {
+    expect(
+      issuedLine({ createdAt: "2026-09-25T04:32:31.000Z", createdBy: null, createdByName: null }),
+    ).toBe("Created 9/25/2026, 11:32:31 AM");
+  });
+
+  it("falls back to 'by staff' when the staff member's name is unknown", () => {
+    expect(
+      issuedLine({ createdAt: "2026-09-25T08:52:49.000Z", createdBy: "9", createdByName: null }),
+    ).toBe("Created 9/25/2026, 3:52:49 PM by staff");
+  });
+
+  it("rolls over to the next day in venue time", () => {
+    // 20:30 UTC on the 25th is 3:30 AM on the 26th in Phnom Penh.
+    expect(
+      issuedLine({ createdAt: "2026-09-25T20:30:00.000Z", createdBy: null, createdByName: null }),
+    ).toBe("Created 9/26/2026, 3:30:00 AM");
+  });
+
+  it("shows nothing for a booking with no recorded creation time", () => {
+    expect(issuedLine({ createdAt: null, createdBy: "3", createdByName: "Admin" })).toBeNull();
   });
 });

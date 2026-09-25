@@ -106,6 +106,30 @@ export const WALKIN_SETTLEMENT_METHOD_CODES = [
 export type WalkInSettlementMethodCode =
   (typeof WALKIN_SETTLEMENT_METHOD_CODES)[number];
 
+/** "Pay later" (2026-09-25): a phone booking saved unpaid. A request value
+ *  only — never stored: the booking is written `pending` with no method (or,
+ *  with credit, the credits method) and confirmed later by
+ *  `confirmPendingBooking`. */
+export const WALKIN_PAY_LATER_CODE = "pay_later" as const;
+
+/**
+ * A staff-made booking waiting to be paid at the desk ("Pay later"): pending,
+ * created by staff, and with no hold expiry. The ONLY kind of pending booking
+ * staff may confirm or cancel by hand — a Mini App booking waiting for ABA
+ * (no `createdBy`, has `holdExpiresAt`) must be settled by its payment.
+ */
+export function isStaffPendingBooking(booking: {
+  status: string;
+  createdBy: unknown;
+  holdExpiresAt: unknown;
+}): boolean {
+  return (
+    booking.status === "pending" &&
+    booking.createdBy != null &&
+    booking.holdExpiresAt == null
+  );
+}
+
 export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
@@ -131,13 +155,16 @@ export const walkInBookingInputSchema = z.object({
   // How the walk-in was settled at the counter. Optional so an edit of an old
   // booking (or of a Mini App booking) can leave it unrecorded rather than
   // being forced to invent one — see `paymentMethodIdForCode`.
-  paymentMethod: z.enum(WALKIN_SETTLEMENT_METHOD_CODES).optional().nullable(),
+  paymentMethod: z
+    .enum([...WALKIN_SETTLEMENT_METHOD_CODES, WALKIN_PAY_LATER_CODE])
+    .optional()
+    .nullable(),
   // Which counter method covers the part of a `credits` booking the balance
   // couldn't. Never `credits` itself — a remainder is by definition what credit
   // did not cover, so offering it here would describe a booking paid twice over
   // by the same balance. Ignored unless the booking actually splits.
   remainderPaymentMethod: z
-    .enum(WALKIN_PAYMENT_METHOD_CODES)
+    .enum([...WALKIN_PAYMENT_METHOD_CODES, WALKIN_PAY_LATER_CODE])
     .optional()
     .nullable(),
   // How much of the customer's credit a `credits` walk-in spends, when staff
@@ -278,7 +305,8 @@ async function priceBooking(input: PricingInput, court: PricedCourt) {
  * to fix. The 422 below says which code is missing instead.
  */
 async function paymentMethodIdForCode(code: string | null | undefined) {
-  if (!code) return null;
+  // Pay later records no method: nothing has been paid yet.
+  if (!code || code === WALKIN_PAY_LATER_CODE) return null;
   const method = await prisma.paymentMethod.findUnique({ where: { code } });
   if (!method)
     throw new BookingError(`Payment method "${code}" isn't configured.`, 422);
@@ -327,6 +355,11 @@ export async function createWalkInBooking(
      *  from `debitCreditFromCustomer` precisely because partial payment is
      *  acceptable here and unacceptable there. */
     counterSplitWithCredit?: boolean;
+    /** Staff "Pay later" (2026-09-25): save the booking `pending` with no hold
+     *  expiry, to be confirmed by `confirmPendingBooking` when the customer
+     *  pays. With `counterSplitWithCredit`, the credit is spent now and only
+     *  the remainder waits — unless the credit covers it all, which confirms. */
+    payLater?: boolean;
     /** Mini App: record the booking's method from the waterfall — `khqr` when
      *  the bank covers any of it, `credits` when the balance covers it all —
      *  so the admin drawer shows how it was paid rather than nothing. */
@@ -471,6 +504,12 @@ export async function createWalkInBooking(
         // covering the whole booking gives `bankDue === 0` too, so it takes
         // the same $0-debit credits path.
         const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
+        // Staff "Pay later": pending until Mark as Paid — except when credit
+        // already covers the whole booking, which leaves nothing to collect.
+        // No `holdExpiresAt`, so the ABA hold sweep never releases it.
+        const staffPending =
+          Boolean(options?.payLater) &&
+          !(options?.counterSplitWithCredit && bankDue === 0);
         const debitCreditFromCustomer =
           Boolean(options?.debitCreditFromCustomer) ||
           (Boolean(options?.holdForPayment) && bankDue === 0) ||
@@ -514,7 +553,7 @@ export async function createWalkInBooking(
             // settles in the same transaction, can. `expireStaleBookingHolds`
             // (lib/core/payments.ts) is what releases the hold if it lapses;
             // `settlePayment`'s nested booking claim is what confirms it.
-            status: holdForPayment ? "pending" : "confirmed",
+            status: holdForPayment || staffPending ? "pending" : "confirmed",
             holdExpiresAt: holdForPayment
               ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
               : null,
@@ -565,13 +604,19 @@ export async function createWalkInBooking(
           const bankCode = settledAtCounter
             ? input.remainderPaymentMethod!
             : "khqr";
+          // The credit half of a counter split is always spent now, so it is
+          // `confirmed` even when the remainder is Pay later.
           const allocationStatus = settledAtCounter ? "confirmed" : "pending";
 
+          const payLaterRemainder =
+            settledAtCounter && bankCode === WALKIN_PAY_LATER_CODE;
           const [credits, bank] = await Promise.all([
             tx.paymentMethod.findUniqueOrThrow({
               where: { code: WALKIN_CREDIT_METHOD_CODE },
             }),
-            tx.paymentMethod.findUniqueOrThrow({ where: { code: bankCode } }),
+            payLaterRemainder
+              ? Promise.resolve(null)
+              : tx.paymentMethod.findUniqueOrThrow({ where: { code: bankCode } }),
           ]);
           await tx.bookingPaymentAllocation.create({
             data: {
@@ -583,16 +628,21 @@ export async function createWalkInBooking(
               isActive: true,
             },
           });
-          await tx.bookingPaymentAllocation.create({
-            data: {
-              bookingId: booking.id,
-              paymentMethodId: bank.id,
-              couponId: null,
-              amount: bankDue,
-              status: allocationStatus,
-              isActive: true,
-            },
-          });
+          // Pay later: the remainder has no method until Mark as Paid, and an
+          // allocation must name one — so only the credit part is recorded
+          // now; confirmPendingBooking writes the rest.
+          if (!payLaterRemainder) {
+            await tx.bookingPaymentAllocation.create({
+              data: {
+                bookingId: booking.id,
+                paymentMethodId: bank!.id,
+                couponId: null,
+                amount: bankDue,
+                status: allocationStatus,
+                isActive: true,
+              },
+            });
+          }
         }
 
         // Paying with credit is a customer-only concept for now (walk-ins are
@@ -1048,6 +1098,226 @@ export async function updateBooking(
   }
 }
 
+/** Mark as Paid: how the customer paid for a staff pending booking — and,
+ *  optionally, a promo code and/or credit applied at that moment
+ *  (2026-09-25). The counter method is required only if something is still
+ *  due after promo and credit. */
+export const confirmPendingInputSchema = z.object({
+  status: z.literal("confirmed"),
+  paymentMethod: z.enum(WALKIN_PAYMENT_METHOD_CODES).optional().nullable(),
+  paymentReference: z.string().trim().max(255).optional().nullable(),
+  redeemCode: z.string().trim().toUpperCase().max(255).optional().nullable(),
+  useCredit: z.boolean().optional(),
+  creditAmount: z.number().optional().nullable(),
+});
+export type ConfirmPendingInput = z.infer<typeof confirmPendingInputSchema>;
+
+/**
+ * Mark as Paid (2026-09-25): confirms a staff "Pay later" booking once the
+ * customer pays at the desk — before, during or after the session.
+ *
+ * A conditional claim on `pending` + staff-made + no hold expiry, so two staff
+ * (or Mark as Paid racing a Cancel) can't both win, and a Mini App booking
+ * waiting for ABA can never be confirmed by hand. The claim runs FIRST and
+ * everything that decides money is read after it, under its row lock — so an
+ * edit committed just before (a price change) is what gets charged.
+ *
+ * Then, in order: an optional promo code (same rules as New Booking,
+ * re-judged under the coupon's lock; a booking keeps at most one code), the
+ * amount still due (total less credit already spent), optional credit (same
+ * rules as New Booking: `resolveCreditSpend` against the balance read here),
+ * and the counter method for whatever is left — required only if something
+ * is. Any refusal throws after the claim, rolling the whole thing back.
+ *
+ * Records: no credit anywhere → the booking's method is the counter method.
+ * Any credit → the booking's method is credits, and allocations say how it
+ * split (only when there is more than one part, as at create).
+ */
+export async function confirmPendingBooking(
+  id: bigint,
+  input: ConfirmPendingInput,
+  updatedById: bigint | null,
+) {
+  const candidate = input.redeemCode ? await findCouponByCode(input.redeemCode) : null;
+  if (input.redeemCode && !candidate) throw new BookingError("That code isn't valid.", 422);
+
+  const method = input.paymentMethod
+    ? await prisma.paymentMethod.findUnique({ where: { code: input.paymentMethod } })
+    : null;
+  if (input.paymentMethod && !method) {
+    throw new BookingError(`Payment method "${input.paymentMethod}" isn't configured.`, 422);
+  }
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // Only to answer 404 vs 409 clearly; what to charge is read after the claim.
+      const booking = await tx.booking.findUnique({
+        where: { id },
+        select: { status: true, createdBy: true, holdExpiresAt: true },
+      });
+      if (!booking) throw new BookingError("Booking not found.", 404);
+      if (!isStaffPendingBooking(booking)) {
+        throw new BookingError("This booking is no longer pending.", 409);
+      }
+
+      const claimed = await tx.booking.updateMany({
+        where: { id, status: "pending", createdBy: { not: null }, holdExpiresAt: null },
+        data: {
+          status: "confirmed",
+          ...(input.paymentReference !== undefined
+            ? { paymentReference: input.paymentReference || null }
+            : {}),
+          updatedBy: updatedById,
+        },
+      });
+      if (claimed.count === 0) {
+        throw new BookingError("This booking is no longer pending.", 409);
+      }
+
+      const current = await tx.booking.findUniqueOrThrow({
+        where: { id },
+        select: {
+          branchId: true,
+          subTotal: true,
+          total: true,
+          couponId: true,
+          customerId: true,
+          customer: { select: { uuid: true, creditBalance: true } },
+          paymentAllocations: {
+            select: { status: true, amount: true, paymentMethod: { select: { code: true } } },
+          },
+        },
+      });
+
+      // 1. Promo — one code per booking.
+      let total = roundToCents(Number(current.total));
+      let couponId = current.couponId;
+      if (candidate) {
+        if (current.couponId != null) {
+          throw new BookingError("This booking already has a promo code.", 422);
+        }
+        const uses = await lockAndCountCouponUses(tx, candidate.id, current.customerId);
+        const applied = applyCoupon(candidate, {
+          branchId: current.branchId,
+          subTotal: Number(current.subTotal),
+          ...uses,
+        });
+        if (!applied.ok) throw new BookingError(applied.reason, 422);
+        total = roundToCents(Number(current.subTotal) - applied.discount);
+        couponId = applied.couponId;
+        await tx.booking.update({
+          where: { id },
+          data: { couponId: applied.couponId, discountTotal: applied.discount, total },
+        });
+        await tx.couponRedemption.create({
+          data: {
+            couponId: applied.couponId,
+            bookingId: id,
+            customerId: current.customerId,
+            discountAmount: applied.discount,
+            isActive: true,
+          },
+        });
+      }
+
+      // 2. What is still due after credit already spent at creation.
+      const creditBefore = roundToCents(
+        current.paymentAllocations
+          .filter(
+            (a) => a.status === "confirmed" && a.paymentMethod.code === WALKIN_CREDIT_METHOD_CODE,
+          )
+          .reduce((sum, a) => sum + Number(a.amount), 0),
+      );
+      // A promo may not bring the total under credit already paid — that would
+      // leave the customer overpaid with nothing recording it (review finding).
+      if (candidate && total < creditBefore) {
+        throw new BookingError(
+          "This promo would bring the total below the credit already paid.",
+          422,
+        );
+      }
+      const due = roundToCents(Math.max(total - creditBefore, 0));
+
+      // 3. Credit now.
+      let creditNow = 0;
+      if (input.useCredit) {
+        if (current.customer.uuid === WALKIN_CUSTOMER_UUID) {
+          throw new BookingError("Pick a real customer to pay with credit.", 422);
+        }
+        creditNow = counterCreditSpend(
+          due,
+          Number(current.customer.creditBalance),
+          input.creditAmount,
+        ).creditApplied;
+        if (creditNow <= 0) {
+          throw new BookingError("This customer has no credit balance to pay with.", 422);
+        }
+        await debitCustomerCreditTx(tx, current.customerId, creditNow, {
+          action: "Booking payment",
+          bookingId: id,
+        });
+      }
+
+      // 4. The counter method, for whatever is left.
+      const rest = roundToCents(Math.max(due - creditNow, 0));
+      if (rest > 0 && !method) {
+        throw new BookingError("Choose how the rest was paid.", 422);
+      }
+
+      // 5. Records.
+      const anyCredit = creditBefore + creditNow > 0;
+      if (!anyCredit) {
+        if (method) {
+          await tx.booking.update({ where: { id }, data: { paymentMethodId: method.id } });
+        }
+      } else {
+        const credits = await tx.paymentMethod.findUniqueOrThrow({
+          where: { code: WALKIN_CREDIT_METHOD_CODE },
+        });
+        if (creditBefore === 0) {
+          await tx.booking.update({ where: { id }, data: { paymentMethodId: credits.id } });
+        }
+        // Allocations only when the payment is split, as at create.
+        const split = creditBefore > 0 || rest > 0;
+        if (split && creditNow > 0) {
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: id,
+              paymentMethodId: credits.id,
+              couponId: couponId ?? null,
+              amount: creditNow,
+              status: "confirmed",
+              isActive: true,
+            },
+          });
+        }
+        if (rest > 0 && method) {
+          await tx.bookingPaymentAllocation.create({
+            data: {
+              bookingId: id,
+              paymentMethodId: method.id,
+              couponId: null,
+              amount: rest,
+              status: "confirmed",
+              isActive: true,
+            },
+          });
+        }
+      }
+
+      return tx.booking.findUniqueOrThrow({ where: { id } });
+    }, BOOKING_TRANSACTION_OPTIONS);
+  } catch (e) {
+    // The balance can be spent elsewhere between the read above and the
+    // debit's guarded update — a 402 like New Booking, not a crash (review
+    // finding). Matched by type, never by message.
+    if (e instanceof InsufficientCreditError) {
+      throw new BookingError("Insufficient credit balance.", 402);
+    }
+    throw e;
+  }
+}
+
 /**
  * Cancels a booking: frees its court hours, hands back its coupon use, and —
  * only when the caller asks — refunds what was paid as credit.
@@ -1069,16 +1339,33 @@ export async function updateBooking(
 export async function cancelBooking(
   id: bigint,
   updatedById: bigint | null,
-  options?: { refundCreditToCustomer?: boolean },
+  options?: {
+    refundCreditToCustomer?: boolean;
+    /** Staff only (2026-09-25): also cancel a "Pay later" booking — the same
+     *  three conditions as isStaffPendingBooking. Opt-in so the Mini App's
+     *  self-service cancel can't cancel a phone booking staff made for the
+     *  customer. A Mini App booking waiting for ABA never matches. */
+    allowStaffPending?: boolean;
+  },
 ) {
   return prisma.$transaction(async (tx) => {
     const result = await tx.booking.updateMany({
-      where: { id, status: "confirmed" },
+      where: options?.allowStaffPending
+        ? {
+            id,
+            OR: [
+              { status: "confirmed" },
+              { status: "pending", createdBy: { not: null }, holdExpiresAt: null },
+            ],
+          }
+        : { id, status: "confirmed" },
       data: { status: "cancelled", updatedBy: updatedById },
     });
     if (result.count === 0) {
       throw new BookingError(
-        "Only a confirmed booking can be cancelled this way.",
+        options?.allowStaffPending
+          ? "Only a confirmed or pay-later booking can be cancelled this way."
+          : "Only a confirmed booking can be cancelled this way.",
         409,
       );
     }
@@ -1121,10 +1408,15 @@ export async function cancelBooking(
     // caps at the booking total. Summing is not defensive bookkeeping against
     // a freak double-payment — it is how a split booking gets refunded in
     // full. Reading only one source would refund half of every split.
-    const creditPayment = await tx.creditHistoryLog.findFirst({
+    // Every debit, not just the first: a booking can be paid with credit
+    // twice — when made (credit + pay later) and again at Mark as Paid.
+    const creditDebits = await tx.creditHistoryLog.findMany({
       where: { bookingId: id, amount: { lt: 0 } },
-      orderBy: { id: "asc" },
     });
+    const creditPayment =
+      creditDebits.length > 0
+        ? { amount: creditDebits.reduce((sum, d) => sum + Number(d.amount), 0) }
+        : null;
     const confirmedPayment = await tx.payment.findFirst({
       where: { bookingId: id, purpose: "booking", status: "confirmed" },
       orderBy: { id: "asc" },

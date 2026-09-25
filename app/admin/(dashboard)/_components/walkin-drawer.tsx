@@ -53,8 +53,10 @@ import { BookingStatusBadge } from "./booking-status-badge";
 import { fetcher } from "@/lib/fetcher";
 import {
   WALKIN_CREDIT_METHOD_CODE,
+  WALKIN_PAY_LATER_CODE,
   WALKIN_PAYMENT_METHOD_CODES,
   WALKIN_SETTLEMENT_METHOD_CODES,
+  isStaffPendingBooking,
   type WalkInPaymentMethodCode,
   type WalkInSettlementMethodCode,
 } from "@/lib/core/bookings";
@@ -91,14 +93,74 @@ import {
  * Only `confirmed`, because only a confirmed booking is actually holding its
  * court hours. `cancelled`/`expired`/`failed` have already handed their slots
  * back — cancelling one again would hand its coupon use back a second time.
- * `pending` is an ABA hold that `expireStaleBookingHolds` owns releasing, so a
- * staff cancel racing that sweep is two writers fighting over the same slot rows.
+ * A Mini App `pending` booking is an ABA hold that `expireStaleBookingHolds`
+ * owns releasing, so a staff cancel racing that sweep is two writers fighting
+ * over the same slot rows. A STAFF "Pay later" booking (2026-09-25) is
+ * different — it holds its court until staff act, so staff may cancel it;
+ * pass its `createdBy`/`holdExpiresAt` to tell the two apart.
  *
  * An allow-list, not a deny-list: a status added later must not become
  * cancellable merely by being unlisted.
  */
-export function canCancelBooking(status: string | undefined): boolean {
-  return status === "confirmed";
+export function canCancelBooking(
+  status: string | undefined,
+  booking?: { createdBy: unknown; holdExpiresAt: unknown },
+): boolean {
+  if (status === "confirmed") return true;
+  return (
+    status !== undefined &&
+    !!booking &&
+    isStaffPendingBooking({ status, ...booking })
+  );
+}
+
+/**
+ * What a NEW booking sends for payment (2026-09-25, revised). Payment Method
+ * is optional and starts unselected: no method picked means "pay later", so
+ * the booking is saved pending and settled later with Mark as Paid — sent as
+ * the server's explicit `pay_later`. With credit, the method (or pay later)
+ * covers only what the credit doesn't.
+ */
+export function createPaymentFields({
+  paymentMethod,
+  payingWithCredit,
+  needsRemainder,
+}: {
+  paymentMethod: PaymentMethodChoice;
+  payingWithCredit: boolean;
+  needsRemainder: boolean;
+}): { paymentMethod: string; remainderPaymentMethod: string | null } {
+  const counter = paymentMethod || WALKIN_PAY_LATER_CODE;
+  if (!payingWithCredit)
+    return { paymentMethod: counter, remainderPaymentMethod: null };
+  return {
+    paymentMethod: WALKIN_CREDIT_METHOD_CODE,
+    remainderPaymentMethod: needsRemainder ? counter : null,
+  };
+}
+
+/** Mark as Paid (2026-09-25): what is due after a promo code, credit spent
+ *  when the booking was made, and credit spent now — the amount credit can
+ *  cover (`dueBeforeCredit`) and what the counter method collects (`dueNow`).
+ *  The server re-judges all of it. */
+export function markPaidSummary({
+  total,
+  creditUsedBefore,
+  promoDiscount,
+  creditNow,
+}: {
+  total: number;
+  creditUsedBefore: number;
+  promoDiscount: number;
+  creditNow: number;
+}): { dueBeforeCredit: number; dueNow: number } {
+  const dueBeforeCredit = roundToCents(
+    Math.max(total - promoDiscount - creditUsedBefore, 0),
+  );
+  return {
+    dueBeforeCredit,
+    dueNow: roundToCents(Math.max(dueBeforeCredit - creditNow, 0)),
+  };
 }
 
 /** Two-letter monogram for the picker rows — customers have no photos. */
@@ -141,6 +203,14 @@ type EditableBooking = {
   id: string;
   no: string;
   status: string;
+  // Staff-made and no hold expiry together mark a "Pay later" booking — see
+  // isStaffPendingBooking.
+  createdBy: string | null;
+  holdExpiresAt: string | null;
+  /** When the booking was created, and the staff member's name (resolved
+   *  by getBooking) — shown under the title. */
+  createdAt: string | null;
+  createdByName: string | null;
   pricingMode: "full_court" | "per_person";
   rateTier: RateTier;
   peopleCount: number;
@@ -213,10 +283,9 @@ function emptyForm(prefill?: Prefill) {
     hours: prefill?.hours ? sortBy(prefill.hours) : ([] as string[]),
     pricingMode: "full_court" as "full_court" | "per_person",
     peopleCount: "1",
-    // Cash is the overwhelming majority of counter payments, so a new booking
-    // starts there rather than on an empty choice staff must clear before they
-    // can save — walk-in speed over completeness.
-    paymentMethod: "cash" as PaymentMethodChoice,
+    // Starts unselected (2026-09-25): no method picked means the customer
+    // pays later — the booking is saved pending and settled with Mark as Paid.
+    paymentMethod: "" as PaymentMethodChoice,
     // Off until staff tick it, so a customer's balance is only ever spent on
     // purpose. When on, `paymentMethod` becomes how the part credit didn't
     // cover is collected.
@@ -266,6 +335,38 @@ export function formFromBooking(
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
   };
+}
+
+const CREATED_AT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Phnom_Penh",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/**
+ * The Edit Booking subtitle (2026-09-25): when the booking was created, in the
+ * venue's timezone whatever the browser's — "Created 9/25/2026, 3:52:49 PM by
+ * Admin" for a staff booking (the creator's name, "staff" if unknown), no
+ * "by" for a Mini App booking. Null when no creation time was recorded.
+ */
+export function issuedLine({
+  createdAt,
+  createdBy,
+  createdByName,
+}: {
+  createdAt: string | null;
+  createdBy: unknown;
+  createdByName: string | null;
+}): string | null {
+  if (!createdAt) return null;
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return null;
+  const created = `Created ${CREATED_AT.format(at)}`;
+  return createdBy != null ? `${created} by ${createdByName || "staff"}` : created;
 }
 
 /**
@@ -423,6 +524,22 @@ export function WalkInDrawer({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
+  // Mark as Paid (2026-09-25): how a "Pay later" booking was finally paid.
+  const [markPaidOpen, setMarkPaidOpen] = useState(false);
+  const [markPaidMethod, setMarkPaidMethod] =
+    useState<PaymentMethodChoice>("cash");
+  const [markPaidRef, setMarkPaidRef] = useState("");
+  const [markingPaid, setMarkingPaid] = useState(false);
+  // Promo code and credit applied at Mark as Paid.
+  const [mpPromoInput, setMpPromoInput] = useState("");
+  const [mpPromo, setMpPromo] = useState<{
+    code: string;
+    discount: number;
+  } | null>(null);
+  const [mpPromoError, setMpPromoError] = useState<string | null>(null);
+  const [mpApplyingPromo, setMpApplyingPromo] = useState(false);
+  const [mpCreditOn, setMpCreditOn] = useState(false);
+  const [mpCredit, setMpCredit] = useState({ atMax: true, input: "" });
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -457,6 +574,7 @@ export function WalkInDrawer({
       setPromo(null);
       setConfirmingCancel(false);
       setEditing(false);
+      setMarkPaidOpen(false);
     }
   }
 
@@ -477,6 +595,8 @@ export function WalkInDrawer({
     { onError: () => toast.error("Failed to load booking.") },
   );
   const editBooking = editData?.booking;
+  /** A staff "Pay later" booking — paid only through Mark as Paid. */
+  const staffPending = !!editBooking && isStaffPendingBooking(editBooking);
   if (editBooking && seededBookingId !== editBooking.id) {
     setSeededBookingId(editBooking.id);
     setSelectedCustomer(editBooking.customer);
@@ -661,6 +781,8 @@ export function WalkInDrawer({
   const creditCoversAll = payingWithCredit && dueAtCounter === 0;
   const paymentMethodLocked =
     creditCoversAll ||
+    // A "Pay later" booking is paid through Mark as Paid, never by editing.
+    staffPending ||
     (!!editBookingId && form.paymentMethod === WALKIN_CREDIT_METHOD_CODE);
 
   async function applyPromo() {
@@ -902,15 +1024,19 @@ export function WalkInDrawer({
           ...bookingPayload(),
           // `credits` is what opts the booking into spending the balance
           // server-side; the picked counter method then only covers the rest.
-          paymentMethod: payingWithCredit
-            ? WALKIN_CREDIT_METHOD_CODE
-            : form.paymentMethod || null,
-          // Sent only when there is actually a remainder to attribute, so an
-          // ordinary cash booking never carries a field that would read as a
-          // split in the request log.
-          remainderPaymentMethod: needsRemainderMethod
-            ? (form.paymentMethod as WalkInPaymentMethodCode)
-            : null,
+          // New booking: no method picked means pay later (pending) — see
+          // createPaymentFields. An edit sends the method as shown ("" → not
+          // recorded), and never a remainder: it never re-settles.
+          ...(editBookingId
+            ? {
+                paymentMethod: form.paymentMethod || null,
+                remainderPaymentMethod: null,
+              }
+            : createPaymentFields({
+                paymentMethod: form.paymentMethod,
+                payingWithCredit,
+                needsRemainder: needsRemainderMethod,
+              })),
           // Only a typed amount is sent. At max the server spends whatever
           // the balance covers when it saves, so a balance that moved since
           // the drawer loaded can't make Save fail on a stale max.
@@ -944,6 +1070,97 @@ export function WalkInDrawer({
       revalidate(`/api/admin/bookings/${editBookingId}`);
     }
     toast.success(editBookingId ? "Booking updated." : "Booking created.");
+    onOpenChange(false);
+    onSaved();
+  }
+
+  // ---- Mark as Paid: promo, credit, and what is still due ----
+  const markPaidTotal = Number(editBooking?.total ?? 0);
+  const { dueBeforeCredit: mpDueBeforeCredit } = markPaidSummary({
+    total: markPaidTotal,
+    creditUsedBefore: creditUsed,
+    promoDiscount: mpPromo?.discount ?? 0,
+    creditNow: 0,
+  });
+  const mpMaxCredit = maxCreditFor(creditBalance, mpDueBeforeCredit);
+  const mpCreditCalc = drawerCredit(mpCredit, mpMaxCredit);
+  const mpCreditNow = mpCreditOn ? mpCreditCalc.amount : 0;
+  const mpCreditError = mpCreditOn ? mpCreditCalc.error : null;
+  const { dueNow: mpDueNow } = markPaidSummary({
+    total: markPaidTotal,
+    creditUsedBefore: creditUsed,
+    promoDiscount: mpPromo?.discount ?? 0,
+    creditNow: mpCreditNow,
+  });
+  const mpMethodChosen = includes(WALKIN_PAYMENT_METHOD_CODES, markPaidMethod);
+  const canMarkPaid =
+    !markingPaid && !mpCreditError && (mpDueNow === 0 || mpMethodChosen);
+
+  function openMarkPaid() {
+    setMarkPaidMethod("");
+    setMarkPaidRef(editBooking?.paymentReference ?? "");
+    setMpPromoInput("");
+    setMpPromo(null);
+    setMpPromoError(null);
+    setMpCreditOn(false);
+    setMpCredit({ atMax: true, input: "" });
+    setMarkPaidOpen(true);
+  }
+
+  /** Quotes a promo code for this booking, as New Booking's APPLY does; the
+   *  server re-judges it when marking paid. */
+  async function applyMarkPaidPromo() {
+    const code = mpPromoInput.trim();
+    if (!code) return;
+    setMpApplyingPromo(true);
+    setMpPromoError(null);
+    try {
+      const res = await fetch("/api/admin/bookings/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...bookingPayload(), redeemCode: code }),
+      });
+      const quote = await res.json().catch(() => ({}));
+      if (!res.ok || !quote.coupon) {
+        setMpPromoError(quote.error ?? "That code couldn't be applied.");
+        return;
+      }
+      setMpPromo({ code: quote.coupon.redeemCode, discount: quote.discount });
+      setMpPromoInput(quote.coupon.redeemCode);
+    } catch {
+      setMpPromoError("That code couldn't be applied.");
+    } finally {
+      setMpApplyingPromo(false);
+    }
+  }
+
+  /** Mark as Paid: confirms a "Pay later" booking — with the promo, credit
+   *  and counter method chosen in the dialog. */
+  async function handleMarkPaid() {
+    if (!editBookingId) return;
+    setMarkingPaid(true);
+    const res = await fetch(`/api/admin/bookings/${editBookingId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status: "confirmed",
+        paymentMethod: mpDueNow > 0 && mpMethodChosen ? markPaidMethod : null,
+        paymentReference: markPaidRef.trim() || null,
+        redeemCode: mpPromo?.code ?? null,
+        useCredit: mpCreditOn,
+        // Only a typed amount; at Max the server spends what the balance covers.
+        creditAmount: mpCreditOn && !mpCredit.atMax ? mpCreditNow : null,
+      }),
+    });
+    setMarkingPaid(false);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      toast.error(body.error ?? "Failed to mark as paid.");
+      return;
+    }
+    revalidate(`/api/admin/bookings/${editBookingId}`);
+    toast.success("Marked as paid.");
+    setMarkPaidOpen(false);
     onOpenChange(false);
     onSaved();
   }
@@ -989,11 +1206,8 @@ export function WalkInDrawer({
     selectedCustomer &&
     !hoursLoading &&
     seeded &&
-    // A remainder has to be attributed to a counter method — the server
-    // refuses a split without one, so stop it here rather than via a failed
-    // save and a lost form.
-    (!needsRemainderMethod ||
-      includes(WALKIN_PAYMENT_METHOD_CODES, form.paymentMethod)) &&
+    // No remainder method is fine: the rest is collected later with Mark as
+    // Paid (2026-09-25).
     !creditError;
 
   return (
@@ -1032,6 +1246,20 @@ export function WalkInDrawer({
               <Skeleton className="h-5 w-20 rounded-full" />
             ) : null}
           </div>
+          {/* When it was created and by whom (2026-09-25) — quiet metadata under
+              the title. A placeholder holds the line while it loads so the
+              header doesn't jump; dropped once the load has failed. */}
+          {editBookingId ? (
+            editBooking ? (
+              issuedLine(editBooking) ? (
+                <p className="text-[12px] tabular-nums text-[#6B685F]">
+                  {issuedLine(editBooking)}
+                </p>
+              ) : null
+            ) : !editError ? (
+              <Skeleton className="h-3.5 w-56" />
+            ) : null
+          ) : null}
         </DialogHeader>
         {/* Three states, and the order matters: a failed load has to win over
             "not seeded yet", or the skeleton would pulse forever on a booking
@@ -1629,24 +1857,42 @@ export function WalkInDrawer({
                   ) : null}
 
                   <div className="space-y-1.5">
-                    <Label required={!paymentMethodLocked}>
-                      Payment Method
-                    </Label>
+                    {/* Optional (2026-09-25): none picked = pay later. */}
+                    <Label>Payment Method</Label>
                     <ButtonGroup
                       value={paymentMethodLocked ? "" : form.paymentMethod}
                       onChange={(paymentMethod) =>
-                        setForm({ ...form, paymentMethod })
+                        setForm({
+                          ...form,
+                          // On a new booking, tapping the picked method again
+                          // un-picks it — back to pay later.
+                          paymentMethod:
+                            !editBookingId &&
+                            paymentMethod === form.paymentMethod
+                              ? ""
+                              : paymentMethod,
+                        })
                       }
                       options={PAYMENT_METHOD_OPTIONS}
                       disabled={paymentMethodLocked}
                     />
-                    {creditCoversAll ? (
+                    {staffPending ? (
+                      <p className="text-[11.5px] text-[#8A8598]">
+                        Not paid yet — use Mark as Paid when the customer pays.
+                      </p>
+                    ) : creditCoversAll ? (
                       <p className="text-[11.5px] text-[#8A8598]">
                         Paid in full by credit — nothing to collect.
                       </p>
                     ) : paymentMethodLocked ? (
                       <p className="text-[11.5px] text-[#8A8598]">
                         Paid with credit — can&rsquo;t be changed on an edit.
+                      </p>
+                    ) : !editBookingId && !form.paymentMethod ? (
+                      <p className="text-[11.5px] text-[#8A8598]">
+                        {needsRemainderMethod
+                          ? `No method — saved as pending; the other ${formatCurrency(dueAtCounter)} is collected later with Mark as Paid.`
+                          : "No method — saved as pending; collect payment later with Mark as Paid."}
                       </p>
                     ) : needsRemainderMethod ? (
                       <p className="text-[11.5px] text-[#8A8598]">
@@ -1886,12 +2132,12 @@ export function WalkInDrawer({
             separate from — otherwise Save keeps its usual trailing position. */}
         <DialogFooter
           className={
-            canCancelBooking(editBooking?.status)
+            canCancelBooking(editBooking?.status, editBooking)
               ? "items-center sm:justify-between"
               : undefined
           }
         >
-          {canCancelBooking(editBooking?.status) ? (
+          {canCancelBooking(editBooking?.status, editBooking) ? (
             <Button
               type="button"
               variant="outline"
@@ -1902,13 +2148,24 @@ export function WalkInDrawer({
             </Button>
           ) : null}
           {mode === "view" ? (
-            <Button
-              onClick={() => setEditing(true)}
-              disabled={!seeded || cancelling}
-              variant="gradient"
-            >
-              Edit
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                onClick={() => setEditing(true)}
+                disabled={!seeded || cancelling}
+                variant={staffPending ? "outline" : "gradient"}
+              >
+                Edit
+              </Button>
+              {staffPending ? (
+                <Button
+                  onClick={openMarkPaid}
+                  disabled={!seeded || cancelling}
+                  variant="gradient"
+                >
+                  Mark as Paid
+                </Button>
+              ) : null}
+            </div>
           ) : (
             <div className="flex items-center gap-2">
               {mode === "edit" ? (
@@ -1955,6 +2212,211 @@ export function WalkInDrawer({
           </AlertDialogContent>
         </AlertDialog>
 
+        {/* Mark as Paid (2026-09-25): confirms a "Pay later" booking when the
+            customer pays — any time, before or after the session. Nested in
+            DialogContent for the same focus-trap reason as the prompts above. */}
+        <AlertDialog open={markPaidOpen} onOpenChange={setMarkPaidOpen}>
+          {/* `nested`: raised from inside the drawer, so it draws its own
+              dimmed, blurred backdrop over it (like the discard prompt). */}
+          <AlertDialogContent nested>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                Mark {editBooking?.no} as paid?
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                This confirms the booking.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-3 text-[12.5px]">
+              {/* Promo: one code per booking — an existing one is shown. */}
+              {editBooking?.coupon ? (
+                <div className="flex items-center justify-between text-[#6B685F]">
+                  <span>Promo code · {editBooking.coupon.redeemCode}</span>
+                  <span>applied</span>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <Label htmlFor="wi-mp-promo">Promo code</Label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="wi-mp-promo"
+                      value={mpPromoInput}
+                      onChange={(e) => {
+                        // Codes are stored upper-case (the schema upper-cases
+                        // them too), so show them the way they'll match.
+                        setMpPromoInput(e.target.value.toUpperCase());
+                        setMpPromo(null);
+                        setMpPromoError(null);
+                      }}
+                      placeholder="Optional"
+                      autoCapitalize="characters"
+                      className="uppercase"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={applyMarkPaidPromo}
+                      disabled={
+                        mpApplyingPromo || !mpPromoInput.trim() || !!mpPromo
+                      }
+                    >
+                      {mpApplyingPromo ? "Applying…" : "Apply"}
+                    </Button>
+                  </div>
+                  {mpPromoError ? (
+                    <p className="text-[11.5px] text-destructive">
+                      {mpPromoError}
+                    </p>
+                  ) : mpPromo ? (
+                    <p className="text-[11.5px] text-[#8A8598]">
+                      {mpPromo.code} · -{formatCurrency(mpPromo.discount)}
+                    </p>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Credit: real customers with a balance, same rules as New Booking. */}
+              {selectedCustomer && !isWalkInPlaceholder && creditBalance > 0 ? (
+                <div className="space-y-2 rounded-lg border border-[#E4E1DA] px-2.5 py-2">
+                  <label className="flex cursor-pointer items-center gap-2.5">
+                    <span className="min-w-0 flex-1 font-medium text-[#16151F]">
+                      Credit
+                    </span>
+                    <span className="shrink-0 tabular-nums text-[#16151F]">
+                      {formatCurrency(creditBalance)}
+                    </span>
+                    <Switch
+                      checked={mpCreditOn}
+                      onCheckedChange={(checked) => {
+                        setMpCreditOn(checked === true);
+                        setMpCredit({ atMax: true, input: "" });
+                      }}
+                    />
+                  </label>
+                  {mpCreditOn ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Input
+                          aria-label="Credit amount"
+                          inputMode="decimal"
+                          value={
+                            mpCredit.atMax
+                              ? mpMaxCredit.toFixed(2)
+                              : mpCredit.input
+                          }
+                          onChange={(e) =>
+                            setMpCredit({
+                              atMax: false,
+                              input: e.target.value.replace(/[^0-9.]/g, ""),
+                            })
+                          }
+                          aria-invalid={mpCreditError ? true : undefined}
+                          className="tabular-nums"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setMpCredit({ atMax: true, input: "" })
+                          }
+                          disabled={mpCredit.atMax}
+                        >
+                          Max
+                        </Button>
+                      </div>
+                      {mpCreditError ? (
+                        <p className="text-[11.5px] text-destructive">
+                          {mpCreditError}
+                        </p>
+                      ) : (
+                        <p className="text-[11.5px] text-[#8A8598]">
+                          Max {formatCurrency(mpMaxCredit)}
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <Label required={mpDueNow > 0}>Payment Method</Label>
+                <ButtonGroup
+                  value={markPaidMethod}
+                  onChange={(method) =>
+                    setMarkPaidMethod(method === markPaidMethod ? "" : method)
+                  }
+                  options={PAYMENT_METHOD_OPTIONS}
+                  disabled={mpDueNow === 0}
+                />
+                {mpDueNow === 0 ? (
+                  <p className="text-[11.5px] text-[#8A8598]">
+                    Nothing left to collect.
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="wi-markpaid-ref">Reference ID</Label>
+                <Input
+                  id="wi-markpaid-ref"
+                  value={markPaidRef}
+                  onChange={(e) => setMarkPaidRef(e.target.value)}
+                  placeholder="From the receipt"
+                />
+              </div>
+
+              {/* The amounts, last: what the choices above add up to. */}
+              <div className="space-y-1 rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
+                <div className="flex items-center justify-between text-[#6B685F]">
+                  <span>Booking total</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(markPaidTotal)}
+                  </span>
+                </div>
+                {creditUsed > 0 ? (
+                  <div className="flex items-center justify-between text-[#6B685F]">
+                    <span>Paid by credit earlier</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(creditUsed)}
+                    </span>
+                  </div>
+                ) : null}
+                {mpPromo ? (
+                  <div className="flex items-center justify-between text-[#6B685F]">
+                    <span>Promo code · {mpPromo.code}</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(mpPromo.discount)}
+                    </span>
+                  </div>
+                ) : null}
+                {mpCreditNow > 0 ? (
+                  <div className="flex items-center justify-between text-[#6B685F]">
+                    <span>Paid by credit</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(mpCreditNow)}
+                    </span>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between border-t border-[#E4E1DA] pt-2 font-semibold text-[#16151F]">
+                  <span>Due now</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(mpDueNow)}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={markingPaid}>Back</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleMarkPaid}
+                disabled={!canMarkPaid}
+              >
+                {markingPaid ? "Saving…" : "Confirm & mark paid"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         {closeGuard.confirmDialog}
         {discardGuard.confirmDialog}
 

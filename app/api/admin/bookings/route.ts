@@ -3,6 +3,7 @@ import { requireApiPermission } from "@/lib/auth/admin-auth";
 import {
   BookingError,
   WALKIN_CREDIT_METHOD_CODE,
+  WALKIN_PAY_LATER_CODE,
   createWalkInBooking,
   listBookings,
   walkInBookingInputSchema,
@@ -49,6 +50,11 @@ export async function POST(req: NextRequest) {
     // about whether a booking marked `credits` actually debited any.
     const booking = await createWalkInBooking(parsed.data, BigInt(session.userId), {
       counterSplitWithCredit: parsed.data.paymentMethod === WALKIN_CREDIT_METHOD_CODE,
+      // "Pay later" — alone, or as what's left after credit — saves the
+      // booking pending until Mark as Paid (2026-09-25).
+      payLater:
+        parsed.data.paymentMethod === WALKIN_PAY_LATER_CODE ||
+        parsed.data.remainderPaymentMethod === WALKIN_PAY_LATER_CODE,
     });
     return NextResponse.json({ booking }, { status: 201 });
   } catch (e) {
