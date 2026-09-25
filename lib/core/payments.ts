@@ -6,6 +6,7 @@ import {
   InsufficientCreditError,
   topUpCustomerCreditTx,
 } from "@/lib/core/customers";
+import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
 import {
   checkTransaction,
   createTransaction,
@@ -575,7 +576,7 @@ export async function settlePayment(tranId: string) {
   const attributesField =
     detail == null ? {} : { attributes: detail as Prisma.InputJsonValue };
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const claimed = await tx.payment.updateMany({
       where: { id: payment.id, status: { in: claimable } },
       data: {
@@ -752,6 +753,16 @@ export async function settlePayment(tranId: string) {
       creditedReason: null as CreditedReason,
     };
   });
+
+  // The Telegram confirmation, after the commit and only from the call that
+  // won the claim and confirmed a booking (`settled`) — the poll and the ABA
+  // push-back both land here, and the loser reports settledAs "booking" too.
+  // notifyBookingConfirmed never throws, so the settlement result is
+  // unaffected by Telegram.
+  if (result.settled && result.settledAs === "booking" && payment.bookingId) {
+    await notifyBookingConfirmed(payment.bookingId);
+  }
+  return result;
 }
 
 /** Scoped by customer so a poll can never read someone else's payment. */

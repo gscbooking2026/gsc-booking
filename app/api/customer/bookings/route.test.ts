@@ -11,11 +11,13 @@ const {
   createCustomerBookingMock,
   createBookingPaymentMock,
   expireStaleBookingHoldsMock,
+  notifyMock,
 } = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   createCustomerBookingMock: vi.fn(),
   createBookingPaymentMock: vi.fn(),
   expireStaleBookingHoldsMock: vi.fn(),
+  notifyMock: vi.fn(),
 }));
 
 // lib/core/bookings.ts (transitively, via lib/core/customers.ts and
@@ -41,6 +43,8 @@ vi.mock("@/lib/core/payments", async (importOriginal) => {
     expireStaleBookingHolds: expireStaleBookingHoldsMock,
   };
 });
+
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
 
 const { POST } = await import("./route");
 const { BookingError } = await import("@/lib/core/bookings");
@@ -463,5 +467,40 @@ describe("POST /api/customer/bookings — breakdown.discount", () => {
     const body = await (await post(bookingBody())).json();
 
     expect(body.breakdown.discount).toBe(0);
+  });
+});
+
+/* A booking the promo + credits fully covered is confirmed in the request
+ * itself, so the Telegram confirmation is sent here. One with a bank
+ * remainder is still waiting for ABA — settlePayment sends its message. */
+describe("POST /api/customer/bookings — Telegram confirmation", () => {
+  beforeEach(() => {
+    notifyMock.mockReset();
+  });
+
+  it("notifies when credits covered the whole booking", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      subTotal: 20, discountTotal: 0, total: 20, creditApplied: 20, bankDue: 0,
+    });
+
+    const res = await post(bookingBody());
+
+    expect(res.status).toBe(201);
+    expect(notifyMock).toHaveBeenCalledWith(BigInt(101));
+  });
+
+  it("does not notify while an ABA payment is still due", async () => {
+    createCustomerBookingMock.mockResolvedValue({
+      id: BigInt(101), no: "GSC-0001", status: "pending",
+      subTotal: 20, discountTotal: 0, total: 20, creditApplied: 0, bankDue: 20,
+    });
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "GSC-1", amount: 20, expiresAt: new Date("2026-09-25T12:10:00.000Z"),
+    });
+
+    await post(bookingBody());
+
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });
