@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Popover,
@@ -186,7 +186,7 @@ const PAYMENT_METHOD_LABELS: Record<WalkInPaymentMethodCode, string> = {
 };
 
 /** Only the money-at-the-desk methods. Credit isn't one of the choices: it is
- *  the separate "Apply credit" tick, and this group then picks how whatever
+ *  the separate "Credit" switch, and this group then picks how whatever
  *  the balance didn't cover is collected. Built from the core list so the
  *  counter can never offer a method the write path would reject — spread
  *  first because that list is `as const`, and ButtonGroup takes a mutable
@@ -221,6 +221,10 @@ function emptyForm(prefill?: Prefill) {
     // purpose. When on, `paymentMethod` becomes how the part credit didn't
     // cover is collected.
     applyCredit: false,
+    // The credit amount field (2026-09-25): at max by default, following
+    // the max as the total changes, until staff type their own amount.
+    creditAtMax: true,
+    creditInput: "",
     paymentReference: "",
     internalNote: "",
   };
@@ -257,6 +261,8 @@ export function formFromBooking(
     // An edit never re-settles, so there is nothing to tick — a booking
     // already paid with credit keeps `credits` above instead.
     applyCredit: false,
+    creditAtMax: true,
+    creditInput: "",
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
   };
@@ -274,6 +280,54 @@ export function drawerMode(
 ): "create" | "view" | "edit" {
   if (!editBookingId) return "create";
   return editing ? "edit" : "view";
+}
+
+/**
+ * Whether an interaction inside the read-only Edit Booking form lands on a
+ * display-only part marked `data-readonly-exempt` (e.g. the Payment records
+ * fold-out), which staff may open without pressing Edit. A non-element target
+ * (text node, null) is never exempt.
+ */
+export function isReadOnlyExempt(target: unknown): boolean {
+  const closest = (target as { closest?: (selector: string) => unknown } | null)
+    ?.closest;
+  return typeof closest === "function"
+    ? closest.call(target, "[data-readonly-exempt]") != null
+    : false;
+}
+
+/** The most credit a new walk-in can spend: the smaller of the customer's
+ *  balance and the booking total — the "Max" button's value. */
+export function maxCreditFor(balance: number, total: number): number {
+  const b = Number.isFinite(balance) ? Math.max(0, balance) : 0;
+  const t = Number.isFinite(total) ? Math.max(0, total) : 0;
+  return roundToCents(Math.min(b, t));
+}
+
+/**
+ * The credit a new walk-in spends, from the drawer's amount field
+ * (2026-09-25). At max it follows the max as the total changes; a typed
+ * amount is spent exactly, or refused with the reason shown under the field
+ * (the server re-judges it either way — see `resolveCreditSpend`). An invalid
+ * amount spends nothing, so the summary never shows a figure Save would
+ * reject.
+ */
+export function drawerCredit(
+  credit: { atMax: boolean; input: string },
+  max: number,
+): { amount: number; error: string | null } {
+  if (credit.atMax) return { amount: max, error: null };
+  const text = credit.input.trim();
+  const value = text === "" ? Number.NaN : Number(text);
+  if (!Number.isFinite(value)) return { amount: 0, error: "Enter an amount." };
+  if (value <= 0) return { amount: 0, error: "Must be more than $0." };
+  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) {
+    return { amount: 0, error: "Use whole cents." };
+  }
+  if (Math.round(value * 100) > Math.round(max * 100)) {
+    return { amount: 0, error: `More than the max ($${max.toFixed(2)}).` };
+  }
+  return { amount: roundToCents(value), error: null };
 }
 
 /** Segmented control for the short, always-visible choices (branch, pricing mode,
@@ -551,11 +605,16 @@ export function WalkInDrawer({
   const canUseCredit =
     !!selectedCustomer && !isWalkInPlaceholder && creditBalance > 0;
   const payingWithCredit = !editBookingId && form.applyCredit && canUseCredit;
-  // The same waterfall lib/core/payment-split.ts applies server-side: credit
-  // first, then whatever is left over at the desk.
-  const creditApplied = payingWithCredit
-    ? roundToCents(Math.min(Math.max(creditBalance, 0), total))
-    : 0;
+  // Credit first, then whatever is left over at the desk — at max this is the
+  // same waterfall lib/core/payment-split.ts applies; a typed amount spends
+  // exactly that (re-judged server-side by resolveCreditSpend).
+  const maxCredit = maxCreditFor(creditBalance, total);
+  const credit = drawerCredit(
+    { atMax: form.creditAtMax, input: form.creditInput },
+    maxCredit,
+  );
+  const creditApplied = payingWithCredit ? credit.amount : 0;
+  const creditError = payingWithCredit ? credit.error : null;
   const dueAtCounter = roundToCents(total - creditApplied);
 
   /* ---- What an existing booking has already settled (edit mode only) ----
@@ -852,6 +911,11 @@ export function WalkInDrawer({
           remainderPaymentMethod: needsRemainderMethod
             ? (form.paymentMethod as WalkInPaymentMethodCode)
             : null,
+          // Only a typed amount is sent. At max the server spends whatever
+          // the balance covers when it saves, so a balance that moved since
+          // the drawer loaded can't make Save fail on a stale max.
+          creditAmount:
+            payingWithCredit && !form.creditAtMax ? creditApplied : null,
           // The code, never the discount: the server re-judges it under a row
           // lock and computes the amount itself. An edit doesn't re-run coupon
           // rules at all, so it never sends one.
@@ -913,7 +977,7 @@ export function WalkInDrawer({
    * native inputs and buttons, but some Base UI triggers act on
    * `pointerdown`, which browsers can still deliver to a disabled button. */
   function blockWhileReadOnly(e: SyntheticEvent) {
-    if (!readOnly) return;
+    if (!readOnly || isReadOnlyExempt(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
   }
@@ -929,7 +993,8 @@ export function WalkInDrawer({
     // refuses a split without one, so stop it here rather than via a failed
     // save and a lost form.
     (!needsRemainderMethod ||
-      includes(WALKIN_PAYMENT_METHOD_CODES, form.paymentMethod));
+      includes(WALKIN_PAYMENT_METHOD_CODES, form.paymentMethod)) &&
+    !creditError;
 
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
@@ -1001,741 +1066,820 @@ export function WalkInDrawer({
             onKeyDownCapture={blockWhileReadOnly}
             className="m-0 min-w-0 border-0 p-0"
           >
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
-            <section className="min-w-0 space-y-3 lg:col-span-7">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="space-y-1.5 sm:col-span-3">
-                  <Label required>Customer</Label>
-                  <div className="flex items-center gap-2">
-                    <Popover
-                      open={customerPickerOpen}
-                      onOpenChange={setCustomerPickerOpen}
-                    >
-                      <PopoverTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-9 flex-1 justify-between px-2 font-normal"
-                          />
-                        }
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
+              <section className="min-w-0 space-y-3 lg:col-span-7">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5 sm:col-span-3">
+                    <Label required>Customer</Label>
+                    <div className="flex items-center gap-2">
+                      <Popover
+                        open={customerPickerOpen}
+                        onOpenChange={setCustomerPickerOpen}
                       >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <Avatar size="sm">
-                            <AvatarFallback>
-                              {initials(selectedCustomer?.name ?? "?")}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="truncate text-[13px]">
-                            {selectedCustomer?.name ?? "Select a customer"}
+                        <PopoverTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-9 flex-1 justify-between px-2 font-normal"
+                            />
+                          }
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <Avatar size="sm">
+                              <AvatarFallback>
+                                {initials(selectedCustomer?.name ?? "?")}
+                              </AvatarFallback>
+                            </Avatar>
+                            <span className="truncate text-[13px]">
+                              {selectedCustomer?.name ?? "Select a customer"}
+                            </span>
                           </span>
-                        </span>
-                        <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
-                      </PopoverTrigger>
-                      <PopoverContent
-                        align="start"
-                        className="w-(--anchor-width) p-0"
-                      >
-                        {/* Filtering happens server-side via ?q= — cmdk must not filter again. */}
-                        <Command shouldFilter={false}>
-                          <CommandInput
-                            value={customerQuery}
-                            onValueChange={setCustomerQuery}
-                            placeholder="Search by name…"
-                          />
-                          <CommandList>
-                            {customersLoading ? (
-                              <div className="space-y-2 p-2">
-                                {map([0, 1, 2], (i) => (
-                                  <div
-                                    key={i}
-                                    className="flex items-center gap-2"
-                                  >
-                                    <Skeleton className="h-6 w-6 rounded-full" />
-                                    <div className="flex-1 space-y-1">
-                                      <Skeleton className="h-3 w-2/5" />
-                                      <Skeleton className="h-2.5 w-3/5" />
+                          <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
+                        </PopoverTrigger>
+                        <PopoverContent
+                          align="start"
+                          className="w-(--anchor-width) p-0"
+                        >
+                          {/* Filtering happens server-side via ?q= — cmdk must not filter again. */}
+                          <Command shouldFilter={false}>
+                            <CommandInput
+                              value={customerQuery}
+                              onValueChange={setCustomerQuery}
+                              placeholder="Search by name…"
+                            />
+                            <CommandList>
+                              {customersLoading ? (
+                                <div className="space-y-2 p-2">
+                                  {map([0, 1, 2], (i) => (
+                                    <div
+                                      key={i}
+                                      className="flex items-center gap-2"
+                                    >
+                                      <Skeleton className="h-6 w-6 rounded-full" />
+                                      <div className="flex-1 space-y-1">
+                                        <Skeleton className="h-3 w-2/5" />
+                                        <Skeleton className="h-2.5 w-3/5" />
+                                      </div>
                                     </div>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <CommandEmpty>
-                                No matching customers.
-                              </CommandEmpty>
-                            )}
-                            {map(customers, (c) => (
-                              <CommandItem
-                                key={c.id}
-                                value={c.id}
-                                data-checked={selectedCustomer?.id === c.id}
-                                onSelect={() => {
-                                  setSelectedCustomer(c);
-                                  // A tick given for one customer's balance
-                                  // must never quietly spend another's.
-                                  setForm((f) => ({
-                                    ...f,
-                                    applyCredit: false,
-                                  }));
-                                  setCustomerPickerOpen(false);
-                                }}
-                              >
-                                <Avatar size="sm">
-                                  <AvatarFallback>
-                                    {initials(c.name)}
-                                  </AvatarFallback>
-                                </Avatar>
-                                <span className="flex min-w-0 flex-col">
-                                  <span className="truncate text-[13px] font-medium">
-                                    {c.name}
+                                  ))}
+                                </div>
+                              ) : (
+                                <CommandEmpty>
+                                  No matching customers.
+                                </CommandEmpty>
+                              )}
+                              {map(customers, (c) => (
+                                <CommandItem
+                                  key={c.id}
+                                  value={c.id}
+                                  data-checked={selectedCustomer?.id === c.id}
+                                  onSelect={() => {
+                                    setSelectedCustomer(c);
+                                    // A tick given for one customer's balance
+                                    // must never quietly spend another's.
+                                    setForm((f) => ({
+                                      ...f,
+                                      applyCredit: false,
+                                      creditAtMax: true,
+                                      creditInput: "",
+                                    }));
+                                    setCustomerPickerOpen(false);
+                                  }}
+                                >
+                                  <Avatar size="sm">
+                                    <AvatarFallback>
+                                      {initials(c.name)}
+                                    </AvatarFallback>
+                                  </Avatar>
+                                  <span className="flex min-w-0 flex-col">
+                                    <span className="truncate text-[13px] font-medium">
+                                      {c.name}
+                                    </span>
+                                    <span className="truncate text-[11.5px] text-[#8A8598]">
+                                      {c.telegramId
+                                        ? `@${c.telegramId}`
+                                        : "No telegram"}{" "}
+                                      · {formatCurrency(c.creditBalance)} credit
+                                    </span>
                                   </span>
-                                  <span className="truncate text-[11.5px] text-[#8A8598]">
-                                    {c.telegramId
-                                      ? `@${c.telegramId}`
-                                      : "No telegram"}{" "}
-                                    · {formatCurrency(c.creditBalance)} credit
-                                  </span>
-                                </span>
-                              </CommandItem>
-                            ))}
-                          </CommandList>
-                        </Command>
-                      </PopoverContent>
-                    </Popover>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="h-9 w-9"
-                      onClick={() => setNewCustomerOpen(true)}
-                      aria-label="Add a new customer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </Button>
+                                </CommandItem>
+                              ))}
+                            </CommandList>
+                          </Command>
+                        </PopoverContent>
+                      </Popover>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        className="h-9 w-9"
+                        onClick={() => setNewCustomerOpen(true)}
+                        aria-label="Add a new customer"
+                      >
+                        <Plus className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </div>
-                </div>
 
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label required>Branch</Label>
-                  {branchesLoading ? (
-                    <OptionsSkeleton className="rounded-lg border border-[#E4E1DA] p-1.5" />
-                  ) : (
-                    <ButtonGroup
-                      value={form.branchId}
-                      onChange={(branchId) =>
-                        setForm({ ...form, branchId, courtId: "" })
-                      }
-                      options={map(branches, (b) => ({
-                        value: b.id,
-                        label: b.name,
-                      }))}
-                    />
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label required>Court</Label>
-                  <Select
-                    value={form.courtId}
-                    onValueChange={(v) => v && setForm({ ...form, courtId: v })}
-                    items={Object.fromEntries(
-                      map(courtsInBranch, (c) => [c.id, c.code]),
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label required>Branch</Label>
+                    {branchesLoading ? (
+                      <OptionsSkeleton className="rounded-lg border border-[#E4E1DA] p-1.5" />
+                    ) : (
+                      <ButtonGroup
+                        value={form.branchId}
+                        onChange={(branchId) =>
+                          setForm({ ...form, branchId, courtId: "" })
+                        }
+                        options={map(branches, (b) => ({
+                          value: b.id,
+                          label: b.name,
+                        }))}
+                      />
                     )}
-                  >
-                    <SelectTrigger
-                      // h-9 to line up with the Branch/Pricing Mode button
-                      // groups on the same row (the trigger's default is h-8).
-                      className="w-full data-[size=default]:h-9"
-                      disabled={!form.branchId || courtsLoading}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label required>Court</Label>
+                    <Select
+                      value={form.courtId}
+                      onValueChange={(v) =>
+                        v && setForm({ ...form, courtId: v })
+                      }
+                      items={Object.fromEntries(
+                        map(courtsInBranch, (c) => [c.id, c.code]),
+                      )}
                     >
-                      <SelectValue
-                        placeholder={
-                          courtsLoading
-                            ? "Loading courts…"
-                            : form.branchId
-                              ? "Select a court"
-                              : "Select a branch first"
+                      <SelectTrigger
+                        // h-9 to line up with the Branch/Pricing Mode button
+                        // groups on the same row (the trigger's default is h-8).
+                        className="w-full data-[size=default]:h-9"
+                        disabled={!form.branchId || courtsLoading}
+                      >
+                        <SelectValue
+                          placeholder={
+                            courtsLoading
+                              ? "Loading courts…"
+                              : form.branchId
+                                ? "Select a court"
+                                : "Select a branch first"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {map(courtsInBranch, (c) => (
+                          <SelectItem key={c.id} value={c.id}>
+                            {c.code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label required>Pricing Mode</Label>
+                    <ButtonGroup
+                      value={form.pricingMode}
+                      onChange={setPricingMode}
+                      options={[
+                        { value: "full_court" as const, label: "Full Court" },
+                        { value: "per_person" as const, label: "Per Person" },
+                      ]}
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wi-date" required>
+                      Date
+                    </Label>
+                    <DatePicker
+                      value={form.date}
+                      onChange={(date) =>
+                        setForm({
+                          ...form,
+                          date,
+                          rateTier: defaultRateTierForDate(date),
+                        })
+                      }
+                      className="w-full h-9"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label>Rate Tier</Label>
+                    <ButtonGroup
+                      value={form.rateTier}
+                      onChange={(rateTier) => setForm({ ...form, rateTier })}
+                      options={[
+                        { value: "weekday" as const, label: "Weekday" },
+                        { value: "weekend" as const, label: "Weekend" },
+                        { value: "holiday" as const, label: "Holiday" },
+                      ]}
+                    />
+                  </div>
+                  {form.pricingMode === "per_person" ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wi-people" required>
+                        People
+                      </Label>
+                      <Input
+                        id="wi-people"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={form.peopleCount}
+                        onChange={(e) =>
+                          setForm({ ...form, peopleCount: e.target.value })
                         }
                       />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {map(courtsInBranch, (c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.code}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                    </div>
+                  ) : null}
 
-                <div className="space-y-1.5">
-                  <Label required>Pricing Mode</Label>
-                  <ButtonGroup
-                    value={form.pricingMode}
-                    onChange={setPricingMode}
-                    options={[
-                      { value: "full_court" as const, label: "Full Court" },
-                      { value: "per_person" as const, label: "Per Person" },
-                    ]}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="wi-date" required>
-                    Date
-                  </Label>
-                  <DatePicker
-                    value={form.date}
-                    onChange={(date) =>
-                      setForm({
-                        ...form,
-                        date,
-                        rateTier: defaultRateTierForDate(date),
-                      })
-                    }
-                    className="w-full h-9"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label>Rate Tier</Label>
-                  <ButtonGroup
-                    value={form.rateTier}
-                    onChange={(rateTier) => setForm({ ...form, rateTier })}
-                    options={[
-                      { value: "weekday" as const, label: "Weekday" },
-                      { value: "weekend" as const, label: "Weekend" },
-                      { value: "holiday" as const, label: "Holiday" },
-                    ]}
-                  />
-                </div>
-                {form.pricingMode === "per_person" ? (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="wi-people" required>
-                      People
-                    </Label>
-                    <Input
-                      id="wi-people"
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={form.peopleCount}
-                      onChange={(e) =>
-                        setForm({ ...form, peopleCount: e.target.value })
-                      }
-                    />
-                  </div>
-                ) : null}
-
-                <div className="space-y-1.5 sm:col-span-3">
-                  <Label required>Start Time</Label>
-                  <p className="text-[11.5px] text-[#8A8598]">
-                    Same colours as Live Courts.
-                  </p>
-                  {hoursLoading ? (
-                    <OptionsSkeleton count={8} />
-                  ) : displayCells.length === 0 ? (
-                    <p className="text-[12px] text-[#8A8598]">
-                      No slot rules configured for this court.
+                  <div className="space-y-1.5 sm:col-span-3">
+                    <Label required>Start Time</Label>
+                    <p className="text-[11.5px] text-[#8A8598]">
+                      Same colours as Live Courts.
                     </p>
-                  ) : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {/* Two half-hour chips plus the gap between them span exactly
+                    {hoursLoading ? (
+                      <OptionsSkeleton count={8} />
+                    ) : displayCells.length === 0 ? (
+                      <p className="text-[12px] text-[#8A8598]">
+                        No slot rules configured for this court.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {/* Two half-hour chips plus the gap between them span exactly
                       one hour chip (44 + 6 + 44 = 94), so a split hour still
                       lines up with its neighbours — and both are wide enough for
                       a full "$12.00", where the old 74/35 truncated the cents. */}
-                      {map(displayCells, (cell) => (
-                        <div
-                          key={cell.hour}
-                          className={
-                            cell.durationMinutes === 60 ? "w-23.5" : "w-11"
-                          }
-                        >
-                          <SlotButton
-                            slot={cell}
-                            past={isPastHour(
-                              form.date,
-                              cell.hour,
-                              now,
-                              cell.durationMinutes,
-                            )}
-                            selected={cellHalfHours(cell).includes(
-                              sessionStart ?? "",
-                            )}
-                            onClick={() => pickCell(cell)}
-                          />
-                        </div>
-                      ))}
+                        {map(displayCells, (cell) => (
+                          <div
+                            key={cell.hour}
+                            className={
+                              cell.durationMinutes === 60 ? "w-23.5" : "w-11"
+                            }
+                          >
+                            <SlotButton
+                              slot={cell}
+                              past={isPastHour(
+                                form.date,
+                                cell.hour,
+                                now,
+                                cell.durationMinutes,
+                              )}
+                              selected={cellHalfHours(cell).includes(
+                                sessionStart ?? "",
+                              )}
+                              onClick={() => pickCell(cell)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="inline-flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
+                      {(["00", "30"] as const).map((half) => {
+                        const ok =
+                          !!selectedHourPart &&
+                          halfSlotOk(`${selectedHourPart}:${half}`);
+                        const selected = selectedHalfPart === half;
+                        // The real time, not a bare ":00"/":30" — on its own that read as
+                        // unclear which hour it applied to.
+                        const label = selectedHourPart
+                          ? `${selectedHourPart}:${half}`
+                          : `--:${half}`;
+                        return (
+                          <button
+                            key={half}
+                            type="button"
+                            disabled={!ok}
+                            onClick={() => pickSessionHalf(half)}
+                            title={
+                              !selectedHourPart
+                                ? "Pick an hour first"
+                                : !ok
+                                  ? `${label} isn't available`
+                                  : undefined
+                            }
+                            className={`w-20 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                              selected
+                                ? "bg-[#1E3FBF] text-white"
+                                : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
-                  <div className="inline-flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
-                    {(["00", "30"] as const).map((half) => {
-                      const ok =
-                        !!selectedHourPart &&
-                        halfSlotOk(`${selectedHourPart}:${half}`);
-                      const selected = selectedHalfPart === half;
-                      // The real time, not a bare ":00"/":30" — on its own that read as
-                      // unclear which hour it applied to.
-                      const label = selectedHourPart
-                        ? `${selectedHourPart}:${half}`
-                        : `--:${half}`;
-                      return (
-                        <button
-                          key={half}
-                          type="button"
-                          disabled={!ok}
-                          onClick={() => pickSessionHalf(half)}
-                          title={
-                            !selectedHourPart
-                              ? "Pick an hour first"
-                              : !ok
-                                ? `${label} isn't available`
-                                : undefined
-                          }
-                          className={`w-20 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                            selected
-                              ? "bg-[#1E3FBF] text-white"
-                              : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      );
-                    })}
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-3">
+                    <Label required>Duration</Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {map(SESSION_DURATIONS_MINUTES, (duration) => {
+                        const fits =
+                          !!sessionStart && sessionFits(sessionStart, duration);
+                        const selected = sessionDuration === duration;
+                        return (
+                          <button
+                            key={duration}
+                            type="button"
+                            disabled={!fits}
+                            onClick={() => setSessionDuration(duration)}
+                            title={
+                              !sessionStart
+                                ? "Pick a start time first"
+                                : !fits
+                                  ? "Runs into an unavailable time"
+                                  : undefined
+                            }
+                            // `disabled:` too, not just `!fits`: in the read-only
+                            // Edit Booking view the fieldset disables these, and
+                            // without it they looked live beside greyed fields.
+                            className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+                              !fits
+                                ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
+                                : selected
+                                  ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
+                                  : "cursor-pointer border-[#E4E1DA] text-[#16151F] enabled:hover:bg-[#F5F6F8]"
+                            }`}
+                          >
+                            {formatDurationMinutes(duration)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 sm:col-span-3">
+                    <Label htmlFor="wi-note">Internal Note</Label>
+                    <Textarea
+                      id="wi-note"
+                      value={form.internalNote}
+                      onChange={(e) =>
+                        setForm({ ...form, internalNote: e.target.value })
+                      }
+                      rows={2}
+                      placeholder="Staff-only, never shown to the customer"
+                    />
                   </div>
                 </div>
+              </section>
 
-                <div className="space-y-1.5 sm:col-span-3">
-                  <Label required>Duration</Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {map(SESSION_DURATIONS_MINUTES, (duration) => {
-                      const fits =
-                        !!sessionStart && sessionFits(sessionStart, duration);
-                      const selected = sessionDuration === duration;
-                      return (
-                        <button
-                          key={duration}
-                          type="button"
-                          disabled={!fits}
-                          onClick={() => setSessionDuration(duration)}
-                          title={
-                            !sessionStart
-                              ? "Pick a start time first"
-                              : !fits
-                                ? "Runs into an unavailable time"
-                                : undefined
-                          }
-                          // `disabled:` too, not just `!fits`: in the read-only
-                          // Edit Booking view the fieldset disables these, and
-                          // without it they looked live beside greyed fields.
-                          className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                            !fits
-                              ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
-                              : selected
-                                ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                                : "cursor-pointer border-[#E4E1DA] text-[#16151F] enabled:hover:bg-[#F5F6F8]"
-                          }`}
-                        >
-                          {formatDurationMinutes(duration)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 sm:col-span-3">
-                  <Label htmlFor="wi-note">Internal Note</Label>
-                  <Textarea
-                    id="wi-note"
-                    value={form.internalNote}
-                    onChange={(e) =>
-                      setForm({ ...form, internalNote: e.target.value })
-                    }
-                    rows={2}
-                    placeholder="Staff-only, never shown to the customer"
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* The money column, kept whole and to one side rather than trailing
+              {/* The money column, kept whole and to one side rather than trailing
               the form: staff read the method and the total back to the customer
               together, and a reference typed in beside the amount it belongs to
               is harder to mis-file than one buried under the slot picker. */}
-            <section className="min-w-0 space-y-3 lg:col-span-3 lg:border-l lg:border-[#E4E1DA] lg:pl-5">
-              <div className="space-y-4">
-                {/* Promo lives above the method, because it changes the number
+              <section className="min-w-0 space-y-3 lg:col-span-3 lg:border-l lg:border-[#E4E1DA] lg:pl-5">
+                <div className="space-y-4">
+                  {/* Promo lives above the method, because it changes the number
                   staff are about to take money for. An edit never re-runs
                   coupon rules (updateBooking leaves settled money alone), so
                   the field simply isn't offered there rather than sitting
                   inert. */}
-                {editBookingId ? null : (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="wi-promo">Promo Code</Label>
-                    {appliedPromo ? (
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
-                        <span className="flex min-w-0 flex-col">
-                          <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
-                            {appliedPromo.code}
+                  {editBookingId ? null : (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="wi-promo">Promo Code</Label>
+                      {appliedPromo ? (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
+                              {appliedPromo.code}
+                            </span>
+                            <span className="truncate text-[11.5px] text-[#6B685F]">
+                              {appliedPromo.name}
+                            </span>
                           </span>
-                          <span className="truncate text-[11.5px] text-[#6B685F]">
-                            {appliedPromo.name}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={removePromo}
-                          className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          id="wi-promo"
-                          value={promoInput}
-                          onChange={(e) => {
-                            setPromoInput(e.target.value);
-                            setPromoError(null);
-                          }}
-                          placeholder="Enter a code"
-                          className="uppercase"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="h-9 shrink-0"
-                          // Quoting needs the booking it is quoting for: the
-                          // server prices the selection rather than trusting a
-                          // total, so there has to be one to price.
-                          disabled={
-                            applyingPromo ||
-                            !promoInput.trim() ||
-                            !form.courtId ||
-                            form.hours.length === 0 ||
-                            !selectedCustomer
-                          }
-                          onClick={applyPromo}
-                        >
-                          {applyingPromo ? "…" : "Apply"}
-                        </Button>
-                      </div>
-                    )}
-                    {promoError ? (
-                      <p className="text-[11.5px] text-[#C0362C]">
-                        {promoError}
-                      </p>
-                    ) : null}
-                  </div>
-                )}
+                          <button
+                            type="button"
+                            onClick={removePromo}
+                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <Input
+                            id="wi-promo"
+                            value={promoInput}
+                            onChange={(e) => {
+                              setPromoInput(e.target.value);
+                              setPromoError(null);
+                            }}
+                            placeholder="Enter a code"
+                            className="uppercase"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="h-9 shrink-0"
+                            // Quoting needs the booking it is quoting for: the
+                            // server prices the selection rather than trusting a
+                            // total, so there has to be one to price.
+                            disabled={
+                              applyingPromo ||
+                              !promoInput.trim() ||
+                              !form.courtId ||
+                              form.hours.length === 0 ||
+                              !selectedCustomer
+                            }
+                            onClick={applyPromo}
+                          >
+                            {applyingPromo ? "…" : "Apply"}
+                          </Button>
+                        </div>
+                      )}
+                      {promoError ? (
+                        <p className="text-[11.5px] text-[#C0362C]">
+                          {promoError}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
 
-                {/* Asked before the method, because it decides whether there
+                  {/* Asked before the method, because it decides whether there
                     is a method to pick at all. Shown for any real customer so
                     staff can see the balance even when it's empty. Not on an
                     edit: that never re-settles money. */}
-                {!editBookingId && selectedCustomer && !isWalkInPlaceholder ? (
-                  <label
-                    className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-[12.5px] ${
-                      canUseCredit
-                        ? "cursor-pointer border-[#E4E1DA] hover:bg-[#F5F6F8]"
-                        : "cursor-not-allowed border-[#E4E1DA] opacity-60"
-                    } ${payingWithCredit ? "border-[#1E3FBF] bg-[#F5F6F8]" : ""}`}
-                  >
-                    <Checkbox
-                      checked={payingWithCredit}
-                      disabled={!canUseCredit}
-                      onCheckedChange={(checked) =>
-                        setForm({ ...form, applyCredit: checked === true })
-                      }
-                    />
-                    <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
-                      Apply credit
-                    </span>
-                    {/* Once credit is actually being spent, the balance reads
-                        as before → after, so staff can tell the customer what
-                        they'll have left. Until a court and time are picked
-                        nothing is spent yet, and a "$7 → $7" would only be
-                        noise — the plain balance stays. */}
-                    {payingWithCredit && creditApplied > 0 ? (
-                      <span className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
-                        <span className="text-[#8A8598] line-through">
-                          {formatCurrency(creditBalance)}
-                        </span>
-                        <span aria-hidden className="text-[#8A8598]">
-                          →
-                        </span>
-                        <span className="font-semibold text-[#16151F]">
-                          {formatCurrency(
-                            roundToCents(creditBalance - creditApplied),
-                          )}
-                        </span>
-                        <span className="sr-only">remaining</span>
-                      </span>
-                    ) : (
-                      <span
-                        className={`shrink-0 tabular-nums ${
-                          canUseCredit ? "text-[#16151F]" : "text-[#8A8598]"
+                  {!editBookingId &&
+                  selectedCustomer &&
+                  !isWalkInPlaceholder ? (
+                    <div
+                      className={`space-y-2.5 rounded-lg border px-2.5 py-2 text-[12.5px] ${
+                        payingWithCredit
+                          ? "border-[#1E3FBF] bg-[#F5F6F8]"
+                          : "border-[#E4E1DA]"
+                      } ${canUseCredit ? "" : "opacity-60"}`}
+                    >
+                      <label
+                        className={`flex items-center gap-2.5 ${
+                          canUseCredit ? "cursor-pointer" : "cursor-not-allowed"
                         }`}
                       >
-                        {formatCurrency(creditBalance)}
-                      </span>
-                    )}
-                  </label>
-                ) : null}
+                        <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
+                          Credit
+                        </span>
+                        {/* Once credit is actually being spent, the balance reads
+                          as before → after, so staff can tell the customer what
+                          they'll have left. Until a court and time are picked
+                          nothing is spent yet, and a "$7 → $7" would only be
+                          noise — the plain balance stays. */}
+                        {payingWithCredit && creditApplied > 0 ? (
+                          <span className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
+                            <span className="text-[#8A8598] line-through">
+                              {formatCurrency(creditBalance)}
+                            </span>
+                            <span aria-hidden className="text-[#8A8598]">
+                              →
+                            </span>
+                            <span className="font-semibold text-[#16151F]">
+                              {formatCurrency(
+                                roundToCents(creditBalance - creditApplied),
+                              )}
+                            </span>
+                            <span className="sr-only">remaining</span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`shrink-0 tabular-nums ${
+                              canUseCredit ? "text-[#16151F]" : "text-[#8A8598]"
+                            }`}
+                          >
+                            {formatCurrency(creditBalance)}
+                          </span>
+                        )}
+                        <Switch
+                          checked={payingWithCredit}
+                          disabled={!canUseCredit}
+                          onCheckedChange={(checked) =>
+                            // Switching on always starts at max — the common
+                            // case is "use the credit", and staff lower it if not.
+                            setForm({
+                              ...form,
+                              applyCredit: checked === true,
+                              creditAtMax: true,
+                              creditInput: "",
+                            })
+                          }
+                        />
+                      </label>
 
-                <div className="space-y-1.5">
-                  <Label required={!paymentMethodLocked}>Payment Method</Label>
-                  <ButtonGroup
-                    value={paymentMethodLocked ? "" : form.paymentMethod}
-                    onChange={(paymentMethod) =>
-                      setForm({ ...form, paymentMethod })
-                    }
-                    options={PAYMENT_METHOD_OPTIONS}
-                    disabled={paymentMethodLocked}
-                  />
-                  {creditCoversAll ? (
-                    <p className="text-[11.5px] text-[#8A8598]">
-                      Paid in full by credit — nothing to collect.
-                    </p>
-                  ) : paymentMethodLocked ? (
-                    <p className="text-[11.5px] text-[#8A8598]">
-                      Paid with credit — can&rsquo;t be changed on an edit.
-                    </p>
-                  ) : needsRemainderMethod ? (
-                    <p className="text-[11.5px] text-[#8A8598]">
-                      Credit doesn&rsquo;t cover it all — collect{" "}
-                      {formatCurrency(dueAtCounter)} at the desk.
-                    </p>
+                      {/* How much, once it's on (2026-09-25). Pre-filled with
+                        the max; typing takes it off max; Max puts it back. */}
+                      {payingWithCredit ? (
+                        <div className="space-y-1">
+                          <Label htmlFor="wi-credit-amount">
+                            Credit amount
+                          </Label>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              id="wi-credit-amount"
+                              inputMode="decimal"
+                              value={
+                                form.creditAtMax
+                                  ? maxCredit.toFixed(2)
+                                  : form.creditInput
+                              }
+                              onChange={(e) =>
+                                setForm({
+                                  ...form,
+                                  creditAtMax: false,
+                                  creditInput: e.target.value.replace(
+                                    /[^0-9.]/g,
+                                    "",
+                                  ),
+                                })
+                              }
+                              aria-invalid={creditError ? true : undefined}
+                              className="bg-white tabular-nums"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setForm({
+                                  ...form,
+                                  creditAtMax: true,
+                                  creditInput: "",
+                                })
+                              }
+                              disabled={form.creditAtMax}
+                            >
+                              Max
+                            </Button>
+                          </div>
+                          {creditError ? (
+                            <p className="text-[11.5px] text-destructive">
+                              {creditError}
+                            </p>
+                          ) : (
+                            <p className="text-[11.5px] text-[#8A8598]">
+                              Max {formatCurrency(maxCredit)} ·{" "}
+                              {creditBalance >= total
+                                ? "the booking total"
+                                : "the customer\u2019s balance"}
+                            </p>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="wi-payment-ref">
-                    Reference / Transaction ID
-                  </Label>
-                  <Input
-                    id="wi-payment-ref"
-                    value={form.paymentReference}
-                    onChange={(e) =>
-                      setForm({ ...form, paymentReference: e.target.value })
-                    }
-                    placeholder="From the receipt"
-                  />
-                  {/* Spelled out rather than left to the label: a blank field on a
-                    form full of required ones reads as something staff forgot. */}
-                  <p className="text-[11.5px] text-[#8A8598]">
-                    Optional — the bank or KHQR transaction id, if you have the
-                    receipt. Cash has none.
-                  </p>
-                </div>
+                  <div className="space-y-1.5">
+                    <Label required={!paymentMethodLocked}>
+                      Payment Method
+                    </Label>
+                    <ButtonGroup
+                      value={paymentMethodLocked ? "" : form.paymentMethod}
+                      onChange={(paymentMethod) =>
+                        setForm({ ...form, paymentMethod })
+                      }
+                      options={PAYMENT_METHOD_OPTIONS}
+                      disabled={paymentMethodLocked}
+                    />
+                    {creditCoversAll ? (
+                      <p className="text-[11.5px] text-[#8A8598]">
+                        Paid in full by credit — nothing to collect.
+                      </p>
+                    ) : paymentMethodLocked ? (
+                      <p className="text-[11.5px] text-[#8A8598]">
+                        Paid with credit — can&rsquo;t be changed on an edit.
+                      </p>
+                    ) : needsRemainderMethod ? (
+                      <p className="text-[11.5px] text-[#8A8598]">
+                        Credit doesn&rsquo;t cover it all — collect{" "}
+                        {formatCurrency(dueAtCounter)} at the desk.
+                      </p>
+                    ) : null}
+                  </div>
 
-                {/* The raw rows behind the summary, folded away: the card below
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wi-payment-ref">Reference ID</Label>
+                    <Input
+                      id="wi-payment-ref"
+                      value={form.paymentReference}
+                      onChange={(e) =>
+                        setForm({ ...form, paymentReference: e.target.value })
+                      }
+                      placeholder="From the receipt"
+                    />
+                  </div>
+
+                  {/* The raw rows behind the summary, folded away: the card below
                   already answers the question, these are for checking it.
                   Edit-only (`hasSettlementHistory`), and placed above the card
                   so the booking amount stays the last thing in the column.
                   Read-only — an edit leaves collected money alone. */}
-                {hasSettlementHistory ? (
-                  <details className="group rounded-lg border border-[#E4E1DA] text-[12.5px]">
-                    <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[12px] font-semibold text-[#6B685F] hover:text-[#16151F] [&::-webkit-details-marker]:hidden">
-                      <span>
-                        Payment records (
-                        {settledPayments.length +
-                          allocations.length +
-                          creditLogs.length}
-                        )
-                      </span>
-                      <ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" />
-                    </summary>
-                    <div className="space-y-3 border-t border-[#E4E1DA] p-3">
-                      {settledPayments.length > 0 ? (
-                        <div className="space-y-1">
-                          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
-                            Payments
-                          </div>
-                          {map(settledPayments, (p) => (
-                            <div
-                              key={p.id}
-                              className="flex items-center justify-between gap-2"
-                            >
-                              <span className="truncate text-[#6B685F]">
-                                {p.paymentMethod.name}
-                              </span>
-                              <span
-                                className={`shrink-0 ${
-                                  p.status === "confirmed"
-                                    ? "text-[#16151F]"
-                                    : "text-[#8A8598]"
-                                }`}
-                              >
-                                {formatCurrency(p.amount)} ·{" "}
-                                {formatEnum(p.status)}
-                              </span>
+                  {hasSettlementHistory ? (
+                    // Exempt from the read-only guard: opening it changes
+                    // nothing, so staff can check the records without Edit.
+                    <details
+                      data-readonly-exempt
+                      className="group rounded-lg border border-[#E4E1DA] text-[12.5px]"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[12px] font-semibold text-[#6B685F] hover:text-[#16151F] [&::-webkit-details-marker]:hidden">
+                        <span>
+                          Payment records (
+                          {settledPayments.length +
+                            allocations.length +
+                            creditLogs.length}
+                          )
+                        </span>
+                        <ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-3 border-t border-[#E4E1DA] p-3">
+                        {settledPayments.length > 0 ? (
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
+                              Payments
                             </div>
-                          ))}
-                        </div>
-                      ) : null}
-                      {allocations.length > 0 ? (
-                        <div className="space-y-1">
-                          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
-                            Split
-                          </div>
-                          {map(allocations, (a) => (
-                            <div
-                              key={a.id}
-                              className="flex items-center justify-between gap-2"
-                            >
-                              <span className="truncate text-[#6B685F]">
-                                {a.paymentMethod.name}
-                              </span>
-                              <span
-                                className={`shrink-0 ${
-                                  a.status === "confirmed"
-                                    ? "text-[#16151F]"
-                                    : "text-[#8A8598]"
-                                }`}
+                            {map(settledPayments, (p) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2"
                               >
-                                {formatCurrency(a.amount)} ·{" "}
-                                {formatEnum(a.status)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                      {creditLogs.length > 0 ? (
-                        <div className="space-y-1">
-                          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
-                            Credit Ledger
+                                <span className="truncate text-[#6B685F]">
+                                  {p.paymentMethod.name}
+                                </span>
+                                <span
+                                  className={`shrink-0 ${
+                                    p.status === "confirmed"
+                                      ? "text-[#16151F]"
+                                      : "text-[#8A8598]"
+                                  }`}
+                                >
+                                  {formatCurrency(p.amount)} ·{" "}
+                                  {formatEnum(p.status)}
+                                </span>
+                              </div>
+                            ))}
                           </div>
-                          {map(creditLogs, (l) => (
-                            <div
-                              key={l.id}
-                              className="flex items-center justify-between gap-2"
-                            >
-                              <span className="truncate text-[#6B685F]">
-                                {l.action}
-                              </span>
-                              <span
-                                className={`shrink-0 ${
-                                  Number(l.amount) < 0
-                                    ? "text-[#C0392B]"
-                                    : "text-[#2E6B4F]"
-                                }`}
-                              >
-                                {formatSignedCurrency(l.amount)}
-                              </span>
+                        ) : null}
+                        {allocations.length > 0 ? (
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
+                              Split
                             </div>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </details>
-                ) : null}
-
-                {priceLines.length > 0 ? (
-                  <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
-                    <div className="text-[12.5px] text-[#6B685F]">
-                      {formatHourRanges(form.hours)} ·{" "}
-                      {formatDurationMinutes(sessionDuration)}
-                      {form.pricingMode === "per_person"
-                        ? ` · ${people} people`
-                        : " · full court"}
-                    </div>
-                    {/* Subtotal only appears once something has moved it — on an
-                      undiscounted cash booking the old single "Total" line is
-                      still all staff read back. */}
-                    {discount > 0 ? (
-                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Subtotal</span>
-                          <span>{formatCurrency(subTotal)}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span className="truncate">
-                            Promo code{promoCode ? ` · ${promoCode}` : ""}
-                          </span>
-                          <span>-{formatCurrency(discount)}</span>
-                        </div>
-                      </div>
-                    ) : null}
-                    {/* Same shape as a new booking: the (edited) price and the
-                        credit taken off it. Booking Amount and Pay more below
-                        then add back up to what is left of it. */}
-                    {editBookingId && (creditUsed > 0 || priceChange !== 0) ? (
-                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Total</span>
-                          <span className="tabular-nums">
-                            {formatCurrency(total)}
-                          </span>
-                        </div>
-                        {creditUsed > 0 ? (
-                          <div className="flex items-center justify-between text-[#6B685F]">
-                            <span>Credit applied</span>
-                            <span className="tabular-nums">
-                              -{formatCurrency(creditUsed)}
-                            </span>
+                            {map(allocations, (a) => (
+                              <div
+                                key={a.id}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-[#6B685F]">
+                                  {a.paymentMethod.name}
+                                </span>
+                                <span
+                                  className={`shrink-0 ${
+                                    a.status === "confirmed"
+                                      ? "text-[#16151F]"
+                                      : "text-[#8A8598]"
+                                  }`}
+                                >
+                                  {formatCurrency(a.amount)} ·{" "}
+                                  {formatEnum(a.status)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                        {creditLogs.length > 0 ? (
+                          <div className="space-y-1">
+                            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
+                              Credit Ledger
+                            </div>
+                            {map(creditLogs, (l) => (
+                              <div
+                                key={l.id}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-[#6B685F]">
+                                  {l.action}
+                                </span>
+                                <span
+                                  className={`shrink-0 ${
+                                    Number(l.amount) < 0
+                                      ? "text-[#C0392B]"
+                                      : "text-[#2E6B4F]"
+                                  }`}
+                                >
+                                  {formatSignedCurrency(l.amount)}
+                                </span>
+                              </div>
+                            ))}
                           </div>
                         ) : null}
                       </div>
-                    ) : null}
-                    {payingWithCredit ? (
-                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                        {/* The price before credit, so the booking amount below
-                            always has something visible to be taken from. */}
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Total</span>
-                          <span className="tabular-nums">
-                            {formatCurrency(total)}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Credit applied</span>
-                          <span className="tabular-nums">
-                            -{formatCurrency(creditApplied)}
-                          </span>
-                        </div>
+                    </details>
+                  ) : null}
+
+                  {priceLines.length > 0 ? (
+                    <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
+                      <div className="text-[12.5px] text-[#6B685F]">
+                        {formatHourRanges(form.hours)} ·{" "}
+                        {formatDurationMinutes(sessionDuration)}
+                        {form.pricingMode === "per_person"
+                          ? ` · ${people} people`
+                          : " · full court"}
                       </div>
-                    ) : null}
-                    {/* Last, because it is the number staff collect: the total
+                      {/* Subtotal only appears once something has moved it — on an
+                      undiscounted cash booking the old single "Total" line is
+                      still all staff read back. */}
+                      {discount > 0 ? (
+                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span>Subtotal</span>
+                            <span>{formatCurrency(subTotal)}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span className="truncate">
+                              Promo code{promoCode ? ` · ${promoCode}` : ""}
+                            </span>
+                            <span>-{formatCurrency(discount)}</span>
+                          </div>
+                        </div>
+                      ) : null}
+                      {/* Same shape as a new booking: the (edited) price and the
+                        credit taken off it. Booking Amount and Pay more below
+                        then add back up to what is left of it. */}
+                      {editBookingId &&
+                      (creditUsed > 0 || priceChange !== 0) ? (
+                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span>Total</span>
+                            <span className="tabular-nums">
+                              {formatCurrency(total)}
+                            </span>
+                          </div>
+                          {creditUsed > 0 ? (
+                            <div className="flex items-center justify-between text-[#6B685F]">
+                              <span>Credit applied</span>
+                              <span className="tabular-nums">
+                                -{formatCurrency(creditUsed)}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {payingWithCredit ? (
+                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                          {/* The price before credit, so the booking amount below
+                            always has something visible to be taken from. */}
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span>Total</span>
+                            <span className="tabular-nums">
+                              {formatCurrency(total)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[#6B685F]">
+                            <span>Credit applied</span>
+                            <span className="tabular-nums">
+                              -{formatCurrency(creditApplied)}
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
+                      {/* Last, because it is the number staff collect: the total
                         less any credit. Everything above explains how it was
                         made up. */}
-                    <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                      <span>Booking Amount</span>
-                      <span className="tabular-nums">
-                        {formatCurrency(amountToPay)}
-                      </span>
-                    </div>
-                    {/* An edit that moved the price: the original amount stays
+                      <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
+                        <span>Booking Amount</span>
+                        <span className="tabular-nums">
+                          {formatCurrency(amountToPay)}
+                        </span>
+                      </div>
+                      {/* An edit that moved the price: the original amount stays
                         above, and the difference is the one thing to act on.
                         Saving doesn't collect or refund it — it tells staff. */}
-                    {priceChange > 0 ? (
-                      <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#C0362C]">
-                        <span>Pay more</span>
-                        <span className="tabular-nums">
-                          {formatCurrency(priceChange)}
-                        </span>
-                      </div>
-                    ) : priceChange < 0 ? (
-                      <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#1E3FBF]">
-                        <span>Refund to customer</span>
-                        <span className="tabular-nums">
-                          {formatCurrency(-priceChange)}
-                        </span>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  // The total is the last thing staff check before saving, so the
-                  // column says why it is missing rather than leaving a gap that
-                  // reads as $0.
-                  <p className="rounded-lg border border-dashed border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
-                    Pick a court and a time to see the total.
-                  </p>
-                )}
-              </div>
-            </section>
-          </div>
+                      {priceChange > 0 ? (
+                        <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#C0362C]">
+                          <span>Pay more</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(priceChange)}
+                          </span>
+                        </div>
+                      ) : priceChange < 0 ? (
+                        <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#1E3FBF]">
+                          <span>Refund to customer</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(-priceChange)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : (
+                    // The total is the last thing staff check before saving, so the
+                    // column says why it is missing rather than leaving a gap that
+                    // reads as $0.
+                    <p className="rounded-lg border border-dashed border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
+                      Pick a court and a time to see the total.
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
           </fieldset>
         )}
         {/* `justify-between` only once there is something on the left to
@@ -1932,7 +2076,7 @@ function WalkInDrawerSkeleton() {
             />
           </div>
 
-          {/* Reference / Transaction ID, plus its two-line hint */}
+          {/* Reference ID, plus its two-line hint */}
           <div className="space-y-1.5">
             <Skeleton className="h-3 w-36" />
             <Skeleton className="h-9 w-full rounded-lg" />

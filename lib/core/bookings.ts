@@ -22,7 +22,7 @@ import {
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
-import { splitPayment } from "./payment-split";
+import { resolveCreditSpend, splitPayment } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
@@ -140,6 +140,12 @@ export const walkInBookingInputSchema = z.object({
     .enum(WALKIN_PAYMENT_METHOD_CODES)
     .optional()
     .nullable(),
+  // How much of the customer's credit a `credits` walk-in spends, when staff
+  // chose an amount in the drawer (2026-09-25). Absent means "whatever the
+  // balance covers", as before. Judged by `resolveCreditSpend` against the
+  // balance read inside the transaction, never trusted as sent. Ignored
+  // unless the booking is paid with credit.
+  creditAmount: z.number().optional().nullable(),
   // The bank/terminal transaction id for a KHQR (or other referenced) counter
   // payment. Always optional — cash has none, and a staff member who hasn't got
   // the receipt in hand must still be able to save the booking — and never
@@ -285,6 +291,28 @@ async function paymentMethodIdForCode(code: string | null | undefined) {
  * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
  * validation strictness, and `source` differ between callers.
  */
+/** `resolveCreditSpend`, with each refusal worded for the staff member who
+ *  typed the amount. A 422, like the other counter-credit refusals below. */
+function counterCreditSpend(
+  total: number,
+  balance: number,
+  requested: number | null | undefined,
+): { creditApplied: number; bankDue: number } {
+  const result = resolveCreditSpend(total, balance, requested);
+  if (result.ok) return result;
+  const message = {
+    "not-positive": "Credit amount must be greater than $0.",
+    "too-precise": "Credit amount can't include fractions of a cent.",
+    "exceeds-balance": `That's more than the customer's credit balance (${formatUsd(balance)}).`,
+    "exceeds-total": `That's more than the booking total (${formatUsd(total)}).`,
+  }[result.reason];
+  throw new BookingError(message, 422);
+}
+
+function formatUsd(amount: number): string {
+  return `$${(Number.isFinite(amount) ? Math.max(0, amount) : 0).toFixed(2)}`;
+}
+
 export async function createWalkInBooking(
   input: WalkInBookingInput,
   createdById: bigint | null,
@@ -365,12 +393,18 @@ export async function createWalkInBooking(
         // Read inside the transaction, from the row this booking is about to
         // be judged against — never from the preview the customer was shown
         // on the payment step, which can be minutes stale.
-        const { creditApplied, bankDue } =
-          options?.holdForPayment || options?.counterSplitWithCredit
-            ? // Both of these spend whatever the balance covers and leave the
-              // rest to be collected — the difference is only WHEN and by whom
-              // (ABA, minutes later, vs staff at the desk, now), which is
-              // settled further down rather than here.
+        const { creditApplied, bankDue } = options?.counterSplitWithCredit
+          ? // Staff at the desk: the amount they chose, or — with none —
+            // whatever the balance covers. Refused here, inside the
+            // transaction, if it isn't a sane amount for THIS balance.
+            counterCreditSpend(
+              total,
+              Number(customer.creditBalance),
+              input.creditAmount,
+            )
+          : options?.holdForPayment
+            ? // ABA: spend whatever the balance covers and leave the rest to
+              // be collected minutes later — settled further down.
               splitPayment(total, Number(customer.creditBalance))
             : // No hold means no bank half at all, so `bankDue` is 0 either way —
               // but the credit half is the whole total ONLY when this booking

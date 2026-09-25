@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canCancelBooking, drawerMode, formFromBooking } from "./walkin-drawer";
+import {
+  canCancelBooking,
+  drawerMode,
+  drawerCredit,
+  formFromBooking,
+  isReadOnlyExempt,
+  maxCreditFor,
+} from "./walkin-drawer";
 
 /* Live Courts now opens a booked cell straight into this drawer, so the drawer
  * carries the Cancel action the booking detail dialog used to own. The gate has
@@ -120,5 +127,77 @@ describe("formFromBooking", () => {
     );
     expect(form.paymentReference).toBe("TX-9");
     expect(form.internalNote).toBe("paid at desk");
+  });
+});
+
+/* Staff choose how much credit a new walk-in spends (2026-09-25): a switch,
+ * an amount pre-filled with the max, and a Max button. These are the rules
+ * the drawer applies before the server re-judges them. */
+describe("maxCreditFor", () => {
+  it("is the smaller of the balance and the booking total", () => {
+    expect(maxCreditFor(40, 18)).toBe(18);
+    expect(maxCreditFor(15, 24)).toBe(15);
+  });
+
+  it("is 0 for no balance or no total", () => {
+    expect(maxCreditFor(0, 24)).toBe(0);
+    expect(maxCreditFor(40, 0)).toBe(0);
+    expect(maxCreditFor(-5, 24)).toBe(0);
+  });
+});
+
+describe("drawerCredit", () => {
+  it("follows the max while the amount is at max", () => {
+    expect(drawerCredit({ atMax: true, input: "5" }, 18)).toEqual({ amount: 18, error: null });
+  });
+
+  it("spends a typed amount within the max", () => {
+    expect(drawerCredit({ atMax: false, input: "10" }, 18)).toEqual({ amount: 10, error: null });
+    expect(drawerCredit({ atMax: false, input: "7.25" }, 18)).toEqual({ amount: 7.25, error: null });
+  });
+
+  it("accepts a typed amount equal to the max", () => {
+    expect(drawerCredit({ atMax: false, input: "18" }, 18)).toEqual({ amount: 18, error: null });
+  });
+
+  it("refuses an empty or non-numeric amount", () => {
+    expect(drawerCredit({ atMax: false, input: "" }, 18).error).toBe("Enter an amount.");
+    expect(drawerCredit({ atMax: false, input: "abc" }, 18).error).toBe("Enter an amount.");
+  });
+
+  it("refuses zero or less", () => {
+    expect(drawerCredit({ atMax: false, input: "0" }, 18).error).toBe("Must be more than $0.");
+  });
+
+  it("refuses fractions of a cent", () => {
+    expect(drawerCredit({ atMax: false, input: "1.005" }, 18).error).toBe("Use whole cents.");
+  });
+
+  it("refuses more than the max, including after the total drops below a typed amount", () => {
+    expect(drawerCredit({ atMax: false, input: "20" }, 18).error).toBe("More than the max ($18.00).");
+  });
+
+  it("spends nothing while the amount is invalid", () => {
+    expect(drawerCredit({ atMax: false, input: "20" }, 18).amount).toBe(0);
+  });
+});
+
+/* The read-only Edit Booking view blocks every interaction inside the form —
+ * except display-only parts marked `data-readonly-exempt`, like the Payment
+ * records fold-out, which staff should be able to open without pressing Edit
+ * (2026-09-25). */
+describe("isReadOnlyExempt", () => {
+  it("lets through an interaction inside an exempt element", () => {
+    const target = { closest: (sel: string) => (sel === "[data-readonly-exempt]" ? {} : null) };
+    expect(isReadOnlyExempt(target)).toBe(true);
+  });
+
+  it("blocks an interaction anywhere else", () => {
+    expect(isReadOnlyExempt({ closest: () => null })).toBe(false);
+  });
+
+  it("blocks when the target isn't an element (text node, null)", () => {
+    expect(isReadOnlyExempt(null)).toBe(false);
+    expect(isReadOnlyExempt({})).toBe(false);
   });
 });

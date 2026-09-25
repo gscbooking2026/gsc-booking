@@ -65,6 +65,25 @@ describe("POST /api/admin/bookings — how the counter settled the booking", () 
     );
   });
 
+  it("passes the credit amount staff chose through for the write path to judge", async () => {
+    await post(
+      body({ paymentMethod: "credits", creditAmount: 10, remainderPaymentMethod: "cash" }),
+    );
+
+    expect(createWalkInBookingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethod: "credits", creditAmount: 10 }),
+      BigInt(3),
+      { counterSplitWithCredit: true },
+    );
+  });
+
+  it("400s a credit amount that isn't a number", async () => {
+    const res = await post(body({ paymentMethod: "credits", creditAmount: "10" }));
+
+    expect(res.status).toBe(400);
+    expect(createWalkInBookingMock).not.toHaveBeenCalled();
+  });
+
   it("spends no credit for a cash booking", async () => {
     // The guard that keeps every ordinary walk-in exactly as it was: a cash or
     // KHQR booking must not reach the balance at all.

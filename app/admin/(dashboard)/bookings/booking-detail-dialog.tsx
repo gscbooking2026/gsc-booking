@@ -228,7 +228,7 @@ export function BookingDetailDialog({
               {booking.paymentReference ? (
                 <Fact
                   className="sm:col-span-3"
-                  label="Reference / Transaction ID"
+                  label="Reference ID"
                   value={booking.paymentReference}
                 />
               ) : null}

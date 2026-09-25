@@ -1178,3 +1178,100 @@ describe("quoteWalkInBooking — the promo preview behind the drawer's APPLY", (
     );
   });
 });
+
+/* Staff can choose HOW MUCH credit a walk-in spends (2026-09-25): the drawer
+ * sends `creditAmount`; without it the booking spends whatever the balance
+ * covers, exactly as before. Re-judged here against the balance read inside
+ * the transaction — the drawer's limits are never trusted on a money path. */
+describe("createWalkInBooking — a chosen amount of credit", () => {
+  beforeEach(() => {
+    resetMocks();
+    // $24 total, as in the counter-credit block above.
+    courtSlotDb.findFirst.mockResolvedValue({
+      id: BigInt(50),
+      weekdayFullCourtRate: 48,
+      weekdayPerPersonRate: 5,
+      weekendFullCourtRate: 48,
+      weekendPerPersonRate: 5,
+      holidayFullCourtRate: 48,
+      holidayPerPersonRate: 5,
+    });
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
+  });
+
+  function walkIn(over: Record<string, unknown> = {}) {
+    return {
+      ...INPUT,
+      customerId: "7",
+      internalNote: null,
+      paymentMethod: "credits" as const,
+      ...over,
+    };
+  }
+
+  it("debits exactly the chosen amount and splits the rest onto the counter method", async () => {
+    const booking = await createWalkInBooking(
+      walkIn({ creditAmount: 10, remainderPaymentMethod: "cash" }),
+      BigInt(3),
+      { counterSplitWithCredit: true },
+    );
+
+    expect(booking.creditApplied).toBe(10);
+    expect(booking.bankDue).toBe(14);
+    expect(debitMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      10,
+      expect.objectContaining({ action: "Booking payment" }),
+    );
+    const amounts = txBookingPaymentAllocation.create.mock.calls.map((c) =>
+      Number(c[0].data.amount),
+    );
+    expect(amounts.sort((a, b) => a - b)).toEqual([10, 14]);
+  });
+
+  it("pays the whole booking when the chosen amount is the full total", async () => {
+    const booking = await createWalkInBooking(
+      walkIn({ creditAmount: 24 }),
+      BigInt(3),
+      { counterSplitWithCredit: true },
+    );
+
+    expect(booking.creditApplied).toBe(24);
+    expect(booking.bankDue).toBe(0);
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [50, "more than"],
+    [25, "more than"],
+    [0, "greater than"],
+  ])("refuses %s with a 422 and debits nothing", async (amount, fragment) => {
+    await expect(
+      createWalkInBooking(
+        walkIn({ creditAmount: amount, remainderPaymentMethod: "cash" }),
+        BigInt(3),
+        { counterSplitWithCredit: true },
+      ),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining(fragment) });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("still requires a counter method for the part credit doesn't cover", async () => {
+    await expect(
+      createWalkInBooking(walkIn({ creditAmount: 10 }), BigInt(3), {
+        counterSplitWithCredit: true,
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("ignores creditAmount when the booking isn't paid with credit", async () => {
+    const booking = await createWalkInBooking(
+      walkIn({ paymentMethod: "cash", creditAmount: 10 }),
+      BigInt(3),
+    );
+
+    expect(booking.creditApplied).toBe(0);
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+});
