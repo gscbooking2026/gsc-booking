@@ -29,6 +29,9 @@ export function useConfirmClose(close: () => void, options?: { title?: string; d
     handleOpenChange: (open: boolean) => {
       if (!open) setAsking(true);
     },
+    /** Opens the prompt from a button rather than a close — e.g. the Edit
+     *  Booking drawer's Discard. `close` still runs only on confirm. */
+    ask: () => setAsking(true),
     confirmDialog: (
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent nested>
