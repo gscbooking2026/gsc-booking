@@ -50,3 +50,46 @@ export function splitPayment(
 
   return { creditApplied, bankDue };
 }
+
+export type CreditSpendRefusal =
+  | "not-positive"
+  | "too-precise"
+  | "exceeds-balance"
+  | "exceeds-total";
+
+/**
+ * How much of a customer's credit a staff walk-in spends.
+ *
+ * With no `requested` amount this is exactly `splitPayment` — spend whatever
+ * the balance covers. With one (staff typed an amount in the drawer,
+ * 2026-09-25) it spends exactly that, provided it is a positive whole-cent
+ * amount no larger than the balance or the total; the rest is collected at
+ * the counter. Refusals are reasons, not messages, so the caller words them.
+ * Compared in cents, so float noise (0.1 + 0.2) never refuses a valid amount.
+ */
+export function resolveCreditSpend(
+  total: number,
+  creditBalance: number,
+  requested: number | null | undefined,
+):
+  | { ok: true; creditApplied: number; bankDue: number }
+  | { ok: false; reason: CreditSpendRefusal } {
+  if (requested == null) return { ok: true, ...splitPayment(total, creditBalance) };
+
+  if (!Number.isFinite(requested) || requested <= 0) {
+    return { ok: false, reason: "not-positive" };
+  }
+  const cents = requested * 100;
+  if (Math.abs(cents - Math.round(cents)) > 1e-6) {
+    return { ok: false, reason: "too-precise" };
+  }
+  const requestedCents = Math.round(cents);
+  const balanceCents = Number.isFinite(creditBalance)
+    ? Math.round(Math.max(0, creditBalance) * 100)
+    : 0;
+  const totalCents = Number.isFinite(total) ? Math.round(Math.max(0, total) * 100) : 0;
+  if (requestedCents > balanceCents) return { ok: false, reason: "exceeds-balance" };
+  if (requestedCents > totalCents) return { ok: false, reason: "exceeds-total" };
+
+  return { ok: true, ...splitPayment(total, requestedCents / 100) };
+}

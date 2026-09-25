@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitPayment } from "./payment-split";
+import { resolveCreditSpend, splitPayment } from "./payment-split";
 
 describe("splitPayment", () => {
   it("puts the whole total on the bank when there is no credit", () => {
@@ -54,5 +54,46 @@ describe("splitPayment", () => {
    * both halves of the split. */
   it("treats a non-finite balance as no credit available", () => {
     expect(splitPayment(24, NaN)).toEqual({ creditApplied: 0, bankDue: 24 });
+  });
+});
+
+/* Staff can spend a chosen amount of a customer's credit on a walk-in, not
+ * just "all of it" (2026-09-25). The drawer limits the input, but this is a
+ * money path, so the server re-judges it from the balance it reads itself. */
+describe("resolveCreditSpend", () => {
+  it("spends what the balance covers when no amount is given — today's behaviour", () => {
+    expect(resolveCreditSpend(24, 15, undefined)).toEqual({ ok: true, creditApplied: 15, bankDue: 9 });
+    expect(resolveCreditSpend(24, 40, null)).toEqual({ ok: true, creditApplied: 24, bankDue: 0 });
+  });
+
+  it("spends exactly the chosen amount and leaves the rest for the counter", () => {
+    expect(resolveCreditSpend(24, 40, 10)).toEqual({ ok: true, creditApplied: 10, bankDue: 14 });
+  });
+
+  it("accepts the full amount it can cover", () => {
+    expect(resolveCreditSpend(24, 40, 24)).toEqual({ ok: true, creditApplied: 24, bankDue: 0 });
+    expect(resolveCreditSpend(24, 15, 15)).toEqual({ ok: true, creditApplied: 15, bankDue: 9 });
+  });
+
+  it("keeps the two halves summing to the total in whole cents", () => {
+    expect(resolveCreditSpend(18.5, 40, 7.25)).toEqual({ ok: true, creditApplied: 7.25, bankDue: 11.25 });
+  });
+
+  it("refuses zero, negative or non-numbers", () => {
+    for (const amount of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(resolveCreditSpend(24, 40, amount), String(amount)).toEqual({ ok: false, reason: "not-positive" });
+    }
+  });
+
+  it("refuses more than the customer's balance", () => {
+    expect(resolveCreditSpend(24, 15, 15.01)).toEqual({ ok: false, reason: "exceeds-balance" });
+  });
+
+  it("refuses more than the booking total", () => {
+    expect(resolveCreditSpend(24, 40, 24.01)).toEqual({ ok: false, reason: "exceeds-total" });
+  });
+
+  it("refuses fractions of a cent", () => {
+    expect(resolveCreditSpend(24, 40, 10.005)).toEqual({ ok: false, reason: "too-precise" });
   });
 });
