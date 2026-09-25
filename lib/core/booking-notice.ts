@@ -8,7 +8,11 @@ export type BookingNoticeData = {
   no: string;
   status: string;
   total: { toString(): string } | number | string;
-  customer: { name: string; username: string | null; telegramId: string | null };
+  customer: {
+    name: string;
+    username: string | null;
+    telegramId: string | null;
+  };
   court: { code: string; courtType: { name: string } };
   bookingSlots: { slotDate: Date; hour: Date }[];
   paymentMethod: { code: string } | null;
@@ -16,13 +20,26 @@ export type BookingNoticeData = {
 };
 
 const MONTHS = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 /** For Telegram's HTML parse mode: only these three are special. */
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 /** "2026-09-26" → "September 26, 2026", from the stored venue date — never
@@ -52,8 +69,8 @@ const PAYMENT_LABEL: Record<PaidWith, string> = {
 
 const FOOTER: Record<PaidWith, string> = {
   credits: "Booking confirmed with GSC Credits",
-  khqr: "Booking confirmed with ABA PayWay",
-  split: "Booking confirmed with GSC Credits + ABA PayWay",
+  khqr: "Booking confirmed with KHQR",
+  split: "Booking confirmed with GSC Credits + KHQR",
 };
 
 /**
@@ -86,7 +103,7 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
     `📅 Date: ${first ? longDate(first.slotDate) : "—"}`,
     `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
-    `⏱ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
+    `⏱️ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
     `💳 Payment: ${PAYMENT_LABEL[paid]}`,
     `📊 Status: ${escapeHtml(booking.status)}`,
@@ -113,7 +130,9 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         total: true,
         createdBy: true,
         customer: { select: { name: true, username: true, telegramId: true } },
-        court: { select: { code: true, courtType: { select: { name: true } } } },
+        court: {
+          select: { code: true, courtType: { select: { name: true } } },
+        },
         bookingSlots: { select: { slotDate: true, hour: true } },
         paymentMethod: { select: { code: true } },
         paymentAllocations: {
