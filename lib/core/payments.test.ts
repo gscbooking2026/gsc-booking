@@ -122,6 +122,9 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
   return { ...actual, topUpCustomerCreditTx: topUpMock };
 });
 
+const { notifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn() }));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
+
 const {
   amountsAgree,
   claimableStatesFor,
@@ -1412,5 +1415,74 @@ describe("listOpenTopupForCustomer — scoped to customerId", () => {
   it("stops resuming at the same moment the confirming card gives up", async () => {
     const { EXPIRED_GRACE_MS } = await import("@/app/(mini-app)/_lib/payment-poll");
     expect(RESUMABLE_TOPUP_GRACE_MS).toBe(EXPIRED_GRACE_MS);
+  });
+});
+
+/* The Telegram confirmation is sent from settlePayment — both the poll and
+ * the ABA push-back come through here — but only by the call that WON the
+ * claim and confirmed a booking. The losing caller and every later poll also
+ * report settledAs "booking" (already-settled path), so gating on that alone
+ * would message the customer again on each poll. */
+describe("settlePayment — Telegram booking confirmation", () => {
+  beforeEach(() => {
+    resetMocks();
+    notifyMock.mockReset();
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+  });
+
+  it("notifies once when this call confirms a booking", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("booking");
+    expect(notifyMock).toHaveBeenCalledTimes(1);
+    expect(notifyMock).toHaveBeenCalledWith(BigInt(9));
+  });
+
+  it("does not notify when another caller already settled it", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    // The lost claim re-reads the row: the other caller already confirmed it
+    // and the booking — which is exactly when this path also says "booking".
+    txPayment.findUniqueOrThrow.mockResolvedValue({
+      ...basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+      status: "confirmed",
+    });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settled).toBe(false);
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify when the customer was credited instead of booked", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("credit");
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify for a top-up", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    await settlePayment("TP-1");
+
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });

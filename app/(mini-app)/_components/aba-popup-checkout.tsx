@@ -27,9 +27,9 @@ import { useTelegram } from "./telegram-provider";
  * lt-marketplace-revamp uses (components/Evaluer/Page/Payment/index.vue): a
  * modal on Telegram Desktop/Web, ABA's bottom sheet on phones.
  *
- * The checkout never leaves Telegram (user decision, 2026-09-24): no
- * browser fallback of any kind. A Pay tap before the plugin is ready is held
- * until it is; if the plugin never arrives, a toast says so. ABA's in-sheet
+ * The checkout itself never falls back to a browser (user decision,
+ * 2026-09-24): a Pay tap before the plugin is ready is held until it is; if
+ * the plugin never arrives, a toast says so. ABA's in-sheet
  * "open the app" (only shown for `abapay_khqr_deeplink`) would navigate the
  * Mini App to abamobilebank:// — dropped on iOS, an "Oops" page on Android —
  * so it is intercepted and ignored.
@@ -132,7 +132,6 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     // abamobilebank:// (dropped on iOS, an "Oops" page on Android). Taken
     // away from the plugin and deliberately ignored: nothing here leaves
     // Telegram. (Plain `abapay_khqr` shows no such button anyway.)
-    frameHeightRef.current = null;
     interceptOpenApp(
       window as unknown as MessageTarget,
       () => {},

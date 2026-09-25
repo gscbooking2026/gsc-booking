@@ -15,6 +15,7 @@ import {
   createBookingPayment,
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
+import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
 import { dateToHHMM } from "@/lib/time";
 
 // The customer no longer picks a method: the server applies promo, then
@@ -159,6 +160,12 @@ export async function POST(req: NextRequest) {
         { status: 201 },
       );
     }
+
+    // Promo + credits covered it all, so the booking is already confirmed
+    // and committed — send the Telegram confirmation now. (An ABA booking's
+    // message is sent by settlePayment once the payment lands.) Never
+    // throws, so the response is unaffected.
+    await notifyBookingConfirmed(booking.id);
 
     return NextResponse.json(
       {
