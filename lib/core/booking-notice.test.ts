@@ -46,7 +46,7 @@ describe("formatBookingConfirmation", () => {
         "",
         "🥎 Sport: Pickleball",
         "📅 Date: September 26, 2026",
-        "⏰ Time: 09:00",
+        "⏰ Time: 9:00 AM",
         "🏟 Court: Pickleball Court 1",
         "⏱ Duration: 3 hour(s)",
         "💰 Price: $72.00",
@@ -91,7 +91,7 @@ describe("formatBookingConfirmation", () => {
       hour: new Date(`1970-01-01T${t}:00.000Z`),
     }));
     const text = formatBookingConfirmation(data({ bookingSlots: slots }));
-    expect(text).toContain("⏰ Time: 18:00");
+    expect(text).toContain("⏰ Time: 6:00 PM");
     expect(text).toContain("⏱ Duration: 1.5 hour(s)");
   });
 

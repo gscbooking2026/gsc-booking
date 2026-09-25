@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
-import { dateToHHMM } from "@/lib/time";
+import { dateToHHMM, hhmmTo12Hour } from "@/lib/time";
 import { sendTelegramMessage } from "@/lib/telegram/bot";
 
 /** What the confirmation message needs from a booking. */
@@ -84,7 +84,7 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
     "",
     `🥎 Sport: ${escapeHtml(booking.court.courtType.name)}`,
     `📅 Date: ${first ? longDate(first.slotDate) : "—"}`,
-    `⏰ Time: ${first ? dateToHHMM(first.hour) : "—"}`,
+    `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
     `⏱ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
