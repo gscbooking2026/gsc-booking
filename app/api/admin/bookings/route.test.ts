@@ -61,7 +61,7 @@ describe("POST /api/admin/bookings — how the counter settled the booking", () 
     expect(createWalkInBookingMock).toHaveBeenCalledWith(
       expect.objectContaining({ paymentMethod: "credits" }),
       BigInt(3),
-      { counterSplitWithCredit: true },
+      { counterSplitWithCredit: true, payLater: false },
     );
   });
 
@@ -73,7 +73,7 @@ describe("POST /api/admin/bookings — how the counter settled the booking", () 
     expect(createWalkInBookingMock).toHaveBeenCalledWith(
       expect.objectContaining({ paymentMethod: "credits", creditAmount: 10 }),
       BigInt(3),
-      { counterSplitWithCredit: true },
+      { counterSplitWithCredit: true, payLater: false },
     );
   });
 
@@ -82,6 +82,27 @@ describe("POST /api/admin/bookings — how the counter settled the booking", () 
 
     expect(res.status).toBe(400);
     expect(createWalkInBookingMock).not.toHaveBeenCalled();
+  });
+
+  /* Phone bookings: "Pay later" saves the booking pending (2026-09-25). */
+  it("saves a Pay later booking as pending, charging nothing", async () => {
+    await post(body({ paymentMethod: "pay_later" }));
+
+    expect(createWalkInBookingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethod: "pay_later" }),
+      BigInt(3),
+      { counterSplitWithCredit: false, payLater: true },
+    );
+  });
+
+  it("spends credit now and leaves the rest for later with credit + Pay later", async () => {
+    await post(body({ paymentMethod: "credits", remainderPaymentMethod: "pay_later" }));
+
+    expect(createWalkInBookingMock).toHaveBeenCalledWith(
+      expect.objectContaining({ paymentMethod: "credits", remainderPaymentMethod: "pay_later" }),
+      BigInt(3),
+      { counterSplitWithCredit: true, payLater: true },
+    );
   });
 
   it("spends no credit for a cash booking", async () => {

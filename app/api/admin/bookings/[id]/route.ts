@@ -3,6 +3,8 @@ import { requireApiPermission } from "@/lib/auth/admin-auth";
 import {
   BookingError,
   cancelBooking,
+  confirmPendingBooking,
+  confirmPendingInputSchema,
   getBooking,
   updateBooking,
   walkInBookingInputSchema,
@@ -10,9 +12,11 @@ import {
 import { parseIdParam } from "@/lib/params";
 import { z } from "zod";
 
-/** PATCH carries one of two bodies: the cancel command, or a full replacement of
- *  the booking's details. The cancel shape is checked first — it's the narrower
- *  of the two and can't be mistaken for an edit. */
+/** PATCH carries one of three bodies: the cancel command, Mark as Paid
+ *  (`status: "confirmed"` + how it was paid), or a full replacement of the
+ *  booking's details. The two command shapes are checked first — each carries
+ *  a `status` literal an edit body never has, so neither can be mistaken for
+ *  an edit. */
 const cancelSchema = z.object({ status: z.literal("cancelled") });
 
 export async function GET(_req: NextRequest, { params }: RouteContext<"/api/admin/bookings/[id]">) {
@@ -40,7 +44,16 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
 
   try {
     if (cancelSchema.safeParse(body).success) {
-      const { booking } = await cancelBooking(id, BigInt(session.userId));
+      // Staff may also cancel a "Pay later" booking (2026-09-25).
+      const { booking } = await cancelBooking(id, BigInt(session.userId), {
+        allowStaffPending: true,
+      });
+      return NextResponse.json({ booking });
+    }
+
+    const confirm = confirmPendingInputSchema.safeParse(body);
+    if (confirm.success) {
+      const booking = await confirmPendingBooking(id, confirm.data, BigInt(session.userId));
       return NextResponse.json({ booking });
     }
 
