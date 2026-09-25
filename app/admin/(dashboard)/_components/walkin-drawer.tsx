@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type SyntheticEvent } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
@@ -226,6 +226,56 @@ function emptyForm(prefill?: Prefill) {
   };
 }
 
+/**
+ * The form an existing booking seeds — and what Discard restores, so "throw
+ * away my edits" can never drift from "what was loaded".
+ */
+export function formFromBooking(
+  booking: EditableBooking,
+): ReturnType<typeof emptyForm> {
+  return {
+    branchId: booking.court.branch.id,
+    courtId: booking.court.id,
+    date:
+      booking.bookingSlots[0]?.slotDate.slice(0, 10) ??
+      new Date().toISOString().slice(0, 10),
+    rateTier: booking.rateTier,
+    hours: sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour))),
+    pricingMode: booking.pricingMode,
+    peopleCount: String(booking.peopleCount),
+    // Anything outside the counter's own two methods reads as "not recorded"
+    // rather than being silently rewritten to Cash on the next save.
+    // Matched against the full settlement list, `credits` included. Matching
+    // only the two counter methods meant a credit-paid booking re-seeded as
+    // "not recorded" and the next save wiped the record of how it was paid.
+    paymentMethod: includes(
+      WALKIN_SETTLEMENT_METHOD_CODES,
+      booking.paymentMethod?.code,
+    )
+      ? (booking.paymentMethod!.code as WalkInSettlementMethodCode)
+      : "",
+    // An edit never re-settles, so there is nothing to tick — a booking
+    // already paid with credit keeps `credits` above instead.
+    applyCredit: false,
+    paymentReference: booking.paymentReference ?? "",
+    internalNote: booking.internalNote ?? "",
+  };
+}
+
+/**
+ * Which footer and field state the drawer is in. An existing booking opens in
+ * `view` — every field disabled until staff press Edit (2026-09-25), so a
+ * stray click can't change a booking. A new booking has nothing to protect
+ * and is `create` from the start.
+ */
+export function drawerMode(
+  editBookingId: string | null | undefined,
+  editing: boolean,
+): "create" | "view" | "edit" {
+  if (!editBookingId) return "create";
+  return editing ? "edit" : "view";
+}
+
 /** Segmented control for the short, always-visible choices (branch, pricing mode,
  * rate tier) — one tap instead of open-then-pick, and every option stays readable
  * at a glance. Longer lists (courts, customers) still belong in a Select. */
@@ -317,6 +367,8 @@ export function WalkInDrawer({
   const [seededBookingId, setSeededBookingId] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  // Edit Booking opens read-only; this flips once staff press Edit.
+  const [editing, setEditing] = useState(false);
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -350,6 +402,7 @@ export function WalkInDrawer({
       setPromoError(null);
       setPromo(null);
       setConfirmingCancel(false);
+      setEditing(false);
     }
   }
 
@@ -373,33 +426,7 @@ export function WalkInDrawer({
   if (editBooking && seededBookingId !== editBooking.id) {
     setSeededBookingId(editBooking.id);
     setSelectedCustomer(editBooking.customer);
-    setForm({
-      branchId: editBooking.court.branch.id,
-      courtId: editBooking.court.id,
-      date:
-        editBooking.bookingSlots[0]?.slotDate.slice(0, 10) ??
-        new Date().toISOString().slice(0, 10),
-      rateTier: editBooking.rateTier,
-      hours: sortBy(map(editBooking.bookingSlots, (s) => dateToHHMM(s.hour))),
-      pricingMode: editBooking.pricingMode,
-      peopleCount: String(editBooking.peopleCount),
-      // Anything outside the counter's own two methods reads as "not recorded"
-      // rather than being silently rewritten to Cash on the next save.
-      // Matched against the full settlement list, `credits` included. Matching
-      // only the two counter methods meant a credit-paid booking re-seeded as
-      // "not recorded" and the next save wiped the record of how it was paid.
-      paymentMethod: includes(
-        WALKIN_SETTLEMENT_METHOD_CODES,
-        editBooking.paymentMethod?.code,
-      )
-        ? (editBooking.paymentMethod!.code as WalkInSettlementMethodCode)
-        : "",
-      // An edit never re-settles, so there is nothing to tick — a booking
-      // already paid with credit keeps `credits` above instead.
-      applyCredit: false,
-      paymentReference: editBooking.paymentReference ?? "",
-      internalNote: editBooking.internalNote ?? "",
-    });
+    setForm(formFromBooking(editBooking));
   }
   const seeded = !editBookingId || seededBookingId === editBookingId;
 
@@ -857,6 +884,40 @@ export function WalkInDrawer({
     onSaved();
   }
 
+  const mode = drawerMode(editBookingId, editing);
+  const readOnly = mode === "view";
+
+  /** Back to read-only with the booking's saved values — the same
+   *  formFromBooking the drawer seeded from, so nothing half-edited survives. */
+  function discardEdits() {
+    if (editBooking) {
+      setForm(formFromBooking(editBooking));
+      setSelectedCustomer(editBooking.customer);
+    }
+    setCustomerQuery("");
+    setPromoInput("");
+    setPromoError(null);
+    setPromo(null);
+    setEditing(false);
+  }
+
+  // Discard in the Edit Booking drawer asks first — it throws away every
+  // change made since Edit was pressed.
+  const discardGuard = useConfirmClose(discardEdits, {
+    description:
+      "Your changes to this booking won't be saved. It goes back to read-only.",
+  });
+
+  /* While read-only, swallow every pointer/click/key interaction inside the
+   * form before it reaches a field. `<fieldset disabled>` already disables
+   * native inputs and buttons, but some Base UI triggers act on
+   * `pointerdown`, which browsers can still deliver to a disabled button. */
+  function blockWhileReadOnly(e: SyntheticEvent) {
+    if (!readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
   const canSave =
     form.courtId &&
     form.date &&
@@ -928,6 +989,18 @@ export function WalkInDrawer({
            side keeps its own 3-up field grid without fighting a fractional
            parent. Stacks under lg — a counter tablet in portrait cannot carry
            two columns and still fit a full row of slot chips. */
+          /* Read-only until Edit (see drawerMode): one disabled fieldset
+             greys out and disables every field inside, rather than a
+             `disabled` prop threaded through each one. */
+          <fieldset
+            disabled={readOnly}
+            aria-label={readOnly ? "Booking details (read-only)" : undefined}
+            onPointerDownCapture={blockWhileReadOnly}
+            onMouseDownCapture={blockWhileReadOnly}
+            onClickCapture={blockWhileReadOnly}
+            onKeyDownCapture={blockWhileReadOnly}
+            className="m-0 min-w-0 border-0 p-0"
+          >
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
             <section className="min-w-0 space-y-3 lg:col-span-7">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -1252,12 +1325,15 @@ export function WalkInDrawer({
                                 ? "Runs into an unavailable time"
                                 : undefined
                           }
-                          className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold ${
+                          // `disabled:` too, not just `!fits`: in the read-only
+                          // Edit Booking view the fieldset disables these, and
+                          // without it they looked live beside greyed fields.
+                          className={`h-8 w-16 shrink-0 whitespace-nowrap rounded-md border text-center text-[12px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
                             !fits
                               ? "cursor-not-allowed border-[#E4E1DA] text-[#8A8598] opacity-50"
                               : selected
                                 ? "cursor-pointer border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                                : "cursor-pointer border-[#E4E1DA] text-[#16151F] hover:bg-[#F5F6F8]"
+                                : "cursor-pointer border-[#E4E1DA] text-[#16151F] enabled:hover:bg-[#F5F6F8]"
                           }`}
                         >
                           {formatDurationMinutes(duration)}
@@ -1660,6 +1736,7 @@ export function WalkInDrawer({
               </div>
             </section>
           </div>
+          </fieldset>
         )}
         {/* `justify-between` only once there is something on the left to
             separate from — otherwise Save keeps its usual trailing position. */}
@@ -1680,13 +1757,35 @@ export function WalkInDrawer({
               Cancel Booking
             </Button>
           ) : null}
-          <Button
-            onClick={handleSave}
-            disabled={saving || cancelling || !canSave}
-            variant="gradient"
-          >
-            {saving ? "Saving…" : editLoading ? "Loading…" : "Save"}
-          </Button>
+          {mode === "view" ? (
+            <Button
+              onClick={() => setEditing(true)}
+              disabled={!seeded || cancelling}
+              variant="gradient"
+            >
+              Edit
+            </Button>
+          ) : (
+            <div className="flex items-center gap-2">
+              {mode === "edit" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={discardGuard.ask}
+                  disabled={saving || cancelling}
+                >
+                  Discard
+                </Button>
+              ) : null}
+              <Button
+                onClick={handleSave}
+                disabled={saving || cancelling || !canSave}
+                variant="gradient"
+              >
+                {saving ? "Saving…" : editLoading ? "Loading…" : "Save"}
+              </Button>
+            </div>
+          )}
         </DialogFooter>
 
         {/* Nested inside DialogContent, not a sibling of it — a sibling would sit
@@ -1713,6 +1812,7 @@ export function WalkInDrawer({
         </AlertDialog>
 
         {closeGuard.confirmDialog}
+        {discardGuard.confirmDialog}
 
         <Dialog
           open={newCustomerOpen}
