@@ -131,7 +131,8 @@ export function createPaymentFields({
   needsRemainder: boolean;
 }): { paymentMethod: string; remainderPaymentMethod: string | null } {
   const counter = paymentMethod || WALKIN_PAY_LATER_CODE;
-  if (!payingWithCredit) return { paymentMethod: counter, remainderPaymentMethod: null };
+  if (!payingWithCredit)
+    return { paymentMethod: counter, remainderPaymentMethod: null };
   return {
     paymentMethod: WALKIN_CREDIT_METHOD_CODE,
     remainderPaymentMethod: needsRemainder ? counter : null,
@@ -153,8 +154,13 @@ export function markPaidSummary({
   promoDiscount: number;
   creditNow: number;
 }): { dueBeforeCredit: number; dueNow: number } {
-  const dueBeforeCredit = roundToCents(Math.max(total - promoDiscount - creditUsedBefore, 0));
-  return { dueBeforeCredit, dueNow: roundToCents(Math.max(dueBeforeCredit - creditNow, 0)) };
+  const dueBeforeCredit = roundToCents(
+    Math.max(total - promoDiscount - creditUsedBefore, 0),
+  );
+  return {
+    dueBeforeCredit,
+    dueNow: roundToCents(Math.max(dueBeforeCredit - creditNow, 0)),
+  };
 }
 
 /** Two-letter monogram for the picker rows — customers have no photos. */
@@ -201,6 +207,10 @@ type EditableBooking = {
   // isStaffPendingBooking.
   createdBy: string | null;
   holdExpiresAt: string | null;
+  /** When the booking was created, and the staff member's name (resolved
+   *  by getBooking) — shown under the title. */
+  createdAt: string | null;
+  createdByName: string | null;
   pricingMode: "full_court" | "per_person";
   rateTier: RateTier;
   peopleCount: number;
@@ -325,6 +335,38 @@ export function formFromBooking(
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
   };
+}
+
+const CREATED_AT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Phnom_Penh",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+/**
+ * The Edit Booking subtitle (2026-09-25): when the booking was created, in the
+ * venue's timezone whatever the browser's — "Created 9/25/2026, 3:52:49 PM by
+ * Admin" for a staff booking (the creator's name, "staff" if unknown), no
+ * "by" for a Mini App booking. Null when no creation time was recorded.
+ */
+export function issuedLine({
+  createdAt,
+  createdBy,
+  createdByName,
+}: {
+  createdAt: string | null;
+  createdBy: unknown;
+  createdByName: string | null;
+}): string | null {
+  if (!createdAt) return null;
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return null;
+  const created = `Created ${CREATED_AT.format(at)}`;
+  return createdBy != null ? `${created} by ${createdByName || "staff"}` : created;
 }
 
 /**
@@ -490,7 +532,10 @@ export function WalkInDrawer({
   const [markingPaid, setMarkingPaid] = useState(false);
   // Promo code and credit applied at Mark as Paid.
   const [mpPromoInput, setMpPromoInput] = useState("");
-  const [mpPromo, setMpPromo] = useState<{ code: string; discount: number } | null>(null);
+  const [mpPromo, setMpPromo] = useState<{
+    code: string;
+    discount: number;
+  } | null>(null);
   const [mpPromoError, setMpPromoError] = useState<string | null>(null);
   const [mpApplyingPromo, setMpApplyingPromo] = useState(false);
   const [mpCreditOn, setMpCreditOn] = useState(false);
@@ -1201,6 +1246,20 @@ export function WalkInDrawer({
               <Skeleton className="h-5 w-20 rounded-full" />
             ) : null}
           </div>
+          {/* When it was created and by whom (2026-09-25) — quiet metadata under
+              the title. A placeholder holds the line while it loads so the
+              header doesn't jump; dropped once the load has failed. */}
+          {editBookingId ? (
+            editBooking ? (
+              issuedLine(editBooking) ? (
+                <p className="text-[12px] tabular-nums text-[#6B685F]">
+                  {issuedLine(editBooking)}
+                </p>
+              ) : null
+            ) : !editError ? (
+              <Skeleton className="h-3.5 w-56" />
+            ) : null
+          ) : null}
         </DialogHeader>
         {/* Three states, and the order matters: a failed load has to win over
             "not seeded yet", or the skeleton would pulse forever on a booking
@@ -1808,7 +1867,8 @@ export function WalkInDrawer({
                           // On a new booking, tapping the picked method again
                           // un-picks it — back to pay later.
                           paymentMethod:
-                            !editBookingId && paymentMethod === form.paymentMethod
+                            !editBookingId &&
+                            paymentMethod === form.paymentMethod
                               ? ""
                               : paymentMethod,
                         })
@@ -2160,7 +2220,9 @@ export function WalkInDrawer({
               dimmed, blurred backdrop over it (like the discard prompt). */}
           <AlertDialogContent nested>
             <AlertDialogHeader>
-              <AlertDialogTitle>Mark {editBooking?.no} as paid?</AlertDialogTitle>
+              <AlertDialogTitle>
+                Mark {editBooking?.no} as paid?
+              </AlertDialogTitle>
               <AlertDialogDescription>
                 This confirms the booking.
               </AlertDialogDescription>
@@ -2195,13 +2257,17 @@ export function WalkInDrawer({
                       variant="outline"
                       size="sm"
                       onClick={applyMarkPaidPromo}
-                      disabled={mpApplyingPromo || !mpPromoInput.trim() || !!mpPromo}
+                      disabled={
+                        mpApplyingPromo || !mpPromoInput.trim() || !!mpPromo
+                      }
                     >
                       {mpApplyingPromo ? "Applying…" : "Apply"}
                     </Button>
                   </div>
                   {mpPromoError ? (
-                    <p className="text-[11.5px] text-destructive">{mpPromoError}</p>
+                    <p className="text-[11.5px] text-destructive">
+                      {mpPromoError}
+                    </p>
                   ) : mpPromo ? (
                     <p className="text-[11.5px] text-[#8A8598]">
                       {mpPromo.code} · -{formatCurrency(mpPromo.discount)}
@@ -2214,7 +2280,9 @@ export function WalkInDrawer({
               {selectedCustomer && !isWalkInPlaceholder && creditBalance > 0 ? (
                 <div className="space-y-2 rounded-lg border border-[#E4E1DA] px-2.5 py-2">
                   <label className="flex cursor-pointer items-center gap-2.5">
-                    <span className="min-w-0 flex-1 font-medium text-[#16151F]">Credit</span>
+                    <span className="min-w-0 flex-1 font-medium text-[#16151F]">
+                      Credit
+                    </span>
                     <span className="shrink-0 tabular-nums text-[#16151F]">
                       {formatCurrency(creditBalance)}
                     </span>
@@ -2232,7 +2300,11 @@ export function WalkInDrawer({
                         <Input
                           aria-label="Credit amount"
                           inputMode="decimal"
-                          value={mpCredit.atMax ? mpMaxCredit.toFixed(2) : mpCredit.input}
+                          value={
+                            mpCredit.atMax
+                              ? mpMaxCredit.toFixed(2)
+                              : mpCredit.input
+                          }
                           onChange={(e) =>
                             setMpCredit({
                               atMax: false,
@@ -2246,14 +2318,18 @@ export function WalkInDrawer({
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => setMpCredit({ atMax: true, input: "" })}
+                          onClick={() =>
+                            setMpCredit({ atMax: true, input: "" })
+                          }
                           disabled={mpCredit.atMax}
                         >
                           Max
                         </Button>
                       </div>
                       {mpCreditError ? (
-                        <p className="text-[11.5px] text-destructive">{mpCreditError}</p>
+                        <p className="text-[11.5px] text-destructive">
+                          {mpCreditError}
+                        </p>
                       ) : (
                         <p className="text-[11.5px] text-[#8A8598]">
                           Max {formatCurrency(mpMaxCredit)}
@@ -2275,7 +2351,9 @@ export function WalkInDrawer({
                   disabled={mpDueNow === 0}
                 />
                 {mpDueNow === 0 ? (
-                  <p className="text-[11.5px] text-[#8A8598]">Nothing left to collect.</p>
+                  <p className="text-[11.5px] text-[#8A8598]">
+                    Nothing left to collect.
+                  </p>
                 ) : null}
               </div>
               <div className="space-y-1.5">
@@ -2292,29 +2370,39 @@ export function WalkInDrawer({
               <div className="space-y-1 rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                 <div className="flex items-center justify-between text-[#6B685F]">
                   <span>Booking total</span>
-                  <span className="tabular-nums">{formatCurrency(markPaidTotal)}</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(markPaidTotal)}
+                  </span>
                 </div>
                 {creditUsed > 0 ? (
                   <div className="flex items-center justify-between text-[#6B685F]">
                     <span>Paid by credit earlier</span>
-                    <span className="tabular-nums">-{formatCurrency(creditUsed)}</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(creditUsed)}
+                    </span>
                   </div>
                 ) : null}
                 {mpPromo ? (
                   <div className="flex items-center justify-between text-[#6B685F]">
                     <span>Promo code · {mpPromo.code}</span>
-                    <span className="tabular-nums">-{formatCurrency(mpPromo.discount)}</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(mpPromo.discount)}
+                    </span>
                   </div>
                 ) : null}
                 {mpCreditNow > 0 ? (
                   <div className="flex items-center justify-between text-[#6B685F]">
                     <span>Paid by credit</span>
-                    <span className="tabular-nums">-{formatCurrency(mpCreditNow)}</span>
+                    <span className="tabular-nums">
+                      -{formatCurrency(mpCreditNow)}
+                    </span>
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between border-t border-[#E4E1DA] pt-2 font-semibold text-[#16151F]">
                   <span>Due now</span>
-                  <span className="tabular-nums">{formatCurrency(mpDueNow)}</span>
+                  <span className="tabular-nums">
+                    {formatCurrency(mpDueNow)}
+                  </span>
                 </div>
               </div>
             </div>

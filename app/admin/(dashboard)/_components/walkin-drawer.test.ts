@@ -5,6 +5,7 @@ import {
   createPaymentFields,
   drawerCredit,
   formFromBooking,
+  issuedLine,
   isReadOnlyExempt,
   markPaidSummary,
   maxCreditFor,
@@ -299,5 +300,41 @@ describe("createPaymentFields", () => {
       paymentMethod: "credits",
       remainderPaymentMethod: null,
     });
+  });
+});
+
+/* Edit Booking shows when the booking was created and by whom (2026-09-25):
+ * "Created 9/25/2026, 3:52:49 PM by Admin" for staff, no "by" for the Mini
+ * App — in the venue's timezone (Asia/Phnom_Penh, UTC+7) whatever the
+ * browser's. */
+describe("issuedLine", () => {
+  it("names the staff member who created it, in venue time", () => {
+    // 08:52:49 UTC is 3:52:49 PM in Phnom Penh.
+    expect(
+      issuedLine({ createdAt: "2026-09-25T08:52:49.163Z", createdBy: "1", createdByName: "Admin" }),
+    ).toBe("Created 9/25/2026, 3:52:49 PM by Admin");
+  });
+
+  it("has no 'by' for a Mini App booking", () => {
+    expect(
+      issuedLine({ createdAt: "2026-09-25T04:32:31.000Z", createdBy: null, createdByName: null }),
+    ).toBe("Created 9/25/2026, 11:32:31 AM");
+  });
+
+  it("falls back to 'by staff' when the staff member's name is unknown", () => {
+    expect(
+      issuedLine({ createdAt: "2026-09-25T08:52:49.000Z", createdBy: "9", createdByName: null }),
+    ).toBe("Created 9/25/2026, 3:52:49 PM by staff");
+  });
+
+  it("rolls over to the next day in venue time", () => {
+    // 20:30 UTC on the 25th is 3:30 AM on the 26th in Phnom Penh.
+    expect(
+      issuedLine({ createdAt: "2026-09-25T20:30:00.000Z", createdBy: null, createdByName: null }),
+    ).toBe("Created 9/26/2026, 3:30:00 AM");
+  });
+
+  it("shows nothing for a booking with no recorded creation time", () => {
+    expect(issuedLine({ createdAt: null, createdBy: "3", createdByName: "Admin" })).toBeNull();
   });
 });
