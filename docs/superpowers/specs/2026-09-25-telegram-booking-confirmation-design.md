@@ -47,7 +47,7 @@ Sent with `parse_mode: "HTML"`; every value from the database is HTML-escaped.
 
 🥎 Sport: {court.courtType.name}
 📅 Date: {first slot date, "September 26, 2026"}
-⏰ Time: {first slot start, 24h "09:00"}
+⏰ Time: {first slot start, 12h "9:00 AM"}
 🏟 Court: {court.code}
 ⏱ Duration: {slots × 30 min in hours, "3 hour(s)" / "1.5 hour(s)"}
 💰 Price: {formatCurrency(booking.total)}
