@@ -62,8 +62,8 @@ Payment and footer:
 | How it was paid | Payment | Footer |
 |---|---|---|
 | Credits only | `credits` | Booking confirmed with GSC Credits |
-| ABA only | `khqr` | Booking confirmed with ABA PayWay |
-| Credit + ABA split (confirmed `credits` + `khqr` allocations) | `credits + khqr` | Booking confirmed with GSC Credits + ABA PayWay |
+| ABA only | `khqr` | Booking confirmed with KHQR |
+| Credit + ABA split (confirmed `credits` + `khqr` allocations) | `credits + khqr` | Booking confirmed with GSC Credits + KHQR |
 
 Date and time come from `bookingSlots` (`slotDate` / `hour`), which store the
 venue's wall clock (Asia/Phnom_Penh) — formatted directly, never through the

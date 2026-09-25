@@ -65,10 +65,10 @@ describe("formatBookingConfirmation", () => {
     expect(text).toContain("📱 Telegram: 28120972");
   });
 
-  it("says ABA PayWay for a booking paid by KHQR", () => {
+  it("says KHQR for a booking paid by KHQR", () => {
     const text = formatBookingConfirmation(data({ paymentMethod: { code: "khqr" } }));
     expect(text).toContain("💳 Payment: khqr");
-    expect(text).toContain("✅ <i>Booking confirmed with ABA PayWay</i>");
+    expect(text).toContain("✅ <i>Booking confirmed with KHQR</i>");
   });
 
   it("names both for a credit + ABA split", () => {
@@ -82,7 +82,7 @@ describe("formatBookingConfirmation", () => {
       }),
     );
     expect(text).toContain("💳 Payment: credits + khqr");
-    expect(text).toContain("✅ <i>Booking confirmed with GSC Credits + ABA PayWay</i>");
+    expect(text).toContain("✅ <i>Booking confirmed with GSC Credits + KHQR</i>");
   });
 
   it("shows half hours in the duration", () => {
