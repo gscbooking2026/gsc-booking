@@ -16,6 +16,7 @@ import {
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
 import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
+import { modificationEligibility } from "@/lib/core/booking-modifications";
 import { dateToHHMM } from "@/lib/time";
 
 // The customer no longer picks a method: the server applies promo, then
@@ -50,6 +51,9 @@ export async function GET() {
         ? startsAt.getTime() - now <
           CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
         : false;
+      // Whether "Modify (n/2)" is live, and the words shown when it isn't —
+      // the same rules requestModification enforces.
+      const eligibility = modificationEligibility(booking, new Date(now));
 
       return {
         id: booking.id.toString(),
@@ -63,6 +67,15 @@ export async function GET() {
         hours: map(booking.bookingSlots, (slot) => dateToHHMM(slot.hour)),
         startsAt: startsAt ? startsAt.toISOString() : null,
         locked,
+        courtId: booking.courtId.toString(),
+        branchId: booking.court.branchId.toString(),
+        courtTypeId: booking.court.courtTypeId.toString(),
+        date: booking.bookingSlots[0]
+          ? booking.bookingSlots[0].slotDate.toISOString().slice(0, 10)
+          : null,
+        modificationCount: booking.modificationCount,
+        canModify: eligibility.ok,
+        modifyReason: eligibility.ok ? null : eligibility.reason,
       };
     }),
   });

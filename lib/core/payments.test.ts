@@ -123,7 +123,7 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
 });
 
 const { notifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn() }));
-vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: vi.fn() }));
 
 const {
   amountsAgree,

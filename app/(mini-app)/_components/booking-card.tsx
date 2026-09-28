@@ -5,6 +5,7 @@ import { Calendar } from "lucide-react";
 import { StatusPill } from "./status-pill";
 import { formatCurrency } from "@/lib/format";
 import { hhmmTo12Hour } from "@/lib/time";
+import { modifyButtonLabel } from "../_lib/modify-booking";
 import type { CustomerBooking } from "../_lib/types";
 
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
@@ -52,11 +53,14 @@ export function formatBookingWhen(booking: CustomerBooking): string {
 export function BookingCard({
   booking,
   onCancel,
+  onModify,
   cancelling,
   compact,
 }: {
   booking: CustomerBooking;
   onCancel?: (booking: CustomerBooking) => void;
+  /** Opens the Modify screen; the button shows only with this set. */
+  onModify?: (booking: CustomerBooking) => void;
   cancelling?: boolean;
   compact?: boolean;
 }) {
@@ -108,7 +112,7 @@ export function BookingCard({
           </p>
         ) : booking.status === "confirmed" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Starts in less than 2h — cancel locked
+            Starts in less than 2h — {onModify ? "changes and cancel" : "cancel"} locked
           </p>
         ) : booking.status === "confirmed" ? (
           confirming ? (
@@ -138,12 +142,28 @@ export function BookingCard({
             </div>
           ) : (
             <div className="mt-3">
-              <button
-                onClick={() => setConfirming(true)}
-                className="min-h-11 w-full rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
-              >
-                Cancel
-              </button>
+              <div className="flex gap-2">
+                {onModify ? (
+                  <button
+                    onClick={() => onModify(booking)}
+                    disabled={!booking.canModify}
+                    className="min-h-11 flex-1 rounded-full border border-brand-blue/40 text-[12.5px] font-bold text-brand-blue disabled:border-[#E1DDD3] disabled:text-[#8A8598]"
+                  >
+                    {modifyButtonLabel(booking.modificationCount)}
+                  </button>
+                ) : null}
+                <button
+                  onClick={() => setConfirming(true)}
+                  className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
+                >
+                  Cancel
+                </button>
+              </div>
+              {onModify && !booking.canModify && booking.modifyReason ? (
+                <p className="mt-2 text-center text-[11.5px] text-[#6B685F]">
+                  {booking.modifyReason}
+                </p>
+              ) : null}
             </div>
           )
         ) : null

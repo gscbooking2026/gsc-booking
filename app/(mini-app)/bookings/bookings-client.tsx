@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
@@ -21,6 +22,7 @@ type CancelResponse = {
 };
 
 export function BookingsClient() {
+  const router = useRouter();
   const [filter, setFilter] = useState<Filter>("upcoming");
   // The id in flight, not a bare boolean — the list can show several cancel
   // buttons at once and only the tapped card should read "Cancelling…".
@@ -112,6 +114,10 @@ export function BookingsClient() {
               key={booking.id}
               booking={booking}
               onCancel={cancelBooking}
+              onModify={(b) => {
+                haptic();
+                router.push(`/bookings/${b.id}/modify`);
+              }}
               cancelling={cancellingId === booking.id}
             />
           ))

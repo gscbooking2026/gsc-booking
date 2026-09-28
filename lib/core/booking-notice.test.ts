@@ -1,13 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { bookingDb, sendMock } = vi.hoisted(() => ({
+const { bookingDb, modificationDb, sendMock } = vi.hoisted(() => ({
   bookingDb: { findUnique: vi.fn() },
+  modificationDb: { findUnique: vi.fn() },
   sendMock: vi.fn(),
 }));
-vi.mock("@/lib/prisma", () => ({ prisma: { booking: bookingDb } }));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { booking: bookingDb, bookingModification: modificationDb },
+}));
 vi.mock("@/lib/telegram/bot", () => ({ sendTelegramMessage: sendMock }));
 
-const { formatBookingConfirmation, notifyBookingConfirmed } = await import("./booking-notice");
+const { formatBookingConfirmation, formatBookingUpdated, notifyBookingConfirmed, notifyBookingModified } =
+  await import("./booking-notice");
 
 function data(over: Record<string, unknown> = {}) {
   return {
@@ -48,7 +52,7 @@ describe("formatBookingConfirmation", () => {
         "📅 Date: September 26, 2026",
         "⏰ Time: 9:00 AM",
         "🏟 Court: Pickleball Court 1",
-        "⏱ Duration: 3 hour(s)",
+        "⏱️ Duration: 3 hour(s)",
         "💰 Price: $72.00",
         "💳 Payment: credits",
         "📊 Status: confirmed",
@@ -92,7 +96,7 @@ describe("formatBookingConfirmation", () => {
     }));
     const text = formatBookingConfirmation(data({ bookingSlots: slots }));
     expect(text).toContain("⏰ Time: 6:00 PM");
-    expect(text).toContain("⏱ Duration: 1.5 hour(s)");
+    expect(text).toContain("⏱️ Duration: 1.5 hour(s)");
   });
 
   it("escapes HTML in values from the database", () => {
@@ -165,5 +169,116 @@ describe("notifyBookingConfirmed", () => {
 
     expect(log).toHaveBeenCalledTimes(2);
     log.mockRestore();
+  });
+});
+
+/* Booking modifications (2026-09-26): after a change is applied the customer
+ * gets the same template headed BOOKING UPDATED, with what they paid or got
+ * back for the change. */
+describe("formatBookingUpdated", () => {
+  const booking = { ...data(), modificationCount: 1 };
+
+  it("shows the new session and the paid difference", () => {
+    const text = formatBookingUpdated(booking, { difference: 12, creditApplied: 5, bankDue: 7 });
+
+    expect(text).toBe(
+      [
+        "🔄 <b>BOOKING UPDATED!</b>",
+        "",
+        "📋 <b>Booking Details:</b>",
+        "🆔 Booking ID: GSC-0228",
+        "👤 Customer: Daemen Tang",
+        "📱 Telegram: @daemen",
+        "",
+        "🥎 Sport: Pickleball",
+        "📅 Date: September 26, 2026",
+        "⏰ Time: 9:00 AM",
+        "🏟 Court: Pickleball Court 1",
+        "⏱️ Duration: 3 hour(s)",
+        "💰 Price: $72.00",
+        "💳 Paid difference: $12.00 (credits + khqr)",
+        "📊 Status: confirmed",
+        "",
+        "✅ <i>Booking updated — change 1 of 2</i>",
+      ].join("\n"),
+    );
+  });
+
+  it("names the one method that paid the difference", () => {
+    expect(formatBookingUpdated(booking, { difference: 5, creditApplied: 5, bankDue: 0 })).toContain(
+      "💳 Paid difference: $5.00 (credits)",
+    );
+    expect(formatBookingUpdated(booking, { difference: 7, creditApplied: 0, bankDue: 7 })).toContain(
+      "💳 Paid difference: $7.00 (khqr)",
+    );
+  });
+
+  it("shows a refund to credit for a cheaper change", () => {
+    expect(formatBookingUpdated(booking, { difference: -8, creditApplied: 0, bankDue: 0 })).toContain(
+      "💸 Refunded to credit: $8.00",
+    );
+  });
+
+  it("says nothing was charged when the price is the same", () => {
+    expect(formatBookingUpdated(booking, { difference: 0, creditApplied: 0, bankDue: 0 })).toContain(
+      "💳 Price difference: $0.00",
+    );
+  });
+});
+
+describe("notifyBookingModified", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sendMock.mockResolvedValue({ ok: true });
+  });
+
+  function applied(over: Record<string, unknown> = {}) {
+    return {
+      status: "applied",
+      difference: -8,
+      creditApplied: 0,
+      bankDue: 0,
+      booking: { ...data(), createdBy: null, modificationCount: 1 },
+      ...over,
+    };
+  }
+
+  it("sends BOOKING UPDATED for an applied change, looked up by payment", async () => {
+    modificationDb.findUnique.mockResolvedValue(applied());
+
+    await notifyBookingModified({ paymentId: BigInt(55) });
+
+    expect(modificationDb.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { paymentId: BigInt(55) } }),
+    );
+    expect(sendMock).toHaveBeenCalledWith("28120972", expect.stringContaining("BOOKING UPDATED"));
+  });
+
+  it("skips a change that wasn't applied", async () => {
+    modificationDb.findUnique.mockResolvedValue(applied({ status: "credited" }));
+
+    await notifyBookingModified({ id: BigInt(900) });
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("skips a customer with no Telegram account", async () => {
+    const m = applied();
+    modificationDb.findUnique.mockResolvedValue({
+      ...m,
+      booking: { ...m.booking, customer: { ...m.booking.customer, telegramId: null } },
+    });
+
+    await notifyBookingModified({ id: BigInt(900) });
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("never throws", async () => {
+    modificationDb.findUnique.mockRejectedValue(new Error("db down"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(notifyBookingModified({ id: BigInt(900) })).resolves.toBeUndefined();
+    err.mockRestore();
   });
 });

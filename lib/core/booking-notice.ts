@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
 import { dateToHHMM, hhmmTo12Hour } from "@/lib/time";
 import { sendTelegramMessage } from "@/lib/telegram/bot";
+import { MAX_BOOKING_MODIFICATIONS } from "@/lib/core/booking-modifications";
 
 /** What the confirmation message needs from a booking. */
 export type BookingNoticeData = {
@@ -79,6 +80,19 @@ const FOOTER: Record<PaidWith, string> = {
  * from the database is escaped.
  */
 export function formatBookingConfirmation(booking: BookingNoticeData): string {
+  const paid = paidWith(booking);
+  return noticeLines(booking, {
+    heading: "🚨 <b>NEW BOOKING CONFIRMED!</b>",
+    paymentLine: `💳 Payment: ${PAYMENT_LABEL[paid]}`,
+    footer: FOOTER[paid],
+  });
+}
+
+/** The template's shared body: who, what, when, where, how much. */
+function noticeLines(
+  booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
+  parts: { heading: string; paymentLine: string; footer: string },
+): string {
   const slots = [...booking.bookingSlots].sort(
     (a, b) =>
       a.slotDate.getTime() - b.slotDate.getTime() ||
@@ -86,13 +100,12 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   );
   const first = slots[0];
   const hours = (slots.length * 30) / 60;
-  const paid = paidWith(booking);
   const telegram = booking.customer.username
     ? `@${booking.customer.username}`
     : (booking.customer.telegramId ?? "—");
 
   return [
-    "🚨 <b>NEW BOOKING CONFIRMED!</b>",
+    parts.heading,
     "",
     "📋 <b>Booking Details:</b>",
     `🆔 Booking ID: ${escapeHtml(booking.no)}`,
@@ -105,11 +118,48 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
     `⏱️ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
-    `💳 Payment: ${PAYMENT_LABEL[paid]}`,
+    parts.paymentLine,
     `📊 Status: ${escapeHtml(booking.status)}`,
     "",
-    `✅ <i>${FOOTER[paid]}</i>`,
+    `✅ <i>${parts.footer}</i>`,
   ].join("\n");
+}
+
+type ModificationNotice = {
+  difference: { toString(): string } | number;
+  creditApplied: { toString(): string } | number;
+  bankDue: { toString(): string } | number;
+};
+
+/**
+ * The message a customer gets after changing their booking (2026-09-26):
+ * the confirmation template with the new session, headed BOOKING UPDATED,
+ * and what the change cost or gave back.
+ */
+export function formatBookingUpdated(
+  booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots"> & {
+    modificationCount: number;
+  },
+  change: ModificationNotice,
+): string {
+  const difference = Number(change.difference);
+  let paymentLine: string;
+  if (difference > 0) {
+    const methods = [
+      ...(Number(change.creditApplied) > 0 ? ["credits"] : []),
+      ...(Number(change.bankDue) > 0 ? ["khqr"] : []),
+    ];
+    paymentLine = `💳 Paid difference: ${formatCurrency(String(difference))} (${methods.join(" + ")})`;
+  } else if (difference < 0) {
+    paymentLine = `💸 Refunded to credit: ${formatCurrency(String(-difference))}`;
+  } else {
+    paymentLine = `💳 Price difference: ${formatCurrency("0")}`;
+  }
+  return noticeLines(booking, {
+    heading: "🔄 <b>BOOKING UPDATED!</b>",
+    paymentLine,
+    footer: `Booking updated — change ${booking.modificationCount} of ${MAX_BOOKING_MODIFICATIONS}`,
+  });
 }
 
 /**
@@ -162,6 +212,58 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
   } catch (e) {
     console.error("[telegram] booking confirmation failed", {
       bookingId: bookingId.toString(),
+      error: e instanceof Error ? e.message : e,
+    });
+  }
+}
+
+/**
+ * Sends BOOKING UPDATED for an applied booking change — by its id (applied at
+ * once) or its payment (applied at settlement). Best-effort and never throws,
+ * like notifyBookingConfirmed.
+ */
+export async function notifyBookingModified(
+  where: { id: bigint } | { paymentId: bigint },
+): Promise<void> {
+  try {
+    const mod = await prisma.bookingModification.findUnique({
+      where,
+      select: {
+        status: true,
+        difference: true,
+        creditApplied: true,
+        bankDue: true,
+        booking: {
+          select: {
+            no: true,
+            status: true,
+            total: true,
+            createdBy: true,
+            modificationCount: true,
+            customer: { select: { name: true, username: true, telegramId: true } },
+            court: {
+              select: { code: true, courtType: { select: { name: true } } },
+            },
+            bookingSlots: { select: { slotDate: true, hour: true } },
+          },
+        },
+      },
+    });
+    if (!mod || mod.status !== "applied" || !mod.booking.customer.telegramId) return;
+
+    const result = await sendTelegramMessage(
+      mod.booking.customer.telegramId,
+      formatBookingUpdated(mod.booking, mod),
+    );
+    if (!result.ok) {
+      console.error("[telegram] booking update not sent", {
+        bookingNo: mod.booking.no,
+        error: result.error,
+      });
+    }
+  } catch (e) {
+    console.error("[telegram] booking update failed", {
+      where: JSON.stringify(where, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
       error: e instanceof Error ? e.message : e,
     });
   }
