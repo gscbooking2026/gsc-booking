@@ -1630,7 +1630,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </section>
           ) : null}
 
-          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+          {/* Reserves the space the fixed bar below occupies. */}
+          <div className="h-24" />
+
+          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={() => setStep("duration-courts")}
               disabled={!date || !activeCourtTypeId || !startTime}
@@ -1784,7 +1787,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             )}
           </section>
 
-          <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+          {/* Reserves the space the fixed bar below occupies. */}
+          <div className="h-24" />
+
+          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={() => setStep("payment")}
               disabled={!courtId}
