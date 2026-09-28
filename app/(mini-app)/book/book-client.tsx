@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, Coins, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
@@ -317,9 +317,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const days = useMemo(() => (today ? daysFrom(today, 7) : []), [today]);
   const date = selectedDate ?? today;
 
-  const [selectedBranchId, setSelectedBranchId] = useState<string | null>(
-    presetBranchId,
-  );
+  // Branch is chosen on Home (branch cards link to /book?branchId=…).
+  const selectedBranchId = presetBranchId;
   const [courtTypeId, setCourtTypeId] = useState<string | null>(
     presetCourtTypeId,
   );
@@ -852,14 +851,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     date && startTime
       ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
       : undefined;
-
-  function pickBranch(id: string) {
-    haptic();
-    setSelectedBranchId(id);
-    setCourtTypeId(null);
-    setStartTime(null);
-    setCourtId(null);
-  }
 
   function pickCourtType(id: string) {
     haptic();
@@ -1505,32 +1496,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {step === "court" ? (
         <>
           <section className="px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Choose a branch
-            </p>
-            {!branches ? (
-              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {branches.branches.map((branch) => (
-                  <button
-                    key={branch.id}
-                    onClick={() => pickBranch(branch.id)}
-                    className={`card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-bold ${
-                      activeBranchId === branch.id
-                        ? "border-brand-blue bg-brand-blue text-white"
-                        : "border-[#E1DDD3] bg-white text-[#16151F]"
-                    }`}
-                  >
-                    <MapPin className="h-3.5 w-3.5" />
-                    {branch.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="mt-4 px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Court type
             </p>

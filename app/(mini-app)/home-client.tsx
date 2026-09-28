@@ -76,13 +76,17 @@ export function HomeClient() {
       </div>
 
       {branches && branches.branches.length > 0 ? (
-        <section className="mt-4 px-5">
-          <div className="grid grid-cols-2 gap-3">
+        <section className="mt-6 px-5">
+          <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+            Choose a branch to book
+          </h2>
+          <div className="mt-3 grid grid-cols-2 gap-3">
             {branches.branches.map((branch, index) => (
               <Link
                 key={branch.id}
                 href={`/book?branchId=${branch.id}`}
                 onClick={() => haptic()}
+                aria-label={`Book a court at ${branch.name}`}
                 className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
               >
                 <Image
@@ -93,11 +97,16 @@ export function HomeClient() {
                   className="object-cover"
                 />
                 <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
+                <span className="absolute right-2 top-2 flex h-6 items-center gap-0.5 rounded-full bg-white pl-2.5 pr-1.5 text-[11px] font-bold uppercase text-brand-blue">
+                  Book
+                  <ChevronRight className="h-3 w-3" />
+                </span>
                 <div className="absolute inset-x-0 bottom-0 p-3">
                   <p className="text-[11px] text-white/80">
-                    {branch.courtCount} courts
+                    {branch.courtCount}{" "}
+                    {branch.courtCount === 1 ? "court" : "courts"}
                   </p>
-                  <p className="text-[14px] font-bold text-white">
+                  <p className="text-[14px] font-bold leading-tight text-white">
                     {branch.name}
                   </p>
                 </div>
@@ -106,24 +115,6 @@ export function HomeClient() {
           </div>
         </section>
       ) : null}
-
-      <section className="mt-4 px-5">
-        <Link
-          href="/book"
-          onClick={() => haptic()}
-          className="brand-gradient-bg flex min-h-12 items-center justify-between rounded-lg pl-5 pr-1.5 text-white"
-        >
-          <span
-            className="inline-block -skew-x-3 text-[18px] uppercase"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            Book now
-          </span>
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20">
-            <ChevronRight className="h-4 w-4" />
-          </span>
-        </Link>
-      </section>
 
       <section className="mt-6 px-5">
         <div className="flex items-center justify-between">
@@ -142,7 +133,7 @@ export function HomeClient() {
             <BookingCard booking={nextBooking} compact />
           ) : (
             <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
-              No upcoming sessions. Tap Book now to grab a court.
+              No upcoming sessions. Pick a branch above to grab a court.
             </p>
           )}
         </div>

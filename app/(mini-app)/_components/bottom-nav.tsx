@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { Calendar, Home } from "lucide-react";
 import { haptic } from "../_lib/telegram";
 
-/** Home / Bookings — booking is reached via Home's "Book now" CTA instead of
+/** Home / Bookings — booking is reached via Home's branch cards instead of
  *  a nav item (docs/DESIGN.md → Layout & Components describes a 3-item bar
  *  with an elevated Book FAB; dropped here per explicit direction). */
 const ITEMS = [
