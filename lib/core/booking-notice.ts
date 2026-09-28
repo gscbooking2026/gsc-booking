@@ -14,7 +14,7 @@ export type BookingNoticeData = {
     username: string | null;
     telegramId: string | null;
   };
-  court: { code: string; courtType: { name: string } };
+  court: { code: string; courtType: { name: string }; branch: { name: string } };
   bookingSlots: { slotDate: Date; hour: Date }[];
   paymentMethod: { code: string } | null;
   paymentAllocations: { status: string; paymentMethod: { code: string } }[];
@@ -113,6 +113,7 @@ function noticeLines(
     `📱 Telegram: ${escapeHtml(telegram)}`,
     "",
     `🥎 Sport: ${escapeHtml(booking.court.courtType.name)}`,
+    `📍 Branch: ${escapeHtml(booking.court.branch.name)}`,
     `📅 Date: ${first ? longDate(first.slotDate) : "—"}`,
     `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
@@ -181,7 +182,11 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         createdBy: true,
         customer: { select: { name: true, username: true, telegramId: true } },
         court: {
-          select: { code: true, courtType: { select: { name: true } } },
+          select: {
+            code: true,
+            courtType: { select: { name: true } },
+            branch: { select: { name: true } },
+          },
         },
         bookingSlots: { select: { slotDate: true, hour: true } },
         paymentMethod: { select: { code: true } },
@@ -242,14 +247,19 @@ export async function notifyBookingModified(
             modificationCount: true,
             customer: { select: { name: true, username: true, telegramId: true } },
             court: {
-              select: { code: true, courtType: { select: { name: true } } },
+              select: {
+                code: true,
+                courtType: { select: { name: true } },
+                branch: { select: { name: true } },
+              },
             },
             bookingSlots: { select: { slotDate: true, hour: true } },
           },
         },
       },
     });
-    if (!mod || mod.status !== "applied" || !mod.booking.customer.telegramId) return;
+    if (!mod || mod.status !== "applied" || !mod.booking.customer.telegramId)
+      return;
 
     const result = await sendTelegramMessage(
       mod.booking.customer.telegramId,
@@ -263,7 +273,9 @@ export async function notifyBookingModified(
     }
   } catch (e) {
     console.error("[telegram] booking update failed", {
-      where: JSON.stringify(where, (_k, v) => (typeof v === "bigint" ? v.toString() : v)),
+      where: JSON.stringify(where, (_k, v) =>
+        typeof v === "bigint" ? v.toString() : v,
+      ),
       error: e instanceof Error ? e.message : e,
     });
   }

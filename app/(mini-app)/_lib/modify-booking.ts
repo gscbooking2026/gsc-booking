@@ -24,12 +24,16 @@ export function modifyButtonLabel(modificationCount: number): string {
   return `Modify (${modificationCount}/${MAX_MODIFICATIONS})`;
 }
 
-/** "Pay $12.00 (credit $5.00 + KHQR $7.00)" / "Refund $8.00 to credit". */
+/** "Pay $12.00 (credit $5.00 + KHQR $7.00)" / "Refund $8.00 to credit" —
+ *  the one-line recap on the outcome screen. */
 export function modifySummaryLine(quote: ModifyQuote): string {
-  if (quote.difference < 0) return `Refund ${formatCurrency(-quote.difference)} to credit`;
+  if (quote.difference < 0)
+    return `Refund ${formatCurrency(-quote.difference)} to credit`;
   if (quote.difference === 0) return "No price change";
   const parts = [
-    ...(quote.creditApplied > 0 ? [{ name: "credit", amount: quote.creditApplied }] : []),
+    ...(quote.creditApplied > 0
+      ? [{ name: "credit", amount: quote.creditApplied }]
+      : []),
     ...(quote.bankDue > 0 ? [{ name: "KHQR", amount: quote.bankDue }] : []),
   ];
   const detail =
@@ -39,8 +43,52 @@ export function modifySummaryLine(quote: ModifyQuote): string {
   return `Pay ${formatCurrency(quote.difference)} (${detail})`;
 }
 
+type PriceRow = { label: string; value: string; struck?: boolean; hint?: string };
+
+/** The summary card's price lines below "New total", styled like the booking
+ *  payment card: the credits spent (struck, with what's left of the balance)
+ *  only when credit pays part of it, then one bold line that matches the
+ *  button. */
+export function modifyPriceRows(
+  quote: ModifyQuote,
+  creditBalance?: number,
+): { rows: PriceRow[]; total: PriceRow } {
+  if (quote.difference < 0) {
+    return { rows: [], total: { label: "Refund to credit", value: formatCurrency(-quote.difference) } };
+  }
+  if (quote.difference === 0) return { rows: [], total: { label: "No price change", value: "" } };
+  const rows: PriceRow[] =
+    quote.creditApplied > 0
+      ? [
+          { label: "Extra to pay", value: formatCurrency(quote.difference) },
+          {
+            label: "Credits",
+            value: formatCurrency(quote.creditApplied),
+            struck: true,
+            ...(creditBalance != null
+              ? { hint: `${formatCurrency(Math.max(0, creditBalance - quote.creditApplied))} credits left` }
+              : {}),
+          },
+        ]
+      : [];
+  return {
+    rows,
+    total: { label: "Total", value: formatCurrency(quote.bankDue) },
+  };
+}
+
+/** The confirm sheet's one question, naming what the change costs or gives back. */
+export function confirmChangeQuestion(quote: ModifyQuote): string {
+  if (quote.bankDue > 0) return `Change this booking and pay ${formatCurrency(quote.bankDue)}?`;
+  if (quote.difference < 0) return `Change this booking and get ${formatCurrency(-quote.difference)} back as credit?`;
+  if (quote.difference > 0) return `Change this booking using ${formatCurrency(quote.creditApplied)} credit?`;
+  return "Change this booking?";
+}
+
 export function confirmChangeLabel(quote: ModifyQuote | null): string {
-  return quote && quote.bankDue > 0 ? `Pay ${formatCurrency(quote.bankDue)} & change` : "Confirm change";
+  return quote && quote.bankDue > 0
+    ? `Pay ${formatCurrency(quote.bankDue)} & confirm`
+    : "Confirm";
 }
 
 /** The booking's current session, as the picker's starting selection. */
@@ -65,7 +113,10 @@ export function isSameSession(
   return (
     booking.date === selection.date &&
     booking.courtId === selection.courtId &&
-    isEqual([...booking.hours].sort(), halfHoursFromStart(selection.startTime, selection.duration))
+    isEqual(
+      [...booking.hours].sort(),
+      halfHoursFromStart(selection.startTime, selection.duration),
+    )
   );
 }
 
@@ -73,7 +124,10 @@ export function isSameSession(
  *  date so the current session is always pickable. */
 export function modifyDays(today: string, bookingDate: string): string[] {
   const start = new Date(`${today}T00:00:00.000Z`);
-  const until = Math.round((new Date(`${bookingDate}T00:00:00.000Z`).getTime() - start.getTime()) / 86_400_000);
+  const until = Math.round(
+    (new Date(`${bookingDate}T00:00:00.000Z`).getTime() - start.getTime()) /
+      86_400_000,
+  );
   const count = Math.max(7, until + 1);
   return Array.from({ length: count }, (_, i) => {
     const d = new Date(start);

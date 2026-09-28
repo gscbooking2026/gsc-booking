@@ -87,7 +87,7 @@ function isContinuous(hours: string[]): boolean {
 /**
  * Everything a modification request is judged on, run identically by the
  * quote and the confirm: ownership, eligibility, no change already waiting on
- * a payment, a valid new session (same branch & court type, active court,
+ * a payment, a valid new session (same court type at any branch, active court,
  * continuous, not in the past, actually different, free), and its price.
  */
 export async function prepareModification(
@@ -126,8 +126,10 @@ export async function prepareModification(
 
   const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) } });
   if (!court) throw new BookingError("Court not found.", 404);
-  if (court.branchId !== booking.court.branchId || court.courtTypeId !== booking.court.courtTypeId) {
-    throw new BookingError("Pick a court of the same type at the same branch.", 422);
+  // Any branch, but the same court type: prices are set per court type, so a
+  // move between branches keeps the booking's sport and rate.
+  if (court.courtTypeId !== booking.court.courtTypeId) {
+    throw new BookingError("Pick a court of the same type.", 422);
   }
   if (court.status !== "active") {
     throw new BookingError("This court is under maintenance.", 409);
@@ -168,7 +170,13 @@ export async function prepareModification(
 
   const oldTotal = roundToCents(Number(booking.total));
   const newSubTotal = roundToCents(priced.subTotal);
-  const newDiscountTotal = roundToCents(Math.min(Number(booking.discountTotal), newSubTotal));
+  // A promo code belongs to the booking's branch: moving to another branch
+  // drops it, so the new court is charged in full there.
+  const discountDropped =
+    court.branchId !== booking.court.branchId && Number(booking.discountTotal) > 0;
+  const newDiscountTotal = discountDropped
+    ? 0
+    : roundToCents(Math.min(Number(booking.discountTotal), newSubTotal));
   const newTotal = roundToCents(newSubTotal - newDiscountTotal);
   const difference = roundToCents(newTotal - oldTotal);
 
@@ -188,6 +196,7 @@ export async function prepareModification(
     oldTotal,
     newSubTotal,
     newDiscountTotal,
+    discountDropped,
     newTotal,
     difference,
     creditApplied,
@@ -208,6 +217,7 @@ export async function quoteModification(
     oldTotal: p.oldTotal,
     newSubTotal: p.newSubTotal,
     newDiscountTotal: p.newDiscountTotal,
+    discountDropped: p.discountDropped,
     newTotal: p.newTotal,
     difference: p.difference,
     creditApplied: p.creditApplied,
@@ -294,6 +304,9 @@ export async function applyModificationTx(
     where: { id: mod.bookingId, status: "confirmed", modificationCount: booking.modificationCount },
     data: {
       courtId: mod.courtId,
+      // The booking keeps its own copy of the court's branch (admin filters
+      // on it), so a move to another branch must carry it along.
+      branchId: court.branchId,
       subTotal: Number(mod.newSubTotal),
       discountTotal: Number(mod.newDiscountTotal),
       total: Number(mod.newTotal),

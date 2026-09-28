@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Calendar } from "lucide-react";
+import { Calendar, MapPin } from "lucide-react";
 import { StatusPill } from "./status-pill";
 import { formatCurrency } from "@/lib/format";
 import { hhmmTo12Hour } from "@/lib/time";
@@ -98,8 +98,13 @@ export function BookingCard({
           <p className="text-[14px] font-bold text-[#16151F]">
             {booking.courtType} {booking.courtCode}
           </p>
+
           <p className="mt-0.5 text-[12.5px] text-[#6B685F]">
             {formatBookingWhen(booking)}
+          </p>
+          <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6B685F]">
+            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {booking.branchName}
           </p>
         </div>
         <StatusPill status={booking.status} />
@@ -112,7 +117,8 @@ export function BookingCard({
           </p>
         ) : booking.status === "confirmed" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Starts in less than 2h — {onModify ? "changes and cancel" : "cancel"} locked
+            Starts in less than 2h —{" "}
+            {onModify ? "changes and cancel" : "cancel"} locked
           </p>
         ) : booking.status === "confirmed" ? (
           confirming ? (

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, Coins } from "lucide-react";
+import { Check, Coins, MapPin } from "lucide-react";
 import { ScreenHeader } from "../../../_components/screen-header";
+import { SummaryRow } from "../../../_components/summary-row";
 import { LoadingSpinner } from "../../../_components/loading-spinner";
 import { ABA_PAYMENT_OPTION } from "../../../_components/aba-checkout";
 import {
@@ -21,9 +22,11 @@ import {
 import {
   checkoutFromReturnUrl,
   confirmChangeLabel,
+  confirmChangeQuestion,
   initialModifySelection,
   isSameSession,
   modifyDays,
+  modifyPriceRows,
   modifySummaryLine,
   type ModifyQuote,
   type ModifySelection,
@@ -43,13 +46,20 @@ import type {
   AvailabilityResponse,
   AvailableCourt,
   CustomerBooking,
+  CustomerBranch,
+  CustomerProfile,
 } from "../../../_lib/types";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 const POLL_INTERVAL_MS = 1000;
 
-type Quote = ModifyQuote & { oldTotal: number; newTotal: number };
+type Quote = ModifyQuote & {
+  oldTotal: number;
+  newTotal: number;
+  /** The booking's promo discount, dropped because it moved branch. */
+  discountDropped: boolean;
+};
 
 /** What the result screen lists about the new session — captured at confirm
  *  time, so a checkout resumed from ABA's return URL simply has none. */
@@ -62,7 +72,11 @@ type ChangeDetails = {
 };
 
 /** The ABA payment for a pricier change, while it is being confirmed. */
-type ChangeCheckout = { tranId: string; amount: number; details?: ChangeDetails };
+type ChangeCheckout = {
+  tranId: string;
+  amount: number;
+  details?: ChangeDetails;
+};
 
 /** The same three steps as a new booking (user, 2026-09-26). */
 type Step = "time" | "duration-courts" | "summary";
@@ -87,8 +101,8 @@ function shortDate(day: string): string {
 }
 
 /**
- * Change a Mini App booking (2026-09-26): date, start, duration or court —
- * same branch and sport. The server quotes the difference; a pricier change
+ * Change a Mini App booking (2026-09-26): branch, date, start, duration or
+ * court — same sport. The server quotes the difference; a pricier change
  * takes credit first and the rest through ABA's KHQR sheet, and is applied
  * once paid.
  */
@@ -120,7 +134,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   // Starts as the booking's own session; every pick overrides it.
   const [picked, setPicked] = useState<ModifySelection | null>(null);
-  const selection = picked ?? (current ? initialModifySelection(current) : null);
+  const selection =
+    picked ?? (current ? initialModifySelection(current) : null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +146,15 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [stillConfirming, setStillConfirming] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [step, setStep] = useState<Step>("time");
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // Starts as the booking's own branch; the court the customer then picks is
+  // what actually moves it (the server takes the branch from the court).
+  const [pickedBranchId, setPickedBranchId] = useState<string | null>(null);
+  const branchId = pickedBranchId ?? booking?.branchId ?? null;
+  const { data: branchesData } = useSWR<{ branches: CustomerBranch[] }>(
+    "/api/customer/branches",
+    customerFetcher,
+  );
 
   const days = useMemo(
     () => (today && current ? modifyDays(today, current.date) : []),
@@ -138,8 +162,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   );
 
   const { data: availability } = useSWR<AvailabilityResponse>(
-    booking && selection
-      ? `/api/customer/availability?date=${selection.date}&branchId=${booking.branchId}&courtTypeId=${booking.courtTypeId}&ownBookingId=${booking.id}`
+    booking && selection && branchId
+      ? `/api/customer/availability?date=${selection.date}&branchId=${branchId}&courtTypeId=${booking.courtTypeId}&ownBookingId=${booking.id}`
       : null,
     customerFetcher,
   );
@@ -167,9 +191,17 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   const allHourBlocks = useMemo(
     () =>
-      [...new Set(courts.flatMap((c) => c.hours.map((h) => floorToHour(h.hour))))].sort(),
+      [
+        ...new Set(
+          courts.flatMap((c) => c.hours.map((h) => floorToHour(h.hour))),
+        ),
+      ].sort(),
     [courts],
   );
+
+  const branchName =
+    branchesData?.branches.find((b) => b.id === branchId)?.name ??
+    (booking ? booking.branchName : "");
 
   function courtFits(court: AvailableCourt, start: string, minutes: number) {
     return halfHoursFromStart(start, minutes).every(
@@ -181,15 +213,16 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const duration = selection?.duration ?? 60;
   const selectedBlock = startTime ? floorToHour(startTime) : null;
   const subOptions = selectedBlock
-    ? [selectedBlock, minutesToHHMM(hhmmToMinutes(selectedBlock) + 30)].filter((m) =>
-        availableMarks.has(m),
+    ? [selectedBlock, minutesToHHMM(hhmmToMinutes(selectedBlock) + 30)].filter(
+        (m) => availableMarks.has(m),
       )
     : [];
   const eligibleCourts =
     startTime && availableMarks.has(startTime)
       ? courts.filter((c) => courtFits(c, startTime, duration))
       : [];
-  const selectedCourt = eligibleCourts.find((c) => c.id === selection?.courtId) ?? null;
+  const selectedCourt =
+    eligibleCourts.find((c) => c.id === selection?.courtId) ?? null;
   const canDecrease =
     !!startTime &&
     duration - 30 >= MIN_DURATION_MINUTES &&
@@ -202,7 +235,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   function courtPrice(court: AvailableCourt) {
     if (!startTime) return 0;
     return halfHoursFromStart(startTime, duration).reduce(
-      (sum, mark) => sum + Number(court.hours.find((h) => h.hour === mark)?.fullCourtRate ?? 0),
+      (sum, mark) =>
+        sum +
+        Number(court.hours.find((h) => h.hour === mark)?.fullCourtRate ?? 0),
       0,
     );
   }
@@ -212,6 +247,19 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     haptic();
     setError(null);
     setPicked({ ...selection, ...patch });
+  }
+
+  /** Another branch has other courts, so the court pick starts over there;
+   *  date, time and duration carry across. */
+  function pickBranch(id: string) {
+    if (!selection || id === branchId) return;
+    haptic();
+    setError(null);
+    setPickedBranchId(id);
+    setPicked({
+      ...selection,
+      courtId: id === booking?.branchId && current ? current.courtId : "",
+    });
   }
 
   const same = current && selection ? isSameSession(current, selection) : true;
@@ -227,10 +275,21 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // The server prices the change; nothing here does arithmetic on money.
   const { data: quoteData, error: quoteError } = useSWR<{ quote: Quote }>(
     body ? ["modify-quote", id, JSON.stringify(body)] : null,
-    () => customerPost<{ quote: Quote }>(`/api/customer/bookings/${id}/modify/quote`, body),
+    () =>
+      customerPost<{ quote: Quote }>(
+        `/api/customer/bookings/${id}/modify/quote`,
+        body,
+      ),
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
   const quote = body ? (quoteData?.quote ?? null) : null;
+  const { data: me } = useSWR<{ customer: CustomerProfile }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+  const priceRows = quote
+    ? modifyPriceRows(quote, me?.customer.creditBalance)
+    : null;
 
   const whenLine =
     selection && startTime
@@ -241,7 +300,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     if (!booking || !selectedCourt) return undefined;
     return {
       bookingNo: booking.no,
-      branch: booking.branchName,
+      branch: branchName,
       court: selectedCourt.code,
       when: whenLine,
       duration: formatDurationMinutes(duration),
@@ -255,29 +314,47 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setError(null);
     try {
       const res = await customerPost<
-        | { status: "applied"; difference: number; creditApplied: number; refunded: number }
+        | {
+            status: "applied";
+            difference: number;
+            creditApplied: number;
+            refunded: number;
+          }
         | {
             status: "pending";
             bankDue: number;
             payment: { tranId: string; expiresAt: string };
           }
-      >(`/api/customer/bookings/${id}/modify`, { ...body, paymentOption: ABA_PAYMENT_OPTION });
+      >(`/api/customer/bookings/${id}/modify`, {
+        ...body,
+        paymentOption: ABA_PAYMENT_OPTION,
+      });
 
       if (res.status === "pending") {
-        setCheckout({ tranId: res.payment.tranId, amount: res.bankDue, details: changeDetails() });
+        setCheckout({
+          tranId: res.payment.tranId,
+          amount: res.bankDue,
+          details: changeDetails(),
+        });
         setStillConfirming(false);
         abaPopup.open(res.payment.tranId);
         return;
       }
       setOutcome({
         kind: "updated",
-        line: modifySummaryLine({ difference: res.difference, creditApplied: res.creditApplied, bankDue: 0 }),
+        line: modifySummaryLine({
+          difference: res.difference,
+          creditApplied: res.creditApplied,
+          bankDue: 0,
+        }),
         details: changeDetails(),
       });
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't change that booking.");
+      setError(
+        e instanceof Error ? e.message : "Couldn't change that booking.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -348,14 +425,30 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   }, [outcome, checkout, step]);
 
   if (outcome) {
-    return <OutcomeScreen outcome={outcome} onDone={() => router.push("/bookings")} />;
+    return (
+      <OutcomeScreen
+        outcome={outcome}
+        onDone={() => router.push("/bookings")}
+      />
+    );
   }
 
   if (checkout) {
     return (
       <div className="flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
-        <svg viewBox="0 0 100 100" className="h-16 w-16 animate-spin" style={{ animationDuration: "0.9s" }}>
-          <circle cx="50" cy="50" r="42" fill="none" stroke="#E4E1F5" strokeWidth="8" />
+        <svg
+          viewBox="0 0 100 100"
+          className="h-16 w-16 animate-spin"
+          style={{ animationDuration: "0.9s" }}
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r="42"
+            fill="none"
+            stroke="#E4E1F5"
+            strokeWidth="8"
+          />
           <circle
             cx="50"
             cy="50"
@@ -380,7 +473,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               ? "Scan the QR code with ABA Mobile or any KHQR banking app — your booking changes once ABA confirms."
               : "Finish paying in the ABA checkout — your booking changes once ABA confirms."}
         </p>
-        <p className="mt-4 font-mono text-[11px] text-[#8A8598]">Ref: {checkout.tranId}</p>
+        <p className="mt-4 font-mono text-[11px] text-[#8A8598]">
+          Ref: {checkout.tranId}
+        </p>
       </div>
     );
   }
@@ -390,8 +485,14 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   if (!booking || !current || !selection) {
     return (
       <div>
-        <ScreenHeader title="MODIFY" accent="BOOKING" onBack={() => router.push("/bookings")} />
-        <p className="mx-5 mt-4 text-[12.5px] text-[#6B685F]">This booking can&apos;t be found.</p>
+        <ScreenHeader
+          title="MODIFY"
+          accent="BOOKING"
+          onBack={() => router.push("/bookings")}
+        />
+        <p className="mx-5 mt-4 text-[12.5px] text-[#6B685F]">
+          This booking can&apos;t be found.
+        </p>
       </div>
     );
   }
@@ -399,7 +500,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   if (!booking.canModify) {
     return (
       <div>
-        <ScreenHeader title="MODIFY" accent="BOOKING" onBack={() => router.push("/bookings")} />
+        <ScreenHeader
+          title="MODIFY"
+          accent="BOOKING"
+          onBack={() => router.push("/bookings")}
+        />
         <p className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
           {booking.modifyReason ?? "This booking can't be changed."}
         </p>
@@ -407,10 +512,14 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
   }
 
-  const durationReferenceCourt = startTime ? courts.find((c) => courtFits(c, startTime, duration)) : undefined;
-  const durationPrice = durationReferenceCourt ? courtPrice(durationReferenceCourt) : null;
+  const durationReferenceCourt = startTime
+    ? courts.find((c) => courtFits(c, startTime, duration))
+    : undefined;
+  const durationPrice = durationReferenceCourt
+    ? courtPrice(durationReferenceCourt)
+    : null;
   const contextLine = startTime
-    ? `${shortDate(selection.date)} · ${hhmmTo12Hour(startTime)} · ${booking.branchName}`
+    ? `${shortDate(selection.date)} · ${hhmmTo12Hour(startTime)} · ${branchName}`
     : undefined;
   const header =
     step === "time"
@@ -435,17 +544,31 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
       {step === "time" ? (
         <>
-          <section className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Current booking · {booking.no}
+          <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              Branch
             </p>
-            <p className="mt-1 text-[13.5px] font-bold text-[#16151F]">
-              {booking.courtType} {booking.courtCode}
-            </p>
-            <p className="mt-0.5 text-[12.5px] text-[#6B685F]">{formatBookingWhen(booking)}</p>
-            <p className="mt-2 text-[11.5px] text-[#6B685F]">
-              Change {booking.modificationCount + 1} of 2 — pick a new date, time, duration or court.
-            </p>
+            {!branchesData ? (
+              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {branchesData.branches.map((branch) => (
+                  <button
+                    key={branch.id}
+                    onClick={() => pickBranch(branch.id)}
+                    aria-pressed={branchId === branch.id}
+                    className={`card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-bold ${
+                      branchId === branch.id
+                        ? "border-brand-blue bg-brand-blue text-white"
+                        : "border-[#E1DDD3] bg-white text-[#16151F]"
+                    }`}
+                  >
+                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {branch.name}
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
 
           <section className="mt-4 px-5">
@@ -469,7 +592,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     <span className="block text-[10.5px] uppercase opacity-70">
                       {parsed.toLocaleDateString("en-US", { weekday: "short" })}
                     </span>
-                    <span className="block text-[17px]" style={{ fontFamily: "var(--font-display)" }}>
+                    <span
+                      className="block text-[17px]"
+                      style={{ fontFamily: "var(--font-display)" }}
+                    >
                       {parsed.getDate()}
                     </span>
                   </button>
@@ -484,6 +610,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </p>
             {!availability ? (
               <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+            ) : allHourBlocks.length === 0 ? (
+              <p className="text-[12.5px] text-[#6B685F]">
+                No {booking.courtType} courts at this branch — pick another
+                branch.
+              </p>
             ) : (
               <div className="grid grid-cols-3 gap-2">
                 {allHourBlocks.map((block) => {
@@ -567,11 +698,16 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 −
               </button>
               <div className="min-w-24 text-center">
-                <span className="block text-[17px]" style={{ fontFamily: "var(--font-display)" }}>
+                <span
+                  className="block text-[17px]"
+                  style={{ fontFamily: "var(--font-display)" }}
+                >
                   {formatDurationMinutes(duration)}
                 </span>
                 {durationPrice != null ? (
-                  <span className="block text-[11px] text-[#6B685F]">{formatCurrency(durationPrice)}</span>
+                  <span className="block text-[11px] text-[#6B685F]">
+                    {formatCurrency(durationPrice)}
+                  </span>
                 ) : null}
               </div>
               <button
@@ -586,8 +722,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </div>
             {startTime ? (
               <p className="mt-2 text-[11.5px] text-[#8A8598]">
-                Ends at {hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))} — courts below
-                show availability for the full block.
+                Ends at{" "}
+                {hhmmTo12Hour(
+                  minutesToHHMM(hhmmToMinutes(startTime) + duration),
+                )}{" "}
+                — courts below show availability for the full block.
               </p>
             ) : null}
           </section>
@@ -614,13 +753,19 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                       key={court.id}
                       onClick={() => pick({ courtId: court.id })}
                       className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left ${
-                        isSelected ? "border-brand-blue bg-[#F3F5FF]" : "border-[#E1DDD3]"
+                        isSelected
+                          ? "border-brand-blue bg-[#F3F5FF]"
+                          : "border-[#E1DDD3]"
                       }`}
                     >
                       <div>
-                        <p className="text-[13.5px] font-bold text-[#16151F]">{court.code}</p>
+                        <p className="text-[13.5px] font-bold text-[#16151F]">
+                          {court.code}
+                        </p>
                         <p className="text-[11.5px] text-[#6B685F]">
-                          {court.id === booking.courtId ? "Your current court" : court.courtType.name}
+                          {court.id === booking.courtId
+                            ? "Your current court"
+                            : court.courtType.name}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
@@ -636,7 +781,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             )}
             {same && selectedCourt ? (
               <p className="mt-3 text-[11.5px] text-[#6B685F]">
-                That&apos;s your current booking — change the date, time, duration or court to continue.
+                That&apos;s your current booking — change the date, time,
+                duration or court to continue.
               </p>
             ) : null}
           </section>
@@ -659,25 +805,51 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {step === "summary" ? (
         <>
           <section className="card-shadow mx-5 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-            <Row label="Booking ID" value={booking.no} />
-            <Row label="Branch" value={booking.branchName} />
-            <Row label="Court" value={selectedCourt?.code ?? "—"} />
-            <Row label="Date & Time" value={whenLine} />
-            <Row label="Duration" value={formatDurationMinutes(duration)} />
+            <SummaryRow label="Booking ID" value={booking.no} />
+            <SummaryRow label="Branch" value={branchName} />
+            <SummaryRow label="Court" value={selectedCourt?.code ?? "—"} />
+            <SummaryRow label="Date & Time" value={whenLine} />
+            <SummaryRow
+              label="Duration"
+              value={formatDurationMinutes(duration)}
+            />
             <div className="border-t border-[#E1DDD3] pt-2.5" />
-            <Row label="Current total" value={formatCurrency(booking.total)} />
+            <SummaryRow
+              label="Current total"
+              value={formatCurrency(booking.total)}
+            />
             {quote ? (
               <>
-                <Row label="New total" value={formatCurrency(quote.newTotal)} />
-                {quote.difference > 0 && quote.creditApplied > 0 ? (
-                  <Row label="Credits" value={`−${formatCurrency(quote.creditApplied)}`} />
+                <SummaryRow
+                  label="New total"
+                  value={formatCurrency(quote.newTotal)}
+                />
+                {quote.discountDropped ? (
+                  <SummaryRow
+                    label="Promo code"
+                    value="Not valid at this branch"
+                  />
                 ) : null}
-                {quote.difference > 0 && quote.bankDue > 0 ? (
-                  <Row label="KHQR" value={formatCurrency(quote.bankDue)} />
-                ) : null}
-                <p className="border-t border-[#E1DDD3] pt-2.5 text-[14px] font-bold text-[#16151F]">
-                  {modifySummaryLine(quote)}
-                </p>
+                {priceRows?.rows.map((row) => (
+                  <SummaryRow
+                    key={row.label}
+                    label={row.label}
+                    value={row.value}
+                    struck={row.struck}
+                    hint={row.hint}
+                  />
+                ))}
+                <div className="flex items-baseline justify-between gap-3 border-t border-[#E1DDD3] pt-2.5">
+                  <span className="text-[13px] font-bold text-[#16151F]">
+                    {priceRows?.total.label}
+                  </span>
+                  <span
+                    className="text-[22px] text-brand-blue tabular-nums"
+                    style={{ fontFamily: "var(--font-display)" }}
+                  >
+                    {priceRows?.total.value}
+                  </span>
+                </div>
               </>
             ) : (
               <p className="text-[12px] text-[#6B685F]">
@@ -698,25 +870,115 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
           <BottomBar>
             <button
-              onClick={confirmChange}
+              onClick={() => {
+                haptic();
+                setConfirmOpen(true);
+              }}
               disabled={!quote || submitting}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               {submitting ? "Changing…" : confirmChangeLabel(quote)}
             </button>
           </BottomBar>
+
+          {confirmOpen && quote ? (
+            <ConfirmSheet
+              question={confirmChangeQuestion(quote)}
+              confirmLabel={confirmChangeLabel(quote)}
+              onConfirm={() => {
+                setConfirmOpen(false);
+                confirmChange();
+              }}
+              onClose={() => setConfirmOpen(false)}
+            />
+          ) : null}
         </>
       ) : null}
     </div>
   );
 }
 
-/** The wizard's sticky Continue/Confirm bar, as in the booking flow. */
+/** The last check before the change goes through — a bottom sheet styled
+ *  like TopUpSheet (the Mini App's one overlay pattern). Its confirm tap is
+ *  what starts the change, so ABA's checkout still opens from a real tap. */
+function ConfirmSheet({
+  question,
+  confirmLabel,
+  onConfirm,
+  onClose,
+}: {
+  question: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const confirmButtonRef = useRef<HTMLButtonElement>(null);
+
+  // Focus the sheet's main action on open, hand focus back on close, and let
+  // Escape close it like the backdrop does (desktop Telegram).
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    confirmButtonRef.current?.focus();
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      previouslyFocused?.focus?.();
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-change-heading"
+        className="card-shadow-lg w-full max-w-[430px] rounded-t-3xl border-t border-[#E1DDD3] bg-white px-5 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto h-1 w-10 rounded-full bg-[#E1DDD3]" />
+        <h2
+          id="confirm-change-heading"
+          className="mt-4 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
+          style={{ fontFamily: "var(--font-display)" }}
+        >
+          Confirm <span className="brand-gradient-text">change</span>
+        </h2>
+        <p className="mt-3 text-[14px] text-[#16151F]">{question}</p>
+        <button
+          ref={confirmButtonRef}
+          onClick={onConfirm}
+          className="brand-gradient-bg mt-5 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
+        >
+          {confirmLabel}
+        </button>
+        <button
+          onClick={onClose}
+          className="mt-2 min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-[#16151F]"
+        >
+          Go back
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The wizard's fixed Continue/Confirm bar, as in the booking flow. The
+ *  spacer reserves the space the bar occupies so it never covers the last
+ *  row of content. */
 function BottomBar({ children }: { children: React.ReactNode }) {
   return (
-    <div className="sticky bottom-0 z-20 mt-6 border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
-      {children}
-    </div>
+    <>
+      <div className="h-24" />
+      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -733,16 +995,13 @@ function RadioDot({ selected }: { selected: boolean }) {
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 text-[13px]">
-      <span className="text-[#6B685F]">{label}</span>
-      <span className="text-right font-bold text-[#16151F] tabular-nums">{value}</span>
-    </div>
-  );
-}
-
-function OutcomeScreen({ outcome, onDone }: { outcome: Outcome; onDone: () => void }) {
+function OutcomeScreen({
+  outcome,
+  onDone,
+}: {
+  outcome: Outcome;
+  onDone: () => void;
+}) {
   const title =
     outcome.kind === "updated" ? (
       <>
@@ -784,11 +1043,11 @@ function OutcomeScreen({ outcome, onDone }: { outcome: Outcome; onDone: () => vo
       </div>
       {outcome.kind === "updated" && outcome.details ? (
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <Row label="Booking ID" value={outcome.details.bookingNo} />
-          <Row label="Branch" value={outcome.details.branch} />
-          <Row label="Court" value={outcome.details.court} />
-          <Row label="Date & Time" value={outcome.details.when} />
-          <Row label="Duration" value={outcome.details.duration} />
+          <SummaryRow label="Booking ID" value={outcome.details.bookingNo} />
+          <SummaryRow label="Branch" value={outcome.details.branch} />
+          <SummaryRow label="Court" value={outcome.details.court} />
+          <SummaryRow label="Date & Time" value={outcome.details.when} />
+          <SummaryRow label="Duration" value={outcome.details.duration} />
         </div>
       ) : null}
       <div className="mt-6 px-5 pb-4">

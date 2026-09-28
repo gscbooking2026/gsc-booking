@@ -111,7 +111,7 @@ function resetTx() {
   mocks.tx.bookingSlot.deleteMany.mockResolvedValue({ count: 2 });
   mocks.tx.bookingSlot.createMany.mockResolvedValue({ count: 2 });
   mocks.tx.couponRedemption.updateMany.mockResolvedValue({ count: 0 });
-  mocks.tx.court.findUnique.mockResolvedValue({ id: BigInt(5), status: "active" });
+  mocks.tx.court.findUnique.mockResolvedValue({ id: BigInt(5), branchId: BigInt(2), status: "active" });
   mocks.tx.courtSlotBlock.findFirst.mockResolvedValue(null);
 }
 
@@ -133,6 +133,7 @@ describe("applyModificationTx", () => {
       where: { id: BigInt(101), status: "confirmed", modificationCount: 0 },
       data: {
         courtId: BigInt(5),
+        branchId: BigInt(2),
         subTotal: 16,
         discountTotal: 0,
         total: 16,

@@ -171,6 +171,25 @@ describe("quoteModification", () => {
     expect(q).toMatchObject({ newDiscountTotal: 8, newTotal: 0, difference: -14 });
   });
 
+  it("drops the promo discount when the booking moves to another branch", async () => {
+    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
+    mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9), branchId: BigInt(3) });
+    mocks.priceMock.mockResolvedValue({ subTotal: 24, slots: [] });
+
+    const q = await quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now);
+
+    expect(q).toMatchObject({ newDiscountTotal: 0, newTotal: 24, difference: 10, discountDropped: true });
+  });
+
+  it("keeps the promo discount at the same branch", async () => {
+    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
+    mocks.priceMock.mockResolvedValue({ subTotal: 24, slots: [] });
+
+    const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
+
+    expect(q).toMatchObject({ newDiscountTotal: 10, discountDropped: false });
+  });
+
   it("prices with the booking's own pricing mode and people count", async () => {
     mocks.bookingDb.findFirst.mockResolvedValue(booking({ pricingMode: "per_person", peopleCount: 4 }));
 
@@ -200,12 +219,20 @@ describe("quoteModification", () => {
     });
   });
 
-  it("refuses a court of another branch or type", async () => {
+  it("refuses a court of another type", async () => {
     mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9), courtTypeId: BigInt(99) });
 
     await expect(
       quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now),
-    ).rejects.toMatchObject({ status: 422 });
+    ).rejects.toMatchObject({ status: 422, message: "Pick a court of the same type." });
+  });
+
+  it("allows a court of the same type at another branch", async () => {
+    mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9), branchId: BigInt(3) });
+
+    await expect(
+      quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now),
+    ).resolves.toBeDefined();
   });
 
   it("refuses a time someone else has booked", async () => {

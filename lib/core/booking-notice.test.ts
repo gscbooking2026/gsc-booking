@@ -19,7 +19,11 @@ function data(over: Record<string, unknown> = {}) {
     status: "confirmed",
     total: "72.00",
     customer: { name: "Daemen Tang", username: "daemen", telegramId: "28120972" },
-    court: { code: "Pickleball Court 1", courtType: { name: "Pickleball" } },
+    court: {
+      code: "Pickleball Court 1",
+      courtType: { name: "Pickleball" },
+      branch: { name: "Grand Sports — Phnom Penh" },
+    },
     bookingSlots: [
       // Out of order on purpose: the start is the earliest slot.
       { slotDate: new Date("2026-09-26T00:00:00.000Z"), hour: new Date("1970-01-01T10:00:00.000Z") },
@@ -49,6 +53,7 @@ describe("formatBookingConfirmation", () => {
         "📱 Telegram: @daemen",
         "",
         "🥎 Sport: Pickleball",
+        "📍 Branch: Grand Sports — Phnom Penh",
         "📅 Date: September 26, 2026",
         "⏰ Time: 9:00 AM",
         "🏟 Court: Pickleball Court 1",
@@ -191,6 +196,7 @@ describe("formatBookingUpdated", () => {
         "📱 Telegram: @daemen",
         "",
         "🥎 Sport: Pickleball",
+        "📍 Branch: Grand Sports — Phnom Penh",
         "📅 Date: September 26, 2026",
         "⏰ Time: 9:00 AM",
         "🏟 Court: Pickleball Court 1",

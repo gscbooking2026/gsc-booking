@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   checkoutFromReturnUrl,
   confirmChangeLabel,
+  confirmChangeQuestion,
   initialModifySelection,
   isSameSession,
   modifyButtonLabel,
   modifyDays,
+  modifyPriceRows,
   modifySummaryLine,
 } from "./modify-booking";
 
@@ -38,14 +40,81 @@ describe("modifySummaryLine", () => {
   });
 });
 
+describe("modifyPriceRows", () => {
+  it("shows the extra, the credit used, and what's left to pay by KHQR", () => {
+    expect(modifyPriceRows({ difference: 18, creditApplied: 15, bankDue: 3 }, 15)).toEqual({
+      rows: [
+        { label: "Extra to pay", value: "$18.00" },
+        { label: "Credits", value: "$15.00", struck: true, hint: "$0.00 credits left" },
+      ],
+      total: { label: "Total", value: "$3.00" },
+    });
+  });
+
+  it("skips the breakdown when no credit is used", () => {
+    expect(modifyPriceRows({ difference: 7, creditApplied: 0, bankDue: 7 })).toEqual({
+      rows: [],
+      total: { label: "Total", value: "$7.00" },
+    });
+  });
+
+  it("shows nothing to pay when credit covers it all", () => {
+    expect(modifyPriceRows({ difference: 5, creditApplied: 5, bankDue: 0 })).toEqual({
+      rows: [
+        { label: "Extra to pay", value: "$5.00" },
+        { label: "Credits", value: "$5.00", struck: true },
+      ],
+      total: { label: "Total", value: "$0.00" },
+    });
+  });
+
+  it("refunds a cheaper change to credit", () => {
+    expect(modifyPriceRows({ difference: -8, creditApplied: 0, bankDue: 0 })).toEqual({
+      rows: [],
+      total: { label: "Refund to credit", value: "$8.00" },
+    });
+  });
+
+  it("says when the price doesn't change", () => {
+    expect(modifyPriceRows({ difference: 0, creditApplied: 0, bankDue: 0 })).toEqual({
+      rows: [],
+      total: { label: "No price change", value: "" },
+    });
+  });
+});
+
+describe("confirmChangeQuestion", () => {
+  it("names the KHQR amount when there is one", () => {
+    expect(confirmChangeQuestion({ difference: 18, creditApplied: 15, bankDue: 3 })).toBe(
+      "Change this booking and pay $3.00?",
+    );
+  });
+
+  it("names the credit when it covers the whole difference", () => {
+    expect(confirmChangeQuestion({ difference: 5, creditApplied: 5, bankDue: 0 })).toBe(
+      "Change this booking using $5.00 credit?",
+    );
+  });
+
+  it("names the refund on a cheaper change", () => {
+    expect(confirmChangeQuestion({ difference: -8, creditApplied: 0, bankDue: 0 })).toBe(
+      "Change this booking and get $8.00 back as credit?",
+    );
+  });
+
+  it("just asks when the price doesn't change", () => {
+    expect(confirmChangeQuestion({ difference: 0, creditApplied: 0, bankDue: 0 })).toBe("Change this booking?");
+  });
+});
+
 describe("confirmChangeLabel", () => {
   it("asks to pay when KHQR is due", () => {
-    expect(confirmChangeLabel({ difference: 12, creditApplied: 5, bankDue: 7 })).toBe("Pay $7.00 & change");
+    expect(confirmChangeLabel({ difference: 12, creditApplied: 5, bankDue: 7 })).toBe("Pay $7.00 & confirm");
   });
 
   it("just confirms otherwise", () => {
-    expect(confirmChangeLabel({ difference: -8, creditApplied: 0, bankDue: 0 })).toBe("Confirm change");
-    expect(confirmChangeLabel(null)).toBe("Confirm change");
+    expect(confirmChangeLabel({ difference: -8, creditApplied: 0, bankDue: 0 })).toBe("Confirm");
+    expect(confirmChangeLabel(null)).toBe("Confirm");
   });
 });
 
