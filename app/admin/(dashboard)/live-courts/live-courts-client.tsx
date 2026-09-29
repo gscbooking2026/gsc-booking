@@ -1195,6 +1195,10 @@ function SlotsToolbar({
             className="border border-border bg-muted"
             label="Hour passed"
           />
+          <LegendSwatch
+            className="border border-border bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_5px,color-mix(in_oklab,var(--color-foreground)_8%,var(--color-muted))_5px_10px)]"
+            label="Passed · booked"
+          />
         </div>
         <p className="mt-1.5 leading-snug">
           Each square is one hour on that court — split into two half-hour

@@ -115,11 +115,12 @@ export function canCancelBooking(
 }
 
 /**
- * What a NEW booking sends for payment (2026-09-25, revised). Payment Method
- * is optional and starts unselected: no method picked means "pay later", so
- * the booking is saved pending and settled later with Mark as Paid — sent as
- * the server's explicit `pay_later`. With credit, the method (or pay later)
- * covers only what the credit doesn't.
+ * What a NEW booking sends for payment (2026-09-29). Payment Method is
+ * required again, unless staff switch on "Book Now, Pay on Arrival": the
+ * customer pays when they arrive, so the drawer sends no method ("") and
+ * it goes out as the server's explicit `pay_later` — saved pending and settled
+ * later with Mark as Paid. With credit, the method (or pay later) covers only
+ * what the credit doesn't.
  */
 export function createPaymentFields({
   paymentMethod,
@@ -283,9 +284,11 @@ function emptyForm(prefill?: Prefill) {
     hours: prefill?.hours ? sortBy(prefill.hours) : ([] as string[]),
     pricingMode: "full_court" as "full_court" | "per_person",
     peopleCount: "1",
-    // Starts unselected (2026-09-25): no method picked means the customer
-    // pays later — the booking is saved pending and settled with Mark as Paid.
+    // Starts unselected; required unless `payOnArrival` (2026-09-29).
     paymentMethod: "" as PaymentMethodChoice,
+    // New booking only (2026-09-29): "Book Now, Pay on Arrival" — no method,
+    // saved pending, settled with Mark as Paid.
+    payOnArrival: false,
     // Off until staff tick it, so a customer's balance is only ever spent on
     // purpose. When on, `paymentMethod` becomes how the part credit didn't
     // cover is collected.
@@ -330,6 +333,7 @@ export function formFromBooking(
     // An edit never re-settles, so there is nothing to tick — a booking
     // already paid with credit keeps `credits` above instead.
     applyCredit: false,
+    payOnArrival: false,
     creditAtMax: true,
     creditInput: "",
     paymentReference: booking.paymentReference ?? "",
@@ -366,7 +370,9 @@ export function issuedLine({
   const at = new Date(createdAt);
   if (Number.isNaN(at.getTime())) return null;
   const created = `Created ${CREATED_AT.format(at)}`;
-  return createdBy != null ? `${created} by ${createdByName || "staff"}` : created;
+  return createdBy != null
+    ? `${created} by ${createdByName || "staff"}`
+    : created;
 }
 
 /**
@@ -779,8 +785,14 @@ export function WalkInDrawer({
    *  paid with credit (an edit never re-settles, and it must keep `credits`
    *  rather than be rewritten to whatever the group would show). */
   const creditCoversAll = payingWithCredit && dueAtCounter === 0;
+  /** A new pay-on-arrival booking collects nothing now — see `payOnArrival`. */
+  const payLater = !editBookingId && form.payOnArrival;
+  /** A new booking must say how the counter part was paid, unless there is
+   *  none (credit covers it) or it is paid on arrival. */
+  const needsPaymentMethod = !editBookingId && !creditCoversAll && !payLater;
   const paymentMethodLocked =
     creditCoversAll ||
+    payLater ||
     // A "Pay later" booking is paid through Mark as Paid, never by editing.
     staffPending ||
     (!!editBookingId && form.paymentMethod === WALKIN_CREDIT_METHOD_CODE);
@@ -895,8 +907,7 @@ export function WalkInDrawer({
 
   const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
   const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as
-    | "00"
-    | "30";
+    "00" | "30";
 
   function pickCell(cell: LiveCourtsCell) {
     // A past hour stays pickable (staff make backdated/corrective bookings), it
@@ -1024,7 +1035,7 @@ export function WalkInDrawer({
           ...bookingPayload(),
           // `credits` is what opts the booking into spending the balance
           // server-side; the picked counter method then only covers the rest.
-          // New booking: no method picked means pay later (pending) — see
+          // New pay-on-arrival booking: no method means pay later (pending) — see
           // createPaymentFields. An edit sends the method as shown ("" → not
           // recorded), and never a remainder: it never re-settles.
           ...(editBookingId
@@ -1033,7 +1044,7 @@ export function WalkInDrawer({
                 remainderPaymentMethod: null,
               }
             : createPaymentFields({
-                paymentMethod: form.paymentMethod,
+                paymentMethod: payLater ? "" : form.paymentMethod,
                 payingWithCredit,
                 needsRemainder: needsRemainderMethod,
               })),
@@ -1206,8 +1217,7 @@ export function WalkInDrawer({
     selectedCustomer &&
     !hoursLoading &&
     seeded &&
-    // No remainder method is fine: the rest is collected later with Mark as
-    // Paid (2026-09-25).
+    (!needsPaymentMethod || !!form.paymentMethod) &&
     !creditError;
 
   return (
@@ -1661,6 +1671,36 @@ export function WalkInDrawer({
               is harder to mis-file than one buried under the slot picker. */}
               <section className="min-w-0 space-y-3 lg:col-span-3 lg:border-l lg:border-[#E4E1DA] lg:pl-5">
                 <div className="space-y-4">
+                  {/* Top of the money column, because it decides whether
+                    anything is collected now at all (2026-09-29). New
+                    booking only. */}
+                  {!editBookingId ? (
+                    <label
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
+                        form.payOnArrival
+                          ? "border-[#1E3FBF] bg-[#EEF1FC]"
+                          : "border-[#E4E1DA]"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-semibold text-[#16151F]">
+                          Book Now, Pay on Arrival
+                        </span>
+                        <span className="mt-0.5 block text-[11.5px] leading-snug text-[#6B685F]">
+                          {form.payOnArrival
+                            ? "Court is reserved now. Staff collects payment at check-in."
+                            : "Turn on to reserve without taking payment now."}
+                        </span>
+                      </span>
+                      <Switch
+                        checked={form.payOnArrival}
+                        onCheckedChange={(checked) =>
+                          setForm({ ...form, payOnArrival: checked === true })
+                        }
+                      />
+                    </label>
+                  ) : null}
+
                   {/* Promo lives above the method, because it changes the number
                   staff are about to take money for. An edit never re-runs
                   coupon rules (updateBooking leaves settled money alone), so
@@ -1856,63 +1896,63 @@ export function WalkInDrawer({
                     </div>
                   ) : null}
 
-                  <div className="space-y-1.5">
-                    {/* Optional (2026-09-25): none picked = pay later. */}
-                    <Label>Payment Method</Label>
-                    <ButtonGroup
-                      value={paymentMethodLocked ? "" : form.paymentMethod}
-                      onChange={(paymentMethod) =>
-                        setForm({
-                          ...form,
-                          // On a new booking, tapping the picked method again
-                          // un-picks it — back to pay later.
-                          paymentMethod:
-                            !editBookingId &&
-                            paymentMethod === form.paymentMethod
-                              ? ""
-                              : paymentMethod,
-                        })
-                      }
-                      options={PAYMENT_METHOD_OPTIONS}
-                      disabled={paymentMethodLocked}
-                    />
-                    {staffPending ? (
-                      <p className="text-[11.5px] text-[#8A8598]">
-                        Not paid yet — use Mark as Paid when the customer pays.
-                      </p>
-                    ) : creditCoversAll ? (
-                      <p className="text-[11.5px] text-[#8A8598]">
-                        Paid in full by credit — nothing to collect.
-                      </p>
-                    ) : paymentMethodLocked ? (
-                      <p className="text-[11.5px] text-[#8A8598]">
-                        Paid with credit — can&rsquo;t be changed on an edit.
-                      </p>
-                    ) : !editBookingId && !form.paymentMethod ? (
-                      <p className="text-[11.5px] text-[#8A8598]">
-                        {needsRemainderMethod
-                          ? `No method — saved as pending; the other ${formatCurrency(dueAtCounter)} is collected later with Mark as Paid.`
-                          : "No method — saved as pending; collect payment later with Mark as Paid."}
-                      </p>
-                    ) : needsRemainderMethod ? (
-                      <p className="text-[11.5px] text-[#8A8598]">
-                        Credit doesn&rsquo;t cover it all — collect{" "}
-                        {formatCurrency(dueAtCounter)} at the desk.
-                      </p>
-                    ) : null}
-                  </div>
+                  {/* Nothing is taken now on a pay-on-arrival booking, so there
+                    is no method or receipt to record — both come with Mark as
+                    Paid at check-in. */}
+                  {payLater ? null : (
+                    <>
+                      <div className="space-y-1.5">
+                        {/* Required on a new booking (2026-09-29) unless credit
+                      covers it all. */}
+                        <Label required={needsPaymentMethod}>
+                          Payment Method
+                        </Label>
+                        <ButtonGroup
+                          value={paymentMethodLocked ? "" : form.paymentMethod}
+                          onChange={(paymentMethod) =>
+                            setForm({ ...form, paymentMethod })
+                          }
+                          options={PAYMENT_METHOD_OPTIONS}
+                          disabled={paymentMethodLocked}
+                        />
+                        {staffPending ? (
+                          <p className="text-[11.5px] text-[#8A8598]">
+                            Not paid yet — use Mark as Paid when the customer
+                            pays.
+                          </p>
+                        ) : creditCoversAll ? (
+                          <p className="text-[11.5px] text-[#8A8598]">
+                            Paid in full by credit — nothing to collect.
+                          </p>
+                        ) : paymentMethodLocked ? (
+                          <p className="text-[11.5px] text-[#8A8598]">
+                            Paid with credit — can&rsquo;t be changed on an
+                            edit.
+                          </p>
+                        ) : needsRemainderMethod ? (
+                          <p className="text-[11.5px] text-[#8A8598]">
+                            Credit doesn&rsquo;t cover it all — collect{" "}
+                            {formatCurrency(dueAtCounter)} at the desk.
+                          </p>
+                        ) : null}
+                      </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="wi-payment-ref">Reference ID</Label>
-                    <Input
-                      id="wi-payment-ref"
-                      value={form.paymentReference}
-                      onChange={(e) =>
-                        setForm({ ...form, paymentReference: e.target.value })
-                      }
-                      placeholder="From the receipt"
-                    />
-                  </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="wi-payment-ref">Reference ID</Label>
+                        <Input
+                          id="wi-payment-ref"
+                          value={form.paymentReference}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              paymentReference: e.target.value,
+                            })
+                          }
+                          placeholder="From the receipt"
+                        />
+                      </div>
+                    </>
+                  )}
 
                   {/* The raw rows behind the summary, folded away: the card below
                   already answers the question, these are for checking it.
@@ -2090,12 +2130,45 @@ export function WalkInDrawer({
                       {/* Last, because it is the number staff collect: the total
                         less any credit. Everything above explains how it was
                         made up. */}
-                      <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                        <span>Booking Amount</span>
-                        <span className="tabular-nums">
-                          {formatCurrency(amountToPay)}
-                        </span>
-                      </div>
+                      {payLater ? (
+                        // Pay on arrival: the amount is still agreed now, but
+                        // nothing is taken — the line to act on is what the
+                        // desk collects at check-in.
+                        <>
+                          <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px] text-[#6B685F]">
+                            <div className="flex items-center justify-between">
+                              <span>Booking Amount</span>
+                              <span className="tabular-nums">
+                                {formatCurrency(amountToPay)}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Paid now</span>
+                              <span className="tabular-nums">
+                                {formatCurrency(0)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
+                            <span className="flex items-center gap-2">
+                              Due on Arrival
+                              <span className="rounded bg-pending-bg px-1.5 py-0.5 text-[10.5px] font-semibold text-pending-text">
+                                Unpaid
+                              </span>
+                            </span>
+                            <span className="tabular-nums">
+                              {formatCurrency(amountToPay)}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
+                          <span>Booking Amount</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(amountToPay)}
+                          </span>
+                        </div>
+                      )}
                       {/* An edit that moved the price: the original amount stays
                         above, and the difference is the one thing to act on.
                         Saving doesn't collect or refund it — it tells staff. */}
