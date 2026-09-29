@@ -143,7 +143,7 @@ export function formatHour(hour: string) {
   return { display: m === "00" ? String(display) : `${display}:${m}`, meridiem, full: `${display}:${m} ${meridiem}` };
 }
 
-export type SlotState = "past" | "booked" | "blocked" | "open";
+export type SlotState = "played" | "past" | "booked" | "blocked" | "open";
 
 /** The browser's calendar date as "YYYY-MM-DD" — the same shape the board's date
  *  state uses, so the two compare as plain strings. Deliberately the machine's own
@@ -194,11 +194,12 @@ export function useNow() {
 
 /**
  * An hour that has already gone by can't be booked whatever else is true of it, so
- * `past` outranks the rest; a court that's wholly out of service makes every one of
+ * `past` outranks the rest — except that a booked one reads as `played` (2026-09-29),
+ * so staff can still tell a used hour from an empty one after the clock passes it; a court that's wholly out of service makes every one of
  * its remaining hours read as maintenance, same as an individually blocked one.
  */
 export function slotState(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}): SlotState {
-  if (opts.past) return "past";
+  if (opts.past) return slot.booking ? "played" : "past";
   if (slot.booking) return "booked";
   if (slot.block || opts.offline) return "blocked";
   return "open";
@@ -230,7 +231,9 @@ export function slotTitle(slot: SlotHour, opts: { past?: boolean; offline?: bool
   return `${time} · ${detail}`;
 }
 
-/** Green = free to sell, red = taken, yellow = maintenance, grey = the hour is gone.
+/** Green = free to sell, red = taken, yellow = maintenance, grey = the hour is gone,
+ *  grey with diagonal stripes = the hour is gone and was booked (the stripes set
+ *  it apart from an empty past hour without leaning on colour).
  *  Every state is a tinted chip of the same weight so no one colour shouts over the
  *  others across a wall of slots. */
 const SLOT_COLORS: Record<SlotState, string> = {
@@ -238,6 +241,7 @@ const SLOT_COLORS: Record<SlotState, string> = {
   booked: "border border-danger-text/30 bg-danger-bg text-danger-text",
   blocked: "border border-pending-text/30 bg-pending-bg text-pending-text",
   past: "border border-border bg-muted text-muted-foreground",
+  played: "border border-border bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_5px,color-mix(in_oklab,var(--color-foreground)_8%,var(--color-muted))_5px_10px)] text-foreground/70",
 };
 
 /**
