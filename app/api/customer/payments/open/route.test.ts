@@ -12,11 +12,13 @@ const {
   requireCustomerMock,
   listOpenTopupMock,
   listOpenBookingMock,
+  listOpenModificationMock,
   findFirstAllocationMock,
 } = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   listOpenTopupMock: vi.fn(),
   listOpenBookingMock: vi.fn(),
+  listOpenModificationMock: vi.fn(),
   findFirstAllocationMock: vi.fn(),
 }));
 
@@ -27,6 +29,7 @@ vi.mock("@/lib/auth/customer-auth", () => ({
 vi.mock("@/lib/core/payments", () => ({
   listOpenTopupForCustomer: listOpenTopupMock,
   listOpenBookingPaymentForCustomer: listOpenBookingMock,
+  listOpenModificationPaymentForCustomer: listOpenModificationMock,
 }));
 
 // Task 8: the route's own direct query for the split's credit half — see the
@@ -53,6 +56,7 @@ beforeEach(() => {
   // doesn't have to know about the split lookup either.
   listOpenTopupMock.mockResolvedValue(null);
   listOpenBookingMock.mockResolvedValue(null);
+  listOpenModificationMock.mockResolvedValue(null);
   findFirstAllocationMock.mockResolvedValue(null);
 });
 
@@ -92,7 +96,7 @@ describe("GET /api/customer/payments/open", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ payment: null, bookingPayment: null });
+    expect(body).toEqual({ payment: null, bookingPayment: null, modificationPayment: null });
   });
 
   it("returns tranId, amount and credits for an open top-up, coerced to number", async () => {
@@ -114,6 +118,7 @@ describe("GET /api/customer/payments/open", () => {
     expect(body).toEqual({
       payment: { tranId: "TP-260915-ABCDEFGH", amount: 25, credits: 150 },
       bookingPayment: null,
+      modificationPayment: null,
     });
   });
 
@@ -257,5 +262,37 @@ describe("GET /api/customer/payments/open — expiresAt", () => {
     const body = await (await GET()).json();
 
     expect(body.bookingPayment.expiresAt).toBeNull();
+  });
+});
+
+describe("GET /api/customer/payments/open — modificationPayment", () => {
+  it("scopes the change-payment lookup to the authenticated customer's id", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+
+    await GET();
+
+    expect(listOpenModificationMock).toHaveBeenCalledWith(BigInt(42));
+  });
+
+  it("returns an open change payment apart from bookingPayment, coerced to strings/numbers", async () => {
+    requireCustomerMock.mockResolvedValue({ session: SESSION });
+    listOpenModificationMock.mockResolvedValue({
+      tranId: "GSC-260929-MODIFYAA",
+      amount: { valueOf: () => 18 },
+      bookingId: BigInt(323),
+      booking: { id: BigInt(323), no: "GSC-0295" },
+      expiresAt: new Date("2026-09-29T03:00:00.000Z"),
+    });
+
+    const body = await (await GET()).json();
+
+    expect(body.bookingPayment).toBeNull();
+    expect(body.modificationPayment).toEqual({
+      tranId: "GSC-260929-MODIFYAA",
+      amount: 18,
+      bookingId: "323",
+      bookingNo: "GSC-0295",
+      expiresAt: "2026-09-29T03:00:00.000Z",
+    });
   });
 });

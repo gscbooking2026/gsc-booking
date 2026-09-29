@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import useSWR from "swr";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
@@ -21,6 +22,7 @@ type CancelResponse = {
 };
 
 export function BookingsClient() {
+  const router = useRouter();
   const [filter, setFilter] = useState<Filter>("upcoming");
   // The id in flight, not a bare boolean — the list can show several cancel
   // buttons at once and only the tapped card should read "Cancelling…".
@@ -30,11 +32,11 @@ export function BookingsClient() {
     "/api/customer/me",
     customerFetcher,
   );
-  const { data, mutate: mutateBookings } = useSWR<{ bookings: CustomerBooking[] }>(
-    "/api/customer/bookings",
-    customerFetcher,
-    { onError: () => toast.error("Failed to load bookings.") },
-  );
+  const { data, mutate: mutateBookings } = useSWR<{
+    bookings: CustomerBooking[];
+  }>("/api/customer/bookings", customerFetcher, {
+    onError: () => toast.error("Failed to load bookings."),
+  });
   const bookings = data?.bookings ?? [];
 
   async function cancelBooking(booking: CustomerBooking) {
@@ -57,7 +59,9 @@ export function BookingsClient() {
       // The API's own message, not a generic one — the 409 here is the 2h
       // window having closed while this screen sat open, and it tells the
       // customer to call the front desk.
-      toast.error(e instanceof Error ? e.message : "Couldn't cancel that booking.");
+      toast.error(
+        e instanceof Error ? e.message : "Couldn't cancel that booking.",
+      );
       // Refresh anyway: a booking cancelled from another device (or by staff)
       // reads as an error here, and the list should stop offering to cancel it.
       void mutateBookings();
@@ -101,7 +105,7 @@ export function BookingsClient() {
         ))}
       </div>
 
-      <div className="mt-4 space-y-3 px-5">
+      <div className="mt-4 space-y-3 px-5 pb-4">
         {visible.length === 0 ? (
           <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
             Nothing here yet.
@@ -112,6 +116,10 @@ export function BookingsClient() {
               key={booking.id}
               booking={booking}
               onCancel={cancelBooking}
+              onModify={(b) => {
+                haptic();
+                router.push(`/bookings/${b.id}/modify`);
+              }}
               cancelling={cancellingId === booking.id}
             />
           ))

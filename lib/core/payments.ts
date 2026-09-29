@@ -6,7 +6,8 @@ import {
   InsufficientCreditError,
   topUpCustomerCreditTx,
 } from "@/lib/core/customers";
-import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
+import { notifyBookingConfirmed, notifyBookingModified } from "@/lib/core/booking-notice";
+import { applyModificationTx } from "@/lib/core/booking-modifications";
 import {
   checkTransaction,
   createTransaction,
@@ -75,7 +76,7 @@ export type TopupInput = z.infer<typeof topupInputSchema>;
  * conditional update in `settlePayment` into a claim rather than an overwrite.
  */
 export function claimableStatesFor(purpose: string): string[] {
-  return purpose === "topup" || purpose === "booking"
+  return purpose === "topup" || purpose === "booking" || purpose === "modification"
     ? ["pending", "expired"]
     : ["pending"];
 }
@@ -369,6 +370,115 @@ export async function createBookingPayment(
   }
 }
 
+/**
+ * Opens an ABA checkout for the part of a booking modification that credit
+ * doesn't cover (2026-09-26). Mirrors createBookingPayment, with purpose
+ * "modification": settlePayment applies the change once it is paid, or
+ * credits the amount if the change can no longer be made. `record` writes the
+ * pending modification against the new payment before ABA is called, so a
+ * settled payment always finds the change it paid for.
+ */
+export async function createModificationPayment(input: {
+  bookingId: bigint;
+  customerId: bigint;
+  courtTotal: number;
+  discountTotal: number;
+  amount: number;
+  paymentOption: BookingPaymentInput["paymentOption"];
+  record: (paymentId: bigint) => Promise<unknown>;
+}) {
+  const khqr = await prisma.paymentMethod.findUnique({ where: { code: "khqr" } });
+  if (!khqr) {
+    console.error("[payway] KHQR payment method is not configured", {
+      customerId: input.customerId.toString(),
+    });
+    throw new PaymentError("This payment method is currently unavailable. Please try again later.", 500);
+  }
+
+  const { amount } = input;
+  const tranId = generateTranId();
+  const expiresAt = new Date(Date.now() + BOOKING_PAYMENT_LIFETIME_MINUTES * 60_000);
+
+  const payment = await prisma.payment.create({
+    data: {
+      customerId: input.customerId,
+      bookingId: input.bookingId,
+      paymentMethodId: khqr.id,
+      creditPackageId: null,
+      creditsGranted: null,
+      purpose: "modification",
+      courtTotal: input.courtTotal,
+      discountTotal: input.discountTotal,
+      amount,
+      abaPaymentMethod: input.paymentOption,
+      tranId,
+      expiresAt,
+      status: "pending",
+    },
+  });
+
+  try {
+    await input.record(payment.id);
+  } catch (e) {
+    await prisma.payment.updateMany({
+      where: { id: payment.id, status: "pending" },
+      data: { status: "failed" },
+    });
+    throw e;
+  }
+
+  const appUrl = process.env.ABA_PAYWAY_CONTINUE_SUCCESS_URL ?? "";
+
+  try {
+    // Back to the Modify screen, which resumes polling this tranId and shows
+    // whether the change was applied or credited.
+    const returnUrl = `${appUrl.replace(/\/+$/, "")}/bookings/${input.bookingId}/modify?tranId=${tranId}`;
+    const result = await createTransaction({
+      tranId,
+      amount,
+      paymentOption: input.paymentOption,
+      continueSuccessUrl: returnUrl,
+      cancelUrl: `${returnUrl}&cancelled=1`,
+      lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES,
+    });
+
+    const handoff = {
+      ...(result.abapayDeeplink ? { abaDeeplink: result.abapayDeeplink } : {}),
+      ...(result.checkoutQrUrl ? { abaCheckoutUrl: result.checkoutQrUrl } : {}),
+    };
+    if (Object.keys(handoff).length > 0) {
+      await prisma.payment
+        .update({ where: { id: payment.id }, data: handoff })
+        .catch((e) => {
+          console.error("[payway] could not store the ABA hand-off URLs", { tranId, error: e });
+        });
+    }
+
+    return {
+      tranId,
+      amount,
+      expiresAt,
+      qrString: result.qrString,
+      checkoutQrUrl: result.checkoutQrUrl,
+      abapayDeeplink: result.abapayDeeplink,
+    };
+  } catch (e) {
+    // Same failure classification as createBookingPayment.
+    const isDefinitiveRejection = e instanceof PaywayError && e.definitive;
+    if (isDefinitiveRejection) {
+      await prisma.payment.updateMany({
+        where: { id: payment.id, status: "pending" },
+        data: { status: "failed" },
+      });
+    }
+    console.error("[payway] createModificationPayment failed", {
+      tranId,
+      error: e instanceof Error ? e.message : e,
+    });
+    throw new PaymentError("Could not reach the payment gateway. Please try again.", 502);
+  }
+}
+
 export type SettleReason =
   | "settled" | "not-found" | "already-settled"
   | "amount-mismatch" | "not-approved";
@@ -384,7 +494,7 @@ export type SettleReason =
  * `null` means "not settled" (or not applicable — an early exit before either
  * branch runs).
  */
-export type SettledAs = "booking" | "credit" | "topup" | null;
+export type SettledAs = "booking" | "credit" | "topup" | "modification" | null;
 
 /**
  * The exact `CreditHistoryLog.action` each credited-instead-of-booked branch
@@ -396,6 +506,7 @@ export type SettledAs = "booking" | "credit" | "topup" | null;
 export const CREDITED_ACTION_HOLD_EXPIRED = "Booking payment credited — hold expired";
 export const CREDITED_ACTION_BALANCE_SPENT =
   "Booking payment credited — credit balance spent elsewhere";
+export const CREDITED_ACTION_MODIFICATION = "Booking change payment credited — change unavailable";
 
 /**
  * WHY a booking payment ended up as credit rather than as a court. A second
@@ -416,7 +527,7 @@ export const CREDITED_ACTION_BALANCE_SPENT =
  *    this module does not recognise. Never guess a cause: the screen falls back
  *    to copy that asserts none.
  */
-export type CreditedReason = "hold-expired" | "balance-spent" | null;
+export type CreditedReason = "hold-expired" | "balance-spent" | "change-unavailable" | null;
 
 /** Maps a credit-ledger row's action back to the branch that wrote it.
  *  Anything unrecognised is `null` — an unknown cause, not a guessed one. */
@@ -447,6 +558,12 @@ async function resolveSettledAs(
 ): Promise<{ settledAs: SettledAs; creditedReason: CreditedReason }> {
   if (payment.status !== "confirmed") return { settledAs: null, creditedReason: null };
   if (payment.purpose === "topup") return { settledAs: "topup", creditedReason: null };
+  if (payment.purpose === "modification") {
+    const mod = await db.bookingModification.findUnique({ where: { paymentId: payment.id } });
+    return mod?.status === "applied"
+      ? { settledAs: "modification", creditedReason: null }
+      : { settledAs: "credit", creditedReason: "change-unavailable" };
+  }
   if (payment.purpose !== "booking") return { settledAs: null, creditedReason: null };
   const creditedEntry = await db.creditHistoryLog.findFirst({ where: { paymentId: payment.id } });
   // That same row is also the only durable record of WHICH credit branch ran
@@ -576,8 +693,8 @@ export async function settlePayment(tranId: string) {
   const attributesField =
     detail == null ? {} : { attributes: detail as Prisma.InputJsonValue };
 
-  const result = await prisma.$transaction(async (tx) => {
-    const claimed = await tx.payment.updateMany({
+  const claim = (tx: Prisma.TransactionClient) =>
+    tx.payment.updateMany({
       where: { id: payment.id, status: { in: claimable } },
       data: {
         status: "confirmed",
@@ -587,172 +704,237 @@ export async function settlePayment(tranId: string) {
       },
     });
 
-    // The loser of a webhook/poll race lands here, having written nothing.
-    // What actually holds the row now can be anything — another caller's
-    // confirm, a decline that landed in between, whatever — so it's re-read
-    // rather than assumed, and reported instead of a hardcoded "confirmed".
-    if (claimed.count === 0) {
-      const current = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
-      return {
-        settled: false,
-        reason: "already-settled" as SettleReason,
-        status: current.status,
-        ...(await resolveSettledAs(tx, current)),
-      };
-    }
+  // The loser of a webhook/poll race lands here, having written nothing.
+  // What actually holds the row now can be anything — another caller's
+  // confirm, a decline that landed in between, whatever — so it's re-read
+  // rather than assumed, and reported instead of a hardcoded "confirmed".
+  const lostClaim = async (tx: Prisma.TransactionClient) => {
+    const current = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    return {
+      settled: false,
+      reason: "already-settled" as SettleReason,
+      status: current.status,
+      ...(await resolveSettledAs(tx, current)),
+    };
+  };
 
-    if (payment.purpose === "topup") {
-      await topUpCustomerCreditTx(tx, payment.customerId, creditsGranted as number, {
-        action: "Top-up via ABA",
-        paymentId: payment.id,
-      });
-      return {
-        settled: true,
-        reason: "settled" as SettleReason,
-        status: "confirmed",
-        settledAs: "topup" as SettledAs,
-        creditedReason: null as CreditedReason,
-      };
-    }
-
-    if (payment.purpose === "booking") {
-      // Claimed, not checked-then-written, for the same TOCTOU reason as the
-      // payment claim above: a read of booking.status === "pending" followed
-      // by a write would race expireStaleBookingHolds. The claim's own
-      // result decides the branch — and, per C2, is also what settledAs is
-      // set from directly here, never inferred from state re-read later.
-      const claimedBooking = payment.bookingId
-        ? await tx.booking.updateMany({
-            where: { id: payment.bookingId, status: "pending" },
-            data: { status: "confirmed", holdExpiresAt: null },
-          })
-        : { count: 0 };
-
-      if (claimedBooking.count > 0) {
-        // The hold was still valid. A plain ABA payment creates a payments
-        // row and does not touch the credit ledger (ARCHITECTURE.md line
-        // 102) — that booking has no pending allocations below and this
-        // whole block is a no-op for it. A SPLIT booking (Task 4) has one
-        // more half to settle: the credit it promised at creation but never
-        // spent.
-        const allocations = await tx.bookingPaymentAllocation.findMany({
-          where: { bookingId: payment.bookingId!, status: "pending" },
-          include: { paymentMethod: true },
-        });
-        const creditAllocation = allocations.find((a) => a.paymentMethod.code === "credits");
-
-        if (creditAllocation) {
-          try {
-            await debitCustomerCreditTx(tx, payment.customerId, Number(creditAllocation.amount), {
-              action: "Booking payment — credit portion",
-              bookingId: payment.bookingId!,
-            });
-          } catch (err) {
-            // Only the balance guard losing is a business outcome we want to
-            // absorb here. Anything else — findUniqueOrThrow hitting a
-            // Prisma P2025, the ledger insert failing validation, etc. — is
-            // a real failure that happens AFTER the balance's decrement has
-            // already applied within this still-open transaction, and does
-            // NOT poison the transaction by itself. Swallowing it here would
-            // let the transaction commit with the balance already
-            // decremented, no ledger row for that decrement, and this
-            // catch's own credit-back on top — silent ledger drift on the
-            // money path. So only `InsufficientCreditError` (matched by
-            // type, never by message string — a reword of the text must not
-            // silently reopen this) is absorbed; everything else is
-            // rethrown so the transaction rolls back and the payment stays
-            // claimable for the next poll.
-            if (!(err instanceof InsufficientCreditError)) throw err;
-
-            // The balance is gone — spent by another split booking that
-            // settled first. Confirming would hand the customer a court for
-            // less than it cost, so the claim above is undone instead and
-            // the bank money becomes credit. Letting this propagate would
-            // roll back the whole transaction — including the payment claim
-            // at the top of it — leaving the payment claimable forever,
-            // which is worse than either outcome.
-            //
-            // The claim above was deliberately conditional
-            // (`where: { status: "pending" }`) to dodge a TOCTOU race with
-            // expireStaleBookingHolds reading stale state before writing.
-            // That race isn't a risk here: we already hold this exact row's
-            // lock from that very update, inside this same still-open
-            // transaction, so nothing else can have touched it since. The
-            // `status: "confirmed"` guard below is kept anyway, purely as a
-            // self-check that this can only ever undo the write just made —
-            // never an unconditional overwrite of whatever happens to be
-            // sitting at this id.
-            //
-            // Reverting with a bare `status: "pending"` would leave
-            // `holdExpiresAt` at the `null` the claim above just wrote,
-            // which expireStaleBookingHolds's sweep can never match
-            // (`holdExpiresAt: { lt: now }`) — this booking would sit
-            // "pending" forever, its BookingSlot rows blocking the court
-            // with no path left to release them. Setting holdExpiresAt into
-            // the past instead makes it look exactly like any other lapsed
-            // hold, so the very next opportunistic sweep releases the slots
-            // and the coupon redemption the normal way.
-            await tx.booking.updateMany({
-              where: { id: payment.bookingId!, status: "confirmed" },
-              data: { status: "pending", holdExpiresAt: new Date() },
-            });
-            await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
-              action: CREDITED_ACTION_BALANCE_SPENT,
-              paymentId: payment.id,
-            });
-            return {
-              settled: true,
-              reason: "settled" as SettleReason,
-              status: "confirmed",
-              settledAs: "credit" as SettledAs,
-              // NOT "hold-expired": the hold was still valid right up to this
-              // line — this branch is what released it. And the customer's
-              // credits were never taken, which the screen says out loud.
-              creditedReason: "balance-spent" as CreditedReason,
-            };
-          }
-
-          await tx.bookingPaymentAllocation.updateMany({
-            where: { bookingId: payment.bookingId!, status: "pending" },
-            data: { status: "confirmed" },
-          });
-        }
-
-        return {
-          settled: true,
-          reason: "settled" as SettleReason,
-          status: "confirmed",
-          settledAs: "booking" as SettledAs,
-          creditedReason: null as CreditedReason,
-        };
-      }
-
-      // The hold lapsed (or the booking was cancelled/never existed) and
-      // the court is gone by the time ABA approved this payment. This
-      // venue always refunds as credit, never back to the original
-      // method, so no ABA refund API is ever needed — the booking is left
-      // as it is and the customer is credited for what they paid.
-      await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
-        action: CREDITED_ACTION_HOLD_EXPIRED,
-        paymentId: payment.id,
-      });
-      return {
-        settled: true,
-        reason: "settled" as SettleReason,
-        status: "confirmed",
-        settledAs: "credit" as SettledAs,
-        creditedReason: "hold-expired" as CreditedReason,
-      };
-    }
-
+  // A booking change that can no longer be made (slot taken, booking
+  // cancelled or changed meanwhile, 2 h window passed): the booking is left
+  // as it was and what the customer paid ABA becomes credit — the same
+  // refund-as-credit rule as a lapsed booking hold.
+  const creditModification = async (tx: Prisma.TransactionClient, why: string) => {
+    await tx.bookingModification.updateMany({
+      where: { paymentId: payment.id, status: "pending" },
+      data: { status: "credited", reason: why },
+    });
+    await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+      action: CREDITED_ACTION_MODIFICATION,
+      paymentId: payment.id,
+    });
     return {
       settled: true,
       reason: "settled" as SettleReason,
       status: "confirmed",
-      settledAs: null as SettledAs,
-      creditedReason: null as CreditedReason,
+      settledAs: "credit" as SettledAs,
+      creditedReason: "change-unavailable" as CreditedReason,
     };
-  });
+  };
+
+  let result;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      const claimed = await claim(tx);
+      if (claimed.count === 0) return lostClaim(tx);
+
+      if (payment.purpose === "modification") {
+        const mod = await tx.bookingModification.findUnique({ where: { paymentId: payment.id } });
+        if (!mod || mod.status !== "pending") {
+          return creditModification(tx, "This change was no longer waiting for payment.");
+        }
+        const applied = await applyModificationTx(tx, mod, { debitCredit: true, now: new Date() });
+        if (!applied.ok) return creditModification(tx, applied.reason);
+        return {
+          settled: true,
+          reason: "settled" as SettleReason,
+          status: "confirmed",
+          settledAs: "modification" as SettledAs,
+          creditedReason: null as CreditedReason,
+        };
+      }
+
+      if (payment.purpose === "topup") {
+        await topUpCustomerCreditTx(tx, payment.customerId, creditsGranted as number, {
+          action: "Top-up via ABA",
+          paymentId: payment.id,
+        });
+        return {
+          settled: true,
+          reason: "settled" as SettleReason,
+          status: "confirmed",
+          settledAs: "topup" as SettledAs,
+          creditedReason: null as CreditedReason,
+        };
+      }
+
+      if (payment.purpose === "booking") {
+        // Claimed, not checked-then-written, for the same TOCTOU reason as the
+        // payment claim above: a read of booking.status === "pending" followed
+        // by a write would race expireStaleBookingHolds. The claim's own
+        // result decides the branch — and, per C2, is also what settledAs is
+        // set from directly here, never inferred from state re-read later.
+        const claimedBooking = payment.bookingId
+          ? await tx.booking.updateMany({
+              where: { id: payment.bookingId, status: "pending" },
+              data: { status: "confirmed", holdExpiresAt: null },
+            })
+          : { count: 0 };
+
+        if (claimedBooking.count > 0) {
+          // The hold was still valid. A plain ABA payment creates a payments
+          // row and does not touch the credit ledger (ARCHITECTURE.md line
+          // 102) — that booking has no pending allocations below and this
+          // whole block is a no-op for it. A SPLIT booking (Task 4) has one
+          // more half to settle: the credit it promised at creation but never
+          // spent.
+          const allocations = await tx.bookingPaymentAllocation.findMany({
+            where: { bookingId: payment.bookingId!, status: "pending" },
+            include: { paymentMethod: true },
+          });
+          const creditAllocation = allocations.find((a) => a.paymentMethod.code === "credits");
+
+          if (creditAllocation) {
+            try {
+              await debitCustomerCreditTx(tx, payment.customerId, Number(creditAllocation.amount), {
+                action: "Booking payment — credit portion",
+                bookingId: payment.bookingId!,
+              });
+            } catch (err) {
+              // Only the balance guard losing is a business outcome we want to
+              // absorb here. Anything else — findUniqueOrThrow hitting a
+              // Prisma P2025, the ledger insert failing validation, etc. — is
+              // a real failure that happens AFTER the balance's decrement has
+              // already applied within this still-open transaction, and does
+              // NOT poison the transaction by itself. Swallowing it here would
+              // let the transaction commit with the balance already
+              // decremented, no ledger row for that decrement, and this
+              // catch's own credit-back on top — silent ledger drift on the
+              // money path. So only `InsufficientCreditError` (matched by
+              // type, never by message string — a reword of the text must not
+              // silently reopen this) is absorbed; everything else is
+              // rethrown so the transaction rolls back and the payment stays
+              // claimable for the next poll.
+              if (!(err instanceof InsufficientCreditError)) throw err;
+
+              // The balance is gone — spent by another split booking that
+              // settled first. Confirming would hand the customer a court for
+              // less than it cost, so the claim above is undone instead and
+              // the bank money becomes credit. Letting this propagate would
+              // roll back the whole transaction — including the payment claim
+              // at the top of it — leaving the payment claimable forever,
+              // which is worse than either outcome.
+              //
+              // The claim above was deliberately conditional
+              // (`where: { status: "pending" }`) to dodge a TOCTOU race with
+              // expireStaleBookingHolds reading stale state before writing.
+              // That race isn't a risk here: we already hold this exact row's
+              // lock from that very update, inside this same still-open
+              // transaction, so nothing else can have touched it since. The
+              // `status: "confirmed"` guard below is kept anyway, purely as a
+              // self-check that this can only ever undo the write just made —
+              // never an unconditional overwrite of whatever happens to be
+              // sitting at this id.
+              //
+              // Reverting with a bare `status: "pending"` would leave
+              // `holdExpiresAt` at the `null` the claim above just wrote,
+              // which expireStaleBookingHolds's sweep can never match
+              // (`holdExpiresAt: { lt: now }`) — this booking would sit
+              // "pending" forever, its BookingSlot rows blocking the court
+              // with no path left to release them. Setting holdExpiresAt into
+              // the past instead makes it look exactly like any other lapsed
+              // hold, so the very next opportunistic sweep releases the slots
+              // and the coupon redemption the normal way.
+              await tx.booking.updateMany({
+                where: { id: payment.bookingId!, status: "confirmed" },
+                data: { status: "pending", holdExpiresAt: new Date() },
+              });
+              await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+                action: CREDITED_ACTION_BALANCE_SPENT,
+                paymentId: payment.id,
+              });
+              return {
+                settled: true,
+                reason: "settled" as SettleReason,
+                status: "confirmed",
+                settledAs: "credit" as SettledAs,
+                // NOT "hold-expired": the hold was still valid right up to this
+                // line — this branch is what released it. And the customer's
+                // credits were never taken, which the screen says out loud.
+                creditedReason: "balance-spent" as CreditedReason,
+              };
+            }
+
+            await tx.bookingPaymentAllocation.updateMany({
+              where: { bookingId: payment.bookingId!, status: "pending" },
+              data: { status: "confirmed" },
+            });
+          }
+
+          return {
+            settled: true,
+            reason: "settled" as SettleReason,
+            status: "confirmed",
+            settledAs: "booking" as SettledAs,
+            creditedReason: null as CreditedReason,
+          };
+        }
+
+        // The hold lapsed (or the booking was cancelled/never existed) and
+        // the court is gone by the time ABA approved this payment. This
+        // venue always refunds as credit, never back to the original
+        // method, so no ABA refund API is ever needed — the booking is left
+        // as it is and the customer is credited for what they paid.
+        await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+          action: CREDITED_ACTION_HOLD_EXPIRED,
+          paymentId: payment.id,
+        });
+        return {
+          settled: true,
+          reason: "settled" as SettleReason,
+          status: "confirmed",
+          settledAs: "credit" as SettledAs,
+          creditedReason: "hold-expired" as CreditedReason,
+        };
+      }
+
+      return {
+        settled: true,
+        reason: "settled" as SettleReason,
+        status: "confirmed",
+        settledAs: null as SettledAs,
+        creditedReason: null as CreditedReason,
+      };
+    });
+  } catch (e) {
+    // Applying a change can fail at the write itself — the new slot taken
+    // between the check and the insert (unique index, P2002), or the credit
+    // part spent by another payment. Either aborts the whole transaction,
+    // payment claim included, so the credit fallback runs in a fresh one.
+    const changeUnavailable =
+      payment.purpose === "modification" &&
+      (e instanceof InsufficientCreditError ||
+        (typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002"));
+    if (!changeUnavailable) throw e;
+    result = await prisma.$transaction(async (tx) => {
+      const claimed = await claim(tx);
+      if (claimed.count === 0) return lostClaim(tx);
+      return creditModification(
+        tx,
+        e instanceof InsufficientCreditError
+          ? "The credit for this change was spent elsewhere."
+          : "That time isn't available any more.",
+      );
+    });
+  }
 
   // The Telegram confirmation, after the commit and only from the call that
   // won the claim and confirmed a booking (`settled`) — the poll and the ABA
@@ -761,6 +943,9 @@ export async function settlePayment(tranId: string) {
   // unaffected by Telegram.
   if (result.settled && result.settledAs === "booking" && payment.bookingId) {
     await notifyBookingConfirmed(payment.bookingId);
+  }
+  if (result.settled && result.settledAs === "modification") {
+    await notifyBookingModified({ paymentId: payment.id });
   }
   return result;
 }
@@ -854,6 +1039,28 @@ export function listOpenBookingPaymentForCustomer(customerId: bigint) {
     where: {
       customerId,
       purpose: "booking",
+      status: "pending",
+      expiresAt: { gt: new Date() },
+      createdAt: { gte: new Date(Date.now() - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    include: { booking: { select: { id: true, no: true } } },
+  });
+}
+
+/**
+ * The modify screen's resume hook (2026-09-29): the customer's open ABA
+ * checkout for a booking change, the `purpose: "modification"` counterpart of
+ * `listOpenBookingPaymentForCustomer` — same payable-only and age rules, for
+ * the same reasons. Without it a customer who left the confirming screen
+ * could neither get back to the checkout nor start another change: a request
+ * whose payment is still open blocks a new one (`prepareModification`).
+ */
+export function listOpenModificationPaymentForCustomer(customerId: bigint) {
+  return prisma.payment.findFirst({
+    where: {
+      customerId,
+      purpose: "modification",
       status: "pending",
       expiresAt: { gt: new Date() },
       createdAt: { gte: new Date(Date.now() - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000) },

@@ -123,7 +123,7 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
 });
 
 const { notifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn() }));
-vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: vi.fn() }));
 
 const {
   amountsAgree,
@@ -132,6 +132,7 @@ const {
   createTopupPayment,
   expireStaleBookingHolds,
   listOpenBookingPaymentForCustomer,
+  listOpenModificationPaymentForCustomer,
   listOpenTopupForCustomer,
   RESUMABLE_TOPUP_GRACE_MS,
   settlePayment,
@@ -1277,6 +1278,29 @@ describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
       where: { status: "pending", holdExpiresAt: { lt: expect.any(Date) } },
       select: { id: true },
     });
+  });
+});
+
+describe("listOpenModificationPaymentForCustomer", () => {
+  beforeEach(resetMocks);
+
+  it("offers only this customer's still-payable, recent change payment", async () => {
+    paymentDb.findFirst.mockResolvedValue(null);
+
+    await listOpenModificationPaymentForCustomer(BigInt(7));
+
+    expect(paymentDb.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          customerId: BigInt(7),
+          purpose: "modification",
+          status: "pending",
+          expiresAt: { gt: expect.any(Date) },
+          createdAt: { gte: expect.any(Date) },
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
   });
 });
 

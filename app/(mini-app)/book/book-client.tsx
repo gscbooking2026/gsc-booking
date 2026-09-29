@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { Check, ChevronLeft, Coins, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
+import { TimeLeft, useTimeLeft } from "../_components/time-left";
+import { SummaryRow } from "../_components/summary-row";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
 import {
@@ -15,7 +17,8 @@ import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
 import { customerFetcher, customerPost } from "../_lib/api";
 import {
-  hasExhaustedExpiredGrace,
+  POLL_INTERVAL_MS,
+  isCheckoutClosed,
   isDefinitivePollFailure,
 } from "../_lib/payment-poll";
 import { formatCurrency } from "@/lib/format";
@@ -50,16 +53,14 @@ type Step =
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
-/** Same cadence as topup-sheet.tsx's poll, for the same reason: the webhook
- *  (app/api/payments/aba/callback) is the primary settlement path, this is
- *  the one that works while the customer is still looking at the screen and
- *  the only one that works against local PayWay sandboxes that can't reach
- *  localhost. */
-export const POLL_INTERVAL_MS = 1000;
-
-// The expired-payment grace window lives in _lib/payment-poll.ts, shared
-// with the top-up confirming card; re-exported so its tests stay here.
-export { EXPIRED_GRACE_MS, hasExhaustedExpiredGrace } from "../_lib/payment-poll";
+// The poll pace and the expired-payment grace window live in
+// _lib/payment-poll.ts, shared with the modify flow and the top-up confirming
+// card; re-exported so their tests stay here.
+export {
+  EXPIRED_GRACE_MS,
+  POLL_INTERVAL_MS,
+  hasExhaustedExpiredGrace,
+} from "../_lib/payment-poll";
 
 /** An ABA booking-payment checkout in flight — the booking counterpart of
  *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
@@ -227,62 +228,6 @@ function nowHHMM(): string {
   return `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
 }
 
-/** A label/amount line of a summary card. `hint` rides inline after the
- *  amount — for the consequence of a figure rather than the figure itself
- *  ("$5.00 left" after a credits deduction). Same line, so the row keeps its
- *  rhythm, but set in the regular weight and the secondary colour so the two
- *  numbers don't read as equally important.
- *
- *  The hint is `text-secondary`, NOT `text-tertiary` (#8A8598): tertiary
- *  measures 3.57:1 on white, under the 4.5:1 WCAG AA floor for text this
- *  size, and this hint is a figure about the customer's own money — not
- *  decoration. Weight and colour already separate it from the bold amount
- *  without taking it below legibility.
- *
- *  `tabular-nums` on the amount column so the digits are fixed-width: a
- *  right-aligned stack of prices only reads as a column you can add up if
- *  the decimal points line up, and Inter's proportional figures don't.
- *
- *  `struck` renders the amount with a line through it, for a figure that has
- *  been taken off rather than added on. The rule it must not break: a line
- *  through text is pure styling, and no screen reader announces it — so the
- *  struck figure is hidden from assistive tech and a spoken "minus $15.00"
- *  is emitted in its place. Sighted readers get the line, everyone else gets
- *  the word, and neither is left to infer a deduction from a visual effect
- *  alone. */
-function SummaryRow({
-  label,
-  value,
-  hint,
-  struck,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  struck?: boolean;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 text-[13px]">
-      <span className="text-[#6B685F]">{label}</span>
-      <span className="text-right font-bold text-[#16151F] tabular-nums">
-        {struck ? (
-          <>
-            <span aria-hidden="true" className="line-through decoration-1">
-              {value}
-            </span>
-            <span className="sr-only">minus {value}</span>
-          </>
-        ) : (
-          value
-        )}
-        {hint ? (
-          <span className="ml-1.5 font-normal text-[#6B685F]">{hint}</span>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-
 /**
  * The booking wizard, in the 3-step structure docs/DESIGN.md's Customer
  * Design System locks in: Book a Court → Duration & Courts → Payment Method,
@@ -363,11 +308,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     // below carries it straight through instead of guessing.
     creditApplied: number;
   } | null>(null);
-  // Set when a poll reads `expired` back — see `isTerminalBookingPaymentStatus`.
-  // A reason to keep polling more calmly, and (past `EXPIRED_GRACE_MS`) to
-  // resolve the screen, but never a reason to call the payment failed.
-  const [stillConfirming, setStillConfirming] = useState(false);
-  // Captured when the grace window runs out, because the screen it drives
+  // Captured when the checkout closes, because the screen it drives
   // outlives `bookingCheckout` — which is cleared at the same moment — and
   // still has to show the customer their reference.
   const [unconfirmedInfo, setUnconfirmedInfo] = useState<{
@@ -533,6 +474,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
     return () => clearTimeout(timer);
   }, [resumablePayment?.expiresAtMs]);
+  // The offer's countdown (2026-09-29) — same clock as the confirming screen.
+  const offerTimeLeft = useTimeLeft(resumablePayment?.expiresAtMs);
 
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
@@ -540,10 +483,24 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // same guarantee topup-sheet.tsx's poll makes for its sheet's `open` flag.
   useEffect(() => {
     if (!bookingCheckout) return;
-    // When a poll first read `expired`. Scoped to the effect closure rather
-    // than to state, so a new checkout starts the window over for free and a
-    // re-render never resets it mid-wait.
-    let expiredAt: number | null = null;
+    // Resolves to "couldn't confirm" the moment the checkout closes — when
+    // the countdown hits 0:00 or a poll reads `expired`, no extra wait
+    // (user, 2026-09-29). A payment landing later still becomes credit.
+    const resolveUnconfirmed = () => {
+      clearInterval(timer);
+      setUnconfirmedInfo({
+        bookingNo: bookingCheckout.bookingNo,
+        tranId: bookingCheckout.tranId,
+        amount: bookingCheckout.amount,
+      });
+      setStep("unconfirmed");
+      setBookingCheckout(null);
+      setResumablePayment(null);
+      // The booking is `expired` and its slots are gone; a late settlement
+      // would land as credit. Both lists are stale either way.
+      globalMutate("/api/customer/bookings");
+      globalMutate("/api/customer/me");
+    };
     const timer = setInterval(async () => {
       try {
         const res = await customerFetcher<{
@@ -586,33 +543,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           }
           setBookingCheckout(null);
           setResumablePayment(null);
-          setStillConfirming(false);
-        } else if (res.status === "expired") {
+        } else if (
+          isCheckoutClosed(res.status, bookingCheckout.expiresAtMs, Date.now())
+        ) {
           // Stays claimable — see isTerminalBookingPaymentStatus — so this is
-          // never a failure and never says so. But the hold has lapsed by now
-          // (expireStaleBookingHolds deleted the booking's slots), so the wait
-          // is bounded: one grace window to catch a payment settling just
-          // after the cutoff, then resolve rather than spin forever.
-          expiredAt ??= Date.now();
-          if (hasExhaustedExpiredGrace(expiredAt, Date.now())) {
-            clearInterval(timer);
-            setUnconfirmedInfo({
-              bookingNo: bookingCheckout.bookingNo,
-              tranId: bookingCheckout.tranId,
-              amount: bookingCheckout.amount,
-            });
-            setStep("unconfirmed");
-            setBookingCheckout(null);
-            setResumablePayment(null);
-            setStillConfirming(false);
-            // The booking is `expired` and its slots are gone; a late
-            // settlement would have landed as credit. Both lists are stale
-            // either way.
-            globalMutate("/api/customer/bookings");
-            globalMutate("/api/customer/me");
-            return;
-          }
-          setStillConfirming(true);
+          // never a failure and never says so.
+          resolveUnconfirmed();
         }
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
@@ -626,12 +562,14 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           setError(e.message);
           setBookingCheckout(null);
           setResumablePayment(null);
-          setStillConfirming(false);
           return;
         }
         // A 503 (PayWay itself blipped), any other non-500 status, or a
         // dropped poll (no response at all) — none of these is a failed
-        // payment. Keep polling.
+        // payment. Keep polling — unless the checkout has closed meanwhile.
+        if (isCheckoutClosed(null, bookingCheckout.expiresAtMs, Date.now())) {
+          resolveUnconfirmed();
+        }
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
@@ -979,7 +917,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     });
     setResumablePayment(null);
     setStep("payment");
-    setStillConfirming(false);
   }
 
   /** C3: the confirming screen's exit — returns to the wizard without
@@ -1000,7 +937,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       expiresAtMs: bookingCheckout.expiresAtMs,
     });
     setBookingCheckout(null);
-    setStillConfirming(false);
   }
 
   async function confirmBooking() {
@@ -1008,9 +944,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     if (!selection || !selectedCourt) return;
     setSubmitting(true);
     setError(null);
-    // A fresh booking attempt supersedes any dangling resume offer from an
-    // earlier, different payment — the confirming screen below is about to
-    // show the new one instead.
+    // The button is disabled while an offer is showing, so this only clears
+    // one that appeared mid-submit (the resume lookup landing late).
     setResumablePayment(null);
     try {
       // The server owns the numbers: it applies the promo, then the
@@ -1043,7 +978,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           discount: res.breakdown.discount,
           expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
-        setStillConfirming(false);
         // ABA's checkout popup, right here in the Mini App — a modal on
         // Telegram Desktop/Web, ABA's bottom sheet on phones. Not a Telegram
         // call, so running after the `await` is fine. The poll above keeps
@@ -1088,7 +1022,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setCourtId(null);
     setBookingCheckout(null);
     setResumablePayment(null);
-    setStillConfirming(false);
     setReceipt(null);
     setCreditedInfo(null);
     setUnconfirmedInfo(null);
@@ -1256,8 +1189,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
   }
 
-  // The payment expired and the grace window ran out — see
-  // `hasExhaustedExpiredGrace`. Deliberately NOT an error screen: nothing here
+  // The checkout closed (countdown at 0:00, or a poll read `expired`) — see
+  // `isCheckoutClosed`. Deliberately NOT an error screen: nothing here
   // claims the payment failed, because it may still be settled by the
   // push-back webhook, in which case it arrives as credit (the booking's slots
   // are already gone, so it can no longer arrive as a court). What this screen
@@ -1379,13 +1312,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         </h1>
         <p className="mt-2 text-[13px] text-[#6B685F]">
           {isAbaFlow ? (
-            stillConfirming ? (
-              <>
-                This is taking longer than usual — we&apos;re still confirming
-                with the bank. No need to do anything; this screen updates by
-                itself.
-              </>
-            ) : bookingCheckout ? (
+            bookingCheckout ? (
               bookingCheckout.creditApplied > 0 ? (
                 <>
                   {abaPopup.inApp && !abaPopup.phone
@@ -1417,8 +1344,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         </p>
 
 
+        <TimeLeft expiresAtMs={bookingCheckout?.expiresAtMs} />
         {bookingCheckout ? (
-          <p className="mt-4 font-mono text-[11px] text-[#8A8598]">
+          <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
             Ref: {bookingCheckout.tranId}
           </p>
         ) : null}
@@ -1482,6 +1410,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <p className="truncate text-[11.5px] text-[#6B685F]">
               Booking {resumablePayment.bookingNo} ·{" "}
               {formatCurrency(resumablePayment.amount)}
+              {offerTimeLeft ? ` · ${offerTimeLeft}` : ""}
             </p>
           </div>
           <button
@@ -1958,7 +1887,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               // `confirmBooking` returns silently in that state. The button
               // looked live, did nothing, and said nothing. The banner above
               // says what happened.
-              disabled={submitting || !selectedCourt}
+              //
+              // Also off while a booking payment is still open ("Payment in
+              // progress" above, 2026-09-29): finish or let it close first —
+              // "Continue" on that banner is the way on — rather than opening
+              // a second checkout alongside it.
+              disabled={submitting || !selectedCourt || !!resumablePayment}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white tabular-nums disabled:opacity-50"
             >
               {/* The figure, not just the verb. A bare "Pay" asks the customer

@@ -51,7 +51,7 @@ const {
   };
   const txCustomer = { findUniqueOrThrow: vi.fn() };
   const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
-  const txPayment = { findFirst: vi.fn() };
+  const txPayment = { findFirst: vi.fn(), findMany: vi.fn() };
   const txBookingSlot = { deleteMany: vi.fn() };
   const txCreditHistoryLog = { findFirst: vi.fn(), findMany: vi.fn() };
   const txPaymentMethod = { findUniqueOrThrow: vi.fn() };
@@ -242,6 +242,7 @@ function resetMocks() {
   txBookingSlot.deleteMany.mockResolvedValue({ count: 0 });
   txCouponRedemption.updateMany.mockResolvedValue({ count: 0 });
   txPayment.findFirst.mockResolvedValue(null);
+  txPayment.findMany.mockResolvedValue([]);
   txCreditHistoryLog.findFirst.mockResolvedValue(null);
   txCreditHistoryLog.findMany.mockResolvedValue([]);
   txBooking.findUniqueOrThrow.mockResolvedValue({
@@ -766,6 +767,36 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
 
     expect(refundMock).toHaveBeenCalledTimes(1);
     expect(result.refunded).toBe(20);
+  });
+
+  // Booking modifications (2026-09-26): the extra paid by ABA for a pricier
+  // change is a second confirmed payment, purpose "modification". Only an
+  // APPLIED change counts — a credited one was already refunded as credit.
+  it("adds the ABA part of an applied pricier change to the refund", async () => {
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -5 }]);
+    txPayment.findFirst.mockResolvedValue({ amount: 24, status: "confirmed", purpose: "booking" });
+    txPayment.findMany.mockResolvedValue([{ amount: 7 }]);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101),
+      customerId: BigInt(7),
+      total: 36,
+      customer: { id: BigInt(7), creditBalance: 0 },
+      court: { branch: {} },
+      bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 36 });
+
+    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(result.refunded).toBe(36);
+    expect(txPayment.findMany).toHaveBeenCalledWith({
+      where: {
+        bookingId: BigInt(101),
+        purpose: "modification",
+        status: "confirmed",
+        modification: { status: "applied" },
+      },
+    });
   });
 
   it("refunds nothing, and never calls refundCustomerCreditTx, when neither source paid anything", async () => {

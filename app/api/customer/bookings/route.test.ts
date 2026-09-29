@@ -12,12 +12,14 @@ const {
   createBookingPaymentMock,
   expireStaleBookingHoldsMock,
   notifyMock,
+  listMock,
 } = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   createCustomerBookingMock: vi.fn(),
   createBookingPaymentMock: vi.fn(),
   expireStaleBookingHoldsMock: vi.fn(),
   notifyMock: vi.fn(),
+  listMock: vi.fn(),
 }));
 
 // lib/core/bookings.ts (transitively, via lib/core/customers.ts and
@@ -32,7 +34,7 @@ vi.mock("@/lib/auth/customer-auth", () => ({
 
 vi.mock("@/lib/core/bookings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/core/bookings")>();
-  return { ...actual, createCustomerBooking: createCustomerBookingMock };
+  return { ...actual, createCustomerBooking: createCustomerBookingMock, listCustomerBookings: listMock };
 });
 
 vi.mock("@/lib/core/payments", async (importOriginal) => {
@@ -46,7 +48,7 @@ vi.mock("@/lib/core/payments", async (importOriginal) => {
 
 vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
 
-const { POST } = await import("./route");
+const { GET, POST } = await import("./route");
 const { BookingError } = await import("@/lib/core/bookings");
 const { PaymentError } = await import("@/lib/core/payments");
 
@@ -502,5 +504,54 @@ describe("POST /api/customer/bookings — Telegram confirmation", () => {
     await post(bookingBody());
 
     expect(notifyMock).not.toHaveBeenCalled();
+  });
+});
+
+/* Booking modifications (2026-09-26): each booking says whether the customer
+ * may change it now, how many changes are used, and why not. */
+describe("GET /api/customer/bookings — modify eligibility", () => {
+  function listed(over: Record<string, unknown> = {}) {
+    return {
+      id: BigInt(101),
+      no: "GSC-1",
+      status: "confirmed",
+      total: 24,
+      peopleCount: 1,
+      createdBy: null,
+      modificationCount: 1,
+      courtId: BigInt(5),
+      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" } },
+      // Far in the future → outside the 2 h window.
+      bookingSlots: [{ slotDate: new Date("2099-01-01T00:00:00.000Z"), hour: new Date("1970-01-01T18:00:00.000Z") }],
+      ...over,
+    };
+  }
+
+  it("marks a changeable booking with its count", async () => {
+    listMock.mockResolvedValue([listed()]);
+
+    const body = await (await GET()).json();
+
+    expect(body.bookings[0]).toMatchObject({
+      modificationCount: 1,
+      canModify: true,
+      modifyReason: null,
+      // What the Modify screen prefills and filters availability on.
+      courtId: "5",
+      branchId: "2",
+      courtTypeId: "8",
+      date: "2099-01-01",
+    });
+  });
+
+  it("gives the reason a booking can't be changed", async () => {
+    listMock.mockResolvedValue([listed({ modificationCount: 2 })]);
+
+    const body = await (await GET()).json();
+
+    expect(body.bookings[0]).toMatchObject({
+      canModify: false,
+      modifyReason: "This booking has already been changed twice.",
+    });
   });
 });

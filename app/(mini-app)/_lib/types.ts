@@ -74,4 +74,14 @@ export type CustomerBooking = {
   startsAt: string | null;
   /** Within the cancellation window (docs/DESIGN.md's "modify/cancel locked" state). */
   locked: boolean;
+  courtId: string;
+  branchId: string;
+  courtTypeId: string;
+  /** The session's venue date, "YYYY-MM-DD" — null for a slotless booking. */
+  date: string | null;
+  /** Customer changes used (max 2) — shown as "Modify (n/2)". */
+  modificationCount: number;
+  canModify: boolean;
+  /** Why the booking can't be changed now; null when it can. */
+  modifyReason: string | null;
 };

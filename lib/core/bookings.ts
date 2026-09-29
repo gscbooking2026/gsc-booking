@@ -53,7 +53,7 @@ const HALF_HOUR_FRACTION = 0.5;
  * unchanged; only the ceiling moves, so a genuinely stuck transaction still
  * gives up rather than holding its slot lock indefinitely.
  */
-const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
+export const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
 
 /** How long a pending ABA booking holds its court before the hold lapses and
  *  its slots are freed for someone else to take — see
@@ -227,7 +227,7 @@ type PricingInput = Pick<
   "date" | "hours" | "pricingMode" | "peopleCount" | "rateTier"
 >;
 
-async function priceBooking(input: PricingInput, court: PricedCourt) {
+export async function priceBooking(input: PricingInput, court: PricedCourt) {
   const date = new Date(`${input.date}T00:00:00.000Z`);
   const pricingMode = input.pricingMode;
   const rateTier = input.rateTier ?? defaultRateTierForDate(date);
@@ -948,9 +948,22 @@ export async function getBooking(id: bigint) {
         include: { paymentMethod: true },
         orderBy: { createdAt: "asc" },
       },
+      // Mini App changes (2026-09-26), newest first — the drawer's history.
+      modifications: { orderBy: { createdAt: "desc" } },
     },
   });
   if (!booking) return null;
+
+  // A modification row keeps only the court id it moved to, no relation.
+  const modCourtIds = [...new Set(map(booking.modifications, (m) => m.courtId))];
+  const modCourts = modCourtIds.length
+    ? await prisma.court.findMany({
+        where: { id: { in: modCourtIds } },
+        select: { id: true, code: true },
+      })
+    : [];
+  // Just the court's code — the branch name made the drawer row wrap.
+  const courtLabel = (id: bigint) => find(modCourts, (c) => c.id === id)?.code ?? null;
 
   const actorIds = [
     ...new Set(
@@ -973,6 +986,10 @@ export async function getBooking(id: bigint) {
     ...booking,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
+    modifications: map(booking.modifications, (m) => ({
+      ...m,
+      courtLabel: courtLabel(m.courtId),
+    })),
   };
 }
 
@@ -1422,10 +1439,25 @@ export async function cancelBooking(
       orderBy: { id: "asc" },
     });
 
+    // A pricier customer change (booking modification) may have taken a
+    // second ABA payment. Only an applied change counts — one that couldn't
+    // be made was already handed back as credit at settlement.
+    const changePayments = await tx.payment.findMany({
+      where: {
+        bookingId: id,
+        purpose: "modification",
+        status: "confirmed",
+        modification: { status: "applied" },
+      },
+    });
+    const bankPaid =
+      (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
+      changePayments.reduce((sum, p) => sum + Number(p.amount), 0);
+
     const refunded = refundAmountForCancellation(
       Number(booking.total),
       creditPayment ? Number(creditPayment.amount) : null,
-      confirmedPayment ? Number(confirmedPayment.amount) : null,
+      bankPaid > 0 ? bankPaid : null,
     );
 
     if (refunded === 0) {

@@ -3,6 +3,7 @@ import { requireCustomer } from "@/lib/auth/customer-auth";
 import { prisma } from "@/lib/prisma";
 import {
   listOpenBookingPaymentForCustomer,
+  listOpenModificationPaymentForCustomer,
   listOpenTopupForCustomer,
 } from "@/lib/core/payments";
 
@@ -33,9 +34,10 @@ export async function GET() {
   if (error) return error;
 
   const customerId = BigInt(session.customerId);
-  const [payment, bookingPayment] = await Promise.all([
+  const [payment, bookingPayment, modificationPayment] = await Promise.all([
     listOpenTopupForCustomer(customerId),
     listOpenBookingPaymentForCustomer(customerId),
+    listOpenModificationPaymentForCustomer(customerId),
   ]);
 
   // Task 8: a resumed booking payment needs to know whether the booking it
@@ -92,6 +94,19 @@ export async function GET() {
           // expiry is not a fabricated one, and the client keeps showing an
           // offer the server already vouched for by returning the row.
           expiresAt: bookingPayment.expiresAt?.toISOString() ?? null,
+        }
+      : null,
+    // A booking change's checkout (2026-09-29) — kept apart from
+    // `bookingPayment` so the new-booking wizard never offers it. The modify
+    // screen shows it only on the booking it belongs to.
+    modificationPayment: modificationPayment
+      ? {
+          tranId: modificationPayment.tranId,
+          amount: Number(modificationPayment.amount),
+          bookingId:
+            modificationPayment.bookingId != null ? modificationPayment.bookingId.toString() : null,
+          bookingNo: modificationPayment.booking?.no ?? null,
+          expiresAt: modificationPayment.expiresAt?.toISOString() ?? null,
         }
       : null,
   });
