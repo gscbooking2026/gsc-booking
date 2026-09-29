@@ -3,9 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, Coins, MapPin } from "lucide-react";
+import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../../../_components/screen-header";
 import { SummaryRow } from "../../../_components/summary-row";
+import { TimeLeft, useTimeLeft } from "../../../_components/time-left";
 import { LoadingSpinner } from "../../../_components/loading-spinner";
 import { ABA_PAYMENT_OPTION } from "../../../_components/aba-checkout";
 import {
@@ -16,7 +17,8 @@ import { useClientToday } from "../../../_lib/use-client-today";
 import { haptic } from "../../../_lib/telegram";
 import { customerFetcher, customerPost } from "../../../_lib/api";
 import {
-  hasExhaustedExpiredGrace,
+  POLL_INTERVAL_MS,
+  isCheckoutClosed,
   isDefinitivePollFailure,
 } from "../../../_lib/payment-poll";
 import {
@@ -52,7 +54,6 @@ import type {
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
-const POLL_INTERVAL_MS = 1000;
 
 type Quote = ModifyQuote & {
   oldTotal: number;
@@ -76,6 +77,18 @@ type ChangeCheckout = {
   tranId: string;
   amount: number;
   details?: ChangeDetails;
+  /** When the checkout closes — carried so `dismissConfirming` can rebuild
+   *  the resume offer with an expiry (as book-client). Null when unknown
+   *  (back from ABA's return URL). */
+  expiresAtMs?: number | null;
+};
+
+/** An open change payment found on mount (or left via the back control) —
+ *  offered as "Payment in progress · Continue", as the booking wizard does. */
+type ResumableChangePayment = {
+  tranId: string;
+  amount: number;
+  expiresAtMs: number | null;
 };
 
 /** The same three steps as a new booking (user, 2026-09-26). */
@@ -84,7 +97,10 @@ type Step = "time" | "duration-courts" | "summary";
 type Outcome =
   | { kind: "updated"; line: string; details?: ChangeDetails }
   | { kind: "credited"; amount: number }
-  | { kind: "unconfirmed"; tranId: string };
+  /** The checkout closed with nothing settled (`isCheckoutClosed`). The
+   *  booking was never touched (a change applies only once paid), so it
+   *  stands as it was — nothing here says the payment failed. */
+  | { kind: "unconfirmed"; tranId: string; amount: number };
 
 /** Wall-clock "now" in the viewer's timezone, as "HH:MM" (as book-client). */
 function nowHHMM(): string {
@@ -143,7 +159,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [checkout, setCheckout] = useState<ChangeCheckout | null>(() =>
     checkoutFromReturnUrl(searchParams),
   );
-  const [stillConfirming, setStillConfirming] = useState(false);
+  // Same offer-not-takeover resume as book-client's `resumablePayment`.
+  const [resumablePayment, setResumablePayment] =
+    useState<ResumableChangePayment | null>(null);
+  // One lookup per mount, as book-client's `resumeAttemptedRef`.
+  const resumeAttemptedRef = useRef(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [step, setStep] = useState<Step>("time");
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -312,6 +332,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     haptic("medium");
     setSubmitting(true);
     setError(null);
+    // A fresh change supersedes any dangling resume offer.
+    setResumablePayment(null);
     try {
       const res = await customerPost<
         | {
@@ -335,8 +357,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           tranId: res.payment.tranId,
           amount: res.bankDue,
           details: changeDetails(),
+          expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
-        setStillConfirming(false);
         abaPopup.open(res.payment.tranId);
         return;
       }
@@ -361,11 +383,22 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   }
 
   // Poll the change's payment while it is being confirmed — the same rules as
-  // the booking checkout: `expired` stays claimable, so it is waited out for a
-  // grace window rather than called a failure.
+  // the booking checkout: `expired` stays claimable (never called a failure),
+  // and the screen resolves as soon as the checkout closes.
   useEffect(() => {
     if (!checkout) return;
-    let expiredAt: number | null = null;
+    // "Couldn't confirm" the moment the checkout closes — countdown at 0:00
+    // or a poll reading `expired`, no extra wait (user, 2026-09-29). A
+    // payment landing later still becomes credit.
+    const resolveUnconfirmed = (amount: number) => {
+      clearInterval(timer);
+      setOutcome({ kind: "unconfirmed", tranId: checkout.tranId, amount });
+      setCheckout(null);
+      setResumablePayment(null);
+      // A late settlement lands as credit; both lists may be stale.
+      globalMutate("/api/customer/bookings");
+      globalMutate("/api/customer/me");
+    };
     const timer = setInterval(async () => {
       try {
         const res = await customerFetcher<{
@@ -388,31 +421,110 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             });
           }
           setCheckout(null);
-          setStillConfirming(false);
+          setResumablePayment(null);
           globalMutate("/api/customer/bookings");
           globalMutate("/api/customer/me");
-        } else if (res.status === "expired") {
-          expiredAt ??= Date.now();
-          if (hasExhaustedExpiredGrace(expiredAt, Date.now())) {
-            clearInterval(timer);
-            setOutcome({ kind: "unconfirmed", tranId: checkout.tranId });
-            setCheckout(null);
-            setStillConfirming(false);
-            return;
-          }
-          setStillConfirming(true);
+        } else if (isCheckoutClosed(res.status, checkout.expiresAtMs, Date.now())) {
+          resolveUnconfirmed(amount);
         }
       } catch (e) {
         if (isDefinitivePollFailure(e)) {
           clearInterval(timer);
           setError(e.message);
           setCheckout(null);
-          setStillConfirming(false);
+          setResumablePayment(null);
+          return;
+        }
+        // A blip or dropped poll — keep polling, unless the checkout has
+        // closed meanwhile.
+        if (isCheckoutClosed(null, checkout.expiresAtMs, Date.now())) {
+          resolveUnconfirmed(checkout.amount);
         }
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [checkout]);
+
+  // On mount, look for this booking's open change payment — the same resume
+  // hook book-client uses (/api/customer/payments/open). Two uses:
+  //  - back from ABA's return URL, the checkout is already being polled but
+  //    its expiry and amount are unknown; fill them in for the countdown.
+  //  - otherwise, offer it ("Payment in progress") — never a takeover.
+  const returnTranId = searchParams.get("tranId");
+  useEffect(() => {
+    if (resumeAttemptedRef.current) return;
+    resumeAttemptedRef.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customerFetcher<{
+          modificationPayment: {
+            tranId: string;
+            amount: number;
+            bookingId: string | null;
+            expiresAt: string | null;
+          } | null;
+        }>("/api/customer/payments/open");
+        const open = res.modificationPayment;
+        // Only on the booking it belongs to.
+        if (cancelled || !open || open.bookingId !== id) return;
+        const expiresAtMs = open.expiresAt ? new Date(open.expiresAt).getTime() : null;
+        if (returnTranId) {
+          if (open.tranId !== returnTranId) return;
+          setCheckout((c) =>
+            c && c.tranId === open.tranId
+              ? { ...c, amount: c.amount || open.amount, expiresAtMs }
+              : c,
+          );
+          return;
+        }
+        setResumablePayment({ tranId: open.tranId, amount: open.amount, expiresAtMs });
+      } catch {
+        // Nothing to resume, or a blip looking — the normal screen either way.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, returnTranId]);
+
+  // The offer retires itself when its checkout closes (as book-client).
+  useEffect(() => {
+    const expiresAtMs = resumablePayment?.expiresAtMs;
+    if (expiresAtMs == null) return;
+    const timer = setTimeout(
+      () => setResumablePayment(null),
+      Math.max(0, expiresAtMs - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [resumablePayment?.expiresAtMs]);
+  // The offer's countdown (2026-09-29) — same clock as the confirming screen.
+  const offerTimeLeft = useTimeLeft(resumablePayment?.expiresAtMs);
+
+  function resumeChangePayment() {
+    if (!resumablePayment) return;
+    haptic();
+    setCheckout({
+      tranId: resumablePayment.tranId,
+      amount: resumablePayment.amount,
+      expiresAtMs: resumablePayment.expiresAtMs,
+    });
+    setResumablePayment(null);
+  }
+
+  /** The confirming screen's exit — back to the wizard without cancelling
+   *  the payment, keeping the "Continue" offer (as book-client). Clearing
+   *  `checkout` also stops the poll. */
+  function dismissConfirming() {
+    if (!checkout) return;
+    haptic();
+    setResumablePayment({
+      tranId: checkout.tranId,
+      amount: checkout.amount,
+      expiresAtMs: checkout.expiresAtMs ?? null,
+    });
+    setCheckout(null);
+  }
 
   const closeAbaPopup = abaPopup.close;
   useEffect(() => {
@@ -428,14 +540,31 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     return (
       <OutcomeScreen
         outcome={outcome}
+        // A checkout resumed from ABA's return URL has no captured details;
+        // the bookings list still knows the number.
+        bookingNo={booking?.no ?? null}
         onDone={() => router.push("/bookings")}
+        onTryAgain={() => {
+          setOutcome(null);
+          setError(null);
+          // Back to the summary when the picks are still here, otherwise
+          // from the start (a fresh mount from the return URL has none).
+          setStep(picked ? "summary" : "time");
+        }}
       />
     );
   }
 
   if (checkout) {
     return (
-      <div className="flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
+      <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
+        <button
+          onClick={dismissConfirming}
+          aria-label="Back to change"
+          className="card-shadow absolute left-5 top-5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
+        >
+          <ChevronLeft className="h-4 w-4 text-[#16151F]" />
+        </button>
         <svg
           viewBox="0 0 100 100"
           className="h-16 w-16 animate-spin"
@@ -467,13 +596,12 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
         </h1>
         <p className="mt-2 text-[13px] text-[#6B685F]">
-          {stillConfirming
-            ? "This is taking longer than usual — we're still confirming with the bank. This screen updates by itself."
-            : abaPopup.inApp && !abaPopup.phone
-              ? "Scan the QR code with ABA Mobile or any KHQR banking app — your booking changes once ABA confirms."
-              : "Finish paying in the ABA checkout — your booking changes once ABA confirms."}
+          {abaPopup.inApp && !abaPopup.phone
+            ? "Scan the QR code with ABA Mobile or any KHQR banking app — your booking changes once ABA confirms."
+            : "Finish paying in the ABA checkout — your booking changes once ABA confirms."}
         </p>
-        <p className="mt-4 font-mono text-[11px] text-[#8A8598]">
+        <TimeLeft expiresAtMs={checkout.expiresAtMs} />
+        <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
           Ref: {checkout.tranId}
         </p>
       </div>
@@ -541,6 +669,31 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           else setStep(step === "summary" ? "duration-courts" : "time");
         }}
       />
+
+      {/* The booking wizard's offer, not a takeover (see book-client). */}
+      {resumablePayment ? (
+        <section className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-2xl border border-brand-blue bg-[#F3F5FF] px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-[12.5px] font-bold text-[#16151F]">
+              Payment in progress
+            </p>
+            <p className="truncate text-[11.5px] text-[#6B685F]">
+              Change to {booking.no}
+              {/* Unknown (0) for a checkout back from ABA's return URL. */}
+              {resumablePayment.amount > 0
+                ? ` · ${formatCurrency(resumablePayment.amount)}`
+                : ""}
+              {offerTimeLeft ? ` · ${offerTimeLeft}` : ""}
+            </p>
+          </div>
+          <button
+            onClick={resumeChangePayment}
+            className="min-h-9 shrink-0 rounded-full bg-brand-blue px-4 text-[11.5px] font-bold uppercase tracking-wide text-white"
+          >
+            Continue
+          </button>
+        </section>
+      ) : null}
 
       {step === "time" ? (
         <>
@@ -874,10 +1027,15 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 haptic();
                 setConfirmOpen(true);
               }}
-              disabled={!quote || submitting}
+              // Also while a change payment is still open (back from the
+              // spinner): a second change is refused until it closes, so
+              // "Continue" on the banner above is the way on (2026-09-29).
+              disabled={!quote || submitting || !!resumablePayment}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
-              {submitting ? "Changing…" : confirmChangeLabel(quote)}
+              {/* Plain "Confirm" here (2026-09-29); the amount is on the
+                  summary above and on the sheet's own button. */}
+              {submitting ? "Changing…" : "Confirm"}
             </button>
           </BottomBar>
 
@@ -997,31 +1155,78 @@ function RadioDot({ selected }: { selected: boolean }) {
 
 function OutcomeScreen({
   outcome,
+  bookingNo,
   onDone,
+  onTryAgain,
 }: {
   outcome: Outcome;
+  bookingNo: string | null;
   onDone: () => void;
+  onTryAgain: () => void;
 }) {
+  // The payment expired and the grace window ran out — the same screen as
+  // book-client's "unconfirmed" step, so both flows read alike. NOT an error:
+  // it may still settle via the push-back webhook, as credit. Unlike a new
+  // booking nothing was released — a change applies only once paid, so the
+  // booking still holds its original session.
+  if (outcome.kind === "unconfirmed") {
+    return (
+      <div className="flex min-h-screen flex-col justify-center py-10">
+        <div className="flex flex-col items-center px-5 text-center">
+          <div className="card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full bg-[#F0A202]">
+            <TriangleAlert className="h-7 w-7 text-white" />
+          </div>
+          <h1
+            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            COULDN&apos;T <span className="brand-gradient-text">CONFIRM</span>
+          </h1>
+          <p className="mt-2 text-[13px] text-[#6B685F]">
+            We didn&apos;t hear back from the bank in time, so your booking
+            wasn&apos;t changed — it stays as it was. If your payment did go
+            through, it will arrive as credit on your balance — nothing is lost.
+          </p>
+        </div>
+
+        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
+          <SummaryRow label="Booking" value={bookingNo ?? "—"} />
+          <SummaryRow label="Amount" value={formatCurrency(outcome.amount)} />
+          <SummaryRow label="Ref" value={outcome.tranId} />
+        </div>
+
+        <div className="mt-6 space-y-3 px-5 pb-4">
+          <button
+            onClick={onTryAgain}
+            className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
+          >
+            Try the change again
+          </button>
+          <button
+            onClick={onDone}
+            className="min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase text-[#16151F]"
+          >
+            View my bookings
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const title =
     outcome.kind === "updated" ? (
       <>
         BOOKING <span className="brand-gradient-text">UPDATED</span>
       </>
-    ) : outcome.kind === "credited" ? (
-      <>
-        ADDED TO <span className="brand-gradient-text">CREDIT</span>
-      </>
     ) : (
       <>
-        STILL <span className="brand-gradient-text">CONFIRMING</span>
+        ADDED TO <span className="brand-gradient-text">CREDIT</span>
       </>
     );
   const text =
     outcome.kind === "updated"
       ? `${outcome.line}. A message with the new details is on its way in Telegram.`
-      : outcome.kind === "credited"
-        ? `That time was taken before the payment finished, so your booking stays as it was and ${formatCurrency(outcome.amount)} was added to your credit.`
-        : `We couldn't confirm the payment yet. Your booking hasn't changed; if the payment went through, it will show up as credit. Ref: ${outcome.tranId}`;
+      : `That time was taken before the payment finished, so your booking stays as it was and ${formatCurrency(outcome.amount)} was added to your credit.`;
 
   return (
     <div className="flex min-h-screen flex-col justify-center py-10">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CustomerFetchError } from "./api";
-import { isDefinitivePollFailure } from "./payment-poll";
+import { formatTimeLeft, isCheckoutClosed, isDefinitivePollFailure } from "./payment-poll";
 
 // R1 (final-fix-report, round 2): the poll's catch block used to key "stop
 // polling" on `status === 500` alone, which a transport blip surfaced by the
@@ -43,5 +43,49 @@ describe("isDefinitivePollFailure", () => {
     // that class only wraps a response that actually arrived.
     expect(isDefinitivePollFailure(new TypeError("Failed to fetch"))).toBe(false);
     expect(isDefinitivePollFailure(new Error("network error"))).toBe(false);
+  });
+});
+
+describe("formatTimeLeft", () => {
+  const expires = 1_000_000;
+
+  it("counts down in m:ss", () => {
+    expect(formatTimeLeft(expires, expires - 180_000)).toBe("3:00");
+    expect(formatTimeLeft(expires, expires - 161_000)).toBe("2:41");
+    expect(formatTimeLeft(expires, expires - 9_000)).toBe("0:09");
+  });
+
+  it("rounds up, so the last payable second reads 0:01, never 0:00", () => {
+    expect(formatTimeLeft(expires, expires - 400)).toBe("0:01");
+  });
+
+  it("is null once the checkout has closed", () => {
+    expect(formatTimeLeft(expires, expires)).toBeNull();
+    expect(formatTimeLeft(expires, expires + 5_000)).toBeNull();
+  });
+
+  it("is null with no expiry", () => {
+    expect(formatTimeLeft(null, expires)).toBeNull();
+  });
+});
+
+describe("isCheckoutClosed", () => {
+  it("closes when a poll reads expired, whatever the clock says", () => {
+    expect(isCheckoutClosed("expired", null, 0)).toBe(true);
+    expect(isCheckoutClosed("expired", 10_000, 0)).toBe(true);
+  });
+
+  it("closes at 0:00 on the clock, even while the server still reads pending", () => {
+    expect(isCheckoutClosed("pending", 10_000, 9_999)).toBe(false);
+    expect(isCheckoutClosed("pending", 10_000, 10_000)).toBe(true);
+  });
+
+  it("closes on the clock when the poll itself failed", () => {
+    expect(isCheckoutClosed(null, 10_000, 10_001)).toBe(true);
+  });
+
+  it("never closes on the clock with no known expiry", () => {
+    expect(isCheckoutClosed("pending", null, 1e15)).toBe(false);
+    expect(isCheckoutClosed(null, undefined, 1e15)).toBe(false);
   });
 });

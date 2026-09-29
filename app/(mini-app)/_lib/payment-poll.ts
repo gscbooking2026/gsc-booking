@@ -25,6 +25,13 @@ export function isDefinitivePollFailure(e: unknown): e is CustomerFetchError {
   return e instanceof CustomerFetchError && e.status === 500;
 }
 
+/** How often a booking's confirming screen (new booking or change) polls its
+ *  ABA payment. The webhook (app/api/payments/aba/callback) is the primary
+ *  settlement path; this is the one that works while the customer is still
+ *  looking at the screen, and the only one that works against local PayWay
+ *  sandboxes that can't reach localhost. Shared so both flows keep one pace. */
+export const POLL_INTERVAL_MS = 1000;
+
 /** How long the confirming screen keeps polling after a poll first reads
  *  `expired`, before it stops waiting and resolves.
  *
@@ -67,4 +74,36 @@ export function hasExhaustedExpiredGrace(
   // device clock correcting itself backwards mid-checkout reads as negative
   // elapsed time — not yet exhausted — instead of resolving the screen early.
   return nowMs - expiredAtMs >= EXPIRED_GRACE_MS;
+}
+
+/** A checkout's time left as "m:ss" (2026-09-29) — the countdown on the
+ *  confirming screen and the "Payment in progress" offer. Null once the
+ *  checkout has closed (or with no expiry), so callers can say what happens
+ *  next instead of showing "0:00" or a negative time. Rounded up, so "0:01"
+ *  is the last second shown and it never reads 0:00 while still payable. */
+export function formatTimeLeft(expiresAtMs: number | null, nowMs: number): string | null {
+  if (expiresAtMs == null) return null;
+  const left = Math.ceil((expiresAtMs - nowMs) / 1000);
+  if (left <= 0) return null;
+  const minutes = Math.floor(left / 60);
+  return `${minutes}:${String(left % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Whether a booking or change checkout has closed, so its confirming screen
+ * should stop and show "couldn't confirm" (2026-09-29): a poll read `expired`,
+ * or the countdown reached 0:00. `status` is null when the poll itself failed
+ * (a blip) — then only the clock can say. An unknown expiry never closes on
+ * the clock; the server's `expired` still does.
+ *
+ * No extra grace (user, 2026-09-29) — the payment stays claimable server-side,
+ * so one that lands late still arrives as credit.
+ */
+export function isCheckoutClosed(
+  status: string | null,
+  expiresAtMs: number | null | undefined,
+  nowMs: number,
+): boolean {
+  if (status === "expired") return true;
+  return expiresAtMs != null && nowMs >= expiresAtMs;
 }

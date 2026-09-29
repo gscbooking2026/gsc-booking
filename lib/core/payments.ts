@@ -1049,6 +1049,28 @@ export function listOpenBookingPaymentForCustomer(customerId: bigint) {
 }
 
 /**
+ * The modify screen's resume hook (2026-09-29): the customer's open ABA
+ * checkout for a booking change, the `purpose: "modification"` counterpart of
+ * `listOpenBookingPaymentForCustomer` — same payable-only and age rules, for
+ * the same reasons. Without it a customer who left the confirming screen
+ * could neither get back to the checkout nor start another change: a request
+ * whose payment is still open blocks a new one (`prepareModification`).
+ */
+export function listOpenModificationPaymentForCustomer(customerId: bigint) {
+  return prisma.payment.findFirst({
+    where: {
+      customerId,
+      purpose: "modification",
+      status: "pending",
+      expiresAt: { gt: new Date() },
+      createdAt: { gte: new Date(Date.now() - RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES * 60_000) },
+    },
+    orderBy: { createdAt: "desc" },
+    include: { booking: { select: { id: true, no: true } } },
+  });
+}
+
+/**
  * Sweeps lapsed booking holds: `Booking.holdExpiresAt` in the past and still
  * `pending` means the customer never finished paying (or paid too late) and
  * the court should be released.
