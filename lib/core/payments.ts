@@ -7,6 +7,7 @@ import {
   topUpCustomerCreditTx,
 } from "@/lib/core/customers";
 import { notifyBookingConfirmed, notifyBookingModified } from "@/lib/core/booking-notice";
+import { notifyTopUpSucceeded } from "@/lib/core/topup-notice";
 import { applyModificationTx } from "@/lib/core/booking-modifications";
 import {
   checkTransaction,
@@ -946,6 +947,11 @@ export async function settlePayment(tranId: string) {
   }
   if (result.settled && result.settledAs === "modification") {
     await notifyBookingModified({ paymentId: payment.id });
+  }
+  // TOP-UP SUCCESSFUL (2026-09-29) — same rule: only the call that won the
+  // claim, so the poll and the push-back never both send it.
+  if (result.settled && result.settledAs === "topup") {
+    await notifyTopUpSucceeded(payment.id);
   }
   return result;
 }

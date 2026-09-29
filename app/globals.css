@@ -146,6 +146,19 @@
   background: linear-gradient(135deg, #1e3fbf 0%, #6b4ce0 60%, #9b4fe0 100%);
 }
 
+/* The loading mark's ring (2026-09-29): an arc that fades out into a gap, so
+   the spin is visible. A full ring in the brand gradient looked the same at
+   every angle and read as not animating at all. */
+.brand-spinner-ring {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 60deg,
+    #1e3fbf 150deg,
+    #6b4ce0 260deg,
+    #9b4fe0 360deg
+  );
+}
+
 .brand-gradient-text {
   background: linear-gradient(135deg, #1e3fbf 0%, #6b4ce0 60%, #9b4fe0 100%);
   background-clip: text;

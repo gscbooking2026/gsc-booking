@@ -72,6 +72,8 @@ export async function GET() {
           tranId: payment.tranId,
           amount: Number(payment.amount),
           credits: payment.creditsGranted != null ? Number(payment.creditsGranted) : null,
+          // The confirming screen closes itself when the QR lapses.
+          expiresAt: payment.expiresAt,
         }
       : null,
     // Phase 2: the booking counterpart of `payment` above — enough for the

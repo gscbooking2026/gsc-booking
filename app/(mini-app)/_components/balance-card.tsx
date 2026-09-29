@@ -30,6 +30,7 @@ export function BalanceCard({ balance }: { balance: number }) {
   // not a ref.
   const handleClose = useCallback(() => setOpen(false), []);
   const handleDismiss = useCallback(() => setCheckout(null), []);
+  const handleRetry = useCallback(() => setOpen(true), []);
   const handleSettled = useCallback(() => {
     mutate("/api/customer/me");
   }, [mutate]);
@@ -73,6 +74,7 @@ export function BalanceCard({ balance }: { balance: number }) {
         // The balance shown above came from /api/customer/me — revalidate
         // that key so the hero number reflects the credits that just landed.
         onSettled={handleSettled}
+        onRetry={handleRetry}
         abaPopup={abaPopup}
       />
     </>

@@ -122,8 +122,9 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
   return { ...actual, topUpCustomerCreditTx: topUpMock };
 });
 
-const { notifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn() }));
+const { notifyMock, topUpNotifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn(), topUpNotifyMock: vi.fn() }));
 vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: vi.fn() }));
+vi.mock("@/lib/core/topup-notice", () => ({ notifyTopUpSucceeded: topUpNotifyMock }));
 
 const {
   amountsAgree,
@@ -1501,12 +1502,59 @@ describe("settlePayment — Telegram booking confirmation", () => {
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
-  it("does not notify for a top-up", async () => {
+  it("does not send the booking confirmation for a top-up", async () => {
     paymentDb.findUnique.mockResolvedValue(basePayment());
     txPayment.updateMany.mockResolvedValue({ count: 1 });
 
     await settlePayment("TP-1");
 
     expect(notifyMock).not.toHaveBeenCalled();
+  });
+});
+
+/* TOP-UP SUCCESSFUL (2026-09-29): the same won-the-claim rule as the booking
+ * confirmation, so the poll and the push-back never both message the customer. */
+describe("settlePayment — Telegram top-up notice", () => {
+  beforeEach(() => {
+    resetMocks();
+    topUpNotifyMock.mockReset();
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+  });
+
+  it("notifies once when this call settles the top-up", async () => {
+    const payment = basePayment();
+    paymentDb.findUnique.mockResolvedValue(payment);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("topup");
+    expect(topUpNotifyMock).toHaveBeenCalledTimes(1);
+    expect(topUpNotifyMock).toHaveBeenCalledWith(payment.id);
+  });
+
+  it("does not notify when another caller already settled it", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    txPayment.findUniqueOrThrow.mockResolvedValue({ ...basePayment(), status: "confirmed" });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settled).toBe(false);
+    expect(topUpNotifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify for a booking payment", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    await settlePayment("TP-1");
+
+    expect(topUpNotifyMock).not.toHaveBeenCalled();
   });
 });
