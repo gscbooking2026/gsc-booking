@@ -948,9 +948,22 @@ export async function getBooking(id: bigint) {
         include: { paymentMethod: true },
         orderBy: { createdAt: "asc" },
       },
+      // Mini App changes (2026-09-26), newest first — the drawer's history.
+      modifications: { orderBy: { createdAt: "desc" } },
     },
   });
   if (!booking) return null;
+
+  // A modification row keeps only the court id it moved to, no relation.
+  const modCourtIds = [...new Set(map(booking.modifications, (m) => m.courtId))];
+  const modCourts = modCourtIds.length
+    ? await prisma.court.findMany({
+        where: { id: { in: modCourtIds } },
+        select: { id: true, code: true },
+      })
+    : [];
+  // Just the court's code — the branch name made the drawer row wrap.
+  const courtLabel = (id: bigint) => find(modCourts, (c) => c.id === id)?.code ?? null;
 
   const actorIds = [
     ...new Set(
@@ -973,6 +986,10 @@ export async function getBooking(id: bigint) {
     ...booking,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
+    modifications: map(booking.modifications, (m) => ({
+      ...m,
+      courtLabel: courtLabel(m.courtId),
+    })),
   };
 }
 

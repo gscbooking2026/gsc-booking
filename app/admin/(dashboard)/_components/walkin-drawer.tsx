@@ -4,7 +4,7 @@ import { useState, type SyntheticEvent } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
-import { ChevronDown, ChevronsUpDown, Plus } from "lucide-react";
+import { ChevronDown, ChevronsUpDown, History, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -50,6 +50,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BookingStatusBadge } from "./booking-status-badge";
+import {
+  ChangeHistoryDialog,
+  type BookingModificationRow,
+} from "./change-history-dialog";
 import { fetcher } from "@/lib/fetcher";
 import {
   WALKIN_CREDIT_METHOD_CODE,
@@ -243,6 +247,8 @@ type EditableBooking = {
   }[];
   court: { id: string; branch: { id: string } };
   bookingSlots: { slotDate: string; hour: string }[];
+  /** Mini App changes, newest first (getBooking). */
+  modifications: BookingModificationRow[];
 };
 type RateTier = "weekday" | "weekend" | "holiday";
 /** "" is "not recorded" — only reachable in edit mode, for a booking made
@@ -524,6 +530,7 @@ export function WalkInDrawer({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   // Mark as Paid (2026-09-25): how a "Pay later" booking was finally paid.
   const [markPaidOpen, setMarkPaidOpen] = useState(false);
   const [markPaidMethod, setMarkPaidMethod] =
@@ -575,6 +582,7 @@ export function WalkInDrawer({
       setConfirmingCancel(false);
       setEditing(false);
       setMarkPaidOpen(false);
+      setHistoryOpen(false);
     }
   }
 
@@ -744,6 +752,7 @@ export function WalkInDrawer({
   const settledPayments = editBooking?.payments ?? [];
   const creditLogs = editBooking?.creditHistoryLogs ?? [];
   const allocations = editBooking?.paymentAllocations ?? [];
+  const modifications = editBooking?.modifications ?? [];
   const hasSettlementHistory =
     !!editBookingId &&
     (settledPayments.length > 0 ||
@@ -1245,6 +1254,28 @@ export function WalkInDrawer({
               // is no status coming.
               <Skeleton className="h-5 w-20 rounded-full" />
             ) : null}
+            {/* Mini App changes (2026-09-29): an icon with the count, only when
+                there is something to show. Outside the read-only fieldset, so
+                it opens without pressing Edit. */}
+            {modifications.length > 0 ? (
+              // Bordered and labelled: a bare ghost icon read as decoration
+              // and was easy to miss (2026-09-29).
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setHistoryOpen(true)}
+                aria-label={`Change history, ${modifications.length} change${modifications.length === 1 ? "" : "s"}`}
+                title="Change history"
+                className="h-8 gap-1.5 border-[#E4E1DA] px-2.5 text-[12.5px] font-semibold text-[#16151F] [&_svg:not([class*='size-'])]:size-4"
+              >
+                <History />
+                History
+                <span className="rounded-full bg-[#6B4CE0] px-1.5 text-[11px] leading-[18px] text-white tabular-nums">
+                  {modifications.length}
+                </span>
+              </Button>
+            ) : null}
           </div>
           {/* When it was created and by whom (2026-09-25) — quiet metadata under
               the title. A placeholder holds the line while it loads so the
@@ -1261,6 +1292,14 @@ export function WalkInDrawer({
             ) : null
           ) : null}
         </DialogHeader>
+        {editBooking ? (
+          <ChangeHistoryDialog
+            bookingNo={editBooking.no}
+            modifications={modifications}
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+          />
+        ) : null}
         {/* Three states, and the order matters: a failed load has to win over
             "not seeded yet", or the skeleton would pulse forever on a booking
             that is never going to arrive.
