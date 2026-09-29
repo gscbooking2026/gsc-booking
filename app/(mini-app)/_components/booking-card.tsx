@@ -47,7 +47,7 @@ export function formatBookingWhen(booking: CustomerBooking): string {
 
 /**
  * Bordered + a soft shadow — the Round 7 component style. `compact` renders
- * Home's lightweight "next booking" preview instead — icon + name/time only,
+ * Home's lightweight "next booking" preview instead — icon + name/time/branch only,
  * no status pill, price, or actions (docs/DESIGN.md's Home section).
  */
 export function BookingCard({
@@ -84,6 +84,10 @@ export function BookingCard({
           </p>
           <p className="mt-0.5 text-[12px] text-[#6B685F]">
             {formatBookingWhen(booking)}
+          </p>
+          <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[#6B685F]">
+            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {booking.branchName}
           </p>
         </div>
       </div>
