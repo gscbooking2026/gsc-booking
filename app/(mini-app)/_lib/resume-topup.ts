@@ -11,6 +11,10 @@ export type TopUpCheckout = {
    *  settlePayment's own creditsGranted guard exists to prevent
    *  (lib/core/payments.ts). */
   credits: number | null;
+  /** When ABA's QR stops being payable (2026-09-29): the confirming screen
+   *  closes itself at this moment. Absent/null falls back to the poll's own
+   *  expired-grace close. */
+  expiresAtMs?: number | null;
 };
 
 /**

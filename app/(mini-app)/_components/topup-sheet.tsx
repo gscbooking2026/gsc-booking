@@ -29,6 +29,7 @@ type CheckoutResponse = {
   tranId: string;
   amount: number;
   credits: number | null;
+  expiresAt: string | null;
 };
 
 /** The Round 7 selection-card body shared by every bordered list in the Mini
@@ -58,7 +59,9 @@ function PackageRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-2">
-          <span className="text-[13.5px] font-bold text-[#16151F]">{pkg.name}</span>
+          <span className="text-[13.5px] font-bold text-[#16151F]">
+            {pkg.name}
+          </span>
           {pkg.badge ? (
             <span className="shrink-0 rounded-full bg-[#EFF1FC] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-blue">
               {pkg.badge}
@@ -156,10 +159,13 @@ export function TopUpSheet({
     haptic();
     setSubmittingId(pkg.id);
     try {
-      const result = await customerPost<CheckoutResponse>("/api/customer/topup", {
-        creditPackageId: pkg.id,
-        paymentOption: ABA_PAYMENT_OPTION,
-      });
+      const result = await customerPost<CheckoutResponse>(
+        "/api/customer/topup",
+        {
+          creditPackageId: pkg.id,
+          paymentOption: ABA_PAYMENT_OPTION,
+        },
+      );
 
       // Telegram Desktop/Web: ABA's checkout popup inside the Mini App.
       // Phones: ABA's checkout in a real browser; this Mini App stays loaded
@@ -177,10 +183,15 @@ export function TopUpSheet({
         tranId: result.tranId,
         amount: result.amount,
         credits: result.credits,
+        expiresAtMs: result.expiresAt
+          ? new Date(result.expiresAt).getTime()
+          : null,
       });
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not start the payment");
+      toast.error(
+        e instanceof Error ? e.message : "Could not start the payment",
+      );
     } finally {
       setSubmittingId(null);
     }
@@ -202,9 +213,6 @@ export function TopUpSheet({
 
         <div className="flex items-start justify-between gap-3 px-5 pt-3">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wide text-[#8A8598]">
-              Pay with ABA PayWay
-            </p>
             <h2
               id="topup-sheet-heading"
               className="mt-1 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
@@ -243,12 +251,6 @@ export function TopUpSheet({
                   />
                 ))}
               </div>
-              {/* Says where the tap leads before it is taken — the next thing
-               *  the customer sees is a browser leaving Telegram, which is
-               *  alarming unannounced. */}
-              <p className="mt-3.5 text-center text-[12px] text-[#6B685F]">
-                Choosing a package opens the ABA PayWay checkout.
-              </p>
             </>
           )}
         </div>

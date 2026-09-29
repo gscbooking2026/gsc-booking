@@ -36,7 +36,7 @@ const MONTHS = [
 ];
 
 /** For Telegram's HTML parse mode: only these three are special. */
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
