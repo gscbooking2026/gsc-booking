@@ -16,7 +16,14 @@ export type SlotHour = {
   durationMinutes: 30 | 60;
   fullCourtRate: string | null;
   perPersonRate: string | null;
-  booking: { id: string; no: string; customerName: string } | null;
+  /** `status` is the booking's lifecycle status — "pending" means an unpaid
+   *  hold (e.g. a Mini App checkout still waiting on ABA) rather than a sale. */
+  booking: {
+    id: string;
+    no: string;
+    customerName: string;
+    status: string;
+  } | null;
   block: { id: string; reason: string | null } | null;
 };
 
@@ -51,8 +58,14 @@ export function mergeAdjacentCells(hours: SlotHour[]): SlotHour[] {
       merged.push({
         ...cell,
         durationMinutes: 60,
-        fullCourtRate: cell.fullCourtRate == null ? null : (Number(cell.fullCourtRate) * 2).toString(),
-        perPersonRate: cell.perPersonRate == null ? null : (Number(cell.perPersonRate) * 2).toString(),
+        fullCourtRate:
+          cell.fullCourtRate == null
+            ? null
+            : (Number(cell.fullCourtRate) * 2).toString(),
+        perPersonRate:
+          cell.perPersonRate == null
+            ? null
+            : (Number(cell.perPersonRate) * 2).toString(),
       });
       i++; // the paired half is consumed along with it
     } else {
@@ -127,7 +140,12 @@ export function groupByBranch(courts: CourtSnapshot[]): BranchGroup[] {
   for (const court of courts) {
     const group = groups.get(court.branch.id);
     if (group) group.courts.push(court);
-    else groups.set(court.branch.id, { id: court.branch.id, name: court.branch.name, courts: [court] });
+    else
+      groups.set(court.branch.id, {
+        id: court.branch.id,
+        name: court.branch.name,
+        courts: [court],
+      });
   }
   return [...groups.values()];
 }
@@ -140,7 +158,11 @@ export function formatHour(hour: string) {
   const m = hour.slice(3, 5);
   const display = h % 12 === 0 ? 12 : h % 12;
   const meridiem = h < 12 ? "AM" : "PM";
-  return { display: m === "00" ? String(display) : `${display}:${m}`, meridiem, full: `${display}:${m} ${meridiem}` };
+  return {
+    display: m === "00" ? String(display) : `${display}:${m}`,
+    meridiem,
+    full: `${display}:${m} ${meridiem}`,
+  };
 }
 
 export type SlotState = "played" | "past" | "booked" | "blocked" | "open";
@@ -158,7 +180,12 @@ export function localDateString(now: Date = new Date()) {
  * still book the 18:00-19:00 hour, and one at 18:40 can still book a 18:30-19:00
  * half — so a cell is only past once the clock has moved past its *end*.
  */
-export function isPastHour(dateStr: string, hour: string, now: Date, durationMinutes: number = 60) {
+export function isPastHour(
+  dateStr: string,
+  hour: string,
+  now: Date,
+  durationMinutes: number = 60,
+) {
   const today = localDateString(now);
   if (dateStr !== today) return dateStr < today;
   const [h, m] = hour.split(":").map(Number);
@@ -171,12 +198,19 @@ export function isPastHour(dateStr: string, hour: string, now: Date, durationMin
  * started but not yet elapsed. The complement of `isPastHour` only on today's
  * board: on any other date nothing is in play, past or future alike.
  */
-export function isCurrentHour(dateStr: string, hour: string, now: Date, durationMinutes: number = 60) {
+export function isCurrentHour(
+  dateStr: string,
+  hour: string,
+  now: Date,
+  durationMinutes: number = 60,
+) {
   if (dateStr !== localDateString(now)) return false;
   const [h, m] = hour.split(":").map(Number);
   const startMinutes = h * 60 + m;
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  return startMinutes <= nowMinutes && nowMinutes < startMinutes + durationMinutes;
+  return (
+    startMinutes <= nowMinutes && nowMinutes < startMinutes + durationMinutes
+  );
 }
 
 /**
@@ -198,7 +232,10 @@ export function useNow() {
  * so staff can still tell a used hour from an empty one after the clock passes it; a court that's wholly out of service makes every one of
  * its remaining hours read as maintenance, same as an individually blocked one.
  */
-export function slotState(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}): SlotState {
+export function slotState(
+  slot: SlotHour,
+  opts: { past?: boolean; offline?: boolean } = {},
+): SlotState {
   if (opts.past) return slot.booking ? "played" : "past";
   if (slot.booking) return "booked";
   if (slot.block || opts.offline) return "blocked";
@@ -214,14 +251,17 @@ export function slotRate(slot: SlotHour) {
   return formatCurrency(raw);
 }
 
-export function slotTitle(slot: SlotHour, opts: { past?: boolean; offline?: boolean } = {}) {
+export function slotTitle(
+  slot: SlotHour,
+  opts: { past?: boolean; offline?: boolean } = {},
+) {
   const base = formatHour(slot.hour).full;
   const rate = slotRate(slot);
   const time = rate ? `${base} · ${rate}` : base;
   // Even a past or offline hour still says who booked it — the tooltip is the only
   // place that detail survives once the cell greys out.
   const detail = slot.booking
-    ? `Booked — ${slot.booking.customerName} (${slot.booking.no})`
+    ? `${slot.booking.status === "pending" ? "Pending payment" : "Booked"} — ${slot.booking.customerName} (${slot.booking.no})`
     : slot.block
       ? `Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`
       : opts.offline
@@ -241,7 +281,8 @@ const SLOT_COLORS: Record<SlotState, string> = {
   booked: "border border-danger-text/30 bg-danger-bg text-danger-text",
   blocked: "border border-pending-text/30 bg-pending-bg text-pending-text",
   past: "border border-border bg-muted text-muted-foreground",
-  played: "border border-border bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_5px,color-mix(in_oklab,var(--color-foreground)_8%,var(--color-muted))_5px_10px)] text-foreground/70",
+  played:
+    "border border-border bg-[repeating-linear-gradient(135deg,var(--color-muted)_0_5px,color-mix(in_oklab,var(--color-foreground)_8%,var(--color-muted))_5px_10px)] text-foreground/70",
 };
 
 /**
@@ -289,6 +330,10 @@ export function SlotButton({
   // the click outright stopped staff from making a legitimate backdated booking.
   // Only an offline court (under maintenance) actually gates the click.
   const inert = !slot.booking && !!offline;
+  // An unpaid hold still takes the slot (it stays red), but staff need to spot it at a
+  // glance — it may lapse and free the hour back up. A corner dot rather than a label,
+  // so it fits a 30-minute cell as well as a full hour.
+  const pending = slot.booking?.status === "pending";
 
   return (
     <button
@@ -297,21 +342,34 @@ export function SlotButton({
       title={slotTitle(slot, { past, offline })}
       onClick={onClick}
       aria-pressed={selected}
-      className={`flex w-full flex-col items-center justify-center rounded-md px-1 text-center font-semibold leading-tight transition ${
+      className={`relative flex w-full flex-col items-center justify-center rounded-md px-1 text-center font-semibold leading-tight transition ${
         inert ? "cursor-not-allowed" : "cursor-pointer hover:brightness-95"
       } ${state === "past" ? "opacity-60" : ""} ${
-        selected ? "ring-2 ring-brand-violet ring-offset-1 ring-offset-card" : ""
-      } ${
-        dense ? "h-9 min-w-[46px]" : "py-1.5"
-      } ${SLOT_COLORS[state]}`}
+        selected
+          ? "ring-2 ring-brand-violet ring-offset-1 ring-offset-card"
+          : ""
+      } ${dense ? "h-9 min-w-[46px]" : "py-1.5"} ${SLOT_COLORS[state]}`}
     >
-      {label ? <span className="max-w-full truncate text-[10.5px]">{label}</span> : null}
+      {pending ? (
+        <span
+          className="pointer-events-none absolute -right-1 -top-1 flex size-2.5"
+          aria-label="Pending payment"
+        >
+          <span className="absolute inline-flex size-full animate-ping rounded-full bg-pending-text opacity-75" />
+          <span className="relative inline-flex size-2.5 rounded-full border border-card bg-pending-text" />
+        </span>
+      ) : null}
+      {label ? (
+        <span className="max-w-full truncate text-[10.5px]">{label}</span>
+      ) : null}
       {/* Demoted to a second line whenever something above it names the slot, so the
           price never competes with the customer for the cell. */}
       {rate ? (
         <span
           className={`max-w-full truncate ${
-            label ? "mt-[1px] text-[9px] font-medium opacity-75" : "text-[10.5px]"
+            label
+              ? "mt-[1px] text-[9px] font-medium opacity-75"
+              : "text-[10.5px]"
           }`}
         >
           {rate}
