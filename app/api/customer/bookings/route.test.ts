@@ -520,12 +520,33 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
       createdBy: null,
       modificationCount: 1,
       courtId: BigInt(5),
-      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" } },
+      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, games: [] },
+      subTotal: 24,
+      discountTotal: 0,
+      coupon: null,
+      paymentMethod: { code: "khqr" },
+      paymentAllocations: [],
       // Far in the future → outside the 2 h window.
       bookingSlots: [{ slotDate: new Date("2099-01-01T00:00:00.000Z"), hour: new Date("1970-01-01T18:00:00.000Z") }],
       ...over,
     };
   }
+
+  it("lists every method of a split payment once, for the ticket footer", async () => {
+    listMock.mockResolvedValue([
+      listed({
+        paymentMethod: { code: "credits" },
+        paymentAllocations: [
+          { paymentMethod: { code: "credits" } },
+          { paymentMethod: { code: "khqr" } },
+          { paymentMethod: { code: "credits" } },
+        ],
+      }),
+    ]);
+    const res = await GET();
+    const body = await res.json();
+    expect(body.bookings[0].paidWith).toEqual(["credits", "khqr"]);
+  });
 
   it("marks a changeable booking with its count", async () => {
     listMock.mockResolvedValue([listed()]);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Calendar, MapPin } from "lucide-react";
+import { Calendar, ChevronRight, MapPin } from "lucide-react";
 import { StatusPill } from "./status-pill";
 import { formatCurrency } from "@/lib/format";
 import { hhmmTo12Hour } from "@/lib/time";
@@ -54,10 +54,14 @@ export function BookingCard({
   booking,
   onCancel,
   onModify,
+  onOpen,
   cancelling,
   compact,
 }: {
   booking: CustomerBooking;
+  /** Opens the booking's ticket; the top of the card becomes tappable (with a
+   *  chevron) only with this set. The caller decides which bookings qualify. */
+  onOpen?: (booking: CustomerBooking) => void;
   onCancel?: (booking: CustomerBooking) => void;
   /** Opens the Modify screen; the button shows only with this set. */
   onModify?: (booking: CustomerBooking) => void;
@@ -94,25 +98,48 @@ export function BookingCard({
     );
   }
 
+  const summary = (
+    <>
+      <span className="block min-w-0">
+        <span className="block text-[14px] font-bold text-[#16151F]">{booking.no}</span>
+        <span className="block text-[14px] font-bold text-[#16151F]">
+          {booking.courtType} {booking.courtCode}
+        </span>
+
+        <span className="mt-0.5 block text-[12.5px] text-[#6B685F]">
+          {formatBookingWhen(booking)}
+        </span>
+        <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6B685F]">
+          <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {booking.branchName}
+        </span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1">
+        <StatusPill status={booking.status} />
+        {onOpen ? (
+          <ChevronRight className="h-4 w-4 text-[#8A8598]" aria-hidden="true" />
+        ) : null}
+      </span>
+    </>
+  );
+
   return (
     <article className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-[14px] font-bold text-[#16151F]">{booking.no}</p>
-          <p className="text-[14px] font-bold text-[#16151F]">
-            {booking.courtType} {booking.courtCode}
-          </p>
-
-          <p className="mt-0.5 text-[12.5px] text-[#6B685F]">
-            {formatBookingWhen(booking)}
-          </p>
-          <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6B685F]">
-            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            {booking.branchName}
-          </p>
-        </div>
-        <StatusPill status={booking.status} />
-      </div>
+      {/* Only the summary is the tap target, not the whole card — the action
+          row below has its own buttons, and nesting them in one would be
+          invalid and swallow their taps. */}
+      {onOpen ? (
+        <button
+          type="button"
+          onClick={() => onOpen(booking)}
+          aria-label={`View ticket for ${booking.no}`}
+          className="flex w-full items-start justify-between gap-3 text-left"
+        >
+          {summary}
+        </button>
+      ) : (
+        <div className="flex items-start justify-between gap-3">{summary}</div>
+      )}
 
       {onCancel ? (
         booking.status === "pending" ? (

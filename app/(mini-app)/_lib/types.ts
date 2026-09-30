@@ -84,4 +84,12 @@ export type CustomerBooking = {
   canModify: boolean;
   /** Why the booking can't be changed now; null when it can. */
   modifyReason: string | null;
+  /** The court's sport — the ticket's tag; null if its game was unlinked. */
+  game: string | null;
+  /** Price before the promo; `total` is after it. */
+  subTotal: number;
+  discount: number;
+  promoCode: string | null;
+  /** Payment method codes that paid ("credits", "khqr", "cash"), in order. */
+  paidWith: string[];
 };
