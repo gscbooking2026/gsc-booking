@@ -19,7 +19,7 @@ function hour(h: string, bookingId: string | null) {
     durationMinutes: 30,
     fullCourtRate: 6,
     perPersonRate: 2,
-    booking: bookingId ? { id: bookingId, no: "GSC-1", customerName: "Someone" } : null,
+    booking: bookingId ? { id: bookingId, no: "GSC-1", customerName: "Someone", status: "confirmed" } : null,
     block: null,
   };
 }

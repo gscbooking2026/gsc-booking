@@ -131,7 +131,12 @@ export async function getLiveCourtsSnapshot(
             fullCourtRate: halfRate(fullCourtRate),
             perPersonRate: halfRate(perPersonRate),
             booking: booked
-              ? { id: booked.booking.id.toString(), no: booked.booking.no, customerName: booked.booking.customer.name }
+              ? {
+                  id: booked.booking.id.toString(),
+                  no: booked.booking.no,
+                  customerName: booked.booking.customer.name,
+                  status: booked.booking.status,
+                }
               : null,
             block: blocked ? { id: blocked.id.toString(), reason: blocked.reason } : null,
           };
