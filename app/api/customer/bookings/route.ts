@@ -28,6 +28,21 @@ const createBookingSchema = customerBookingInputSchema.extend({
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
 });
 
+/** Payment method codes that paid for a booking — the active allocations
+ *  when the payment was split, else the booking's own method. Empty for a
+ *  booking with nothing recorded (e.g. an older walk-in). */
+function paidWithCodes(booking: {
+  paymentMethod: { code: string } | null;
+  paymentAllocations: { paymentMethod: { code: string } }[];
+}): string[] {
+  const codes = booking.paymentAllocations.length
+    ? map(booking.paymentAllocations, (a) => a.paymentMethod.code)
+    : booking.paymentMethod
+      ? [booking.paymentMethod.code]
+      : [];
+  return [...new Set(codes)];
+}
+
 export async function GET() {
   const { error, session } = await requireCustomer();
   if (error) return error;
@@ -76,6 +91,13 @@ export async function GET() {
         modificationCount: booking.modificationCount,
         canModify: eligibility.ok,
         modifyReason: eligibility.ok ? null : eligibility.reason,
+        game: booking.court.games[0]?.game.name ?? null,
+        subTotal: Number(booking.subTotal),
+        discount: Number(booking.discountTotal),
+        promoCode: booking.coupon?.redeemCode ?? null,
+        // Every method that paid a part, so a split reads "Credits + ABA"
+        // without summing allocations (a modify can add more of them).
+        paidWith: paidWithCodes(booking),
       };
     }),
   });

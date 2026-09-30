@@ -7,6 +7,11 @@ import { Check, ChevronLeft, Coins, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { TimeLeft, useTimeLeft } from "../_components/time-left";
 import { SummaryRow } from "../_components/summary-row";
+import {
+  BookingTicket,
+  TicketRow,
+  ticketDate,
+} from "../_components/booking-ticket";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
 import {
@@ -1060,9 +1065,29 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const courtGone = courtId != null && selectedCourt == null;
 
   if (step === "booked" && receipt) {
+    // `receipt.total` is what left the customer's pocket on this path: the
+    // bank half for ABA (credits are shown as their own row), the whole
+    // discounted price for credits. The line item wants the price before the
+    // split, and the subtotal the price before the promo too.
+    const receiptIsSplit =
+      receipt.paidVia === "aba" && receipt.creditApplied > 0;
+    const receiptNet =
+      Math.round(
+        (receipt.total + (receiptIsSplit ? receipt.creditApplied : 0)) * 100,
+      ) / 100;
+    const receiptSubtotal =
+      Math.round((receiptNet + receipt.discount) * 100) / 100;
+    // A resumed checkout lost the wizard state, so these fall back to "—"
+    // exactly as the old summary rows did.
+    const receiptTag =
+      selectedCourt?.game?.name ?? selectedCourt?.courtType.name ?? null;
+    const receiptDate = date ? ticketDate(date) : "—";
+    const receiptTime = startTime
+      ? `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
+      : "—";
     return (
       <div className="flex min-h-screen flex-col justify-center py-10">
-        <div className="flex flex-col items-center px-5 text-center">
+        {/* <div className="flex flex-col items-center px-5 text-center">
           <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
             <Check className="h-7 w-7 text-white" />
           </div>
@@ -1075,50 +1100,69 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <p className="mt-2 text-[13px] text-[#6B685F]">
             A confirmation has been successfully sent. See you on the court.
           </p>
-        </div>
+        </div> */}
 
-        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow label="Booking ID" value={receipt.bookingNo} />
-          <SummaryRow label="Branch" value={branchName} />
-          <SummaryRow label="Court" value={receipt.court} />
-          <SummaryRow
-            label="Date & Time"
-            value={
-              date && startTime ? `${date} · ${hhmmTo12Hour(startTime)}` : "—"
-            }
-          />
-          <SummaryRow
-            label="Duration"
-            value={formatDurationMinutes(duration)}
-          />
+        <BookingTicket
+          branch={branchName}
+          court={receipt.court}
+          tag={receiptTag}
+          date={receiptDate}
+          time={receiptTime}
+          section="Booking"
+          lineItem={{
+            label: `1x Court · ${formatDurationMinutes(duration)}`,
+            value: (
+              <>
+                {receipt.discount > 0 ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mr-2 text-[#6B685F] line-through"
+                    >
+                      {formatCurrency(receiptSubtotal)}
+                    </span>
+                    <span className="sr-only">
+                      was {formatCurrency(receiptSubtotal)}, now{" "}
+                    </span>
+                  </>
+                ) : null}
+                <span className="font-bold text-[#16151F]">
+                  {formatCurrency(receiptNet)}
+                </span>
+              </>
+            ),
+          }}
+          bookingNo={receipt.bookingNo}
+          footer={
+            receipt.paidVia === "aba"
+              ? "Paid via ABA PayWay"
+              : "Paid with Credits"
+          }
+        >
+          <TicketRow label="Subtotal" value={formatCurrency(receiptSubtotal)} />
           {/* Gated on the amount, not on the code: a resumed checkout knows
               neither (see resumeBookingPayment), and a code that somehow took
-              nothing off is not worth a row. Labelled with the code when there
-              is one so the customer can see WHICH promo applied, and reads as
-              a deduction — matching the Credits row directly below it. */}
+              nothing off is not worth a row. */}
           {receipt.discount > 0 ? (
-            <SummaryRow
+            <TicketRow
               label={
                 receipt.promoCode ? `Promo · ${receipt.promoCode}` : "Promo"
               }
               value={`−${formatCurrency(receipt.discount)}`}
             />
           ) : null}
-          {receipt.paidVia === "aba" && receipt.creditApplied > 0 ? (
-            <>
-              <SummaryRow
-                label="Credits"
-                value={`−${formatCurrency(receipt.creditApplied)}`}
-              />
-              <SummaryRow label="ABA" value={formatCurrency(receipt.total)} />
-            </>
-          ) : (
-            <SummaryRow
-              label="Paid"
-              value={`${formatCurrency(receipt.total)} (${receipt.paidVia === "aba" ? "ABA PayWay" : "Credits"})`}
+          {receiptIsSplit ? (
+            <TicketRow
+              label="Credits"
+              value={`−${formatCurrency(receipt.creditApplied)}`}
             />
-          )}
-        </div>
+          ) : null}
+          <TicketRow
+            label="Total Paid"
+            value={formatCurrency(receipt.total)}
+            total
+          />
+        </BookingTicket>
 
         <div className="mt-6 flex gap-2 px-5 pb-4">
           <button
@@ -1342,7 +1386,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </>
           )}
         </p>
-
 
         <TimeLeft expiresAtMs={bookingCheckout?.expiresAtMs} />
         {bookingCheckout ? (

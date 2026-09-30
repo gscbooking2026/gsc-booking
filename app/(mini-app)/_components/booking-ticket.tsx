@@ -1,0 +1,129 @@
+import type { ReactNode } from "react";
+import { CourtArt } from "./court-art";
+
+/** "Wed, Oct 01, 2026" — the ticket's Date row. */
+export function ticketDate(day: string): string {
+  return new Date(`${day}T00:00:00`).toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  });
+}
+
+/** A label/amount line in the ticket's money section, with an optional
+ *  emphasised total row. */
+export function TicketRow({
+  label,
+  value,
+  total,
+}: {
+  label: string;
+  value: string;
+  total?: boolean;
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="text-[13px] text-[#6B685F]">{label}</span>
+      <span
+        className={`font-bold text-[#16151F] tabular-nums ${total ? "text-[16px]" : "text-[13px]"}`}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The success screen's receipt, laid out like a cinema ticket: the court art
+ * and the session up top, a tear line, then the money and the booking ID.
+ * Shared by a new booking ("You're booked!") and a change ("Booking updated")
+ * so the two receipts can't drift apart. The money rows differ between the
+ * two flows, so they come in as `children`.
+ */
+export function BookingTicket({
+  branch,
+  court,
+  tag,
+  date,
+  time,
+  section,
+  lineItem,
+  bookingNo,
+  footer,
+  children,
+}: {
+  branch: string;
+  court: string;
+  /** Sport (or court type) chip under the title — omitted when unknown. */
+  tag?: string | null;
+  date: string;
+  time: string;
+  /** Heading over the line item: "Booking" / "Change". */
+  section: string;
+  lineItem: { label: string; value: ReactNode };
+  bookingNo: string;
+  /** How it was paid — the grey strip at the bottom; omitted when nothing was. */
+  footer?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white">
+      <div className="flex gap-3.5 p-4">
+        <CourtArt branch={branch} court={court} className="w-[92px] shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[17px] font-bold leading-tight text-[#16151F]">
+            {court === "—" ? "Your court" : court}
+          </p>
+          {tag ? (
+            <span className="mt-1.5 inline-block rounded-md border border-[#E1DDD3] px-2 py-0.5 text-[11px] font-semibold text-[#16151F]">
+              {tag}
+            </span>
+          ) : null}
+          <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
+            <dt className="text-[#6B685F]">Branch:</dt>
+            <dd className="truncate text-[#16151F]">{branch || "—"}</dd>
+            <dt className="text-[#6B685F]">Court:</dt>
+            <dd className="truncate text-[#16151F]">{court}</dd>
+            <dt className="text-[#6B685F]">Date:</dt>
+            <dd className="text-[#16151F]">{date}</dd>
+            <dt className="text-[#6B685F]">Time:</dt>
+            <dd className="text-[#16151F]">{time}</dd>
+          </dl>
+        </div>
+      </div>
+
+      {/* Ticket tear line — the notches are page-coloured half circles that
+          bite into the card's edges. */}
+      <div className="relative flex items-center" aria-hidden="true">
+        <span className="absolute -left-2.5 h-5 w-5 rounded-full border border-[#E1DDD3] bg-[#F1EFEA] [clip-path:inset(0_0_0_50%)]" />
+        <span className="mx-4 flex-1 border-t-2 border-dashed border-[#E1DDD3]" />
+        <span className="absolute -right-2.5 h-5 w-5 rounded-full border border-[#E1DDD3] bg-[#F1EFEA] [clip-path:inset(0_50%_0_0)]" />
+      </div>
+
+      <div className="p-4">
+        <p className="text-[13px] font-semibold text-[#6B685F]">{section}</p>
+        <div className="mt-2.5 flex items-baseline justify-between gap-3 border-b border-[#E1DDD3] pb-3 text-[13px]">
+          <span className="text-[#6B685F]">{lineItem.label}</span>
+          <span className="tabular-nums">{lineItem.value}</span>
+        </div>
+        <div className="mt-3 space-y-2">{children}</div>
+
+        <div className="mt-6 text-center">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B685F]">
+            Booking ID
+          </p>
+          <p className="mt-1 text-[24px] font-bold tracking-wide text-[#16151F] tabular-nums">
+            {bookingNo}
+          </p>
+        </div>
+      </div>
+
+      {footer ? (
+        <div className="rounded-b-2xl border-t border-[#E1DDD3] bg-[#F7F6F2] py-3 text-center text-[12px] font-semibold text-[#6B685F]">
+          {footer}
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -9,6 +9,7 @@ import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { customerFetcher, customerPost } from "../_lib/api";
+import { canPreviewBooking } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking, CustomerProfile } from "../_lib/types";
@@ -120,6 +121,14 @@ export function BookingsClient() {
                 haptic();
                 router.push(`/bookings/${b.id}/modify`);
               }}
+              onOpen={
+                canPreviewBooking(booking)
+                  ? (b) => {
+                      haptic();
+                      router.push(`/bookings/${b.id}`);
+                    }
+                  : undefined
+              }
               cancelling={cancellingId === booking.id}
             />
           ))

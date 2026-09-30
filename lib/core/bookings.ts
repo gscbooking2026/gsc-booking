@@ -834,8 +834,22 @@ export function listCustomerBookings(customerId: bigint) {
     where: { customerId },
     orderBy: { createdAt: "desc" },
     include: {
-      court: { include: { branch: true, courtType: true } },
+      court: {
+        include: {
+          branch: true,
+          courtType: true,
+          games: { where: { isActive: true }, include: { game: true } },
+        },
+      },
       bookingSlots: { orderBy: { hour: "asc" } },
+      // For the booking's ticket (Mini App /bookings/[id]): the promo it
+      // used and how it was paid.
+      coupon: { select: { redeemCode: true } },
+      paymentMethod: { select: { code: true } },
+      paymentAllocations: {
+        where: { isActive: true },
+        select: { paymentMethod: { select: { code: true } } },
+      },
     },
   });
 }

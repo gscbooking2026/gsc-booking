@@ -34,6 +34,11 @@ import {
   type ModifySelection,
 } from "../../../_lib/modify-booking";
 import { formatBookingWhen } from "../../../_components/booking-card";
+import {
+  BookingTicket,
+  TicketRow,
+  ticketDate,
+} from "../../../_components/booking-ticket";
 import { formatCurrency } from "@/lib/format";
 import {
   SESSION_DURATIONS_MINUTES,
@@ -68,8 +73,15 @@ type ChangeDetails = {
   bookingNo: string;
   branch: string;
   court: string;
-  when: string;
+  /** Sport (or court type) chip on the ticket — null when unknown. */
+  tag: string | null;
+  date: string;
+  time: string;
   duration: string;
+  previousTotal: number;
+  /** How the change was settled: `difference` > 0 was paid (credits first,
+   *  then `bankDue` by ABA), < 0 went back to credit, 0 cost nothing. */
+  payment: ModifyQuote;
 };
 
 /** The ABA payment for a pricier change, while it is being confirmed. */
@@ -316,14 +328,19 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       ? `${shortDate(selection.date)} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
       : "—";
 
-  function changeDetails(): ChangeDetails | undefined {
-    if (!booking || !selectedCourt) return undefined;
+  function changeDetails(payment: ModifyQuote): ChangeDetails | undefined {
+    if (!booking || !selectedCourt || !selection || !startTime)
+      return undefined;
     return {
       bookingNo: booking.no,
       branch: branchName,
       court: selectedCourt.code,
-      when: whenLine,
+      tag: selectedCourt.game?.name ?? selectedCourt.courtType.name,
+      date: ticketDate(selection.date),
+      time: `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`,
       duration: formatDurationMinutes(duration),
+      previousTotal: Number(booking.total),
+      payment,
     };
   }
 
@@ -356,7 +373,13 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         setCheckout({
           tranId: res.payment.tranId,
           amount: res.bankDue,
-          details: changeDetails(),
+          // The pending response only carries the bank half; the rest of the
+          // split is the quote the customer just confirmed against.
+          details: changeDetails({
+            difference: quote?.difference ?? res.bankDue,
+            creditApplied: quote?.creditApplied ?? 0,
+            bankDue: res.bankDue,
+          }),
           expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
         abaPopup.open(res.payment.tranId);
@@ -369,7 +392,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           creditApplied: res.creditApplied,
           bankDue: 0,
         }),
-        details: changeDetails(),
+        details: changeDetails({
+          difference: res.difference,
+          creditApplied: res.creditApplied,
+          bankDue: 0,
+        }),
       });
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
@@ -424,7 +451,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           setResumablePayment(null);
           globalMutate("/api/customer/bookings");
           globalMutate("/api/customer/me");
-        } else if (isCheckoutClosed(res.status, checkout.expiresAtMs, Date.now())) {
+        } else if (
+          isCheckoutClosed(res.status, checkout.expiresAtMs, Date.now())
+        ) {
           resolveUnconfirmed(amount);
         }
       } catch (e) {
@@ -468,7 +497,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         const open = res.modificationPayment;
         // Only on the booking it belongs to.
         if (cancelled || !open || open.bookingId !== id) return;
-        const expiresAtMs = open.expiresAt ? new Date(open.expiresAt).getTime() : null;
+        const expiresAtMs = open.expiresAt
+          ? new Date(open.expiresAt).getTime()
+          : null;
         if (returnTranId) {
           if (open.tranId !== returnTranId) return;
           setCheckout((c) =>
@@ -478,7 +509,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           );
           return;
         }
-        setResumablePayment({ tranId: open.tranId, amount: open.amount, expiresAtMs });
+        setResumablePayment({
+          tranId: open.tranId,
+          amount: open.amount,
+          expiresAtMs,
+        });
       } catch {
         // Nothing to resume, or a blip looking — the normal screen either way.
       }
@@ -1153,6 +1188,71 @@ function RadioDot({ selected }: { selected: boolean }) {
   );
 }
 
+/** The "Booking updated" receipt — the same ticket as a new booking's, with
+ *  the money section telling the change's own story: what it cost before,
+ *  what it costs now, and how the difference was settled. */
+function ChangeTicket({ details }: { details: ChangeDetails }) {
+  const { difference, creditApplied, bankDue } = details.payment;
+  const newTotal = Math.round((details.previousTotal + difference) * 100) / 100;
+  const footer =
+    difference > 0
+      ? bankDue > 0
+        ? "Paid via ABA PayWay"
+        : "Paid with Credits"
+      : difference < 0
+        ? "Refunded to Credits"
+        : null;
+  return (
+    <BookingTicket
+      branch={details.branch}
+      court={details.court}
+      tag={details.tag}
+      date={details.date}
+      time={details.time}
+      section="Change"
+      lineItem={{
+        label: `1x Court · ${details.duration}`,
+        value: (
+          <span className="font-bold text-[#16151F]">
+            {formatCurrency(newTotal)}
+          </span>
+        ),
+      }}
+      bookingNo={details.bookingNo}
+      footer={footer}
+    >
+      <TicketRow
+        label="Previous total"
+        value={formatCurrency(details.previousTotal)}
+      />
+      <TicketRow label="New total" value={formatCurrency(newTotal)} />
+      {/* Only for a split: paid wholly by credits, the footer already says so
+          and a Credits row above "Extra Paid" would read as paying twice. */}
+      {difference > 0 && creditApplied > 0 && bankDue > 0 ? (
+        <TicketRow
+          label="Credits"
+          value={`−${formatCurrency(creditApplied)}`}
+        />
+      ) : null}
+      {difference > 0 ? (
+        <TicketRow
+          label="Extra Paid"
+          value={formatCurrency(bankDue > 0 ? bankDue : difference)}
+          total
+        />
+      ) : difference < 0 ? (
+        <TicketRow
+          label="Refunded to credit"
+          value={formatCurrency(-difference)}
+          total
+        />
+      ) : (
+        <TicketRow label="No price change" value="" total />
+      )}
+    </BookingTicket>
+  );
+}
+
 function OutcomeScreen({
   outcome,
   bookingNo,
@@ -1228,33 +1328,33 @@ function OutcomeScreen({
       ? `${outcome.line}. A message with the new details is on its way in Telegram.`
       : `That time was taken before the payment finished, so your booking stays as it was and ${formatCurrency(outcome.amount)} was added to your credit.`;
 
+  // When the ticket is there it says everything the header would, so the
+  // header is dropped (user, 2026-09-30). A change resumed from ABA's return
+  // URL has no ticket, so it keeps the header as its only confirmation.
+  const ticket =
+    outcome.kind === "updated" && outcome.details ? outcome.details : null;
+
   return (
     <div className="flex min-h-screen flex-col justify-center py-10">
-      <div className="flex flex-col items-center px-5 text-center">
-        <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
-          {outcome.kind === "updated" ? (
-            <Check className="h-7 w-7 text-white" />
-          ) : (
-            <Coins className="h-7 w-7 text-white" />
-          )}
+      {ticket ? null : (
+        <div className="flex flex-col items-center px-5 text-center">
+          <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
+            {outcome.kind === "updated" ? (
+              <Check className="h-7 w-7 text-white" />
+            ) : (
+              <Coins className="h-7 w-7 text-white" />
+            )}
+          </div>
+          <h1
+            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            {title}
+          </h1>
+          <p className="mt-2 text-[13px] text-[#6B685F]">{text}</p>
         </div>
-        <h1
-          className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          {title}
-        </h1>
-        <p className="mt-2 text-[13px] text-[#6B685F]">{text}</p>
-      </div>
-      {outcome.kind === "updated" && outcome.details ? (
-        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow label="Booking ID" value={outcome.details.bookingNo} />
-          <SummaryRow label="Branch" value={outcome.details.branch} />
-          <SummaryRow label="Court" value={outcome.details.court} />
-          <SummaryRow label="Date & Time" value={outcome.details.when} />
-          <SummaryRow label="Duration" value={outcome.details.duration} />
-        </div>
-      ) : null}
+      )}
+      {ticket ? <ChangeTicket details={ticket} /> : null}
       <div className="mt-6 px-5 pb-4">
         <button
           onClick={onDone}
