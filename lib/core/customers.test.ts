@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { debitCustomerCreditTx, InsufficientCreditError, topUpCustomerCreditTx } from "./customers";
+import {
+  debitCustomerCreditTx,
+  InsufficientCreditError,
+  ledgerBookingNo,
+  topUpCustomerCreditTx,
+} from "./customers";
 
 /** Minimal stand-in for Prisma's transaction client — enough surface for the
  *  two calls topUpCustomerCreditTx makes, so the ledger write can be asserted
@@ -97,7 +102,7 @@ describe("debitCustomerCreditTx", () => {
     const { tx } = fakeDebitTx(0, /* updateManyCount */ 0);
 
     await expect(
-      debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment — credit portion" }),
+      debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment" }),
     ).rejects.toBeInstanceOf(InsufficientCreditError);
   });
 
@@ -108,13 +113,13 @@ describe("debitCustomerCreditTx", () => {
     const { tx } = fakeDebitTx(0, 0);
 
     await expect(
-      debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment — credit portion" }),
+      debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment" }),
     ).rejects.toThrow("Insufficient credit balance.");
   });
 
   it("decrements the balance by the debited amount when the guard passes", async () => {
     const { tx, raw } = fakeDebitTx(30);
-    await debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment — credit portion" });
+    await debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment" });
 
     expect(raw.customer.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(7), creditBalance: { gte: 20 } },
@@ -124,8 +129,26 @@ describe("debitCustomerCreditTx", () => {
 
   it("records the amount negative — a debit removes credit", async () => {
     const { tx, created } = fakeDebitTx(30);
-    await debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment — credit portion" });
+    await debitCustomerCreditTx(tx, BigInt(7), 20, { action: "Booking payment" });
 
     expect((created[0] as { amount: number }).amount).toBe(-20);
+  });
+});
+
+/* Customers → Ledger (2026-10-01): every booking-linked row shows its booking
+ * number. Most rows carry the booking directly; an ABA payment credited back
+ * (hold expired, change unavailable) carries it through its payment. */
+describe("ledgerBookingNo", () => {
+  it("is the booking's number when the row is linked to it", () => {
+    expect(ledgerBookingNo({ booking: { no: "GSC-0312" }, payment: null })).toBe("GSC-0312");
+  });
+
+  it("falls back to the booking behind the row's payment", () => {
+    expect(ledgerBookingNo({ booking: null, payment: { booking: { no: "GSC-0313" } } })).toBe("GSC-0313");
+  });
+
+  it("is null for a row with no booking (top-up, adjustment)", () => {
+    expect(ledgerBookingNo({ booking: null, payment: null })).toBeNull();
+    expect(ledgerBookingNo({ booking: null, payment: { booking: null } })).toBeNull();
   });
 });

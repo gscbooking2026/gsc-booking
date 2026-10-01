@@ -806,7 +806,9 @@ export async function settlePayment(tranId: string) {
           if (creditAllocation) {
             try {
               await debitCustomerCreditTx(tx, payment.customerId, Number(creditAllocation.amount), {
-                action: "Booking payment — credit portion",
+                // Same wording as a booking paid wholly with credit (2026-10-01) —
+                // "credit portion" read as jargon in the ledger and reports.
+                action: "Booking payment",
                 bookingId: payment.bookingId!,
               });
             } catch (err) {
