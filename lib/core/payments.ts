@@ -786,7 +786,7 @@ export async function settlePayment(tranId: string) {
         const claimedBooking = payment.bookingId
           ? await tx.booking.updateMany({
               where: { id: payment.bookingId, status: "pending" },
-              data: { status: "confirmed", holdExpiresAt: null },
+              data: { status: "paid", holdExpiresAt: null },
             })
           : { count: 0 };
 
@@ -855,7 +855,7 @@ export async function settlePayment(tranId: string) {
               // hold, so the very next opportunistic sweep releases the slots
               // and the coupon redemption the normal way.
               await tx.booking.updateMany({
-                where: { id: payment.bookingId!, status: "confirmed" },
+                where: { id: payment.bookingId!, status: "paid" },
                 data: { status: "pending", holdExpiresAt: new Date() },
               });
               await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {

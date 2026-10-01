@@ -21,7 +21,7 @@ export async function blockSlot(input: z.infer<typeof slotBlockInputSchema>, cre
   const hour = hhmmToDate(input.hour);
 
   const existingBooking = await prisma.bookingSlot.findFirst({
-    where: { courtId, slotDate, hour, booking: { status: { in: ["pending", "confirmed", "completed"] } } },
+    where: { courtId, slotDate, hour, booking: { status: { in: ["pending", "paid", "completed"] } } },
   });
   if (existingBooking) {
     throw new Error("This slot is already booked and can't be blocked.");

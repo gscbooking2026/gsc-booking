@@ -56,7 +56,7 @@ function booking(over: Record<string, unknown> = {}) {
   return {
     id: BigInt(101),
     customerId: BigInt(7),
-    status: "confirmed",
+    status: "paid",
     createdBy: null,
     modificationCount: 0,
     courtId: BigInt(5),
@@ -130,7 +130,7 @@ describe("applyModificationTx", () => {
     await expect(apply()).resolves.toEqual({ ok: true });
 
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith({
-      where: { id: BigInt(101), status: "confirmed", modificationCount: 0 },
+      where: { id: BigInt(101), status: "paid", modificationCount: 0 },
       data: {
         courtId: BigInt(5),
         branchId: BigInt(2),

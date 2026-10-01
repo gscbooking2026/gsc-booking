@@ -92,4 +92,7 @@ export type CustomerBooking = {
   promoCode: string | null;
   /** Payment method codes that paid ("credits", "khqr", "cash"), in order. */
   paidWith: string[];
+  /** Net credit this booking cost the customer; `total` minus this is what
+   *  the bank took. */
+  creditApplied: number;
 };

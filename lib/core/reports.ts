@@ -69,9 +69,9 @@ export async function getCustomerBookingReport() {
   const rows = map(withBookings, (c) => {
     const completed = filter(c.bookings, (b) => b.status === "completed").length;
     const cancelled = filter(c.bookings, (b) => b.status === "cancelled").length;
-    const confirmed = filter(c.bookings, (b) => b.status === "confirmed").length;
+    const confirmed = filter(c.bookings, (b) => b.status === "paid").length;
     const totalSpent = sumBy(
-      filter(c.bookings, (b) => b.status === "confirmed" || b.status === "completed"),
+      filter(c.bookings, (b) => b.status === "paid" || b.status === "completed"),
       (b) => Number(b.total),
     );
 

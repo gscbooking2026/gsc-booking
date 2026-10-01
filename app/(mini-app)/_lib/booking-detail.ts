@@ -4,7 +4,7 @@ import type { CustomerBooking } from "./types";
 /** Only a paid booking has a ticket worth showing (user, 2026-09-30) —
  *  pending/cancelled/expired/failed cards stay untappable. */
 export function canPreviewBooking(booking: Pick<CustomerBooking, "status">): boolean {
-  return booking.status === "confirmed" || booking.status === "completed";
+  return booking.status === "paid" || booking.status === "completed";
 }
 
 const METHOD_NAMES: Record<string, string> = {
@@ -31,4 +31,18 @@ export function bookingTimeRange(hours: string[]): string {
 /** "1h 30m" — each mark is one 30-minute unit. */
 export function bookingDuration(hours: string[]): string {
   return formatDurationMinutes(hours.length * 30);
+}
+
+/** The ticket's closing rows, matching the admin's pricing panel: any credit
+ *  used is taken off as its own row, and the total is what's left — the
+ *  "Booking Amount" (total − credit), so $0.00 when credits paid it all. */
+export function ticketPayment(booking: Pick<CustomerBooking, "total" | "creditApplied">): {
+  credits: number | null;
+  total: number;
+} {
+  if (booking.creditApplied <= 0) return { credits: null, total: booking.total };
+  return {
+    credits: booking.creditApplied,
+    total: Math.round((booking.total - booking.creditApplied) * 100) / 100,
+  };
 }

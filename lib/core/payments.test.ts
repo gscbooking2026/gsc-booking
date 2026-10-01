@@ -328,7 +328,7 @@ describe("settlePayment — the conditional claim", () => {
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(9), status: "pending" },
-      data: { status: "confirmed", holdExpiresAt: null },
+      data: { status: "paid", holdExpiresAt: null },
     });
     expect(topUpMock).not.toHaveBeenCalled();
     expect(result).toEqual({
@@ -664,7 +664,7 @@ describe("settlePayment — a split booking", () => {
     // redemption the normal way instead of this booking sitting "pending"
     // forever with no expiry to match.
     expect(txBooking.updateMany).toHaveBeenNthCalledWith(2, {
-      where: { id: BigInt(9), status: "confirmed" },
+      where: { id: BigInt(9), status: "paid" },
       data: { status: "pending", holdExpiresAt: expect.any(Date) },
     });
     // Credited for what the bank actually took, which is Payment.amount

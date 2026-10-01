@@ -198,7 +198,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
     if (
       !booking ||
       booking.createdBy != null ||
-      booking.status !== "confirmed" ||
+      booking.status !== "paid" ||
       !booking.customer.telegramId
     ) {
       return;

@@ -14,7 +14,7 @@ import {
   bookingDuration,
   bookingTimeRange,
   canPreviewBooking,
-  paidWithLabel,
+  ticketPayment,
 } from "../../_lib/booking-detail";
 import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking } from "../../_lib/types";
@@ -48,6 +48,8 @@ export function BookingDetailClient() {
     );
   }
 
+  const payment = ticketPayment(booking);
+
   return (
     <div className="pb-6">
       <ScreenHeader title="MY" accent="BOOKING" onBack={back} />
@@ -58,32 +60,15 @@ export function BookingDetailClient() {
         tag={booking.game ?? booking.courtType}
         date={booking.date ? ticketDate(booking.date) : "—"}
         time={bookingTimeRange(booking.hours)}
-        section="Booking"
         lineItem={{
           label: `1x Court · ${bookingDuration(booking.hours)}`,
           value: (
-            <>
-              {booking.discount > 0 ? (
-                <>
-                  <span
-                    aria-hidden="true"
-                    className="mr-2 text-[#6B685F] line-through"
-                  >
-                    {formatCurrency(booking.subTotal)}
-                  </span>
-                  <span className="sr-only">
-                    was {formatCurrency(booking.subTotal)}, now{" "}
-                  </span>
-                </>
-              ) : null}
-              <span className="font-bold text-[#16151F]">
-                {formatCurrency(booking.total)}
-              </span>
-            </>
+            <span className="font-bold text-[#16151F]">
+              {formatCurrency(booking.subTotal)}
+            </span>
           ),
         }}
         bookingNo={booking.no}
-        footer={paidWithLabel(booking.paidWith)}
       >
         <TicketRow label="Subtotal" value={formatCurrency(booking.subTotal)} />
         {booking.discount > 0 ? (
@@ -92,9 +77,15 @@ export function BookingDetailClient() {
             value={`−${formatCurrency(booking.discount)}`}
           />
         ) : null}
+        {payment.credits != null ? (
+          <TicketRow
+            label="Credits"
+            value={`−${formatCurrency(payment.credits)}`}
+          />
+        ) : null}
         <TicketRow
-          label="Total Paid"
-          value={formatCurrency(booking.total)}
+          label="Total Amount"
+          value={formatCurrency(payment.total)}
           total
         />
       </BookingTicket>

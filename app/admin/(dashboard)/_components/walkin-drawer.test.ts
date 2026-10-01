@@ -14,7 +14,7 @@ import {
 /* Live Courts now opens a booked cell straight into this drawer, so the drawer
  * carries the Cancel action the booking detail dialog used to own. The gate has
  * to stay exactly what that dialog enforced: cancelling is for a booking that
- * currently HOLDS its court hours, and only `confirmed` does.
+ * currently HOLDS its court hours, and only `paid` does.
  *
  * Getting this wrong is not cosmetic in either direction. Too loose and staff
  * "cancel" a booking that already gave its slots back — cancelBooking hands the
@@ -22,8 +22,8 @@ import {
  * pay it out again. Too tight and a no-show's court stays blocked with no way to
  * free it from the board. */
 describe("canCancelBooking", () => {
-  it("allows cancelling a confirmed booking", () => {
-    expect(canCancelBooking("confirmed")).toBe(true);
+  it("allows cancelling a paid booking", () => {
+    expect(canCancelBooking("paid")).toBe(true);
   });
 
   it("refuses a booking that already gave its slots back", () => {
@@ -72,7 +72,7 @@ describe("formFromBooking", () => {
     return {
       id: "42",
       no: "GSC-0228",
-      status: "confirmed",
+      status: "paid",
       pricingMode: "per_person",
       rateTier: "weekday",
       peopleCount: 4,

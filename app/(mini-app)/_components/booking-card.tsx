@@ -146,12 +146,12 @@ export function BookingCard({
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
             Waiting for payment confirmation
           </p>
-        ) : booking.status === "confirmed" && booking.locked ? (
+        ) : booking.status === "paid" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
             Starts in less than 2h —{" "}
             {onModify ? "changes and cancel" : "cancel"} locked
           </p>
-        ) : booking.status === "confirmed" ? (
+        ) : booking.status === "paid" ? (
           confirming ? (
             <div className="mt-3 border-t border-[#E1DDD3] pt-3">
               <p className="text-center text-[12.5px] font-bold text-[#16151F]">

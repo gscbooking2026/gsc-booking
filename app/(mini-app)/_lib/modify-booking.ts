@@ -48,14 +48,13 @@ type PriceRow = { label: string; value: string; struck?: boolean; hint?: string 
 /** The summary card's price lines below "New total", styled like the booking
  *  payment card: the credits spent (struck, with what's left of the balance)
  *  only when credit pays part of it, then one bold line that matches the
- *  button. */
+ *  button. A cheaper change has no bold line — "New total" says it all
+ *  (user, 2026-10-01). */
 export function modifyPriceRows(
   quote: ModifyQuote,
   creditBalance?: number,
-): { rows: PriceRow[]; total: PriceRow } {
-  if (quote.difference < 0) {
-    return { rows: [], total: { label: "Refund to credit", value: formatCurrency(-quote.difference) } };
-  }
+): { rows: PriceRow[]; total: PriceRow | null } {
+  if (quote.difference < 0) return { rows: [], total: null };
   if (quote.difference === 0) return { rows: [], total: { label: "No price change", value: "" } };
   const rows: PriceRow[] =
     quote.creditApplied > 0

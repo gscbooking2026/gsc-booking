@@ -11,6 +11,9 @@ import {
   listCustomerBookings,
 } from "@/lib/core/bookings";
 import {
+  CREDITED_ACTION_BALANCE_SPENT,
+  CREDITED_ACTION_HOLD_EXPIRED,
+  CREDITED_ACTION_MODIFICATION,
   PaymentError,
   createBookingPayment,
   expireStaleBookingHolds,
@@ -41,6 +44,30 @@ function paidWithCodes(booking: {
       ? [booking.paymentMethod.code]
       : [];
   return [...new Set(codes)];
+}
+
+/** Ledger rows for a bank payment that went to credit INSTEAD of the
+ *  booking — money the booking never received, so not "credit spent" on it. */
+const CREDITED_INSTEAD_ACTIONS = new Set([
+  CREDITED_ACTION_HOLD_EXPIRED,
+  CREDITED_ACTION_BALANCE_SPENT,
+  CREDITED_ACTION_MODIFICATION,
+]);
+
+/** Credit the booking cost the customer, net: its debits (payment, credit
+ *  portion of a split, paid changes) less refunds from cheaper changes. Read
+ *  off the ledger rather than the split allocations, which exist only for a
+ *  split and don't cover changes. The rest of `total` is what the bank took,
+ *  so the two always sum to the total the admin shows. */
+function creditSpent(booking: {
+  total: unknown;
+  creditHistoryLogs: { amount: unknown; action: string }[];
+}): number {
+  const net = -booking.creditHistoryLogs
+    .filter((l) => !CREDITED_INSTEAD_ACTIONS.has(l.action))
+    .reduce((sum, l) => sum + Number(l.amount), 0);
+  const cents = Math.round(net * 100) / 100;
+  return Math.min(Math.max(cents, 0), Number(booking.total));
 }
 
 export async function GET() {
@@ -98,6 +125,7 @@ export async function GET() {
         // Every method that paid a part, so a split reads "Credits + ABA"
         // without summing allocations (a modify can add more of them).
         paidWith: paidWithCodes(booking),
+        creditApplied: creditSpent(booking),
       };
     }),
   });

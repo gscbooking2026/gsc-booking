@@ -3,6 +3,7 @@ import { requireCustomer } from "@/lib/auth/customer-auth";
 import { BookingError } from "@/lib/core/bookings";
 import { modifyBookingInputSchema, requestModification } from "@/lib/core/booking-modifications";
 import { notifyBookingModified } from "@/lib/core/booking-notice";
+import { notifyModificationRefund } from "@/lib/core/refund-notice";
 import { PaymentError } from "@/lib/core/payments";
 import { parseIdParam } from "@/lib/params";
 
@@ -39,8 +40,11 @@ export async function POST(req: NextRequest, { params }: RouteContext<"/api/cust
       });
     }
 
-    // Applied and committed — never throws, so the response is unaffected.
+    // Applied and committed — neither throws, so the response is unaffected.
+    // A cheaper change also gets CREDIT REFUNDED (2026-10-01). Only this
+    // path can refund: a change paid through ABA always costs more.
     await notifyBookingModified({ id: result.modificationId });
+    if (result.refunded > 0) await notifyModificationRefund(result.modificationId);
     return NextResponse.json({
       status: result.status,
       difference: result.difference,

@@ -75,7 +75,7 @@ export function CustomerBookingsReportClient() {
             <TableRow>
               <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
               <SortableHead sort={sort} sortKey="totalBookings" defaultDir="desc">Total Bookings</SortableHead>
-              <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Confirmed</SortableHead>
+              <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Paid</SortableHead>
               <SortableHead sort={sort} sortKey="completed" defaultDir="desc">Completed</SortableHead>
               <SortableHead sort={sort} sortKey="cancelled" defaultDir="desc">Cancelled</SortableHead>
               <SortableHead sort={sort} sortKey="totalSpent" defaultDir="desc">Total Spent</SortableHead>

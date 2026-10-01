@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   requestMock: vi.fn(),
   quoteMock: vi.fn(),
   notifyMock: vi.fn(),
+  refundNotifyMock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -15,6 +16,7 @@ vi.mock("@/lib/core/booking-modifications", async (importOriginal) => {
   return { ...actual, requestModification: mocks.requestMock, quoteModification: mocks.quoteMock };
 });
 vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingModified: mocks.notifyMock }));
+vi.mock("@/lib/core/refund-notice", () => ({ notifyModificationRefund: mocks.refundNotifyMock }));
 
 const { POST: modify } = await import("./route");
 const { POST: quote } = await import("./quote/route");
@@ -93,6 +95,22 @@ describe("POST /api/customer/bookings/[id]/modify", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ status: "applied", difference: -8, creditApplied: 0, refunded: 8 });
     expect(mocks.notifyMock).toHaveBeenCalledWith({ id: BigInt(900) });
+    expect(mocks.refundNotifyMock).toHaveBeenCalledWith(BigInt(900));
+  });
+
+  it("sends no refund message when nothing was refunded", async () => {
+    mocks.requestMock.mockResolvedValue({
+      status: "applied",
+      modificationId: BigInt(901),
+      difference: 5,
+      creditApplied: 5,
+      refunded: 0,
+    });
+
+    await call(modify, BODY);
+
+    expect(mocks.notifyMock).toHaveBeenCalledWith({ id: BigInt(901) });
+    expect(mocks.refundNotifyMock).not.toHaveBeenCalled();
   });
 
   it("returns only the payment reference and expiry when ABA is due", async () => {
