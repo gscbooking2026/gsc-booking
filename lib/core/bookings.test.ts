@@ -139,7 +139,7 @@ const {
   quoteCustomerBooking,
   quoteWalkInBooking,
   BOOKING_HOLD_MINUTES,
-  isStaffPendingBooking,
+  isUnpaidBooking,
   confirmPendingBooking,
 } = await import("./bookings");
 const { InsufficientCreditError } = await import("./customers");
@@ -1311,26 +1311,18 @@ describe("createWalkInBooking — a chosen amount of credit", () => {
   });
 });
 
-/* Phone bookings (2026-09-25): staff save a booking as "Pay later" — it is
- * `pending`, holds its court with NO hold expiry (so the ABA sweep never
- * touches it), and is confirmed later by Mark as Paid. Only a STAFF pending
- * booking may be confirmed or cancelled by hand; a Mini App booking waiting
- * for ABA must never be. */
-describe("isStaffPendingBooking", () => {
-  it("is a staff-made pending booking with no hold expiry", () => {
-    expect(isStaffPendingBooking({ status: "pending", createdBy: BigInt(3), holdExpiresAt: null })).toBe(true);
-    expect(isStaffPendingBooking({ status: "pending", createdBy: "3", holdExpiresAt: null })).toBe(true);
+/* Phone bookings: staff save a booking as "Pay later" — since 2026-10-01 it is
+ * `unpaid`, its own status, so `pending` only ever means a Mini App booking
+ * waiting for ABA. Only an unpaid booking may be confirmed or cancelled by
+ * hand. */
+describe("isUnpaidBooking", () => {
+  it("is an unpaid booking", () => {
+    expect(isUnpaidBooking({ status: "unpaid" })).toBe(true);
   });
 
-  it("is never a Mini App booking waiting for ABA", () => {
-    expect(
-      isStaffPendingBooking({ status: "pending", createdBy: null, holdExpiresAt: new Date() }),
-    ).toBe(false);
-    expect(isStaffPendingBooking({ status: "pending", createdBy: null, holdExpiresAt: null })).toBe(false);
-  });
-
-  it("is never a booking in any other status", () => {
-    expect(isStaffPendingBooking({ status: "paid", createdBy: BigInt(3), holdExpiresAt: null })).toBe(false);
+  it("is never a Mini App booking waiting for ABA, or any other status", () => {
+    expect(isUnpaidBooking({ status: "pending" })).toBe(false);
+    expect(isUnpaidBooking({ status: "paid" })).toBe(false);
   });
 });
 
@@ -1353,20 +1345,20 @@ describe("createWalkInBooking — Pay later", () => {
     return { ...INPUT, customerId: "7", internalNote: null, ...over };
   }
 
-  it("saves a phone booking as pending with no hold expiry, no method and nothing charged", async () => {
+  it("saves a phone booking as unpaid with no hold expiry, no method and nothing charged", async () => {
     await createWalkInBooking(walkIn({ paymentMethod: "pay_later" }), BigInt(3), {
       payLater: true,
     });
 
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("pending");
+    expect(data.status).toBe("unpaid");
     expect(data.holdExpiresAt).toBeNull();
     expect(data.paymentMethodId).toBeNull();
     expect(debitMock).not.toHaveBeenCalled();
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
-  it("spends chosen credit now and leaves the rest pending, recording only the credit part", async () => {
+  it("spends chosen credit now and leaves the rest unpaid, recording only the credit part", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
     const booking = await createWalkInBooking(
@@ -1377,7 +1369,7 @@ describe("createWalkInBooking — Pay later", () => {
 
     expect(booking.creditApplied).toBe(15);
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("pending");
+    expect(data.status).toBe("unpaid");
     expect(data.holdExpiresAt).toBeNull();
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -1424,7 +1416,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
   function pending(over: Record<string, unknown> = {}) {
     return {
       id: BigInt(101),
-      status: "pending",
+      status: "unpaid",
       createdBy: BigInt(3),
       holdExpiresAt: null,
       branchId: BigInt(2),
@@ -1450,7 +1442,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     );
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
-      where: { id: BigInt(101), status: "pending", createdBy: { not: null }, holdExpiresAt: null },
+      where: { id: BigInt(101), status: "unpaid" },
       data: expect.objectContaining({
         status: "paid",
         paymentReference: "TX-1",
@@ -1556,7 +1548,11 @@ describe("confirmPendingBooking — Mark as Paid", () => {
 
   it("refuses a Mini App booking waiting for ABA", async () => {
     txBooking.findUnique.mockResolvedValue(
-      pending({ createdBy: null, holdExpiresAt: new Date("2026-09-25T10:00:00Z") }),
+      pending({
+        status: "pending",
+        createdBy: null,
+        holdExpiresAt: new Date("2026-09-25T10:00:00Z"),
+      }),
     );
 
     await expect(
@@ -1591,7 +1587,7 @@ describe("cancelBooking — staff pending bookings", () => {
     });
   });
 
-  it("claims a confirmed booking or a staff pending one — nothing else", async () => {
+  it("claims a confirmed booking or an unpaid one — nothing else", async () => {
     txBooking.updateMany.mockResolvedValue({ count: 1 });
 
     await cancelBooking(BigInt(101), BigInt(3), { allowStaffPending: true });
@@ -1599,10 +1595,7 @@ describe("cancelBooking — staff pending bookings", () => {
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: {
         id: BigInt(101),
-        OR: [
-          { status: "paid" },
-          { status: "pending", createdBy: { not: null }, holdExpiresAt: null },
-        ],
+        status: { in: ["paid", "unpaid"] },
       },
       data: { status: "cancelled", updatedBy: BigInt(3) },
     });
@@ -1647,7 +1640,7 @@ describe("confirmPendingBooking — promo and credit", () => {
   function pending(over: Record<string, unknown> = {}) {
     return {
       id: BigInt(101),
-      status: "pending",
+      status: "unpaid",
       createdBy: BigInt(3),
       holdExpiresAt: null,
       branchId: BigInt(2),
@@ -1781,7 +1774,7 @@ describe("confirmPendingBooking — review fixes", () => {
     resetMocks();
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     txBooking.findUnique.mockResolvedValue({
-      status: "pending", createdBy: BigInt(3), holdExpiresAt: null,
+      status: "unpaid", createdBy: BigInt(3), holdExpiresAt: null,
     });
   });
 

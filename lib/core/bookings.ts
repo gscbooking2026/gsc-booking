@@ -27,6 +27,7 @@ import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
   "pending",
+  "unpaid",
   "paid",
   "completed",
   "cancelled",
@@ -107,27 +108,21 @@ export type WalkInSettlementMethodCode =
   (typeof WALKIN_SETTLEMENT_METHOD_CODES)[number];
 
 /** "Pay later" (2026-09-25): a phone booking saved unpaid. A request value
- *  only — never stored: the booking is written `pending` with no method (or,
+ *  only — never stored: the booking is written `unpaid` with no method (or,
  *  with credit, the credits method) and confirmed later by
  *  `confirmPendingBooking`. */
 export const WALKIN_PAY_LATER_CODE = "pay_later" as const;
 
 /**
- * A staff-made booking waiting to be paid at the desk ("Pay later"): pending,
- * created by staff, and with no hold expiry. The ONLY kind of pending booking
- * staff may confirm or cancel by hand — a Mini App booking waiting for ABA
- * (no `createdBy`, has `holdExpiresAt`) must be settled by its payment.
+ * A staff-made booking waiting to be paid at the desk ("Pay later"). Its own
+ * status since 2026-10-01 — before, it was a `pending` row told apart by
+ * `createdBy` and no hold expiry. `pending` now only ever means a Mini App
+ * booking waiting for ABA, which is settled by its payment or expires; an
+ * `unpaid` booking never expires and is settled by staff (Mark as Paid) or
+ * cancelled.
  */
-export function isStaffPendingBooking(booking: {
-  status: string;
-  createdBy: unknown;
-  holdExpiresAt: unknown;
-}): boolean {
-  return (
-    booking.status === "pending" &&
-    booking.createdBy != null &&
-    booking.holdExpiresAt == null
-  );
+export function isUnpaidBooking(booking: { status: string }): boolean {
+  return booking.status === "unpaid";
 }
 
 export const walkInBookingInputSchema = z.object({
@@ -355,7 +350,7 @@ export async function createWalkInBooking(
      *  from `debitCreditFromCustomer` precisely because partial payment is
      *  acceptable here and unacceptable there. */
     counterSplitWithCredit?: boolean;
-    /** Staff "Pay later" (2026-09-25): save the booking `pending` with no hold
+    /** Staff "Pay later" (2026-09-25): save the booking `unpaid` with no hold
      *  expiry, to be confirmed by `confirmPendingBooking` when the customer
      *  pays. With `counterSplitWithCredit`, the credit is spent now and only
      *  the remainder waits — unless the credit covers it all, which confirms. */
@@ -504,7 +499,7 @@ export async function createWalkInBooking(
         // covering the whole booking gives `bankDue === 0` too, so it takes
         // the same $0-debit credits path.
         const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
-        // Staff "Pay later": pending until Mark as Paid — except when credit
+        // Staff "Pay later": unpaid until Mark as Paid — except when credit
         // already covers the whole booking, which leaves nothing to collect.
         // No `holdExpiresAt`, so the ABA hold sweep never releases it.
         const staffPending =
@@ -553,7 +548,11 @@ export async function createWalkInBooking(
             // settles in the same transaction, can. `expireStaleBookingHolds`
             // (lib/core/payments.ts) is what releases the hold if it lapses;
             // `settlePayment`'s nested booking claim is what confirms it.
-            status: holdForPayment || staffPending ? "pending" : "paid",
+            status: holdForPayment
+              ? "pending"
+              : staffPending
+                ? "unpaid"
+                : "paid",
             holdExpiresAt: holdForPayment
               ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
               : null,
@@ -1131,7 +1130,7 @@ export async function updateBooking(
   }
 }
 
-/** Mark as Paid: how the customer paid for a staff pending booking — and,
+/** Mark as Paid: how the customer paid for a staff unpaid booking — and,
  *  optionally, a promo code and/or credit applied at that moment
  *  (2026-09-25). The counter method is required only if something is still
  *  due after promo and credit. */
@@ -1149,7 +1148,7 @@ export type ConfirmPendingInput = z.infer<typeof confirmPendingInputSchema>;
  * Mark as Paid (2026-09-25): confirms a staff "Pay later" booking once the
  * customer pays at the desk — before, during or after the session.
  *
- * A conditional claim on `pending` + staff-made + no hold expiry, so two staff
+ * A conditional claim on `unpaid`, so two staff
  * (or Mark as Paid racing a Cancel) can't both win, and a Mini App booking
  * waiting for ABA can never be confirmed by hand. The claim runs FIRST and
  * everything that decides money is read after it, under its row lock — so an
@@ -1186,15 +1185,15 @@ export async function confirmPendingBooking(
       // Only to answer 404 vs 409 clearly; what to charge is read after the claim.
       const booking = await tx.booking.findUnique({
         where: { id },
-        select: { status: true, createdBy: true, holdExpiresAt: true },
+        select: { status: true },
       });
       if (!booking) throw new BookingError("Booking not found.", 404);
-      if (!isStaffPendingBooking(booking)) {
-        throw new BookingError("This booking is no longer pending.", 409);
+      if (!isUnpaidBooking(booking)) {
+        throw new BookingError("This booking is no longer unpaid.", 409);
       }
 
       const claimed = await tx.booking.updateMany({
-        where: { id, status: "pending", createdBy: { not: null }, holdExpiresAt: null },
+        where: { id, status: "unpaid" },
         data: {
           status: "paid",
           ...(input.paymentReference !== undefined
@@ -1204,7 +1203,7 @@ export async function confirmPendingBooking(
         },
       });
       if (claimed.count === 0) {
-        throw new BookingError("This booking is no longer pending.", 409);
+        throw new BookingError("This booking is no longer unpaid.", 409);
       }
 
       const current = await tx.booking.findUniqueOrThrow({
@@ -1374,8 +1373,8 @@ export async function cancelBooking(
   updatedById: bigint | null,
   options?: {
     refundCreditToCustomer?: boolean;
-    /** Staff only (2026-09-25): also cancel a "Pay later" booking — the same
-     *  three conditions as isStaffPendingBooking. Opt-in so the Mini App's
+    /** Staff only (2026-09-25): also cancel an `unpaid` ("Pay later")
+     *  booking — see isUnpaidBooking. Opt-in so the Mini App's
      *  self-service cancel can't cancel a phone booking staff made for the
      *  customer. A Mini App booking waiting for ABA never matches. */
     allowStaffPending?: boolean;
@@ -1386,10 +1385,7 @@ export async function cancelBooking(
       where: options?.allowStaffPending
         ? {
             id,
-            OR: [
-              { status: "paid" },
-              { status: "pending", createdBy: { not: null }, holdExpiresAt: null },
-            ],
+            status: { in: ["paid", "unpaid"] },
           }
         : { id, status: "paid" },
       data: { status: "cancelled", updatedBy: updatedById },

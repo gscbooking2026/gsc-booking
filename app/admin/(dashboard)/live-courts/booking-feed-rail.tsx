@@ -29,6 +29,10 @@ const STATUS_STYLES: Record<string, { label: string; className: string }> = {
     label: "Pending",
     className: "border-pending-text/30 bg-pending-bg text-pending-text",
   },
+  unpaid: {
+    label: "Unpaid",
+    className: "border-pending-text/30 bg-pending-bg text-pending-text",
+  },
   expired: {
     label: "Expired",
     className: "border-danger-text/30 bg-danger-bg text-danger-text",

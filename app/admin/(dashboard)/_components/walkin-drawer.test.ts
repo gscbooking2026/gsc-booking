@@ -9,6 +9,8 @@ import {
   isReadOnlyExempt,
   markPaidSummary,
   maxCreditFor,
+  newBookingPayment,
+  rateSummaryLines,
 } from "./walkin-drawer";
 
 /* Live Courts now opens a booked cell straight into this drawer, so the drawer
@@ -233,14 +235,11 @@ describe("markPaidSummary", () => {
 });
 
 describe("canCancelBooking — pay-later bookings", () => {
-  it("allows cancelling a staff pay-later booking", () => {
-    expect(canCancelBooking("pending", { createdBy: "3", holdExpiresAt: null })).toBe(true);
+  it("allows cancelling an unpaid (staff pay-later) booking", () => {
+    expect(canCancelBooking("unpaid")).toBe(true);
   });
 
   it("still refuses a Mini App booking waiting for ABA", () => {
-    expect(
-      canCancelBooking("pending", { createdBy: null, holdExpiresAt: "2026-09-25T10:00:00Z" }),
-    ).toBe(false);
     expect(canCancelBooking("pending")).toBe(false);
   });
 });
@@ -336,5 +335,67 @@ describe("issuedLine", () => {
 
   it("shows nothing for a booking with no recorded creation time", () => {
     expect(issuedLine({ createdAt: null, createdBy: "3", createdByName: "Admin" })).toBeNull();
+  });
+});
+
+/* New Booking summary (2026-10-01): one line per rate, "Court 1 · 1h × $12 =
+ * $12". Slot rates arrive per half hour (live-courts halves the hourly rate),
+ * so the line's rate is the hourly figure staff quote. */
+describe("rateSummaryLines", () => {
+  it("one rate is one line, at the hourly rate", () => {
+    expect(rateSummaryLines([6, 6], 1)).toEqual([
+      { minutes: 60, hourlyRate: 12, people: 1, amount: 12 },
+    ]);
+  });
+
+  it("splits mixed rates in session order", () => {
+    expect(rateSummaryLines([5, 5, 6, 6], 1)).toEqual([
+      { minutes: 60, hourlyRate: 10, people: 1, amount: 10 },
+      { minutes: 60, hourlyRate: 12, people: 1, amount: 12 },
+    ]);
+  });
+
+  it("multiplies per person", () => {
+    expect(rateSummaryLines([1.5, 1.5, 1.5], 4)).toEqual([
+      { minutes: 90, hourlyRate: 3, people: 4, amount: 18 },
+    ]);
+  });
+
+  it("is empty with no slots", () => {
+    expect(rateSummaryLines([], 1)).toEqual([]);
+  });
+});
+
+/* Pay on arrival is the default (2026-10-01): with "Pay now" off nothing about
+ * payment is sent — no promo, credit, method or reference — even if staff
+ * filled them in before switching it off. */
+describe("newBookingPayment", () => {
+  const filled = {
+    paymentMethod: "cash" as const,
+    payingWithCredit: true,
+    needsRemainder: true,
+    creditAmount: 3,
+    redeemCode: "SAVE5",
+    paymentReference: "R-1",
+  };
+
+  it("sends pay later and nothing else while Pay now is off", () => {
+    expect(newBookingPayment({ ...filled, payNow: false })).toEqual({
+      paymentMethod: "pay_later",
+      remainderPaymentMethod: null,
+      creditAmount: null,
+      redeemCode: null,
+      paymentReference: null,
+    });
+  });
+
+  it("sends what staff chose once Pay now is on", () => {
+    expect(newBookingPayment({ ...filled, payNow: true })).toEqual({
+      paymentMethod: "credits",
+      remainderPaymentMethod: "cash",
+      creditAmount: 3,
+      redeemCode: "SAVE5",
+      paymentReference: "R-1",
+    });
   });
 });

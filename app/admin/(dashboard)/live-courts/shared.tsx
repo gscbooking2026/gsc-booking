@@ -261,7 +261,7 @@ export function slotTitle(
   // Even a past or offline hour still says who booked it — the tooltip is the only
   // place that detail survives once the cell greys out.
   const detail = slot.booking
-    ? `${slot.booking.status === "pending" ? "Pending payment" : "Booked"} — ${slot.booking.customerName} (${slot.booking.no})`
+    ? `${slot.booking.status === "pending" ? "Pending payment" : slot.booking.status === "unpaid" ? "Unpaid" : "Booked"} — ${slot.booking.customerName} (${slot.booking.no})`
     : slot.block
       ? `Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`
       : opts.offline
@@ -330,10 +330,6 @@ export function SlotButton({
   // the click outright stopped staff from making a legitimate backdated booking.
   // Only an offline court (under maintenance) actually gates the click.
   const inert = !slot.booking && !!offline;
-  // An unpaid hold still takes the slot (it stays red), but staff need to spot it at a
-  // glance — it may lapse and free the hour back up. A corner dot rather than a label,
-  // so it fits a 30-minute cell as well as a full hour.
-  const pending = slot.booking?.status === "pending";
 
   return (
     <button
@@ -350,15 +346,6 @@ export function SlotButton({
           : ""
       } ${dense ? "h-9 min-w-[46px]" : "py-1.5"} ${SLOT_COLORS[state]}`}
     >
-      {pending ? (
-        <span
-          className="pointer-events-none absolute -right-1 -top-1 flex size-2.5"
-          aria-label="Pending payment"
-        >
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-pending-text opacity-75" />
-          <span className="relative inline-flex size-2.5 rounded-full border border-card bg-pending-text" />
-        </span>
-      ) : null}
       {label ? (
         <span className="max-w-full truncate text-[10.5px]">{label}</span>
       ) : null}

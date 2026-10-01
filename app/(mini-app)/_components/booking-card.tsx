@@ -146,6 +146,12 @@ export function BookingCard({
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
             Waiting for payment confirmation
           </p>
+        ) : booking.status === "unpaid" ? (
+          // Booked by staff, to be paid at the counter (2026-10-01) —
+          // nothing for the customer to do here.
+          <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
+            Pay at the counter when you arrive
+          </p>
         ) : booking.status === "paid" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
             Starts in less than 2h —{" "}

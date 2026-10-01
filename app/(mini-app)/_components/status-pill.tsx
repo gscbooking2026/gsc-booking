@@ -3,6 +3,7 @@ import { formatEnum } from "@/lib/format";
 /** Tinted background + matching text, never a solid-fill badge (docs/DESIGN.md). */
 const STYLES: Record<string, string> = {
   pending: "bg-pending-bg text-pending-text",
+  unpaid: "bg-pending-bg text-pending-text",
   paid: "bg-positive-bg text-positive-text",
   completed: "bg-[#F1EFEA] text-[#6B685F]",
   cancelled: "bg-danger-bg text-danger-text",
