@@ -13,7 +13,7 @@ import { parseIdParam } from "@/lib/params";
 import { z } from "zod";
 
 /** PATCH carries one of three bodies: the cancel command, Mark as Paid
- *  (`status: "confirmed"` + how it was paid), or a full replacement of the
+ *  (`status: "paid"` + how it was paid), or a full replacement of the
  *  booking's details. The two command shapes are checked first — each carries
  *  a `status` literal an edit body never has, so neither can be mistaken for
  *  an edit. */

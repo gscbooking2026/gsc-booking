@@ -48,7 +48,7 @@ describe("modificationEligibility", () => {
   const now = new Date("2026-09-26T02:00:00.000Z"); // 9:00 AM Phnom Penh
   function booking(over: Record<string, unknown> = {}) {
     return {
-      status: "confirmed",
+      status: "paid",
       createdBy: null,
       modificationCount: 0,
       // 2026-09-26 12:00 venue = 05:00 UTC → 3 h away
@@ -57,7 +57,7 @@ describe("modificationEligibility", () => {
     };
   }
 
-  it("allows a confirmed Mini App booking 2 h+ away with changes left", () => {
+  it("allows a paid Mini App booking 2 h+ away with changes left", () => {
     expect(modificationEligibility(booking(), now)).toEqual({ ok: true, modificationsLeft: 2 });
   });
 
@@ -90,7 +90,7 @@ describe("modificationEligibility", () => {
     expect(modificationEligibility(booking({ createdBy: BigInt(3) }), now).ok).toBe(false);
   });
 
-  it("refuses a booking that isn't confirmed", () => {
+  it("refuses a booking that isn't paid", () => {
     for (const status of ["pending", "cancelled", "expired", "completed"]) {
       expect(modificationEligibility(booking({ status }), now).ok, status).toBe(false);
     }
@@ -116,7 +116,7 @@ describe("quoteModification", () => {
     return {
       id: BigInt(101),
       customerId: BigInt(7),
-      status: "confirmed",
+      status: "paid",
       createdBy: null,
       modificationCount: 0,
       courtId: BigInt(5),
@@ -162,32 +162,42 @@ describe("quoteModification", () => {
     expect(q).toMatchObject({ newTotal: 36, difference: 12, creditApplied: 5, bankDue: 7 });
   });
 
-  it("keeps the same discount amount, capped at the new price", async () => {
+  it("takes a fixed promo off the new price too", async () => {
+    // $18 − $5 promo = $13 paid; a $12 slot is $12 − $5 = $7 → $6 back.
+    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 18, discountTotal: 5, total: 13 }));
+    mocks.priceMock.mockResolvedValue({ subTotal: 12, slots: [] });
+
+    const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
+
+    expect(q).toMatchObject({ oldTotal: 13, newDiscountTotal: 5, newTotal: 7, difference: -6 });
+  });
+
+  it("keeps a fixed promo on a pricier slot", async () => {
+    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 18, discountTotal: 5, total: 13 }));
+    mocks.priceMock.mockResolvedValue({ subTotal: 24, slots: [] });
+
+    const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
+
+    expect(q).toMatchObject({ newDiscountTotal: 5, newTotal: 19, difference: 6, bankDue: 6 });
+  });
+
+  it("re-works a percent promo on the new price", async () => {
+    const coupon = { discountType: "percent", discountValue: 20 };
+    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 20, discountTotal: 4, total: 16, coupon }));
+    mocks.priceMock.mockResolvedValue({ subTotal: 12, slots: [] });
+
+    const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
+
+    expect(q).toMatchObject({ newDiscountTotal: 2.4, newTotal: 9.6, difference: -6.4 });
+  });
+
+  it("caps the promo at the new price", async () => {
     mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
     mocks.priceMock.mockResolvedValue({ subTotal: 8, slots: [] });
 
     const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
 
     expect(q).toMatchObject({ newDiscountTotal: 8, newTotal: 0, difference: -14 });
-  });
-
-  it("drops the promo discount when the booking moves to another branch", async () => {
-    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
-    mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9), branchId: BigInt(3) });
-    mocks.priceMock.mockResolvedValue({ subTotal: 24, slots: [] });
-
-    const q = await quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now);
-
-    expect(q).toMatchObject({ newDiscountTotal: 0, newTotal: 24, difference: 10, discountDropped: true });
-  });
-
-  it("keeps the promo discount at the same branch", async () => {
-    mocks.bookingDb.findFirst.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
-    mocks.priceMock.mockResolvedValue({ subTotal: 24, slots: [] });
-
-    const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
-
-    expect(q).toMatchObject({ newDiscountTotal: 10, discountDropped: false });
   });
 
   it("prices with the booking's own pricing mode and people count", async () => {
@@ -227,8 +237,16 @@ describe("quoteModification", () => {
     ).rejects.toMatchObject({ status: 422, message: "Pick a court of the same type." });
   });
 
-  it("allows a court of the same type at another branch", async () => {
+  it("refuses a court at another branch", async () => {
     mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9), branchId: BigInt(3) });
+
+    await expect(
+      quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now),
+    ).rejects.toMatchObject({ status: 422, message: "A booking can't be moved to another branch." });
+  });
+
+  it("allows another court of the same type at the same branch", async () => {
+    mocks.courtDb.findUnique.mockResolvedValue({ ...court, id: BigInt(9) });
 
     await expect(
       quoteModification(BigInt(101), BigInt(7), { ...INPUT, courtId: "9" }, now),

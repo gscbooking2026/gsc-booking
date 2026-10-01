@@ -178,7 +178,7 @@ export async function getLiveCourtsSnapshot(
     weight,
   );
   const revenueToday = sumBy(
-    filter(bookingSlots, (bs) => bs.booking.status === "confirmed" || bs.booking.status === "completed"),
+    filter(bookingSlots, (bs) => bs.booking.status === "paid" || bs.booking.status === "completed"),
     (bs) => Number(bs.amount),
   );
 

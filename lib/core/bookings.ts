@@ -27,7 +27,7 @@ import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
   "pending",
-  "confirmed",
+  "paid",
   "completed",
   "cancelled",
   "expired",
@@ -553,7 +553,7 @@ export async function createWalkInBooking(
             // settles in the same transaction, can. `expireStaleBookingHolds`
             // (lib/core/payments.ts) is what releases the hold if it lapses;
             // `settlePayment`'s nested booking claim is what confirms it.
-            status: holdForPayment || staffPending ? "pending" : "confirmed",
+            status: holdForPayment || staffPending ? "pending" : "paid",
             holdExpiresAt: holdForPayment
               ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
               : null,
@@ -850,6 +850,8 @@ export function listCustomerBookings(customerId: bigint) {
         where: { isActive: true },
         select: { paymentMethod: { select: { code: true } } },
       },
+      // Net credit spent on the booking, summed by the route.
+      creditHistoryLogs: { select: { amount: true, action: true } },
     },
   });
 }
@@ -1110,7 +1112,7 @@ export async function updateBooking(
           discountTotal,
           total: subTotal - discountTotal,
           internalNote: input.internalNote || null,
-          ...(reopened ? { status: "confirmed" as const } : {}),
+          ...(reopened ? { status: "paid" as const } : {}),
           updatedBy: updatedById,
           bookingSlots: { create: slots },
         },
@@ -1134,7 +1136,7 @@ export async function updateBooking(
  *  (2026-09-25). The counter method is required only if something is still
  *  due after promo and credit. */
 export const confirmPendingInputSchema = z.object({
-  status: z.literal("confirmed"),
+  status: z.literal("paid"),
   paymentMethod: z.enum(WALKIN_PAYMENT_METHOD_CODES).optional().nullable(),
   paymentReference: z.string().trim().max(255).optional().nullable(),
   redeemCode: z.string().trim().toUpperCase().max(255).optional().nullable(),
@@ -1194,7 +1196,7 @@ export async function confirmPendingBooking(
       const claimed = await tx.booking.updateMany({
         where: { id, status: "pending", createdBy: { not: null }, holdExpiresAt: null },
         data: {
-          status: "confirmed",
+          status: "paid",
           ...(input.paymentReference !== undefined
             ? { paymentReference: input.paymentReference || null }
             : {}),
@@ -1385,11 +1387,11 @@ export async function cancelBooking(
         ? {
             id,
             OR: [
-              { status: "confirmed" },
+              { status: "paid" },
               { status: "pending", createdBy: { not: null }, holdExpiresAt: null },
             ],
           }
-        : { id, status: "confirmed" },
+        : { id, status: "paid" },
       data: { status: "cancelled", updatedBy: updatedById },
     });
     if (result.count === 0) {

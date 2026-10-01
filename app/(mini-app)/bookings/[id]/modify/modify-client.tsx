@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, MapPin, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, Coins, TriangleAlert } from "lucide-react";
 import { ScreenHeader } from "../../../_components/screen-header";
 import { SummaryRow } from "../../../_components/summary-row";
 import { TimeLeft, useTimeLeft } from "../../../_components/time-left";
@@ -53,7 +53,6 @@ import type {
   AvailabilityResponse,
   AvailableCourt,
   CustomerBooking,
-  CustomerBranch,
   CustomerProfile,
 } from "../../../_lib/types";
 
@@ -62,9 +61,10 @@ const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
 type Quote = ModifyQuote & {
   oldTotal: number;
+  /** New session price before the promo; `newTotal` is after it. */
+  newSubTotal: number;
+  newDiscountTotal: number;
   newTotal: number;
-  /** The booking's promo discount, dropped because it moved branch. */
-  discountDropped: boolean;
 };
 
 /** What the result screen lists about the new session — captured at confirm
@@ -129,8 +129,8 @@ function shortDate(day: string): string {
 }
 
 /**
- * Change a Mini App booking (2026-09-26): branch, date, start, duration or
- * court — same sport. The server quotes the difference; a pricier change
+ * Change a Mini App booking (2026-09-26): date, start, duration or court —
+ * same sport, same branch (moving branch isn't allowed, 2026-09-30). The server quotes the difference; a pricier change
  * takes credit first and the rest through ABA's KHQR sheet, and is applied
  * once paid.
  */
@@ -179,14 +179,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [step, setStep] = useState<Step>("time");
   const [confirmOpen, setConfirmOpen] = useState(false);
-  // Starts as the booking's own branch; the court the customer then picks is
-  // what actually moves it (the server takes the branch from the court).
-  const [pickedBranchId, setPickedBranchId] = useState<string | null>(null);
-  const branchId = pickedBranchId ?? booking?.branchId ?? null;
-  const { data: branchesData } = useSWR<{ branches: CustomerBranch[] }>(
-    "/api/customer/branches",
-    customerFetcher,
-  );
+  // A change stays at the booking's own branch — moving branch isn't
+  // allowed (user, 2026-09-30; the server refuses it too).
+  const branchId = booking?.branchId ?? null;
 
   const days = useMemo(
     () => (today && current ? modifyDays(today, current.date) : []),
@@ -231,9 +226,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     [courts],
   );
 
-  const branchName =
-    branchesData?.branches.find((b) => b.id === branchId)?.name ??
-    (booking ? booking.branchName : "");
+  const branchName = booking ? booking.branchName : "";
 
   function courtFits(court: AvailableCourt, start: string, minutes: number) {
     return halfHoursFromStart(start, minutes).every(
@@ -279,19 +272,6 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     haptic();
     setError(null);
     setPicked({ ...selection, ...patch });
-  }
-
-  /** Another branch has other courts, so the court pick starts over there;
-   *  date, time and duration carry across. */
-  function pickBranch(id: string) {
-    if (!selection || id === branchId) return;
-    haptic();
-    setError(null);
-    setPickedBranchId(id);
-    setPicked({
-      ...selection,
-      courtId: id === booking?.branchId && current ? current.courtId : "",
-    });
   }
 
   const same = current && selection ? isSameSession(current, selection) : true;
@@ -579,6 +559,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // the bookings list still knows the number.
         bookingNo={booking?.no ?? null}
         onDone={() => router.push("/bookings")}
+        onHome={() => router.push("/")}
         onTryAgain={() => {
           setOutcome(null);
           setError(null);
@@ -734,33 +715,6 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Branch
-            </p>
-            {!branchesData ? (
-              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {branchesData.branches.map((branch) => (
-                  <button
-                    key={branch.id}
-                    onClick={() => pickBranch(branch.id)}
-                    aria-pressed={branchId === branch.id}
-                    className={`card-shadow inline-flex min-h-11 items-center gap-1.5 rounded-2xl border px-4 text-[12.5px] font-bold ${
-                      branchId === branch.id
-                        ? "border-brand-blue bg-brand-blue text-white"
-                        : "border-[#E1DDD3] bg-white text-[#16151F]"
-                    }`}
-                  >
-                    <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                    {branch.name}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="mt-4 px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Pick a date
             </p>
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -800,8 +754,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
             ) : allHourBlocks.length === 0 ? (
               <p className="text-[12.5px] text-[#6B685F]">
-                No {booking.courtType} courts at this branch — pick another
-                branch.
+                No {booking.courtType} courts at this branch.
               </p>
             ) : (
               <div className="grid grid-cols-3 gap-2">
@@ -1006,18 +959,50 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               label="Current total"
               value={formatCurrency(booking.total)}
             />
+            {/* The credit the booking already used, broken out as the admin's
+                pricing panel does ("Booking Amount" = total − credit). The
+                change is still priced against the full current total — that
+                credit stays spent on this booking. */}
+            {booking.creditApplied > 0 ? (
+              <>
+                <SummaryRow
+                  label="Credit applied"
+                  value={`−${formatCurrency(booking.creditApplied)}`}
+                />
+                <SummaryRow
+                  label="Paid Amount"
+                  value={formatCurrency(
+                    Math.round((booking.total - booking.creditApplied) * 100) /
+                      100,
+                  )}
+                />
+                <div className="border-t border-[#E1DDD3] pt-2.5" />
+              </>
+            ) : null}
             {quote ? (
               <>
+                {/* The booking's promo applies to the new session too — shown
+                    the way the booking detail ticket shows it. */}
+                {quote.newDiscountTotal > 0 ? (
+                  <>
+                    <SummaryRow
+                      label="New price"
+                      value={formatCurrency(quote.newSubTotal)}
+                    />
+                    <SummaryRow
+                      label={
+                        booking.promoCode
+                          ? `Promo · ${booking.promoCode}`
+                          : "Promo"
+                      }
+                      value={`−${formatCurrency(quote.newDiscountTotal)}`}
+                    />
+                  </>
+                ) : null}
                 <SummaryRow
                   label="New total"
                   value={formatCurrency(quote.newTotal)}
                 />
-                {quote.discountDropped ? (
-                  <SummaryRow
-                    label="Promo code"
-                    value="Not valid at this branch"
-                  />
-                ) : null}
                 {priceRows?.rows.map((row) => (
                   <SummaryRow
                     key={row.label}
@@ -1027,17 +1012,19 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     hint={row.hint}
                   />
                 ))}
-                <div className="flex items-baseline justify-between gap-3 border-t border-[#E1DDD3] pt-2.5">
-                  <span className="text-[13px] font-bold text-[#16151F]">
-                    {priceRows?.total.label}
-                  </span>
-                  <span
-                    className="text-[22px] text-brand-blue tabular-nums"
-                    style={{ fontFamily: "var(--font-display)" }}
-                  >
-                    {priceRows?.total.value}
-                  </span>
-                </div>
+                {priceRows?.total ? (
+                  <div className="flex items-baseline justify-between gap-3 border-t border-[#E1DDD3] pt-2.5">
+                    <span className="text-[13px] font-bold text-[#16151F]">
+                      {priceRows.total.label}
+                    </span>
+                    <span
+                      className="text-[22px] text-brand-blue tabular-nums"
+                      style={{ fontFamily: "var(--font-display)" }}
+                    >
+                      {priceRows.total.value}
+                    </span>
+                  </div>
+                ) : null}
               </>
             ) : (
               <p className="text-[12px] text-[#6B685F]">
@@ -1194,14 +1181,6 @@ function RadioDot({ selected }: { selected: boolean }) {
 function ChangeTicket({ details }: { details: ChangeDetails }) {
   const { difference, creditApplied, bankDue } = details.payment;
   const newTotal = Math.round((details.previousTotal + difference) * 100) / 100;
-  const footer =
-    difference > 0
-      ? bankDue > 0
-        ? "Paid via ABA PayWay"
-        : "Paid with Credits"
-      : difference < 0
-        ? "Refunded to Credits"
-        : null;
   return (
     <BookingTicket
       branch={details.branch}
@@ -1219,15 +1198,15 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
         ),
       }}
       bookingNo={details.bookingNo}
-      footer={footer}
+      roomy
     >
       <TicketRow
         label="Previous total"
         value={formatCurrency(details.previousTotal)}
       />
       <TicketRow label="New total" value={formatCurrency(newTotal)} />
-      {/* Only for a split: paid wholly by credits, the footer already says so
-          and a Credits row above "Extra Paid" would read as paying twice. */}
+      {/* Only for a split: paid wholly by credits, a Credits row above
+          "Extra Paid" would read as paying twice. */}
       {difference > 0 && creditApplied > 0 && bankDue > 0 ? (
         <TicketRow
           label="Credits"
@@ -1257,11 +1236,13 @@ function OutcomeScreen({
   outcome,
   bookingNo,
   onDone,
+  onHome,
   onTryAgain,
 }: {
   outcome: Outcome;
   bookingNo: string | null;
   onDone: () => void;
+  onHome: () => void;
   onTryAgain: () => void;
 }) {
   // The payment expired and the grace window ran out — the same screen as
@@ -1335,7 +1316,7 @@ function OutcomeScreen({
     outcome.kind === "updated" && outcome.details ? outcome.details : null;
 
   return (
-    <div className="flex min-h-screen flex-col justify-center py-10">
+    <div className="flex min-h-screen flex-col justify-center pt-10">
       {ticket ? null : (
         <div className="flex flex-col items-center px-5 text-center">
           <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
@@ -1355,14 +1336,14 @@ function OutcomeScreen({
         </div>
       )}
       {ticket ? <ChangeTicket details={ticket} /> : null}
-      <div className="mt-6 px-5 pb-4">
+      <BottomBar>
         <button
-          onClick={onDone}
-          className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
+          onClick={onHome}
+          className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white"
         >
-          My bookings
+          Home
         </button>
-      </div>
+      </BottomBar>
     </div>
   );
 }

@@ -110,7 +110,7 @@ export function canCancelBooking(
   status: string | undefined,
   booking?: { createdBy: unknown; holdExpiresAt: unknown },
 ): boolean {
-  if (status === "confirmed") return true;
+  if (status === "paid") return true;
   return (
     status !== undefined &&
     !!booking &&
@@ -1163,7 +1163,7 @@ export function WalkInDrawer({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        status: "confirmed",
+        status: "paid",
         paymentMethod: mpDueNow > 0 && mpMethodChosen ? markPaidMethod : null,
         paymentReference: markPaidRef.trim() || null,
         redeemCode: mpPromo?.code ?? null,

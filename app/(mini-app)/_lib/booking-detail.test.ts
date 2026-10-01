@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { bookingTimeRange, canPreviewBooking, paidWithLabel } from "./booking-detail";
+import { bookingTimeRange, canPreviewBooking, paidWithLabel, ticketPayment } from "./booking-detail";
 
 describe("canPreviewBooking", () => {
   it("opens only paid bookings", () => {
-    expect(canPreviewBooking({ status: "confirmed" })).toBe(true);
+    expect(canPreviewBooking({ status: "paid" })).toBe(true);
     expect(canPreviewBooking({ status: "completed" })).toBe(true);
     for (const status of ["pending", "cancelled", "expired", "failed"]) {
       expect(canPreviewBooking({ status })).toBe(false);
@@ -27,5 +27,17 @@ describe("bookingTimeRange", () => {
   });
   it("reads — for a slotless booking", () => {
     expect(bookingTimeRange([])).toBe("—");
+  });
+});
+
+describe("ticketPayment", () => {
+  it("splits credits off the total (GSC-0341: $13 = $5 credits + $8 ABA)", () => {
+    expect(ticketPayment({ total: 13, creditApplied: 5 })).toEqual({ credits: 5, total: 8 });
+  });
+  it("takes all of it off when credits paid it all (GSC-0339: $13.50 credit → $0.00)", () => {
+    expect(ticketPayment({ total: 13.5, creditApplied: 13.5 })).toEqual({ credits: 13.5, total: 0 });
+  });
+  it("shows just the total when no credits were used", () => {
+    expect(ticketPayment({ total: 18, creditApplied: 0 })).toEqual({ credits: null, total: 18 });
   });
 });

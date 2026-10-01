@@ -16,7 +16,7 @@ const { formatBookingConfirmation, formatBookingUpdated, notifyBookingConfirmed,
 function data(over: Record<string, unknown> = {}) {
   return {
     no: "GSC-0228",
-    status: "confirmed",
+    status: "paid",
     total: "72.00",
     customer: { name: "Daemen Tang", username: "daemen", telegramId: "28120972" },
     court: {
@@ -60,7 +60,7 @@ describe("formatBookingConfirmation", () => {
         "⏱️ Duration: 3 hour(s)",
         "💰 Price: $72.00",
         "💳 Payment: credits",
-        "📊 Status: confirmed",
+        "📊 Status: paid",
         "",
         "✅ <i>Booking confirmed with GSC Credits</i>",
       ].join("\n"),
@@ -143,7 +143,7 @@ describe("notifyBookingConfirmed", () => {
     expect(sendMock).not.toHaveBeenCalled();
   });
 
-  it("skips a booking that isn't confirmed", async () => {
+  it("skips a booking that isn't paid", async () => {
     bookingDb.findUnique.mockResolvedValue(row({ status: "pending" }));
     await notifyBookingConfirmed(BigInt(9));
     expect(sendMock).not.toHaveBeenCalled();
@@ -203,7 +203,7 @@ describe("formatBookingUpdated", () => {
         "⏱️ Duration: 3 hour(s)",
         "💰 Price: $72.00",
         "💳 Paid difference: $12.00 (credits + khqr)",
-        "📊 Status: confirmed",
+        "📊 Status: paid",
         "",
         "✅ <i>Booking updated — change 1 of 2</i>",
       ].join("\n"),

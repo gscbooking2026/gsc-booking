@@ -16,7 +16,7 @@ import type { CustomerBooking, CustomerProfile } from "../_lib/types";
 
 type Filter = "upcoming" | "past";
 
-const OPEN_STATUSES = ["confirmed", "pending"];
+const OPEN_STATUSES = ["paid", "pending"];
 
 type CancelResponse = {
   refund: { amount: number; creditBalance: number };

@@ -17,8 +17,8 @@ const NEW_BOOKINGS_LIMIT = 15;
  *  lifecycle status rather than inventing state nothing actually tracks.
  *  "cancelled" never appears: the feed drops those upstream. */
 const STATUS_STYLES: Record<string, { label: string; className: string }> = {
-  confirmed: {
-    label: "Confirmed",
+  paid: {
+    label: "Paid",
     className: "border-positive-text/30 bg-positive-bg text-positive-text",
   },
   completed: {

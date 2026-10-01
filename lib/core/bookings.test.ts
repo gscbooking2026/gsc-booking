@@ -186,7 +186,7 @@ function resetMocks() {
   // that care about either override it.
   bookingFindUniqueMock.mockResolvedValue({
     id: BigInt(101),
-    status: "confirmed",
+    status: "paid",
     discountTotal: 0,
   });
   txBooking.update.mockResolvedValue({
@@ -271,12 +271,12 @@ const INPUT = {
 describe("createCustomerBooking — credits path (default, must not change)", () => {
   beforeEach(resetMocks);
 
-  it("writes status confirmed with no hold, and debits credit inside the transaction", async () => {
+  it("writes status paid with no hold, and debits credit inside the transaction", async () => {
     await createCustomerBooking(INPUT, BigInt(7));
 
     expect(txBooking.create).toHaveBeenCalledTimes(1);
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("confirmed");
+    expect(data.status).toBe("paid");
     expect(data.holdExpiresAt).toBeNull();
 
     expect(debitMock).toHaveBeenCalledWith(
@@ -294,7 +294,7 @@ describe("createCustomerBooking — credits path (default, must not change)", ()
     await createCustomerBooking(INPUT, BigInt(7));
 
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("confirmed");
+    expect(data.status).toBe("paid");
   });
 });
 
@@ -602,7 +602,7 @@ describe("createCustomerBooking — the credits waterfall", () => {
     // for an explicit `paymentMethod: "credits"` request — it no longer
     // holds the court for an ABA checkout that bankDue says isn't needed.
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("confirmed");
+    expect(data.status).toBe("paid");
     expect(data.holdExpiresAt).toBeNull();
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -660,7 +660,7 @@ describe("createCustomerBooking — I5 zero-total routing", () => {
 
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.total).toBe(0);
-    expect(data.status).toBe("confirmed");
+    expect(data.status).toBe("paid");
     expect(data.holdExpiresAt).toBeNull();
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -957,7 +957,7 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
     });
 
     const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("confirmed");
+    expect(data.status).toBe("paid");
     expect(data.holdExpiresAt).toBeNull();
   });
 
@@ -1330,7 +1330,7 @@ describe("isStaffPendingBooking", () => {
   });
 
   it("is never a booking in any other status", () => {
-    expect(isStaffPendingBooking({ status: "confirmed", createdBy: BigInt(3), holdExpiresAt: null })).toBe(false);
+    expect(isStaffPendingBooking({ status: "paid", createdBy: BigInt(3), holdExpiresAt: null })).toBe(false);
   });
 });
 
@@ -1399,13 +1399,13 @@ describe("createWalkInBooking — Pay later", () => {
       { counterSplitWithCredit: true, payLater: true },
     );
 
-    expect(txBooking.create.mock.calls[0][0].data.status).toBe("confirmed");
+    expect(txBooking.create.mock.calls[0][0].data.status).toBe("paid");
   });
 
-  it("leaves an ordinary cash walk-in confirmed", async () => {
+  it("leaves an ordinary cash walk-in paid", async () => {
     await createWalkInBooking(walkIn({ paymentMethod: "cash" }), BigInt(3));
 
-    expect(txBooking.create.mock.calls[0][0].data.status).toBe("confirmed");
+    expect(txBooking.create.mock.calls[0][0].data.status).toBe("paid");
   });
 });
 
@@ -1418,7 +1418,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     resetMocks();
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     // The booking as read after the claim — no credit spent unless a test says so.
-    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "confirmed" }));
+    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "paid" }));
   });
 
   function pending(over: Record<string, unknown> = {}) {
@@ -1445,14 +1445,14 @@ describe("confirmPendingBooking — Mark as Paid", () => {
 
     await confirmPendingBooking(
       BigInt(101),
-      { status: "confirmed", paymentMethod: "cash", paymentReference: "TX-1" },
+      { status: "paid", paymentMethod: "cash", paymentReference: "TX-1" },
       BigInt(3),
     );
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(101), status: "pending", createdBy: { not: null }, holdExpiresAt: null },
       data: expect.objectContaining({
-        status: "confirmed",
+        status: "paid",
         paymentReference: "TX-1",
         updatedBy: BigInt(3),
       }),
@@ -1467,7 +1467,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
   it("keeps an existing reference when none is given", async () => {
     txBooking.findUnique.mockResolvedValue(pending());
 
-    await confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "khqr" }, BigInt(3));
+    await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "khqr" }, BigInt(3));
 
     const data = txBooking.updateMany.mock.calls[0][0].data;
     expect(data).not.toHaveProperty("paymentReference");
@@ -1486,7 +1486,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
 
     txBooking.findUniqueOrThrow.mockResolvedValue(
       pending({
-        status: "confirmed",
+        status: "paid",
         paymentMethodId: BigInt(900),
         paymentAllocations: [
           { status: "confirmed", amount: 15, paymentMethod: { code: "credits" } },
@@ -1494,7 +1494,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       }),
     );
 
-    await confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "khqr" }, BigInt(3));
+    await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "khqr" }, BigInt(3));
 
     // The credits method stays; only the rest is recorded on KHQR.
     expect(txBooking.update).not.toHaveBeenCalled();
@@ -1529,14 +1529,14 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     txBooking.findUniqueOrThrow.mockImplementation(async () => {
       calls.push("read-after-claim");
       return pending({
-        status: "confirmed",
+        status: "paid",
         total: 30,
         paymentMethodId: BigInt(900),
         paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
       });
     });
 
-    await confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "cash" }, BigInt(3));
+    await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3));
 
     expect(calls.indexOf("claim")).toBeLessThan(calls.indexOf("read-after-claim"));
     expect(txBookingPaymentAllocation.create).toHaveBeenCalledWith({
@@ -1549,7 +1549,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     txBooking.updateMany.mockResolvedValue({ count: 0 });
 
     await expect(
-      confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "cash" }, BigInt(3)),
+      confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3)),
     ).rejects.toMatchObject({ status: 409 });
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
@@ -1560,7 +1560,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     );
 
     await expect(
-      confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "cash" }, BigInt(3)),
+      confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3)),
     ).rejects.toMatchObject({ status: 409 });
     expect(txBooking.updateMany).not.toHaveBeenCalled();
   });
@@ -1569,7 +1569,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     txBooking.findUnique.mockResolvedValue(null);
 
     await expect(
-      confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "cash" }, BigInt(3)),
+      confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3)),
     ).rejects.toMatchObject({ status: 404 });
   });
 });
@@ -1600,7 +1600,7 @@ describe("cancelBooking — staff pending bookings", () => {
       where: {
         id: BigInt(101),
         OR: [
-          { status: "confirmed" },
+          { status: "paid" },
           { status: "pending", createdBy: { not: null }, holdExpiresAt: null },
         ],
       },
@@ -1616,7 +1616,7 @@ describe("cancelBooking — staff pending bookings", () => {
 
     await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
 
-    expect(txBooking.updateMany.mock.calls[0][0].where).toEqual({ id: BigInt(101), status: "confirmed" });
+    expect(txBooking.updateMany.mock.calls[0][0].where).toEqual({ id: BigInt(101), status: "paid" });
   });
 
   it("says so when there's nothing it may cancel", async () => {
@@ -1641,7 +1641,7 @@ describe("confirmPendingBooking — promo and credit", () => {
     resetMocks();
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     txBooking.findUnique.mockResolvedValue(pending());
-    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "confirmed" }));
+    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "paid" }));
   });
 
   function pending(over: Record<string, unknown> = {}) {
@@ -1666,7 +1666,7 @@ describe("confirmPendingBooking — promo and credit", () => {
   function confirm(over: Record<string, unknown> = {}) {
     return confirmPendingBooking(
       BigInt(101),
-      { status: "confirmed", ...over } as Parameters<typeof confirmPendingBooking>[1],
+      { status: "paid", ...over } as Parameters<typeof confirmPendingBooking>[1],
       BigInt(3),
     );
   }
@@ -1697,7 +1697,7 @@ describe("confirmPendingBooking — promo and credit", () => {
 
   it("refuses a second promo code on a booking that already has one", async () => {
     couponsMocks.findCouponByCode.mockResolvedValue({ id: BigInt(60) });
-    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "confirmed", couponId: BigInt(55) }));
+    txBooking.findUniqueOrThrow.mockResolvedValue(pending({ status: "paid", couponId: BigInt(55) }));
 
     await expect(confirm({ redeemCode: "WEEKEND20", paymentMethod: "cash" })).rejects.toMatchObject({
       status: 422,
@@ -1742,7 +1742,7 @@ describe("confirmPendingBooking — promo and credit", () => {
   it("adds more credit on top of credit spent when the booking was made", async () => {
     txBooking.findUniqueOrThrow.mockResolvedValue(
       pending({
-        status: "confirmed",
+        status: "paid",
         paymentMethodId: BigInt(900),
         paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
       }),
@@ -1760,7 +1760,7 @@ describe("confirmPendingBooking — promo and credit", () => {
 
   it("refuses credit for the shared walk-in placeholder customer", async () => {
     txBooking.findUniqueOrThrow.mockResolvedValue(
-      pending({ status: "confirmed", customer: { uuid: WALKIN_CUSTOMER_UUID, creditBalance: 0 } }),
+      pending({ status: "paid", customer: { uuid: WALKIN_CUSTOMER_UUID, creditBalance: 0 } }),
     );
 
     await expect(confirm({ useCredit: true, paymentMethod: "cash" })).rejects.toMatchObject({ status: 422 });
@@ -1797,7 +1797,7 @@ describe("confirmPendingBooking — review fixes", () => {
     debitMock.mockRejectedValue(new InsufficientCreditError());
 
     await expect(
-      confirmPendingBooking(BigInt(101), { status: "confirmed", useCredit: true }, BigInt(3)),
+      confirmPendingBooking(BigInt(101), { status: "paid", useCredit: true }, BigInt(3)),
     ).rejects.toMatchObject({ status: 402, message: "Insufficient credit balance." });
   });
 
@@ -1814,7 +1814,7 @@ describe("confirmPendingBooking — review fixes", () => {
     );
 
     await expect(
-      confirmPendingBooking(BigInt(101), { status: "confirmed", redeemCode: "TENOFF" }, BigInt(3)),
+      confirmPendingBooking(BigInt(101), { status: "paid", redeemCode: "TENOFF" }, BigInt(3)),
     ).rejects.toMatchObject({
       status: 422,
       message: "This promo would bring the total below the credit already paid.",
@@ -1824,7 +1824,7 @@ describe("confirmPendingBooking — review fixes", () => {
   it("runs with the booking transaction's longer timeout", async () => {
     txBooking.findUniqueOrThrow.mockResolvedValue(claimed());
 
-    await confirmPendingBooking(BigInt(101), { status: "confirmed", paymentMethod: "cash" }, BigInt(3));
+    await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3));
 
     expect(transactionMock).toHaveBeenCalledWith(
       expect.any(Function),

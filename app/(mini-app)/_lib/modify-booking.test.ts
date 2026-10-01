@@ -68,10 +68,10 @@ describe("modifyPriceRows", () => {
     });
   });
 
-  it("refunds a cheaper change to credit", () => {
+  it("shows no total line for a cheaper change", () => {
     expect(modifyPriceRows({ difference: -8, creditApplied: 0, bankDue: 0 })).toEqual({
       rows: [],
-      total: { label: "Refund to credit", value: "$8.00" },
+      total: null,
     });
   });
 

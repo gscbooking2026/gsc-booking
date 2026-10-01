@@ -51,7 +51,7 @@ export function HomeClient() {
   const nextBooking = (bookings?.bookings ?? [])
     .filter(
       (booking) =>
-        booking.status === "confirmed" &&
+        booking.status === "paid" &&
         (!booking.startsAt || new Date(booking.startsAt) >= new Date()),
     )
     .sort((a, b) => (a.startsAt ?? "").localeCompare(b.startsAt ?? ""))[0];

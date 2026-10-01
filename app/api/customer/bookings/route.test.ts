@@ -84,7 +84,7 @@ beforeEach(() => {
 describe("POST /api/customer/bookings — bankDue 0 (credits/promo cover it all)", () => {
   it("always runs the waterfall (paymentMethod: 'aba' internally) and never calls createBookingPayment when nothing is owed", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 0, total: 20,
       creditApplied: 20, bankDue: 0,
     });
@@ -107,7 +107,7 @@ describe("POST /api/customer/bookings — bankDue 0 (credits/promo cover it all)
 
   it("treats a paymentMethod sent by the client as a no-op (it's not part of the schema any more)", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 0, total: 20,
       creditApplied: 20, bankDue: 0,
     });
@@ -259,7 +259,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
 
   it("calls expireStaleBookingHolds opportunistically so stale holds free up before claiming a slot", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 0, total: 20,
       creditApplied: 20, bankDue: 0,
     });
@@ -279,7 +279,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
-      status: "confirmed",
+      status: "paid",
       subTotal: 20,
       discountTotal: 20,
       total: 0,
@@ -341,7 +341,7 @@ describe("POST /api/customer/bookings — the credits waterfall", () => {
    * the credits path has always returned. */
   it("opens no checkout when nothing is owed to the bank", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 24, discountTotal: 0, total: 24,
       creditApplied: 24, bankDue: 0,
     });
@@ -408,7 +408,7 @@ describe("POST /api/customer/bookings — error mapping", () => {
 describe("POST /api/customer/bookings — breakdown.discount", () => {
   it("reports the server's discountTotal on the zero-bank path", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 4, total: 16,
       creditApplied: 16, bankDue: 0,
     });
@@ -449,7 +449,7 @@ describe("POST /api/customer/bookings — breakdown.discount", () => {
     // booking time against a re-read price can take off less than the quote
     // said. The receipt must show what was actually taken off.
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 2.5, total: 17.5,
       creditApplied: 17.5, bankDue: 0,
     });
@@ -461,7 +461,7 @@ describe("POST /api/customer/bookings — breakdown.discount", () => {
 
   it("is 0, not absent, when no promo was applied", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 0, total: 20,
       creditApplied: 20, bankDue: 0,
     });
@@ -482,7 +482,7 @@ describe("POST /api/customer/bookings — Telegram confirmation", () => {
 
   it("notifies when credits covered the whole booking", async () => {
     createCustomerBookingMock.mockResolvedValue({
-      id: BigInt(101), no: "GSC-0001", status: "confirmed",
+      id: BigInt(101), no: "GSC-0001", status: "paid",
       subTotal: 20, discountTotal: 0, total: 20, creditApplied: 20, bankDue: 0,
     });
 
@@ -514,7 +514,7 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
     return {
       id: BigInt(101),
       no: "GSC-1",
-      status: "confirmed",
+      status: "paid",
       total: 24,
       peopleCount: 1,
       createdBy: null,
@@ -526,6 +526,7 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
       coupon: null,
       paymentMethod: { code: "khqr" },
       paymentAllocations: [],
+      creditHistoryLogs: [],
       // Far in the future → outside the 2 h window.
       bookingSlots: [{ slotDate: new Date("2099-01-01T00:00:00.000Z"), hour: new Date("1970-01-01T18:00:00.000Z") }],
       ...over,

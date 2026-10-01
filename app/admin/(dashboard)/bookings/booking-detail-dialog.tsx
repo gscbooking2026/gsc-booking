@@ -314,7 +314,7 @@ export function BookingDetailDialog({
                 : ""}
             </p>
             <div className="flex items-center gap-2">
-              {booking.status === "confirmed" ? (
+              {booking.status === "paid" ? (
                 <Button
                   variant="outline"
                   size="sm"

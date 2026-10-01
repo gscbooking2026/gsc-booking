@@ -51,6 +51,7 @@ export function BookingTicket({
   lineItem,
   bookingNo,
   footer,
+  roomy,
   children,
 }: {
   branch: string;
@@ -59,17 +60,21 @@ export function BookingTicket({
   tag?: string | null;
   date: string;
   time: string;
-  /** Heading over the line item: "Booking" / "Change". */
-  section: string;
+  /** Heading over the line item ("Booking" / "Change"); omitted when unset. */
+  section?: string;
   lineItem: { label: string; value: ReactNode };
   bookingNo: string;
   /** How it was paid — the grey strip at the bottom; omitted when nothing was. */
   footer?: string | null;
+  /** About 10% taller — more breathing room, for the new-booking receipt
+   *  (2026-10-01). */
+  roomy?: boolean;
   children: ReactNode;
 }) {
+  const pad = roomy ? "p-5" : "p-4";
   return (
     <div className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white">
-      <div className="flex gap-3.5 p-4">
+      <div className={`flex gap-3.5 ${pad}`}>
         <CourtArt branch={branch} court={court} className="w-[92px] shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[17px] font-bold leading-tight text-[#16151F]">
@@ -101,15 +106,17 @@ export function BookingTicket({
         <span className="absolute -right-2.5 h-5 w-5 rounded-full border border-[#E1DDD3] bg-[#F1EFEA] [clip-path:inset(0_50%_0_0)]" />
       </div>
 
-      <div className="p-4">
-        <p className="text-[13px] font-semibold text-[#6B685F]">{section}</p>
-        <div className="mt-2.5 flex items-baseline justify-between gap-3 border-b border-[#E1DDD3] pb-3 text-[13px]">
+      <div className={pad}>
+        {section ? (
+          <p className="text-[13px] font-semibold text-[#6B685F]">{section}</p>
+        ) : null}
+        <div className={`${section ? "mt-2.5" : ""} flex items-baseline justify-between gap-3 border-b border-[#E1DDD3] ${roomy ? "pb-4" : "pb-3"} text-[13px]`}>
           <span className="text-[#6B685F]">{lineItem.label}</span>
           <span className="tabular-nums">{lineItem.value}</span>
         </div>
-        <div className="mt-3 space-y-2">{children}</div>
+        <div className={roomy ? "mt-4 space-y-3" : "mt-3 space-y-2"}>{children}</div>
 
-        <div className="mt-6 text-center">
+        <div className={`${roomy ? "mt-8" : "mt-6"} text-center`}>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B685F]">
             Booking ID
           </p>

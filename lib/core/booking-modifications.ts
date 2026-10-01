@@ -58,7 +58,7 @@ export function modificationEligibility(
   if (booking.createdBy != null) {
     return { ok: false, reason: "This booking was made at the front desk. Call them to change it." };
   }
-  if (booking.status !== "confirmed") {
+  if (booking.status !== "paid") {
     return { ok: false, reason: "Only a confirmed booking can be changed." };
   }
   if (booking.modificationCount >= MAX_BOOKING_MODIFICATIONS) {
@@ -87,7 +87,7 @@ function isContinuous(hours: string[]): boolean {
 /**
  * Everything a modification request is judged on, run identically by the
  * quote and the confirm: ownership, eligibility, no change already waiting on
- * a payment, a valid new session (same court type at any branch, active court,
+ * a payment, a valid new session (same court type and branch, active court,
  * continuous, not in the past, actually different, free), and its price.
  */
 export async function prepareModification(
@@ -98,7 +98,7 @@ export async function prepareModification(
 ) {
   const booking = await prisma.booking.findFirst({
     where: { id: bookingId, customerId },
-    include: { court: true, bookingSlots: true },
+    include: { court: true, bookingSlots: true, coupon: true },
   });
   if (!booking) throw new BookingError("Booking not found.", 404);
 
@@ -126,10 +126,13 @@ export async function prepareModification(
 
   const court = await prisma.court.findUnique({ where: { id: BigInt(input.courtId) } });
   if (!court) throw new BookingError("Court not found.", 404);
-  // Any branch, but the same court type: prices are set per court type, so a
-  // move between branches keeps the booking's sport and rate.
+  // Same court type (prices are set per court type) and same branch — a
+  // booking can't be moved to another branch (user, 2026-09-30).
   if (court.courtTypeId !== booking.court.courtTypeId) {
     throw new BookingError("Pick a court of the same type.", 422);
+  }
+  if (court.branchId !== booking.court.branchId) {
+    throw new BookingError("A booking can't be moved to another branch.", 422);
   }
   if (court.status !== "active") {
     throw new BookingError("This court is under maintenance.", 409);
@@ -170,13 +173,15 @@ export async function prepareModification(
 
   const oldTotal = roundToCents(Number(booking.total));
   const newSubTotal = roundToCents(priced.subTotal);
-  // A promo code belongs to the booking's branch: moving to another branch
-  // drops it, so the new court is charged in full there.
-  const discountDropped =
-    court.branchId !== booking.court.branchId && Number(booking.discountTotal) > 0;
-  const newDiscountTotal = discountDropped
-    ? 0
-    : roundToCents(Math.min(Number(booking.discountTotal), newSubTotal));
+  // The booking's promo applies to the new session too (user, 2026-10-01): a
+  // percent code is re-worked on the new price, any other discount carries
+  // over as the same amount — either way capped at the new price.
+  const coupon = booking.coupon;
+  const keptDiscount =
+    coupon?.discountType === "percent"
+      ? (newSubTotal * Number(coupon.discountValue)) / 100
+      : Number(booking.discountTotal);
+  const newDiscountTotal = roundToCents(Math.min(keptDiscount, newSubTotal));
   const newTotal = roundToCents(newSubTotal - newDiscountTotal);
   const difference = roundToCents(newTotal - oldTotal);
 
@@ -196,7 +201,6 @@ export async function prepareModification(
     oldTotal,
     newSubTotal,
     newDiscountTotal,
-    discountDropped,
     newTotal,
     difference,
     creditApplied,
@@ -217,7 +221,6 @@ export async function quoteModification(
     oldTotal: p.oldTotal,
     newSubTotal: p.newSubTotal,
     newDiscountTotal: p.newDiscountTotal,
-    discountDropped: p.discountDropped,
     newTotal: p.newTotal,
     difference: p.difference,
     creditApplied: p.creditApplied,
@@ -301,11 +304,12 @@ export async function applyModificationTx(
   if (blocked) return { ok: false, reason: "That time is blocked for maintenance." };
 
   const claimed = await tx.booking.updateMany({
-    where: { id: mod.bookingId, status: "confirmed", modificationCount: booking.modificationCount },
+    where: { id: mod.bookingId, status: "paid", modificationCount: booking.modificationCount },
     data: {
       courtId: mod.courtId,
       // The booking keeps its own copy of the court's branch (admin filters
-      // on it), so a move to another branch must carry it along.
+      // on it). Always the same branch today (prepareModification refuses a
+      // move), but written from the court so the copy can't drift.
       branchId: court.branchId,
       subTotal: Number(mod.newSubTotal),
       discountTotal: Number(mod.newDiscountTotal),
@@ -339,8 +343,8 @@ export async function applyModificationTx(
     })),
   });
 
-  // The kept discount can shrink (capped at the new subtotal); the coupon
-  // redemption records what the coupon actually took off.
+  // The kept discount can change with the new price; the coupon redemption
+  // records what the coupon actually took off.
   await tx.couponRedemption.updateMany({
     where: { bookingId: mod.bookingId, isActive: true },
     data: { discountAmount: Number(mod.newDiscountTotal) },

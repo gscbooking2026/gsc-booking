@@ -1067,8 +1067,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   if (step === "booked" && receipt) {
     // `receipt.total` is what left the customer's pocket on this path: the
     // bank half for ABA (credits are shown as their own row), the whole
-    // discounted price for credits. The line item wants the price before the
-    // split, and the subtotal the price before the promo too.
+    // discounted price for credits. The line item and the subtotal want the
+    // full price: before the split, and before the promo.
     const receiptIsSplit =
       receipt.paidVia === "aba" && receipt.creditApplied > 0;
     const receiptNet =
@@ -1086,7 +1086,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       ? `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
       : "—";
     return (
-      <div className="flex min-h-screen flex-col justify-center py-10">
+      <div className="flex min-h-screen flex-col justify-center pt-10 pb-28">
         {/* <div className="flex flex-col items-center px-5 text-center">
           <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
             <Check className="h-7 w-7 text-white" />
@@ -1108,36 +1108,17 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           tag={receiptTag}
           date={receiptDate}
           time={receiptTime}
-          section="Booking"
+          // The court's full price; the promo and credits are their own rows.
           lineItem={{
             label: `1x Court · ${formatDurationMinutes(duration)}`,
             value: (
-              <>
-                {receipt.discount > 0 ? (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="mr-2 text-[#6B685F] line-through"
-                    >
-                      {formatCurrency(receiptSubtotal)}
-                    </span>
-                    <span className="sr-only">
-                      was {formatCurrency(receiptSubtotal)}, now{" "}
-                    </span>
-                  </>
-                ) : null}
-                <span className="font-bold text-[#16151F]">
-                  {formatCurrency(receiptNet)}
-                </span>
-              </>
+              <span className="font-bold text-[#16151F]">
+                {formatCurrency(receiptSubtotal)}
+              </span>
             ),
           }}
           bookingNo={receipt.bookingNo}
-          footer={
-            receipt.paidVia === "aba"
-              ? "Paid via ABA PayWay"
-              : "Paid with Credits"
-          }
+          roomy
         >
           <TicketRow label="Subtotal" value={formatCurrency(receiptSubtotal)} />
           {/* Gated on the amount, not on the code: a resumed checkout knows
@@ -1158,24 +1139,18 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             />
           ) : null}
           <TicketRow
-            label="Total Paid"
+            label="Total"
             value={formatCurrency(receipt.total)}
             total
           />
         </BookingTicket>
 
-        <div className="mt-6 flex gap-2 px-5 pb-4">
+        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
           <button
-            onClick={() => router.push("/bookings")}
-            className="min-h-11 flex-1 uppercase rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F]"
+            onClick={() => router.push("/")}
+            className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white"
           >
-            View booking
-          </button>
-          <button
-            onClick={bookAnother}
-            className="brand-gradient-bg min-h-11 flex-1 rounded-full text-[12.5px] font-bold uppercase text-white"
-          >
-            Book another
+            Home
           </button>
         </div>
       </div>

@@ -49,7 +49,7 @@ type Booking = {
 };
 
 const STATUS_CHIPS = [
-  { value: "confirmed", label: "Confirmed" },
+  { value: "paid", label: "Paid" },
   { value: "pending", label: "Pending" },
   { value: "completed", label: "Completed" },
   { value: "cancelled", label: "Cancelled" },
@@ -57,7 +57,7 @@ const STATUS_CHIPS = [
 ];
 
 const STATUS_STYLES: Record<string, string> = {
-  confirmed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
+  paid: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   completed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   pending: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",
   cancelled: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
@@ -202,7 +202,7 @@ export function BookingsClient() {
                       <Pencil className="h-4 w-4" />
                     </Button>
                   ) : null}
-                  {b.status === "confirmed" ? (
+                  {b.status === "paid" ? (
                     <Button
                       variant="ghost"
                       size="sm"

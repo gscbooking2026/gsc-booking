@@ -46,19 +46,19 @@ describe("PATCH /api/admin/bookings/[id] — which command", () => {
   });
 
   it("marks a pay-later booking as paid", async () => {
-    const res = await patch({ status: "confirmed", paymentMethod: "khqr", paymentReference: "TX-1" });
+    const res = await patch({ status: "paid", paymentMethod: "khqr", paymentReference: "TX-1" });
 
     expect(res.status).toBe(200);
     expect(confirmMock).toHaveBeenCalledWith(
       BigInt(101),
-      { status: "confirmed", paymentMethod: "khqr", paymentReference: "TX-1" },
+      { status: "paid", paymentMethod: "khqr", paymentReference: "TX-1" },
       BigInt(3),
     );
     expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("does not take credit as a Mark as Paid method", async () => {
-    const res = await patch({ status: "confirmed", paymentMethod: "credits" });
+    const res = await patch({ status: "paid", paymentMethod: "credits" });
 
     expect(res.status).toBe(400);
     expect(confirmMock).not.toHaveBeenCalled();
