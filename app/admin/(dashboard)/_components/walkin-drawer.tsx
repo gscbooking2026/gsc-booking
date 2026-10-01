@@ -60,7 +60,7 @@ import {
   WALKIN_PAY_LATER_CODE,
   WALKIN_PAYMENT_METHOD_CODES,
   WALKIN_SETTLEMENT_METHOD_CODES,
-  isStaffPendingBooking,
+  isUnpaidBooking,
   type WalkInPaymentMethodCode,
   type WalkInSettlementMethodCode,
 } from "@/lib/core/bookings";
@@ -99,30 +99,21 @@ import {
  * back — cancelling one again would hand its coupon use back a second time.
  * A Mini App `pending` booking is an ABA hold that `expireStaleBookingHolds`
  * owns releasing, so a staff cancel racing that sweep is two writers fighting
- * over the same slot rows. A STAFF "Pay later" booking (2026-09-25) is
- * different — it holds its court until staff act, so staff may cancel it;
- * pass its `createdBy`/`holdExpiresAt` to tell the two apart.
+ * over the same slot rows. A staff "Pay later" booking is `unpaid`
+ * (2026-10-01) — it holds its court until staff act, so staff may cancel it.
  *
  * An allow-list, not a deny-list: a status added later must not become
  * cancellable merely by being unlisted.
  */
-export function canCancelBooking(
-  status: string | undefined,
-  booking?: { createdBy: unknown; holdExpiresAt: unknown },
-): boolean {
-  if (status === "paid") return true;
-  return (
-    status !== undefined &&
-    !!booking &&
-    isStaffPendingBooking({ status, ...booking })
-  );
+export function canCancelBooking(status: string | undefined): boolean {
+  return status === "paid" || status === "unpaid";
 }
 
 /**
  * What a NEW booking sends for payment (2026-09-29). Payment Method is
  * required again, unless staff switch on "Book Now, Pay on Arrival": the
  * customer pays when they arrive, so the drawer sends no method ("") and
- * it goes out as the server's explicit `pay_later` — saved pending and settled
+ * it goes out as the server's explicit `pay_later` — saved unpaid and settled
  * later with Mark as Paid. With credit, the method (or pay later) covers only
  * what the credit doesn't.
  */
@@ -142,6 +133,83 @@ export function createPaymentFields({
     paymentMethod: WALKIN_CREDIT_METHOD_CODE,
     remainderPaymentMethod: needsRemainder ? counter : null,
   };
+}
+
+/**
+ * The payment half of a NEW booking's save (2026-10-01). Pay on arrival is the
+ * default: with "Pay now" off the booking goes out as `pay_later` and nothing
+ * else about payment is sent — the promo, credit, method and reference are
+ * hidden then, so a value typed before switching off must not be saved
+ * unseen. Promo and credit can still be applied at Mark as Paid.
+ */
+export function newBookingPayment({
+  payNow,
+  paymentMethod,
+  payingWithCredit,
+  needsRemainder,
+  creditAmount,
+  redeemCode,
+  paymentReference,
+}: {
+  payNow: boolean;
+  paymentMethod: PaymentMethodChoice;
+  payingWithCredit: boolean;
+  needsRemainder: boolean;
+  creditAmount: number | null;
+  redeemCode: string | null;
+  paymentReference: string | null;
+}) {
+  if (!payNow) {
+    return {
+      ...createPaymentFields({
+        paymentMethod: "",
+        payingWithCredit: false,
+        needsRemainder: false,
+      }),
+      creditAmount: null,
+      redeemCode: null,
+      paymentReference: null,
+    };
+  }
+  return {
+    ...createPaymentFields({ paymentMethod, payingWithCredit, needsRemainder }),
+    creditAmount,
+    redeemCode,
+    paymentReference,
+  };
+}
+
+/**
+ * The New Booking summary lines (2026-10-01): "Court 1 · 1h × $12 = $12", one
+ * line per rate in session order. Slot rates are per half hour (live-courts
+ * halves the hourly rate), so the line shows the hourly rate staff quote.
+ */
+export function rateSummaryLines(
+  halfHourRates: number[],
+  people: number,
+): { minutes: number; hourlyRate: number; people: number; amount: number }[] {
+  const lines: {
+    minutes: number;
+    hourlyRate: number;
+    people: number;
+    amount: number;
+  }[] = [];
+  for (const rate of halfHourRates) {
+    const hourlyRate = roundToCents(rate * 2);
+    const line = find(lines, (l) => l.hourlyRate === hourlyRate);
+    if (line) {
+      line.minutes += 30;
+      line.amount = roundToCents(line.amount + rate * people);
+    } else {
+      lines.push({
+        minutes: 30,
+        hourlyRate,
+        people,
+        amount: roundToCents(rate * people),
+      });
+    }
+  }
+  return lines;
 }
 
 /** Mark as Paid (2026-09-25): what is due after a promo code, credit spent
@@ -208,10 +276,7 @@ type EditableBooking = {
   id: string;
   no: string;
   status: string;
-  // Staff-made and no hold expiry together mark a "Pay later" booking — see
-  // isStaffPendingBooking.
   createdBy: string | null;
-  holdExpiresAt: string | null;
   /** When the booking was created, and the staff member's name (resolved
    *  by getBooking) — shown under the title. */
   createdAt: string | null;
@@ -290,11 +355,12 @@ function emptyForm(prefill?: Prefill) {
     hours: prefill?.hours ? sortBy(prefill.hours) : ([] as string[]),
     pricingMode: "full_court" as "full_court" | "per_person",
     peopleCount: "1",
-    // Starts unselected; required unless `payOnArrival` (2026-09-29).
-    paymentMethod: "" as PaymentMethodChoice,
-    // New booking only (2026-09-29): "Book Now, Pay on Arrival" — no method,
-    // saved pending, settled with Mark as Paid.
-    payOnArrival: false,
+    // Cash by default (2026-10-01) — the usual counter payment once
+    // `payNow` is on. Ignored while paying on arrival.
+    paymentMethod: "cash" as PaymentMethodChoice,
+    // New booking only (2026-10-01): pay on arrival is the default — saved
+    // unpaid, settled with Mark as Paid. "Pay now" reveals the payment fields.
+    payNow: false,
     // Off until staff tick it, so a customer's balance is only ever spent on
     // purpose. When on, `paymentMethod` becomes how the part credit didn't
     // cover is collected.
@@ -339,7 +405,7 @@ export function formFromBooking(
     // An edit never re-settles, so there is nothing to tick — a booking
     // already paid with credit keeps `credits` above instead.
     applyCredit: false,
-    payOnArrival: false,
+    payNow: false,
     creditAtMax: true,
     creditInput: "",
     paymentReference: booking.paymentReference ?? "",
@@ -610,7 +676,7 @@ export function WalkInDrawer({
   );
   const editBooking = editData?.booking;
   /** A staff "Pay later" booking — paid only through Mark as Paid. */
-  const staffPending = !!editBooking && isStaffPendingBooking(editBooking);
+  const isUnpaid = !!editBooking && isUnpaidBooking(editBooking);
   if (editBooking && seededBookingId !== editBooking.id) {
     setSeededBookingId(editBooking.id);
     setSelectedCustomer(editBooking.customer);
@@ -693,6 +759,16 @@ export function WalkInDrawer({
     };
   });
   const subTotal = sumBy(priceLines, "amount");
+  const selectedCourt = find(allCourts, (c) => c.id === form.courtId);
+  const summaryLines = rateSummaryLines(
+    map(priceLines, "rate"),
+    form.pricingMode === "per_person" ? people : 1,
+  );
+  /** "1h × $12.00", plus "× 4 ppl" per person — one summary row. */
+  function summaryRateLabel(l: (typeof summaryLines)[number]) {
+    const ppl = form.pricingMode === "per_person" ? ` × ${l.people} ppl` : "";
+    return `${formatDurationMinutes(l.minutes)} × ${formatCurrency(l.hourlyRate)}${ppl}`;
+  }
 
   /* ---- Promo, credit, and what is actually left to collect ----
    *
@@ -713,7 +789,12 @@ export function WalkInDrawer({
     selectedCustomer?.id ?? "",
     form.hours.join(","),
   ].join("|");
-  const appliedPromo = promo && promo.key === selectionKey ? promo : null;
+  /** A new booking is paid on arrival unless staff switch on "Pay now"
+   *  (2026-10-01): it collects nothing now, and the hidden promo and credit
+   *  don't touch the total — both can be applied at Mark as Paid. */
+  const payLater = !editBookingId && !form.payNow;
+  const appliedPromo =
+    !payLater && promo && promo.key === selectionKey ? promo : null;
   // Clamped: a fixed-value coupon worth more than the booking can only ever
   // discount it to zero, never pay the customer to book.
   // An edit carries the booking's stored discount instead — same clamp as
@@ -738,7 +819,8 @@ export function WalkInDrawer({
   // placeholder's balance belongs to nobody) with something left to spend.
   const canUseCredit =
     !!selectedCustomer && !isWalkInPlaceholder && creditBalance > 0;
-  const payingWithCredit = !editBookingId && form.applyCredit && canUseCredit;
+  const payingWithCredit =
+    !editBookingId && !payLater && form.applyCredit && canUseCredit;
   // Credit first, then whatever is left over at the desk — at max this is the
   // same waterfall lib/core/payment-split.ts applies; a typed amount spends
   // exactly that (re-judged server-side by resolveCreditSpend).
@@ -794,8 +876,6 @@ export function WalkInDrawer({
    *  paid with credit (an edit never re-settles, and it must keep `credits`
    *  rather than be rewritten to whatever the group would show). */
   const creditCoversAll = payingWithCredit && dueAtCounter === 0;
-  /** A new pay-on-arrival booking collects nothing now — see `payOnArrival`. */
-  const payLater = !editBookingId && form.payOnArrival;
   /** A new booking must say how the counter part was paid, unless there is
    *  none (credit covers it) or it is paid on arrival. */
   const needsPaymentMethod = !editBookingId && !creditCoversAll && !payLater;
@@ -803,7 +883,7 @@ export function WalkInDrawer({
     creditCoversAll ||
     payLater ||
     // A "Pay later" booking is paid through Mark as Paid, never by editing.
-    staffPending ||
+    isUnpaid ||
     (!!editBookingId && form.paymentMethod === WALKIN_CREDIT_METHOD_CODE);
 
   async function applyPromo() {
@@ -916,7 +996,8 @@ export function WalkInDrawer({
 
   const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
   const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as
-    "00" | "30";
+    | "00"
+    | "30";
 
   function pickCell(cell: LiveCourtsCell) {
     // A past hour stays pickable (staff make backdated/corrective bookings), it
@@ -1042,31 +1123,33 @@ export function WalkInDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...bookingPayload(),
-          // `credits` is what opts the booking into spending the balance
-          // server-side; the picked counter method then only covers the rest.
-          // New pay-on-arrival booking: no method means pay later (pending) — see
-          // createPaymentFields. An edit sends the method as shown ("" → not
-          // recorded), and never a remainder: it never re-settles.
+          // An edit sends the method as shown ("" → not recorded), never a
+          // remainder (it never re-settles) and never a coupon (it doesn't
+          // re-run coupon rules). A new booking: see newBookingPayment.
           ...(editBookingId
             ? {
                 paymentMethod: form.paymentMethod || null,
                 remainderPaymentMethod: null,
+                creditAmount: null,
+                redeemCode: null,
+                paymentReference: form.paymentReference.trim() || null,
               }
-            : createPaymentFields({
-                paymentMethod: payLater ? "" : form.paymentMethod,
+            : newBookingPayment({
+                payNow: !payLater,
+                paymentMethod: form.paymentMethod,
                 payingWithCredit,
                 needsRemainder: needsRemainderMethod,
+                // Only a typed amount is sent. At max the server spends
+                // whatever the balance covers when it saves, so a balance
+                // that moved since the drawer loaded can't make Save fail on
+                // a stale max.
+                creditAmount:
+                  payingWithCredit && !form.creditAtMax ? creditApplied : null,
+                // The code, never the discount: the server re-judges it
+                // under a row lock and computes the amount itself.
+                redeemCode: appliedPromo?.code ?? null,
+                paymentReference: form.paymentReference.trim() || null,
               })),
-          // Only a typed amount is sent. At max the server spends whatever
-          // the balance covers when it saves, so a balance that moved since
-          // the drawer loaded can't make Save fail on a stale max.
-          creditAmount:
-            payingWithCredit && !form.creditAtMax ? creditApplied : null,
-          // The code, never the discount: the server re-judges it under a row
-          // lock and computes the amount itself. An edit doesn't re-run coupon
-          // rules at all, so it never sends one.
-          redeemCode: !editBookingId && appliedPromo ? appliedPromo.code : null,
-          paymentReference: form.paymentReference.trim() || null,
           internalNote: form.internalNote || null,
         }),
       },
@@ -1701,6 +1784,63 @@ export function WalkInDrawer({
                       placeholder="Staff-only, never shown to the customer"
                     />
                   </div>
+
+                  {/* New booking (2026-10-01): what is booked and what it
+                    costs, as one strip under the form — one row per rate when
+                    the session crosses rates. */}
+                  {!editBookingId ? (
+                    <div className="sm:col-span-3">
+                      {/* Rates arrive with the court snapshot; until then
+                        every slot prices at $0, so hold the strip's place. */}
+                      {hoursLoading && form.hours.length > 0 ? (
+                        <Skeleton className="h-[58px] w-full rounded-lg" />
+                      ) : summaryLines.length > 0 ? (
+                        <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] px-3 py-2.5 text-[12.5px]">
+                          <div className="font-semibold text-[#16151F]">
+                            {selectedCourt?.code} ·{" "}
+                            {formatHourRanges(form.hours)}
+                          </div>
+                          {summaryLines.length === 1 ? (
+                            <div className="mt-1 flex items-baseline justify-between gap-3">
+                              <span className="text-[#6B685F]">
+                                {summaryRateLabel(summaryLines[0])}
+                              </span>
+                              <span className="flex shrink-0 items-baseline gap-2 text-[13.5px] font-bold tabular-nums">
+                                <span className="text-[12.5px] font-semibold text-[#6B685F]">
+                                  Total
+                                </span>
+                                {formatCurrency(subTotal)}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="mt-1 space-y-0.5">
+                              {map(summaryLines, (l) => (
+                                <div
+                                  key={l.hourlyRate}
+                                  className="flex items-baseline justify-between gap-3 text-[#6B685F]"
+                                >
+                                  <span>{summaryRateLabel(l)}</span>
+                                  <span className="shrink-0 tabular-nums">
+                                    {formatCurrency(l.amount)}
+                                  </span>
+                                </div>
+                              ))}
+                              <div className="flex items-baseline justify-end gap-2 pt-0.5 text-[13.5px] font-bold tabular-nums">
+                                <span className="text-[12.5px] font-semibold text-[#6B685F]">
+                                  Total
+                                </span>
+                                {formatCurrency(subTotal)}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="rounded-lg border border-dashed border-[#E4E1DA] px-3 py-2.5 text-[12px] text-[#8A8598]">
+                          Pick a court and a time to see the total.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               </section>
 
@@ -1710,34 +1850,36 @@ export function WalkInDrawer({
               is harder to mis-file than one buried under the slot picker. */}
               <section className="min-w-0 space-y-3 lg:col-span-3 lg:border-l lg:border-[#E4E1DA] lg:pl-5">
                 <div className="space-y-4">
-                  {/* Top of the money column, because it decides whether
-                    anything is collected now at all (2026-09-29). New
-                    booking only. */}
+                  {/* New booking (2026-10-01): pay on arrival is the default,
+                    so the payment fields stay hidden until staff switch on
+                    "Pay now". */}
                   {!editBookingId ? (
-                    <label
-                      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
-                        form.payOnArrival
-                          ? "border-[#1E3FBF] bg-[#EEF1FC]"
-                          : "border-[#E4E1DA]"
-                      }`}
-                    >
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[13px] font-semibold text-[#16151F]">
-                          Book Now, Pay on Arrival
+                    <>
+                      <label
+                        className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
+                          form.payNow
+                            ? "border-[#1E3FBF] bg-[#EEF1FC]"
+                            : "border-[#E4E1DA]"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-semibold text-[#16151F]">
+                            Pay now
+                          </span>
+                          <span className="mt-0.5 block text-[11.5px] leading-snug text-[#6B685F]">
+                            {form.payNow
+                              ? "Record how the customer paid."
+                              : "Turn on to take payment now."}
+                          </span>
                         </span>
-                        <span className="mt-0.5 block text-[11.5px] leading-snug text-[#6B685F]">
-                          {form.payOnArrival
-                            ? "Court is reserved now. Staff collects payment at check-in."
-                            : "Turn on to reserve without taking payment now."}
-                        </span>
-                      </span>
-                      <Switch
-                        checked={form.payOnArrival}
-                        onCheckedChange={(checked) =>
-                          setForm({ ...form, payOnArrival: checked === true })
-                        }
-                      />
-                    </label>
+                        <Switch
+                          checked={form.payNow}
+                          onCheckedChange={(checked) =>
+                            setForm({ ...form, payNow: checked === true })
+                          }
+                        />
+                      </label>
+                    </>
                   ) : null}
 
                   {/* Promo lives above the method, because it changes the number
@@ -1745,7 +1887,7 @@ export function WalkInDrawer({
                   coupon rules (updateBooking leaves settled money alone), so
                   the field simply isn't offered there rather than sitting
                   inert. */}
-                  {editBookingId ? null : (
+                  {editBookingId || payLater ? null : (
                     <div className="space-y-1.5">
                       <Label htmlFor="wi-promo">Promo Code</Label>
                       {appliedPromo ? (
@@ -1776,7 +1918,6 @@ export function WalkInDrawer({
                               setPromoError(null);
                             }}
                             placeholder="Enter a code"
-                            className="uppercase"
                           />
                           <Button
                             type="button"
@@ -1811,6 +1952,7 @@ export function WalkInDrawer({
                     staff can see the balance even when it's empty. Not on an
                     edit: that never re-settles money. */}
                   {!editBookingId &&
+                  !payLater &&
                   selectedCustomer &&
                   !isWalkInPlaceholder ? (
                     <div
@@ -1954,7 +2096,7 @@ export function WalkInDrawer({
                           options={PAYMENT_METHOD_OPTIONS}
                           disabled={paymentMethodLocked}
                         />
-                        {staffPending ? (
+                        {isUnpaid ? (
                           <p className="text-[11.5px] text-[#8A8598]">
                             Not paid yet — use Mark as Paid when the customer
                             pays.
@@ -1988,6 +2130,7 @@ export function WalkInDrawer({
                             })
                           }
                           placeholder="From the receipt"
+                          className="h-9"
                         />
                       </div>
                     </>
@@ -2100,7 +2243,12 @@ export function WalkInDrawer({
                     </details>
                   ) : null}
 
-                  {priceLines.length > 0 ? (
+                  {payLater ? null : hoursLoading && form.hours.length > 0 ? (
+                    // Rates arrive with the court snapshot; until then every
+                    // slot prices at $0, which read as a $0 total and a full
+                    // "Refund to customer" on an edit. Hold the card's place.
+                    <Skeleton className="h-[104px] w-full rounded-lg" />
+                  ) : priceLines.length > 0 ? (
                     <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                       <div className="text-[12.5px] text-[#6B685F]">
                         {formatHourRanges(form.hours)} ·{" "}
@@ -2169,45 +2317,12 @@ export function WalkInDrawer({
                       {/* Last, because it is the number staff collect: the total
                         less any credit. Everything above explains how it was
                         made up. */}
-                      {payLater ? (
-                        // Pay on arrival: the amount is still agreed now, but
-                        // nothing is taken — the line to act on is what the
-                        // desk collects at check-in.
-                        <>
-                          <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px] text-[#6B685F]">
-                            <div className="flex items-center justify-between">
-                              <span>Booking Amount</span>
-                              <span className="tabular-nums">
-                                {formatCurrency(amountToPay)}
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between">
-                              <span>Paid now</span>
-                              <span className="tabular-nums">
-                                {formatCurrency(0)}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="mt-2 flex items-center justify-between gap-2 border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                            <span className="flex items-center gap-2">
-                              Due on Arrival
-                              <span className="rounded bg-pending-bg px-1.5 py-0.5 text-[10.5px] font-semibold text-pending-text">
-                                Unpaid
-                              </span>
-                            </span>
-                            <span className="tabular-nums">
-                              {formatCurrency(amountToPay)}
-                            </span>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                          <span>Booking Amount</span>
-                          <span className="tabular-nums">
-                            {formatCurrency(amountToPay)}
-                          </span>
-                        </div>
-                      )}
+                      <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
+                        <span>Booking Amount</span>
+                        <span className="tabular-nums">
+                          {formatCurrency(amountToPay)}
+                        </span>
+                      </div>
                       {/* An edit that moved the price: the original amount stays
                         above, and the difference is the one thing to act on.
                         Saving doesn't collect or refund it — it tells staff. */}
@@ -2227,7 +2342,7 @@ export function WalkInDrawer({
                         </div>
                       ) : null}
                     </div>
-                  ) : (
+                  ) : !editBookingId ? null : (
                     // The total is the last thing staff check before saving, so the
                     // column says why it is missing rather than leaving a gap that
                     // reads as $0.
@@ -2244,12 +2359,12 @@ export function WalkInDrawer({
             separate from — otherwise Save keeps its usual trailing position. */}
         <DialogFooter
           className={
-            canCancelBooking(editBooking?.status, editBooking)
+            canCancelBooking(editBooking?.status)
               ? "items-center sm:justify-between"
               : undefined
           }
         >
-          {canCancelBooking(editBooking?.status, editBooking) ? (
+          {canCancelBooking(editBooking?.status) ? (
             <Button
               type="button"
               variant="outline"
@@ -2264,11 +2379,11 @@ export function WalkInDrawer({
               <Button
                 onClick={() => setEditing(true)}
                 disabled={!seeded || cancelling}
-                variant={staffPending ? "outline" : "gradient"}
+                variant={isUnpaid ? "outline" : "gradient"}
               >
                 Edit
               </Button>
-              {staffPending ? (
+              {isUnpaid ? (
                 <Button
                   onClick={openMarkPaid}
                   disabled={!seeded || cancelling}

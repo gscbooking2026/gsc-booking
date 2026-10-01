@@ -13,6 +13,7 @@ const STATUS_STYLES: Record<string, string> = {
   paid: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   completed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   pending: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",
+  unpaid: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",
   cancelled: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
