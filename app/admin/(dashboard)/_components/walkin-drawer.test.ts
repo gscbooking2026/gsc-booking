@@ -7,9 +7,9 @@ import {
   formFromBooking,
   issuedLine,
   isReadOnlyExempt,
-  markPaidSummary,
   maxCreditFor,
   newBookingPayment,
+  settleUnpaidPayload,
   rateSummaryLines,
 } from "./walkin-drawer";
 
@@ -209,31 +209,6 @@ describe("isReadOnlyExempt", () => {
 
 /* Phone bookings (2026-09-25): "Pay later" saves a booking pending; Mark as
  * Paid confirms it. The drawer rules below are what staff can do with one. */
-/* Mark as Paid (2026-09-25): what is due after a promo code, credit spent
- * when the booking was made, and credit spent now. Never negative. */
-describe("markPaidSummary", () => {
-  it("is the whole total when nothing is applied", () => {
-    expect(markPaidSummary({ total: 24, creditUsedBefore: 0, promoDiscount: 0, creditNow: 0 })).toEqual({
-      dueBeforeCredit: 24,
-      dueNow: 24,
-    });
-  });
-
-  it("takes off a promo, earlier credit and credit now", () => {
-    expect(markPaidSummary({ total: 24, creditUsedBefore: 5, promoDiscount: 4.8, creditNow: 10 })).toEqual({
-      dueBeforeCredit: 14.2,
-      dueNow: 4.2,
-    });
-  });
-
-  it("is never negative", () => {
-    expect(markPaidSummary({ total: 10, creditUsedBefore: 15, promoDiscount: 0, creditNow: 0 })).toEqual({
-      dueBeforeCredit: 0,
-      dueNow: 0,
-    });
-  });
-});
-
 describe("canCancelBooking — pay-later bookings", () => {
   it("allows cancelling an unpaid (staff pay-later) booking", () => {
     expect(canCancelBooking("unpaid")).toBe(true);
@@ -397,5 +372,50 @@ describe("newBookingPayment", () => {
       redeemCode: "SAVE5",
       paymentReference: "R-1",
     });
+  });
+});
+
+/* Edit Booking (2026-10-01): an unpaid booking is paid from the drawer —
+ * "Pay now" + Save sends this to the Mark as Paid endpoint after the edit is
+ * saved. Replaces the separate Mark as Paid dialog. */
+describe("settleUnpaidPayload", () => {
+  const base = {
+    paymentMethod: "cash" as const,
+    dueAtCounter: 12,
+    payingWithCredit: false,
+    creditAtMax: true,
+    creditApplied: 0,
+    redeemCode: null,
+    paymentReference: "",
+  };
+
+  it("pays the rest on the chosen method", () => {
+    expect(settleUnpaidPayload({ ...base, paymentReference: " TX-1 " })).toEqual({
+      status: "paid",
+      paymentMethod: "cash",
+      paymentReference: "TX-1",
+      redeemCode: null,
+      useCredit: false,
+      creditAmount: null,
+    });
+  });
+
+  it("sends no method when credit covers it all", () => {
+    expect(
+      settleUnpaidPayload({ ...base, dueAtCounter: 0, payingWithCredit: true, creditApplied: 12 }),
+    ).toMatchObject({ paymentMethod: null, useCredit: true, creditAmount: null });
+  });
+
+  it("sends a typed credit amount and the promo code", () => {
+    expect(
+      settleUnpaidPayload({
+        ...base,
+        dueAtCounter: 7,
+        payingWithCredit: true,
+        creditAtMax: false,
+        creditApplied: 5,
+        redeemCode: "SAVE5",
+      }),
+    ).toMatchObject({ paymentMethod: "cash", useCredit: true, creditAmount: 5, redeemCode: "SAVE5" });
   });
 });

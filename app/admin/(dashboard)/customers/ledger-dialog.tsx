@@ -35,6 +35,8 @@ type LedgerEntry = {
   action: string;
   internalNote: string | null;
   createdAt: string;
+  /** The booking this row belongs to (getCustomerLedger), if any. */
+  bookingNo: string | null;
 };
 
 type Ledger = {
@@ -197,7 +199,15 @@ export function LedgerDialog({
               <div key={e.id} className="flex items-start justify-between gap-3 rounded-lg border border-[#E4E1DA] px-3 py-2">
                 <div>
                   <div className="text-[13px] font-semibold">{e.action}</div>
-                  <div className="text-[11px] text-[#8A8598]">{new Date(e.createdAt).toLocaleString()}</div>
+                  <div className="text-[11px] text-[#8A8598]">
+                    {e.bookingNo ? (
+                      <>
+                        <span className="font-semibold text-brand-blue underline underline-offset-2">{e.bookingNo}</span>
+                        {" · "}
+                      </>
+                    ) : null}
+                    {new Date(e.createdAt).toLocaleString()}
+                  </div>
                   {e.internalNote ? (
                     <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-[#6B6678]">{e.internalNote}</p>
                   ) : null}

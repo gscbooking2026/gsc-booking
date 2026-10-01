@@ -97,8 +97,19 @@ export function updateCustomer(id: bigint, input: CustomerInput, updatedBy: bigi
   return prisma.customer.update({ where: { id }, data: { ...toData(input), updatedBy } });
 }
 
+/** The booking a ledger row belongs to, shown beside it (2026-10-01): the
+ *  row's own booking, else the booking behind its payment — an ABA payment
+ *  credited back (hold expired, change unavailable) is linked only through
+ *  its payment. Null for a top-up or adjustment. */
+export function ledgerBookingNo(entry: {
+  booking: { no: string } | null;
+  payment: { booking: { no: string } | null } | null;
+}): string | null {
+  return entry.booking?.no ?? entry.payment?.booking?.no ?? null;
+}
+
 export async function getCustomerLedger(customerId: bigint) {
-  const [customer, entries] = await Promise.all([
+  const [customer, rows] = await Promise.all([
     prisma.customer.findUniqueOrThrow({
       where: { id: customerId },
       include: { _count: { select: { bookings: true } } },
@@ -107,8 +118,16 @@ export async function getCustomerLedger(customerId: bigint) {
       where: { customerId },
       orderBy: { createdAt: "desc" },
       take: 100,
+      include: {
+        booking: { select: { no: true } },
+        payment: { select: { booking: { select: { no: true } } } },
+      },
     }),
   ]);
+  const entries = rows.map(({ booking, payment, ...entry }) => ({
+    ...entry,
+    bookingNo: ledgerBookingNo({ booking, payment }),
+  }));
   return { customer, entries };
 }
 
