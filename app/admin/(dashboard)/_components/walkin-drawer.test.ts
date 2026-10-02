@@ -3,11 +3,10 @@ import {
   canCancelBooking,
   drawerMode,
   createPaymentFields,
-  drawerCredit,
+  creditCoversDue,
   formFromBooking,
   issuedLine,
   isReadOnlyExempt,
-  maxCreditFor,
   newBookingPayment,
   settleUnpaidPayload,
   rateSummaryLines,
@@ -135,62 +134,28 @@ describe("formFromBooking", () => {
   });
 });
 
-/* Staff choose how much credit a new walk-in spends (2026-09-25): a switch,
- * an amount pre-filled with the max, and a Max button. These are the rules
- * the drawer applies before the server re-judges them. */
-describe("maxCreditFor", () => {
-  it("is the smaller of the balance and the booking total", () => {
-    expect(maxCreditFor(40, 18)).toBe(18);
-    expect(maxCreditFor(15, 24)).toBe(15);
+/* Credit is all-or-nothing at the counter (2026-10-02): the switch is only
+ * usable when the balance covers everything still due. */
+describe("creditCoversDue", () => {
+  it("allows credit when the balance covers what's due", () => {
+    expect(creditCoversDue(40, 18)).toBe(true);
+    expect(creditCoversDue(18, 18)).toBe(true);
   });
 
-  it("is 0 for no balance or no total", () => {
-    expect(maxCreditFor(0, 24)).toBe(0);
-    expect(maxCreditFor(40, 0)).toBe(0);
-    expect(maxCreditFor(-5, 24)).toBe(0);
-  });
-});
-
-describe("drawerCredit", () => {
-  it("follows the max while the amount is at max", () => {
-    expect(drawerCredit({ atMax: true, input: "5" }, 18)).toEqual({ amount: 18, error: null });
+  it("refuses a balance short of what's due", () => {
+    expect(creditCoversDue(15, 24)).toBe(false);
   });
 
-  it("spends a typed amount within the max", () => {
-    expect(drawerCredit({ atMax: false, input: "10" }, 18)).toEqual({ amount: 10, error: null });
-    expect(drawerCredit({ atMax: false, input: "7.25" }, 18)).toEqual({ amount: 7.25, error: null });
+  it("refuses an empty balance", () => {
+    expect(creditCoversDue(0, 24)).toBe(false);
+    expect(creditCoversDue(0, 0)).toBe(false);
   });
 
-  it("accepts a typed amount equal to the max", () => {
-    expect(drawerCredit({ atMax: false, input: "18" }, 18)).toEqual({ amount: 18, error: null });
-  });
-
-  it("refuses an empty or non-numeric amount", () => {
-    expect(drawerCredit({ atMax: false, input: "" }, 18).error).toBe("Enter an amount.");
-    expect(drawerCredit({ atMax: false, input: "abc" }, 18).error).toBe("Enter an amount.");
-  });
-
-  it("refuses zero or less", () => {
-    expect(drawerCredit({ atMax: false, input: "0" }, 18).error).toBe("Must be more than $0.");
-  });
-
-  it("refuses fractions of a cent", () => {
-    expect(drawerCredit({ atMax: false, input: "1.005" }, 18).error).toBe("Use whole cents.");
-  });
-
-  it("refuses more than the max, including after the total drops below a typed amount", () => {
-    expect(drawerCredit({ atMax: false, input: "20" }, 18).error).toBe("More than the max ($18.00).");
-  });
-
-  it("spends nothing while the amount is invalid", () => {
-    expect(drawerCredit({ atMax: false, input: "20" }, 18).amount).toBe(0);
+  it("doesn't block the switch before anything is due", () => {
+    expect(creditCoversDue(10, 0)).toBe(true);
   });
 });
 
-/* The read-only Edit Booking view blocks every interaction inside the form —
- * except display-only parts marked `data-readonly-exempt`, like the Payment
- * records fold-out, which staff should be able to open without pressing Edit
- * (2026-09-25). */
 describe("isReadOnlyExempt", () => {
   it("lets through an interaction inside an exempt element", () => {
     const target = { closest: (sel: string) => (sel === "[data-readonly-exempt]" ? {} : null) };
@@ -348,8 +313,7 @@ describe("newBookingPayment", () => {
   const filled = {
     paymentMethod: "cash" as const,
     payingWithCredit: true,
-    needsRemainder: true,
-    creditAmount: 3,
+    needsRemainder: false,
     redeemCode: "SAVE5",
     paymentReference: "R-1",
   };
@@ -358,7 +322,6 @@ describe("newBookingPayment", () => {
     expect(newBookingPayment({ ...filled, payNow: false })).toEqual({
       paymentMethod: "pay_later",
       remainderPaymentMethod: null,
-      creditAmount: null,
       redeemCode: null,
       paymentReference: null,
     });
@@ -367,8 +330,7 @@ describe("newBookingPayment", () => {
   it("sends what staff chose once Pay now is on", () => {
     expect(newBookingPayment({ ...filled, payNow: true })).toEqual({
       paymentMethod: "credits",
-      remainderPaymentMethod: "cash",
-      creditAmount: 3,
+      remainderPaymentMethod: null,
       redeemCode: "SAVE5",
       paymentReference: "R-1",
     });
@@ -383,8 +345,6 @@ describe("settleUnpaidPayload", () => {
     paymentMethod: "cash" as const,
     dueAtCounter: 12,
     payingWithCredit: false,
-    creditAtMax: true,
-    creditApplied: 0,
     redeemCode: null,
     paymentReference: "",
   };
@@ -396,26 +356,18 @@ describe("settleUnpaidPayload", () => {
       paymentReference: "TX-1",
       redeemCode: null,
       useCredit: false,
-      creditAmount: null,
     });
   });
 
-  it("sends no method when credit covers it all", () => {
+  it("sends no method or amount when credit covers it all, with the promo code", () => {
     expect(
-      settleUnpaidPayload({ ...base, dueAtCounter: 0, payingWithCredit: true, creditApplied: 12 }),
-    ).toMatchObject({ paymentMethod: null, useCredit: true, creditAmount: null });
-  });
-
-  it("sends a typed credit amount and the promo code", () => {
-    expect(
-      settleUnpaidPayload({
-        ...base,
-        dueAtCounter: 7,
-        payingWithCredit: true,
-        creditAtMax: false,
-        creditApplied: 5,
-        redeemCode: "SAVE5",
-      }),
-    ).toMatchObject({ paymentMethod: "cash", useCredit: true, creditAmount: 5, redeemCode: "SAVE5" });
+      settleUnpaidPayload({ ...base, dueAtCounter: 0, payingWithCredit: true, redeemCode: "SAVE5" }),
+    ).toEqual({
+      status: "paid",
+      paymentMethod: null,
+      paymentReference: null,
+      redeemCode: "SAVE5",
+      useCredit: true,
+    });
   });
 });

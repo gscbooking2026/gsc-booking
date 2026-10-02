@@ -22,7 +22,7 @@ import {
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
-import { resolveCreditSpend, splitPayment } from "./payment-split";
+import { creditAllOrNothing } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
@@ -162,11 +162,10 @@ export const walkInBookingInputSchema = z.object({
     .enum([...WALKIN_PAYMENT_METHOD_CODES, WALKIN_PAY_LATER_CODE])
     .optional()
     .nullable(),
-  // How much of the customer's credit a `credits` walk-in spends, when staff
-  // chose an amount in the drawer (2026-09-25). Absent means "whatever the
-  // balance covers", as before. Judged by `resolveCreditSpend` against the
-  // balance read inside the transaction, never trusted as sent. Ignored
-  // unless the booking is paid with credit.
+  // Legacy (2026-09-25 amount field): credit is all-or-nothing since
+  // 2026-10-02, so this is accepted only when it equals the full amount due
+  // (see `counterCreditSpend`). The drawer no longer sends it. Ignored unless
+  // the booking is paid with credit.
   creditAmount: z.number().optional().nullable(),
   // The bank/terminal transaction id for a KHQR (or other referenced) counter
   // payment. Always optional — cash has none, and a staff member who hasn't got
@@ -314,22 +313,30 @@ async function paymentMethodIdForCode(code: string | null | undefined) {
  * live once (lib/core/bookings.ts), not duplicated per surface. Only auth,
  * validation strictness, and `source` differ between callers.
  */
-/** `resolveCreditSpend`, with each refusal worded for the staff member who
- *  typed the amount. A 422, like the other counter-credit refusals below. */
+/** Credit at the counter, under the same all-or-nothing rule as the Mini App
+ *  (client, 2026-10-02): it pays the whole amount due or none of it. A short
+ *  balance is refused rather than split with cash/KHQR — staff turn credit
+ *  off and take the full amount. A 422, like the other counter-credit
+ *  refusals below. `requested` is only accepted when it is that full amount. */
 function counterCreditSpend(
   total: number,
   balance: number,
   requested: number | null | undefined,
 ): { creditApplied: number; bankDue: number } {
-  const result = resolveCreditSpend(total, balance, requested);
-  if (result.ok) return result;
-  const message = {
-    "not-positive": "Credit amount must be greater than $0.",
-    "too-precise": "Credit amount can't include fractions of a cent.",
-    "exceeds-balance": `That's more than the customer's credit balance (${formatUsd(balance)}).`,
-    "exceeds-total": `That's more than the booking total (${formatUsd(total)}).`,
-  }[result.reason];
-  throw new BookingError(message, 422);
+  const result = creditAllOrNothing(total, balance);
+  if (result.bankDue > 0) {
+    throw new BookingError(
+      `Not enough credit — the customer's balance (${formatUsd(balance)}) doesn't cover ${formatUsd(total)}. Take the full amount by cash or KHQR instead.`,
+      422,
+    );
+  }
+  if (requested != null && roundToCents(requested) !== result.creditApplied) {
+    throw new BookingError(
+      "Credit pays the whole booking or none of it.",
+      422,
+    );
+  }
+  return result;
 }
 
 function formatUsd(amount: number): string {
@@ -431,9 +438,10 @@ export async function createWalkInBooking(
               input.creditAmount,
             )
           : options?.holdForPayment
-            ? // ABA: spend whatever the balance covers and leave the rest to
-              // be collected minutes later — settled further down.
-              splitPayment(total, Number(customer.creditBalance))
+            ? // Mini App: credit pays the whole total or none of it — a short
+              // balance is left alone and ABA takes everything (client rule,
+              // 2026-10-02), so this path never writes a split.
+              creditAllOrNothing(total, Number(customer.creditBalance))
             : // No hold means no bank half at all, so `bankDue` is 0 either way —
               // but the credit half is the whole total ONLY when this booking
               // actually debits credit. A staff walk-in is settled in person at
@@ -768,7 +776,7 @@ async function quoteBooking(
       discount: 0,
       total: subTotal,
       coupon: null,
-      ...splitPayment(subTotal, balance),
+      ...creditAllOrNothing(subTotal, balance),
     };
   }
 
@@ -795,7 +803,7 @@ async function quoteBooking(
     // The split is taken against the DISCOUNTED total, not the subtotal —
     // quoting credit against a price the booking will never be charged would
     // overstate what the balance covers.
-    ...splitPayment(total, balance),
+    ...creditAllOrNothing(total, balance),
   };
 }
 
@@ -1157,7 +1165,8 @@ export type ConfirmPendingInput = z.infer<typeof confirmPendingInputSchema>;
  * Then, in order: an optional promo code (same rules as New Booking,
  * re-judged under the coupon's lock; a booking keeps at most one code), the
  * amount still due (total less credit already spent), optional credit (same
- * rules as New Booking: `resolveCreditSpend` against the balance read here),
+ * all-or-nothing rule as New Booking: `counterCreditSpend` against the
+ * balance read here),
  * and the counter method for whatever is left — required only if something
  * is. Any refusal throws after the claim, rolling the whole thing back.
  *

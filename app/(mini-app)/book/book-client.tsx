@@ -27,6 +27,7 @@ import {
   isDefinitivePollFailure,
 } from "../_lib/payment-poll";
 import { formatCurrency } from "@/lib/format";
+import { creditAllOrNothing } from "@/lib/core/payment-split";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
@@ -153,6 +154,25 @@ export function paymentTotalRow(
   payable: number,
 ): { label: string; amount: number } {
   return { label: "Total", amount: bankDue > 0 ? bankDue : payable };
+}
+
+/**
+ * The small text behind the Credits row. Credit is all-or-nothing (client
+ * rule, 2026-10-02): a balance short of what's left to pay is not used at all,
+ * so the row states that instead of showing "—" beside an unexplained balance.
+ * Nothing to pay (a voucher covered it) is not "not enough".
+ */
+export function creditsRowHint(
+  balance: number,
+  creditApplied: number,
+  payable: number,
+): string | undefined {
+  if (balance <= 0) return undefined;
+  if (creditApplied === 0 && payable > 0) {
+    return `${formatCurrency(balance)} credits — not enough`;
+  }
+  const left = Math.round((balance - creditApplied) * 100) / 100;
+  return `${formatCurrency(left)} credits left`;
 }
 
 /** Why a booking payment came back as credit — mirrors `CreditedReason` in
@@ -1038,23 +1058,15 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   if (!me || !venue) return <LoadingSpinner />;
 
-  // The payment waterfall's own two numbers: credits first, then the bank for
-  // whatever they don't cover. Once a promo has been quoted, these are the
-  // server's own figures from that quote — never recomputed here. Until then
-  // (no promo applied), this is display only: the server re-reads the
-  // balance inside the booking transaction and its numbers win — see the
-  // breakdown handling in confirmBooking.
-  const creditApplied = appliedPromo
-    ? appliedPromo.creditApplied
-    : Math.min(me.customer.creditBalance, payable);
-  const bankDue = appliedPromo
-    ? appliedPromo.bankDue
-    : Math.round((payable - creditApplied) * 100) / 100;
-  // What the customer still has after this booking takes its bite. Named
-  // rather than computed inline, because the credits row states it as a fact
-  // about their balance and the subtraction is the whole of that fact.
-  const creditsLeft =
-    Math.round((me.customer.creditBalance - creditApplied) * 100) / 100;
+  // How this booking is paid: credit covers all of it or none of it, and the
+  // bank takes the rest (`creditAllOrNothing`, the server's own rule). Once a
+  // promo has been quoted, these are the server's figures from that quote —
+  // never recomputed here. Until then this is display only: the server
+  // re-reads the balance inside the booking transaction and its numbers win —
+  // see the breakdown handling in confirmBooking.
+  const { creditApplied, bankDue } = appliedPromo
+    ? appliedPromo
+    : creditAllOrNothing(payable, me.customer.creditBalance);
   // The bold row of the summary card: what is actually due now, and what to
   // call it. See `paymentTotalRow` above for why it is not the gross total.
   const totalRow = paymentTotalRow(bankDue, payable);
@@ -1847,11 +1859,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 label="Credits"
                 value={creditApplied > 0 ? formatCurrency(creditApplied) : "—"}
                 struck={creditApplied > 0}
-                hint={
-                  me.customer.creditBalance > 0
-                    ? `${formatCurrency(creditsLeft)} credits left`
-                    : undefined
-                }
+                hint={creditsRowHint(
+                  me.customer.creditBalance,
+                  creditApplied,
+                  payable,
+                )}
               />
               {/* The bold row IS the bank half when there is one — per the
                *  spec, and because a gross "Total" sitting under a −$15.00
@@ -1894,9 +1906,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <button
               onClick={confirmBooking}
               // There's no method to choose any more, and no "insufficient
-              // credits" state either — a short balance just produces a bank
-              // remainder, which the breakdown above already shows, and must
-              // never disable this button.
+              // credits" state either — a short balance is simply not used
+              // and the bank takes the whole amount, which the breakdown
+              // above already shows, and must never disable this button.
               //
               // `!selectedCourt` is a different thing entirely and does have
               // to disable it. `selectedCourt` is derived from SWR
