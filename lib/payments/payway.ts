@@ -198,6 +198,12 @@ export type PaywayConfig = {
   apiKey: string;
   returnUrl: string;
   continueSuccessUrl: string;
+  /** ABA_PAYWAY_CALLBACK_SECRET — ABA doesn't sign push-backs, so this is
+   *  what proves one came from ABA: it rides on the push-back URL we hand
+   *  ABA (`pushBackUrl`) and the callback route checks it. Optional here so
+   *  checkout still works without it; the callback refuses every push-back
+   *  until it is set. */
+  callbackSecret?: string;
 };
 
 /**
@@ -230,7 +236,20 @@ export function paywayConfig(): PaywayConfig {
     );
   }
 
-  return config as PaywayConfig;
+  return {
+    ...(config as Omit<PaywayConfig, "callbackSecret">),
+    callbackSecret: process.env.ABA_PAYWAY_CALLBACK_SECRET || undefined,
+  };
+}
+
+/** The push-back URL handed to ABA: ABA_PAYWAY_RETURN_URL with the callback
+ *  secret added as `key`, which ABA sends back to us unchanged. Without a
+ *  secret it is the return URL as configured. */
+export function pushBackUrl(returnUrl: string, secret: string | undefined): string {
+  if (!secret) return returnUrl;
+  const url = new URL(returnUrl);
+  url.searchParams.set("key", secret);
+  return url.toString();
 }
 
 /** Whether a URL is an https page on PayWay's own domain. Checked as
@@ -399,8 +418,11 @@ export async function createTransaction(
     tran_id: input.tranId,
     amount: input.amount.toFixed(2),
     payment_option: input.paymentOption,
-    // PayWay expects the push-back URL base64-encoded.
-    return_url: Buffer.from(config.returnUrl).toString("base64"),
+    // PayWay expects the push-back URL base64-encoded. Carries the callback
+    // secret (see `pushBackUrl`) — ABA posts to it, never shows it to anyone.
+    return_url: Buffer.from(
+      pushBackUrl(config.returnUrl, config.callbackSecret),
+    ).toString("base64"),
     cancel_url: input.cancelUrl,
     continue_success_url: input.continueSuccessUrl,
     // Hashed in this same record (CREATE_TRANSACTION_HASH_ORDER already lists

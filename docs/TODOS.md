@@ -2,34 +2,20 @@
 
 ## Booking System — Payments & Concurrency
 
-### ~~ABA PayWay webhook signature verification~~ — done 2026-09-15, hash order UNVERIFIED
+### ~~ABA PayWay webhook signature verification~~ — resolved 2026-10-02: ABA doesn't sign push-backs
 
-Implemented in `app/api/payments/aba/callback/route.ts`, plus a second,
-independent layer: `settlePayment` re-checks every transaction with ABA before
-moving money, so the callback body is never trusted even when its signature
-verifies.
-
-**This is not fully done.** The route's `PUSH_BACK_HASH_ORDER` (`["tran_id",
-"apv", "status"]`) is a guess, not a value read off a real delivery — ABA's
-sandbox cannot reach localhost, there is no deployed URL yet, and the
-`ABA_PAYWAY_*` sandbox credentials in `.env` are still empty, so no real
-push-back has ever been observed. See
-`.superpowers/sdd/2026-09-15-aba-payway-phase-1/task-7-report.md` for the
-detail. If the order is wrong, every real callback fails signature
-verification and is rejected with 400. That's recoverable, not silent data
-loss: the customer's poll (`GET /api/customer/payments/[tranId]`) settles the
-payment independently whenever the customer opens the My Bookings screen with
-an unsettled top-up — `topup-confirming.tsx` mounts with that screen and
-resumes via `GET /api/customer/payments/open` on mount, rather than relying on
-in-memory state that the hand-off to ABA's checkout is expected to lose. (This
-used to be narrower: while the top-up was a sheet, the resume was gated on that
-sheet being open, so a customer who reopened the Mini App but never reopened
-the sheet was not recovered. That case is now covered.) It still does nothing
-for a customer who never returns at all, so the push-back path still silently
-settles nothing for that wrong-order window. **Must be confirmed against a real
-sandbox callback before this goes anywhere near production traffic:** deploy
-or tunnel somewhere ABA can reach, point `ABA_PAYWAY_RETURN_URL` at it, log
-one real delivery, and correct `PUSH_BACK_HASH_ORDER` to match if it differs.
+A real sandbox push-back (2026-10-02) was `application/json` carrying only
+`tran_id`, `apv` and `status` — no `hash`. The guessed hash check
+(`PUSH_BACK_HASH_ORDER`) and the urlencoded-only parse rejected every genuine
+callback, so both are gone. `app/api/payments/aba/callback/route.ts` now reads
+JSON (or a form), and authenticates a push-back by a secret on its URL instead:
+`ABA_PAYWAY_CALLBACK_SECRET` is added to the push-back URL handed to ABA as
+`?key=…` (`pushBackUrl` in `lib/payments/payway.ts`), and the route refuses any
+request without it (401), or every request while the secret is unset (503).
+`settlePayment` still re-checks every transaction with ABA before moving money,
+so the callback body is never trusted. **Set `ABA_PAYWAY_CALLBACK_SECRET` in
+every deployed environment** — checkouts opened before it was set carry no key
+and their push-backs are refused; the customer's poll still settles them.
 
 ### ~~ABA PayWay webhook idempotency~~ — done 2026-09-15, differently than specified
 

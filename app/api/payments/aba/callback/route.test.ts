@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { hashFields } from "@/lib/payments/payway";
 
 // Only the two I/O-shaped calls this route makes are mocked: settlePayment
-// (so no DB or network is touched) and paywayConfig (so a fixed test API key
-// is used instead of reading the real, empty .env). hashFields itself stays
-// real — importOriginal, following the same pattern lib/core/payments.test.ts
-// uses for @/lib/payments/payway — so the route's actual signature check is
+// (so no DB or network is touched) and paywayConfig (so a fixed callback
+// secret is used instead of reading the real .env). The rest of
+// @/lib/payments/payway stays real — importOriginal, following the same
+// pattern lib/core/payments.test.ts uses — and the route's own key check is
 // what's under test, not a stand-in for it.
 const { settlePaymentMock, paywayConfigMock } = vi.hoisted(() => ({
   settlePaymentMock: vi.fn(),
@@ -31,10 +30,12 @@ vi.mock("@/lib/payments/payway", async (importOriginal) => {
   return { ...actual, paywayConfig: paywayConfigMock };
 });
 
-const { POST, PUSH_BACK_HASH_ORDER, parsePushBack } = await import("./route");
+const { POST, parsePushBack } = await import("./route");
 const { PaymentError } = await import("@/lib/core/payments");
 
 const API_KEY = "test-api-key";
+const CALLBACK_SECRET = "test-callback-secret";
+const CALLBACK_URL = `http://localhost/api/payments/aba/callback?key=${CALLBACK_SECRET}`;
 
 function signedFields(overrides: Record<string, string> = {}) {
   const fields: Record<string, string> = {
@@ -43,13 +44,14 @@ function signedFields(overrides: Record<string, string> = {}) {
     status: "0",
     ...overrides,
   };
-  fields.hash = hashFields(fields, PUSH_BACK_HASH_ORDER, API_KEY);
+  // ABA doesn't sign push-backs (observed 2026-10-02): no `hash`. What
+  // authenticates one is the `key` on the URL — see CALLBACK_URL.
   return fields;
 }
 
-function postCallback(fields: Record<string, string>) {
+function postCallback(fields: Record<string, string>, url = CALLBACK_URL) {
   return POST(
-    new Request("http://localhost/api/payments/aba/callback", {
+    new Request(url, {
       method: "POST",
       body: new URLSearchParams(fields).toString(),
       headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -65,34 +67,48 @@ beforeEach(() => {
     apiKey: API_KEY,
     returnUrl: "https://app.example/callback",
     continueSuccessUrl: "https://app.example/success",
+    callbackSecret: CALLBACK_SECRET,
   });
 });
 
 describe("POST /api/payments/aba/callback", () => {
-  it("rejects a request with a wrong hash, and never reaches settlement", async () => {
-    const fields = signedFields();
-    fields.hash = "obviously-wrong-hash";
+  it("rejects a request with a wrong key with 401, and never reaches settlement", async () => {
+    const res = await postCallback(
+      signedFields(),
+      "http://localhost/api/payments/aba/callback?key=wrong",
+    );
 
-    const res = await postCallback(fields);
-
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(401);
     expect(settlePaymentMock).not.toHaveBeenCalled();
   });
 
-  it("rejects a request with no hash at all, and never reaches settlement", async () => {
-    const fields = signedFields();
-    delete fields.hash;
+  it("rejects a request with no key at all with 401, and never reaches settlement", async () => {
+    const res = await postCallback(
+      signedFields(),
+      "http://localhost/api/payments/aba/callback",
+    );
 
-    const res = await postCallback(fields);
+    expect(res.status).toBe(401);
+    expect(settlePaymentMock).not.toHaveBeenCalled();
+  });
 
-    expect(res.status).toBe(400);
+  it("refuses every push-back with 503 while the callback secret is unset", async () => {
+    paywayConfigMock.mockReturnValue({
+      baseUrl: "https://sandbox.example",
+      merchantId: "merchant",
+      apiKey: API_KEY,
+      returnUrl: "https://app.example/callback",
+      continueSuccessUrl: "https://app.example/success",
+    });
+
+    const res = await postCallback(signedFields());
+
+    expect(res.status).toBe(503);
     expect(settlePaymentMock).not.toHaveBeenCalled();
   });
 
   it("rejects a request with no tran_id, and never reaches settlement", async () => {
-    // Signed correctly over an empty tran_id — a missing field hashes as ""
-    // per hashFields — so this exercises the tran_id check specifically,
-    // not signature failure.
+    // Correct key, empty tran_id — exercises the tran_id check itself.
     const fields = signedFields({ tran_id: "" });
 
     const res = await postCallback(fields);
@@ -112,7 +128,7 @@ describe("POST /api/payments/aba/callback", () => {
     expect(settlePaymentMock).not.toHaveBeenCalled();
   });
 
-  it("accepts a correctly-signed request and calls settlePayment with its tran_id", async () => {
+  it("accepts a request with the right key and calls settlePayment with its tran_id", async () => {
     settlePaymentMock.mockResolvedValue({ settled: true, reason: "settled", status: "confirmed" });
 
     const res = await postCallback(signedFields());
@@ -251,12 +267,12 @@ describe("parsePushBack", () => {
 });
 
 describe("POST /api/payments/aba/callback — JSON body", () => {
-  it("settles a correctly signed JSON push-back", async () => {
+  it("settles a real-shaped JSON push-back (no hash, numeric status)", async () => {
     settlePaymentMock.mockResolvedValue({ settled: true, reason: "settled", status: "confirmed" });
     const fields = signedFields();
 
     const res = await POST(
-      new Request("http://localhost/api/payments/aba/callback", {
+      new Request(CALLBACK_URL, {
         method: "POST",
         body: JSON.stringify({ ...fields, status: 0 }),
         headers: { "content-type": "application/json" },
