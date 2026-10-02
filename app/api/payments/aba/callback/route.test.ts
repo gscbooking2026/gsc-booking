@@ -31,7 +31,7 @@ vi.mock("@/lib/payments/payway", async (importOriginal) => {
   return { ...actual, paywayConfig: paywayConfigMock };
 });
 
-const { POST, PUSH_BACK_HASH_ORDER } = await import("./route");
+const { POST, PUSH_BACK_HASH_ORDER, parsePushBack } = await import("./route");
 const { PaymentError } = await import("@/lib/core/payments");
 
 const API_KEY = "test-api-key";
@@ -224,5 +224,46 @@ describe("POST /api/payments/aba/callback", () => {
       const mismatchRes = await postCallback(signedFields());
       expect(mismatchRes.status).toBe(200);
     });
+  });
+});
+
+// A real push-back (2026-10-02) logged `tranId: undefined` under the
+// urlencoded-only parse — ABA's body is read as JSON too.
+describe("parsePushBack", () => {
+  it("reads a urlencoded body", () => {
+    expect(
+      parsePushBack("tran_id=T1&status=0", "application/x-www-form-urlencoded"),
+    ).toEqual({ tran_id: "T1", status: "0" });
+  });
+
+  it("reads a JSON body, turning numbers and objects into strings", () => {
+    expect(
+      parsePushBack(
+        JSON.stringify({ tran_id: "T1", apv: "123", status: 0, return_params: { a: 1 } }),
+        "application/json",
+      ),
+    ).toEqual({ tran_id: "T1", apv: "123", status: "0", return_params: '{"a":1}' });
+  });
+
+  it("reads a JSON body even without a JSON content type", () => {
+    expect(parsePushBack('{"tran_id":"T1"}', null)).toEqual({ tran_id: "T1" });
+  });
+});
+
+describe("POST /api/payments/aba/callback — JSON body", () => {
+  it("settles a correctly signed JSON push-back", async () => {
+    settlePaymentMock.mockResolvedValue({ settled: true, reason: "settled", status: "confirmed" });
+    const fields = signedFields();
+
+    const res = await POST(
+      new Request("http://localhost/api/payments/aba/callback", {
+        method: "POST",
+        body: JSON.stringify({ ...fields, status: 0 }),
+        headers: { "content-type": "application/json" },
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(settlePaymentMock).toHaveBeenCalledWith("TP-260915-TESTMOCK");
   });
 });

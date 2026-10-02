@@ -98,9 +98,42 @@ function signatureMatches(fields: Record<string, string>, apiKey: string): boole
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * The push-back's fields, as strings. ABA was assumed to post a urlencoded
+ * form, but a real delivery (2026-10-02) came back with no `tran_id` under
+ * that parse — so a JSON body is read too, chosen by content type or by the
+ * body itself starting with "{". Non-string JSON values (a numeric `status`,
+ * an object `return_params`) are turned into strings so the hash and
+ * `tran_id` handling below sees one shape either way.
+ */
+export function parsePushBack(
+  raw: string,
+  contentType: string | null,
+): Record<string, string> {
+  const looksJson =
+    (contentType ?? "").includes("json") || raw.trimStart().startsWith("{");
+  if (looksJson) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return Object.fromEntries(
+          Object.entries(parsed as Record<string, unknown>).map(([k, v]) => [
+            k,
+            v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v),
+          ]),
+        );
+      }
+    } catch {
+      // Not JSON after all — fall through to the form parse.
+    }
+  }
+  return Object.fromEntries(new URLSearchParams(raw));
+}
+
 export async function POST(req: Request) {
   const raw = await req.text();
-  const fields = Object.fromEntries(new URLSearchParams(raw));
+  const contentType = req.headers.get("content-type");
+  const fields = parsePushBack(raw, contentType);
 
   let apiKey: string;
   try {
@@ -117,8 +150,14 @@ export async function POST(req: Request) {
     // Log enough to diagnose — the tranId and the fact of mismatch — and
     // nothing that could help a real attacker forge the next attempt: never
     // the API key, never the computed or expected hash.
+    // Plus the body's SHAPE — content type and field names, never their
+    // values — which is what PUSH_BACK_HASH_ORDER still needs confirming
+    // against (see above): enough to read the real format off one delivery.
     console.warn("[payway] push-back rejected: signature mismatch", {
       tranId: fields.tran_id,
+      contentType,
+      fieldNames: Object.keys(fields),
+      hasHash: Boolean(fields.hash),
     });
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
