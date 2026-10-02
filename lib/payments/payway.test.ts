@@ -9,6 +9,7 @@ import {
   hashFields,
   mapStatusCode,
   PaywayError,
+  pushBackUrl,
   type CreateTransactionInput,
 } from "./payway";
 
@@ -527,5 +528,25 @@ describe("createTransaction — return_deeplink", () => {
     expect(fields.hash).toBe(
       hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, envVars.ABA_PAYWAY_API_KEY),
     );
+  });
+});
+
+// ABA doesn't sign push-backs, so the callback secret rides on the URL we
+// hand ABA and comes back on every push-back (2026-10-02).
+describe("pushBackUrl", () => {
+  it("adds the secret as ?key=", () => {
+    expect(pushBackUrl("https://app.example/api/payments/aba/callback", "s3cret")).toBe(
+      "https://app.example/api/payments/aba/callback?key=s3cret",
+    );
+  });
+
+  it("keeps an existing query string", () => {
+    expect(pushBackUrl("https://app.example/cb?env=prod", "s3cret")).toBe(
+      "https://app.example/cb?env=prod&key=s3cret",
+    );
+  });
+
+  it("leaves the URL alone when no secret is set", () => {
+    expect(pushBackUrl("https://app.example/cb", undefined)).toBe("https://app.example/cb");
   });
 });

@@ -195,7 +195,7 @@ future payment change, too.
 | 5 | Duplicate delivery | Replay the captured callback body | `200 OK`, no second ledger row, balance unchanged | **Yes** |
 | 6 | Declined | Decline in sandbox | `status = failed`, no ledger row | No |
 | 7 | Expired | Open a checkout, wait past `TOPUP_LIFETIME_MINUTES` (3 min), poll | `status = expired`; a later approval still settles (top-up rule) | No |
-| 8 | Forged callback | `curl` a fabricated push-back at `/api/payments/aba/callback` | `400`, nothing written | No |
+| 8 | Forged callback | `curl` a fabricated push-back at `/api/payments/aba/callback` without `?key=` | `401`, nothing written | No |
 | 9 | Amount mismatch | Edit the package price mid-checkout, then pay | Refuses to settle, logs the mismatch, **no** ledger row | No |
 
 Run scenario 9 deliberately rather than skip it — it's the only check
@@ -207,28 +207,13 @@ and the reason `creditsGranted` is snapshotted at checkout time at all.
 All three are guesses made without ever seeing real ABA traffic, and all
 three must be confirmed (or corrected) during that first sandbox run:
 
-1. **`PUSH_BACK_HASH_ORDER`** in `app/api/payments/aba/callback/route.ts` is a
-   guess at which fields, and in what order, ABA's push-back hash covers.
-   If it's wrong, every real callback fails signature verification and gets
-   rejected with a logged 400. The poll path settles independently whenever
-   the customer reopens the Mini App on that top-up (see "Why local dev
-   needs no tunnel" above) — but push-back settlement silently does nothing
-   until it's corrected, and a customer who never returns to the Mini App
-   gets no credit at all until it is. The route's own comment above that
-   constant carries the 3-step procedure for fixing it (deploy/tunnel, point
-   the return URL at it, log a real push-back body and read the true field
-   order off it).
-2. **The push-back body encoding** is exactly as unverified as the hash
-   order above, and fails the same way. `callback/route.ts` parses the raw
-   request body as `application/x-www-form-urlencoded`
-   (`Object.fromEntries(new URLSearchParams(raw))`). If ABA actually posts
-   JSON or multipart instead, `fields.hash` comes back `undefined` and every
-   callback 400s with "Invalid signature" — indistinguishable from a wrong
-   `PUSH_BACK_HASH_ORDER` by symptom alone, but the 3-step fix above only
-   corrects field order, not encoding. The test suite signs and posts
-   urlencoded fixtures, which proves the route is internally consistent, not
-   that ABA's real push-back is urlencoded — that still needs a captured,
-   real delivery to confirm.
+1. ~~**`PUSH_BACK_HASH_ORDER`**~~ — resolved 2026-10-02: a real push-back
+   carried no `hash` at all (ABA doesn't sign them), so the hash check is
+   gone. A push-back is authenticated by `ABA_PAYWAY_CALLBACK_SECRET`, sent
+   to ABA on the push-back URL as `?key=…`. See docs/TODOS.md.
+2. ~~**The push-back body encoding**~~ — resolved 2026-10-02: ABA posts
+   `application/json` with `tran_id`, `apv`, `status`. The route reads JSON,
+   and still accepts a urlencoded form.
 3. **The `paymentOption → {checkoutQrUrl, abapayDeeplink}` mapping** is
    inferred from how the client threads those fields through, not exercised
    against real ABA traffic. Both are now read by `/pay/open`
