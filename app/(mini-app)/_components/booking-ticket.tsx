@@ -12,19 +12,32 @@ export function ticketDate(day: string): string {
 }
 
 /** A label/amount line in the ticket's money section, with an optional
- *  emphasised total row. */
+ *  emphasised total row and an optional rule above it (`divided`) that
+ *  starts a new group — Total, then Total Booking. */
 export function TicketRow({
   label,
   value,
   total,
+  divided,
 }: {
   label: string;
   value: string;
   total?: boolean;
+  divided?: boolean;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3">
-      <span className="text-[13px] text-[#6B685F]">{label}</span>
+    <div
+      className={`flex items-baseline justify-between gap-3 ${divided ? "border-t border-[#E1DDD3] pt-2.5" : ""}`}
+    >
+      <span
+        className={
+          total
+            ? "text-[14px] font-bold text-[#16151F]"
+            : "text-[13px] text-[#6B685F]"
+        }
+      >
+        {label}
+      </span>
       <span
         className={`font-bold text-[#16151F] tabular-nums ${total ? "text-[16px]" : "text-[13px]"}`}
       >

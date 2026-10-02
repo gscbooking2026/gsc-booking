@@ -33,16 +33,16 @@ export function bookingDuration(hours: string[]): string {
   return formatDurationMinutes(hours.length * 30);
 }
 
-/** The ticket's closing rows, matching the admin's pricing panel: any credit
- *  used is taken off as its own row, and the total is what's left — the
- *  "Booking Amount" (total − credit), so $0.00 when credits paid it all. */
+/** The ticket's closing rows, matching the admin's pricing panel
+ *  (2026-10-02): Total, then any credit used as its own row (how it was
+ *  paid), then Total Booking — the price after promo, NOT less credit, so a
+ *  booking paid with $13.00 of credit still reads $13.00, not $0.00. */
 export function ticketPayment(booking: Pick<CustomerBooking, "total" | "creditApplied">): {
   credits: number | null;
   total: number;
 } {
-  if (booking.creditApplied <= 0) return { credits: null, total: booking.total };
   return {
-    credits: booking.creditApplied,
-    total: Math.round((booking.total - booking.creditApplied) * 100) / 100,
+    credits: booking.creditApplied > 0 ? booking.creditApplied : null,
+    total: booking.total,
   };
 }
