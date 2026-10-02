@@ -117,10 +117,12 @@ export function BookingsClient() {
               key={booking.id}
               booking={booking}
               onCancel={cancelBooking}
-              onModify={(b) => {
-                haptic();
-                router.push(`/bookings/${b.id}/modify`);
-              }}
+              // Modify is hidden for now (user, 2026-10-02) — My Bookings
+              // offers Cancel only. Restore this prop to bring it back.
+              // onModify={(b) => {
+              //   haptic();
+              //   router.push(`/bookings/${b.id}/modify`);
+              // }}
               onOpen={
                 canPreviewBooking(booking)
                   ? (b) => {

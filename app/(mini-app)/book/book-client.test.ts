@@ -6,6 +6,7 @@ import {
   hasExhaustedExpiredGrace,
   isTerminalBookingPaymentStatus,
   paymentTotalRow,
+  creditsRowHint,
 } from "./book-client";
 
 // Pins the one rule that nearly shipped wrong in Phase 1's top-up sheet and
@@ -161,5 +162,25 @@ describe("hasExhaustedExpiredGrace", () => {
     // A grace shorter than the poll interval would resolve on the very same
     // read that first saw `expired`, making the window meaningless.
     expect(EXPIRED_GRACE_MS).toBeGreaterThan(POLL_INTERVAL_MS);
+  });
+});
+
+// Credit is all-or-nothing (2026-10-02): a short balance is not used, and the
+// credits row has to say why rather than leave a bare "—" beside a balance.
+describe("creditsRowHint", () => {
+  it("says nothing when the customer has no credit", () => {
+    expect(creditsRowHint(0, 0, 15)).toBeUndefined();
+  });
+
+  it("shows what is left after credit pays the booking", () => {
+    expect(creditsRowHint(50, 15, 15)).toBe("$35.00 credits left");
+  });
+
+  it("says the balance is not enough when it falls short", () => {
+    expect(creditsRowHint(10, 0, 15)).toBe("$10.00 credits — not enough");
+  });
+
+  it("does not call the balance short when the voucher covered everything", () => {
+    expect(creditsRowHint(10, 0, 0)).toBe("$10.00 credits left");
   });
 });

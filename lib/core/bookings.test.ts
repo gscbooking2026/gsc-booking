@@ -472,7 +472,7 @@ describe("createCustomerBooking — records how the booking was paid", () => {
     );
   });
 
-  it("records khqr on a credits + bank split too", async () => {
+  it("records khqr when the balance falls short of the total", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({
       id: BigInt(7),
       creditBalance: 5,
@@ -518,8 +518,10 @@ describe("createCustomerBooking — the credits waterfall", () => {
   }
 
   /* The balance is read inside the transaction, so this is the number that
-   * decides — not the one the customer was shown on the payment step. */
-  it("spends the balance and leaves the remainder to the bank", async () => {
+   * decides — not the one the customer was shown on the payment step.
+   * Credit is all-or-nothing (client rule, 2026-10-02): a balance short of
+   * the total is left alone and the bank takes all of it. */
+  it("leaves a short balance untouched and bills the whole total to the bank", async () => {
     // customer balance 15, booking total 24
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
@@ -527,8 +529,8 @@ describe("createCustomerBooking — the credits waterfall", () => {
       paymentMethod: "aba",
     });
 
-    expect(booking.creditApplied).toBe(15);
-    expect(booking.bankDue).toBe(9);
+    expect(booking.creditApplied).toBe(0);
+    expect(booking.bankDue).toBe(24);
   });
 
   /* The load-bearing rule. The customer leaves for the ABA app and may never
@@ -546,43 +548,19 @@ describe("createCustomerBooking — the credits waterfall", () => {
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
     expect(debitMock).not.toHaveBeenCalled();
-    // Anchor: "no debit" only proves something if the split path actually
-    // ran. Without this, a regression that zeroed the balance read (so the
-    // booking silently fell onto the all-bank branch, or worse stopped
-    // splitting entirely) would still leave debitMock uncalled and this test
-    // green for the wrong reason.
-    expect(txBookingPaymentAllocation.create).toHaveBeenCalledTimes(2);
+    // Anchor: "no debit" only proves something if the booking actually took
+    // the ABA hold path.
+    const data = txBooking.create.mock.calls[0][0].data;
+    expect(data.status).toBe("pending");
+    expect(data.holdExpiresAt).not.toBeNull();
   });
 
-  it("writes one allocation per method for a split booking, on the right method and with the coupon on the credit row only", async () => {
+  it("never splits a Mini App booking — no allocations when the balance falls short", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
-    const written = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(written).toHaveLength(2);
-    // Pinned to the rows themselves, not a sorted list of bare amounts —
-    // sorting the amounts would pass even if the credit amount landed on the
-    // khqr row and the bank amount landed on the credits row. The mocked
-    // txPaymentMethod resolves credits -> 900, khqr -> 901 (see resetMocks).
-    expect(written).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          paymentMethodId: BigInt(900),
-          amount: 15,
-          couponId: null,
-          status: "pending",
-          isActive: true,
-        }),
-        expect.objectContaining({
-          paymentMethodId: BigInt(901),
-          amount: 9,
-          couponId: null,
-          status: "pending",
-          isActive: true,
-        }),
-      ]),
-    );
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   /* Allocations exist to record credit that has been promised but not yet
@@ -821,10 +799,10 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
 describe("quoteCustomerBooking — the credits waterfall", () => {
   beforeEach(resetMocks);
 
-  it("reports how much credit applies and what the bank is left to take", async () => {
+  it("applies no credit when the balance falls short of the total", async () => {
     // A $24 court fee (rate 48/hr, one half-hour block billed at half that)
-    // against a $15 balance: the customer sees both halves before they
-    // commit to anything.
+    // against a $15 balance: all-or-nothing, so the quote shows the whole
+    // $24 going to the bank and the credit untouched.
     courtSlotDb.findFirst.mockResolvedValue({
       id: BigInt(50),
       weekdayFullCourtRate: 48,
@@ -842,16 +820,15 @@ describe("quoteCustomerBooking — the credits waterfall", () => {
     );
 
     expect(quote.total).toBe(24);
-    expect(quote.creditApplied).toBe(15);
-    expect(quote.bankDue).toBe(9);
+    expect(quote.creditApplied).toBe(0);
+    expect(quote.bankDue).toBe(24);
   });
 
   it("computes the split against the discounted total, not the subtotal, when a coupon is applied", async () => {
     // subTotal $24 (same rate 48/hr as above), a $9 coupon discount brings
-    // total to $15, and a $20 balance sits BETWEEN the two: if the split were
-    // ever computed against subTotal (24) by mistake, creditApplied would
-    // come out 20 and bankDue 4 instead of the correct 15 / 0 — so this
-    // fails loudly if that regresses.
+    // total to $15, and a $20 balance sits BETWEEN the two: the voucher is
+    // what lets the balance cover it. Judged against subTotal (24) by
+    // mistake, the $20 would fall short and the bank would take everything.
     courtSlotDb.findFirst.mockResolvedValue({
       id: BigInt(50),
       weekdayFullCourtRate: 48,
@@ -926,70 +903,32 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
     };
   }
 
-  it("debits only what the balance covers and leaves the rest for the counter", async () => {
+  /* All-or-nothing at the counter too (client, 2026-10-02): a balance short
+   * of the total is refused, never split with cash/KHQR. Staff turn credit
+   * off and take the full amount. */
+  it("refuses a short balance with a 422 and debits nothing", async () => {
     // balance 15, total 24
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
-    const booking = await createWalkInBooking(
-      walkIn({ remainderPaymentMethod: "cash" }),
-      BigInt(3),
-      { counterSplitWithCredit: true },
-    );
-
-    expect(booking.creditApplied).toBe(15);
-    expect(booking.bankDue).toBe(9);
-    // The debit is for the credit half only. Debiting `total` here would
-    // overdraw — or, with the balance guard, refuse a booking staff are about
-    // to collect the remainder for in cash.
-    expect(debitMock).toHaveBeenCalledWith(
-      expect.anything(),
-      BigInt(7),
-      15,
-      expect.objectContaining({ action: "Booking payment" }),
-    );
+    await expect(
+      createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
+        counterSplitWithCredit: true,
+      }),
+    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining("Not enough credit") });
+    expect(debitMock).not.toHaveBeenCalled();
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("confirms the booking rather than holding a court for a payment already taken", async () => {
-    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
 
-    await createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
+    await createWalkInBooking(walkIn(), BigInt(3), {
       counterSplitWithCredit: true,
     });
 
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("paid");
     expect(data.holdExpiresAt).toBeNull();
-  });
-
-  it("writes the bank half on the counter method staff chose, both halves already settled", async () => {
-    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
-
-    await createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
-      counterSplitWithCredit: true,
-    });
-
-    const written = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(written).toHaveLength(2);
-    // credits -> 900, cash -> 902 (see resetMocks). Pinned to the rows rather
-    // than to a sorted list of amounts, so a bank amount landing on the credit
-    // row can't pass. `confirmed`, not `pending`: unlike an ABA split, both
-    // halves are in hand the moment staff save.
-    expect(written).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          paymentMethodId: BigInt(900),
-          amount: 15,
-          status: "confirmed",
-          isActive: true,
-        }),
-        expect.objectContaining({
-          paymentMethodId: BigInt(902),
-          amount: 9,
-          status: "confirmed",
-          isActive: true,
-        }),
-      ]),
-    );
   });
 
   it("writes no allocations when the balance covers the whole booking", async () => {
@@ -1022,14 +961,6 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
       createWalkInBooking(walkIn({ remainderPaymentMethod: "cash" }), BigInt(3), {
         counterSplitWithCredit: true,
       }),
-    ).rejects.toMatchObject({ status: 422 });
-  });
-
-  it("refuses a 422 when a remainder is due but staff chose no method for it", async () => {
-    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
-
-    await expect(
-      createWalkInBooking(walkIn(), BigInt(3), { counterSplitWithCredit: true }),
     ).rejects.toMatchObject({ status: 422 });
   });
 
@@ -1134,7 +1065,7 @@ describe("quoteWalkInBooking — the promo preview behind the drawer's APPLY", (
     expect(quote.coupon).toBeNull();
   });
 
-  it("reports how much of the total the customer's credit would cover", async () => {
+  it("applies no credit when the balance falls short of the total", async () => {
     customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
 
     const quote = await quoteWalkInBooking({
@@ -1143,12 +1074,13 @@ describe("quoteWalkInBooking — the promo preview behind the drawer's APPLY", (
       internalNote: null,
     });
 
-    expect(quote.creditApplied).toBe(10);
-    expect(quote.bankDue).toBe(14);
+    expect(quote.creditApplied).toBe(0);
+    expect(quote.bankDue).toBe(24);
   });
 
-  it("splits against the discounted total, not the subtotal, when a code applies", async () => {
-    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
+  it("judges credit against the discounted total, not the subtotal, when a code applies", async () => {
+    // $22 is short of the $24 subtotal but covers the $20 after the code.
+    customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 22 });
     couponsMocks.validateCouponForBooking.mockResolvedValue({
       ok: true,
       discount: 4,
@@ -1166,9 +1098,8 @@ describe("quoteWalkInBooking — the promo preview behind the drawer's APPLY", (
     });
 
     expect(quote.total).toBe(20);
-    expect(quote.creditApplied).toBe(10);
-    // 10 against the $20 discounted total, not the $24 subtotal.
-    expect(quote.bankDue).toBe(10);
+    expect(quote.creditApplied).toBe(20);
+    expect(quote.bankDue).toBe(0);
   });
 
   it("refuses a 422 carrying the reason when the code doesn't apply", async () => {
@@ -1244,27 +1175,6 @@ describe("createWalkInBooking — a chosen amount of credit", () => {
     };
   }
 
-  it("debits exactly the chosen amount and splits the rest onto the counter method", async () => {
-    const booking = await createWalkInBooking(
-      walkIn({ creditAmount: 10, remainderPaymentMethod: "cash" }),
-      BigInt(3),
-      { counterSplitWithCredit: true },
-    );
-
-    expect(booking.creditApplied).toBe(10);
-    expect(booking.bankDue).toBe(14);
-    expect(debitMock).toHaveBeenCalledWith(
-      expect.anything(),
-      BigInt(7),
-      10,
-      expect.objectContaining({ action: "Booking payment" }),
-    );
-    const amounts = txBookingPaymentAllocation.create.mock.calls.map((c) =>
-      Number(c[0].data.amount),
-    );
-    expect(amounts.sort((a, b) => a - b)).toEqual([10, 14]);
-  });
-
   it("pays the whole booking when the chosen amount is the full total", async () => {
     const booking = await createWalkInBooking(
       walkIn({ creditAmount: 24 }),
@@ -1277,27 +1187,17 @@ describe("createWalkInBooking — a chosen amount of credit", () => {
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [50, "more than"],
-    [25, "more than"],
-    [0, "greater than"],
-  ])("refuses %s with a 422 and debits nothing", async (amount, fragment) => {
+  // Credit is all-or-nothing (2026-10-02): any amount other than the full
+  // total is a split, and refused — even one the balance could afford.
+  it.each([10, 25, 0])("refuses %s with a 422 and debits nothing", async (amount) => {
     await expect(
       createWalkInBooking(
         walkIn({ creditAmount: amount, remainderPaymentMethod: "cash" }),
         BigInt(3),
         { counterSplitWithCredit: true },
       ),
-    ).rejects.toMatchObject({ status: 422, message: expect.stringContaining(fragment) });
+    ).rejects.toMatchObject({ status: 422, message: "Credit pays the whole booking or none of it." });
     expect(debitMock).not.toHaveBeenCalled();
-  });
-
-  it("still requires a counter method for the part credit doesn't cover", async () => {
-    await expect(
-      createWalkInBooking(walkIn({ creditAmount: 10 }), BigInt(3), {
-        counterSplitWithCredit: true,
-      }),
-    ).rejects.toMatchObject({ status: 422 });
   });
 
   it("ignores creditAmount when the booking isn't paid with credit", async () => {
@@ -1358,28 +1258,17 @@ describe("createWalkInBooking — Pay later", () => {
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
-  it("spends chosen credit now and leaves the rest unpaid, recording only the credit part", async () => {
+  it("refuses a short balance rather than leaving the rest unpaid", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
-    const booking = await createWalkInBooking(
-      walkIn({ paymentMethod: "credits", remainderPaymentMethod: "pay_later" }),
-      BigInt(3),
-      { counterSplitWithCredit: true, payLater: true },
-    );
-
-    expect(booking.creditApplied).toBe(15);
-    const data = txBooking.create.mock.calls[0][0].data;
-    expect(data.status).toBe("unpaid");
-    expect(data.holdExpiresAt).toBeNull();
-    expect(debitMock).toHaveBeenCalledWith(
-      expect.anything(),
-      BigInt(7),
-      15,
-      expect.objectContaining({ action: "Booking payment" }),
-    );
-    const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ paymentMethodId: BigInt(900), amount: 15, status: "confirmed" });
+    await expect(
+      createWalkInBooking(
+        walkIn({ paymentMethod: "credits", remainderPaymentMethod: "pay_later" }),
+        BigInt(3),
+        { counterSplitWithCredit: true, payLater: true },
+      ),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(debitMock).not.toHaveBeenCalled();
   });
 
   it("confirms straight away when the credit covers the whole booking", async () => {
@@ -1626,8 +1515,8 @@ describe("cancelBooking — staff pending bookings", () => {
 
 /* Mark as Paid with a promo code and/or credit (2026-09-25). Same coupon
  * rules as New Booking (re-judged under the coupon's row lock), and the same
- * credit rules (resolveCreditSpend against the balance read in the
- * transaction). Every refusal comes after the claim, so it rolls the whole
+ * all-or-nothing credit rule (counterCreditSpend against the balance read in
+ * the transaction). Every refusal comes after the claim, so it rolls the whole
  * confirmation back. */
 describe("confirmPendingBooking — promo and credit", () => {
   beforeEach(() => {
@@ -1721,18 +1610,31 @@ describe("confirmPendingBooking — promo and credit", () => {
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
-  it("pays part with credit and the rest on the counter method, recording both", async () => {
-    await confirm({ useCredit: true, creditAmount: 10, paymentMethod: "cash" });
+  // All-or-nothing (2026-10-02): a balance short of what's due is refused,
+  // not spent with the rest on the counter method.
+  it("refuses a short balance with a 422 and debits nothing", async () => {
+    txBooking.findUniqueOrThrow.mockResolvedValue(
+      pending({ status: "paid", customer: { uuid: "cust-7", creditBalance: 10 } }),
+    );
 
-    expect(debitMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 10, expect.anything());
-    const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(rows).toEqual([
-      expect.objectContaining({ paymentMethodId: BigInt(900), amount: 10, status: "confirmed" }),
-      expect.objectContaining({ paymentMethodId: BigInt(910), amount: 14, status: "confirmed" }),
-    ]);
+    await expect(confirm({ useCredit: true, paymentMethod: "cash" })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("Not enough credit"),
+    });
+    expect(debitMock).not.toHaveBeenCalled();
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
-  it("adds more credit on top of credit spent when the booking was made", async () => {
+  it("refuses a partial credit amount", async () => {
+    await expect(
+      confirm({ useCredit: true, creditAmount: 10, paymentMethod: "cash" }),
+    ).rejects.toMatchObject({ status: 422, message: "Credit pays the whole booking or none of it." });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  /* A booking saved before 2026-10-02 may already carry part-credit. Credit
+   * now still has to cover everything that is left. */
+  it("pays the rest of an older part-credit booking with credit", async () => {
     txBooking.findUniqueOrThrow.mockResolvedValue(
       pending({
         status: "paid",
@@ -1741,14 +1643,11 @@ describe("confirmPendingBooking — promo and credit", () => {
       }),
     );
 
-    await confirm({ useCredit: true, creditAmount: 5, paymentMethod: "khqr" });
+    await confirm({ useCredit: true });
 
-    expect(debitMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 5, expect.anything());
+    expect(debitMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 9, expect.anything());
     const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(rows).toEqual([
-      expect.objectContaining({ paymentMethodId: BigInt(900), amount: 5 }),
-      expect.objectContaining({ paymentMethodId: BigInt(911), amount: 4 }),
-    ]);
+    expect(rows).toEqual([expect.objectContaining({ paymentMethodId: BigInt(900), amount: 9 })]);
   });
 
   it("refuses credit for the shared walk-in placeholder customer", async () => {
@@ -1761,7 +1660,7 @@ describe("confirmPendingBooking — promo and credit", () => {
   });
 
   it("refuses when something is still due and no method was chosen", async () => {
-    await expect(confirm({ useCredit: true, creditAmount: 10 })).rejects.toMatchObject({
+    await expect(confirm({})).rejects.toMatchObject({
       status: 422,
       message: "Choose how the rest was paid.",
     });

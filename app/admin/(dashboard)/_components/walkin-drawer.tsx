@@ -66,6 +66,7 @@ import {
 } from "@/lib/core/bookings";
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { roundToCents } from "@/lib/core/money";
+import { creditAllOrNothing } from "@/lib/core/payment-split";
 import {
   SESSION_DURATIONS_MINUTES,
   dateToHHMM,
@@ -109,13 +110,17 @@ export function canCancelBooking(status: string | undefined): boolean {
   return status === "paid" || status === "unpaid";
 }
 
+/** The "Payment records" fold in the Edit Booking summary column. Hidden
+ *  (client, 2026-10-02); the code is kept so it can be switched back on. */
+const SHOW_PAYMENT_RECORDS = false;
+
 /**
  * What a NEW booking sends for payment (2026-09-29). Payment Method is
  * required again, unless staff switch on "Book Now, Pay on Arrival": the
  * customer pays when they arrive, so the drawer sends no method ("") and
  * it goes out as the server's explicit `pay_later` — saved unpaid and settled
- * later with Mark as Paid. With credit, the method (or pay later) covers only
- * what the credit doesn't.
+ * later with Mark as Paid. Credit pays the whole booking or none of it
+ * (2026-10-02), so with credit there is nothing left for a method to cover.
  */
 export function createPaymentFields({
   paymentMethod,
@@ -147,7 +152,6 @@ export function newBookingPayment({
   paymentMethod,
   payingWithCredit,
   needsRemainder,
-  creditAmount,
   redeemCode,
   paymentReference,
 }: {
@@ -155,7 +159,6 @@ export function newBookingPayment({
   paymentMethod: PaymentMethodChoice;
   payingWithCredit: boolean;
   needsRemainder: boolean;
-  creditAmount: number | null;
   redeemCode: string | null;
   paymentReference: string | null;
 }) {
@@ -166,14 +169,12 @@ export function newBookingPayment({
         payingWithCredit: false,
         needsRemainder: false,
       }),
-      creditAmount: null,
       redeemCode: null,
       paymentReference: null,
     };
   }
   return {
     ...createPaymentFields({ paymentMethod, payingWithCredit, needsRemainder }),
-    creditAmount,
     redeemCode,
     paymentReference,
   };
@@ -217,23 +218,19 @@ export function rateSummaryLines(
  * (2026-10-01): the body for the Mark as Paid endpoint
  * (`confirmPendingBooking`), sent after the edit itself is saved so it
  * charges the edited price. A method only when something is left for the
- * counter; a credit amount only when typed (at max the server spends what the
- * balance covers). The server re-judges all of it.
+ * counter. Credit, when used, pays everything still due (all-or-nothing,
+ * 2026-10-02), so no amount is sent. The server re-judges all of it.
  */
 export function settleUnpaidPayload({
   paymentMethod,
   dueAtCounter,
   payingWithCredit,
-  creditAtMax,
-  creditApplied,
   redeemCode,
   paymentReference,
 }: {
   paymentMethod: PaymentMethodChoice;
   dueAtCounter: number;
   payingWithCredit: boolean;
-  creditAtMax: boolean;
-  creditApplied: number;
   redeemCode: string | null;
   paymentReference: string;
 }) {
@@ -243,7 +240,6 @@ export function settleUnpaidPayload({
     paymentReference: paymentReference.trim() || null,
     redeemCode,
     useCredit: payingWithCredit,
-    creditAmount: payingWithCredit && !creditAtMax ? creditApplied : null,
   };
 }
 
@@ -374,13 +370,8 @@ function emptyForm(prefill?: Prefill) {
     // fields.
     payNow: false,
     // Off until staff tick it, so a customer's balance is only ever spent on
-    // purpose. When on, `paymentMethod` becomes how the part credit didn't
-    // cover is collected.
+    // purpose. When on, credit pays the whole amount due.
     applyCredit: false,
-    // The credit amount field (2026-09-25): at max by default, following
-    // the max as the total changes, until staff type their own amount.
-    creditAtMax: true,
-    creditInput: "",
     paymentReference: "",
     internalNote: "",
   };
@@ -420,8 +411,6 @@ export function formFromBooking(
     // already paid with credit keeps `credits` above instead.
     applyCredit: false,
     payNow: false,
-    creditAtMax: true,
-    creditInput: "",
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
   };
@@ -489,38 +478,14 @@ export function isReadOnlyExempt(target: unknown): boolean {
     : false;
 }
 
-/** The most credit a new walk-in can spend: the smaller of the customer's
- *  balance and the booking total — the "Max" button's value. */
-export function maxCreditFor(balance: number, total: number): number {
-  const b = Number.isFinite(balance) ? Math.max(0, balance) : 0;
-  const t = Number.isFinite(total) ? Math.max(0, total) : 0;
-  return roundToCents(Math.min(b, t));
-}
-
 /**
- * The credit a new walk-in spends, from the drawer's amount field
- * (2026-09-25). At max it follows the max as the total changes; a typed
- * amount is spent exactly, or refused with the reason shown under the field
- * (the server re-judges it either way — see `resolveCreditSpend`). An invalid
- * amount spends nothing, so the summary never shows a figure Save would
- * reject.
+ * Whether a walk-in may pay with credit (2026-10-02): only when the balance
+ * covers everything still due — credit pays the whole booking or none of it,
+ * the same `creditAllOrNothing` rule the server applies. Nothing due yet (no
+ * court picked) doesn't block the switch.
  */
-export function drawerCredit(
-  credit: { atMax: boolean; input: string },
-  max: number,
-): { amount: number; error: string | null } {
-  if (credit.atMax) return { amount: max, error: null };
-  const text = credit.input.trim();
-  const value = text === "" ? Number.NaN : Number(text);
-  if (!Number.isFinite(value)) return { amount: 0, error: "Enter an amount." };
-  if (value <= 0) return { amount: 0, error: "Must be more than $0." };
-  if (Math.abs(value * 100 - Math.round(value * 100)) > 1e-6) {
-    return { amount: 0, error: "Use whole cents." };
-  }
-  if (Math.round(value * 100) > Math.round(max * 100)) {
-    return { amount: 0, error: `More than the max ($${max.toFixed(2)}).` };
-  }
-  return { amount: roundToCents(value), error: null };
+export function creditCoversDue(balance: number, due: number): boolean {
+  return balance > 0 && creditAllOrNothing(due, balance).bankDue === 0;
 }
 
 /** Segmented control for the short, always-visible choices (branch, pricing mode,
@@ -837,31 +802,27 @@ export function WalkInDrawer({
 
   const isWalkInPlaceholder = selectedCustomer?.uuid === WALKIN_CUSTOMER_UUID;
   const creditBalance = Number(selectedCustomer?.creditBalance ?? 0);
-  // Credit only means something on a real customer record (the seeded
-  // placeholder's balance belongs to nobody) with something left to spend.
-  const canUseCredit =
-    !!selectedCustomer && !isWalkInPlaceholder && creditBalance > 0;
-  // Only when taking payment: a paid booking opened for editing must not show
-  // a fresh credit preview — nor have its Save blocked by a balance that has
-  // since been spent on something else.
-  const payingWithCredit =
-    canSettle && !payLater && form.applyCredit && canUseCredit;
   /** What is left to pay before any credit spent now: the total, less credit
    *  an unpaid booking already spent when it was made — the same figure
    *  `confirmPendingBooking` charges. */
   const dueBeforeCredit = roundToCents(
     Math.max(total - (isUnpaid ? creditUsed : 0), 0),
   );
-  // Credit first, then whatever is left over at the desk — at max this is the
-  // same waterfall lib/core/payment-split.ts applies; a typed amount spends
-  // exactly that (re-judged server-side by resolveCreditSpend).
-  const maxCredit = maxCreditFor(creditBalance, dueBeforeCredit);
-  const credit = drawerCredit(
-    { atMax: form.creditAtMax, input: form.creditInput },
-    maxCredit,
-  );
-  const creditApplied = payingWithCredit ? credit.amount : 0;
-  const creditError = payingWithCredit ? credit.error : null;
+  // Credit only means something on a real customer record (the seeded
+  // placeholder's balance belongs to nobody), and only when it covers the
+  // whole amount due — all-or-nothing, 2026-10-02.
+  const hasCredit =
+    !!selectedCustomer && !isWalkInPlaceholder && creditBalance > 0;
+  const canUseCredit =
+    hasCredit && creditCoversDue(creditBalance, dueBeforeCredit);
+  // Only when taking payment: a paid booking opened for editing must not show
+  // a fresh credit preview — nor have its Save blocked by a balance that has
+  // since been spent on something else. Turns itself off if the total grows
+  // past the balance after staff switched it on.
+  const payingWithCredit =
+    canSettle && !payLater && form.applyCredit && canUseCredit;
+  // Credit pays everything due, or nothing.
+  const creditApplied = payingWithCredit ? dueBeforeCredit : 0;
   const dueAtCounter = roundToCents(dueBeforeCredit - creditApplied);
 
   /** A paid booking's price before and after: how much the change in session
@@ -872,14 +833,13 @@ export function WalkInDrawer({
   const originalTotal = Number(editBooking?.total ?? total);
   const priceChange =
     editBookingId && !isUnpaid ? roundToCents(total - originalTotal) : 0;
-  /** The one number the summary ends on — what the customer pays in money.
-   *  When taking payment: the total less credit. A paid booking keeps the
-   *  amount as it was BEFORE the change, and shows the difference on its own
-   *  line (`priceChange`), so staff see both what was agreed and what is
-   *  new. */
-  const amountToPay = canSettle
-    ? dueAtCounter
-    : roundToCents(Math.max(originalTotal - creditUsed, 0));
+  /** The one number the summary ends on — "Total Booking" (2026-10-02): the
+   *  booking's price after promo, NOT less credit, so a booking paid with
+   *  credit reads $13.00 rather than $0.00. When taking payment it is the
+   *  current total. A paid booking keeps the total as it was BEFORE the
+   *  change, and shows the difference on its own line (`priceChange`), so
+   *  staff see both what was agreed and what is new. */
+  const totalBooking = canSettle ? total : originalTotal;
   /** Staff must say which drawer the remainder went into before it can be
    *  attributed to one — see the matching 422 in `createWalkInBooking`. The
    *  method group is that choice whenever credit is applied. */
@@ -1156,12 +1116,6 @@ export function WalkInDrawer({
                 paymentMethod: form.paymentMethod,
                 payingWithCredit,
                 needsRemainder: needsRemainderMethod,
-                // Only a typed amount is sent. At max the server spends
-                // whatever the balance covers when it saves, so a balance
-                // that moved since the drawer loaded can't make Save fail on
-                // a stale max.
-                creditAmount:
-                  payingWithCredit && !form.creditAtMax ? creditApplied : null,
                 // The code, never the discount: the server re-judges it
                 // under a row lock and computes the amount itself.
                 redeemCode: appliedPromo?.code ?? null,
@@ -1197,8 +1151,6 @@ export function WalkInDrawer({
             paymentMethod: form.paymentMethod,
             dueAtCounter,
             payingWithCredit,
-            creditAtMax: form.creditAtMax,
-            creditApplied,
             redeemCode: appliedPromo?.code ?? null,
             paymentReference: form.paymentReference,
           }),
@@ -1274,8 +1226,7 @@ export function WalkInDrawer({
     selectedCustomer &&
     !hoursLoading &&
     seeded &&
-    (!needsPaymentMethod || !!form.paymentMethod) &&
-    !creditError;
+    (!needsPaymentMethod || !!form.paymentMethod);
 
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
@@ -1466,8 +1417,6 @@ export function WalkInDrawer({
                                     setForm((f) => ({
                                       ...f,
                                       applyCredit: false,
-                                      creditAtMax: true,
-                                      creditInput: "",
                                     }));
                                     setCustomerPickerOpen(false);
                                   }}
@@ -1973,76 +1922,20 @@ export function WalkInDrawer({
                           checked={payingWithCredit}
                           disabled={!canUseCredit}
                           onCheckedChange={(checked) =>
-                            // Switching on always starts at max — the common
-                            // case is "use the credit", and staff lower it if not.
-                            setForm({
-                              ...form,
-                              applyCredit: checked === true,
-                              creditAtMax: true,
-                              creditInput: "",
-                            })
+                            setForm({ ...form, applyCredit: checked === true })
                           }
                         />
                       </label>
 
-                      {/* How much, once it's on (2026-09-25). Pre-filled with
-                        the max; typing takes it off max; Max puts it back. */}
-                      {payingWithCredit ? (
-                        <div className="space-y-1">
-                          <Label htmlFor="wi-credit-amount">
-                            Credit amount
-                          </Label>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              id="wi-credit-amount"
-                              inputMode="decimal"
-                              value={
-                                form.creditAtMax
-                                  ? maxCredit.toFixed(2)
-                                  : form.creditInput
-                              }
-                              onChange={(e) =>
-                                setForm({
-                                  ...form,
-                                  creditAtMax: false,
-                                  creditInput: e.target.value.replace(
-                                    /[^0-9.]/g,
-                                    "",
-                                  ),
-                                })
-                              }
-                              aria-invalid={creditError ? true : undefined}
-                              className="bg-white tabular-nums"
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                setForm({
-                                  ...form,
-                                  creditAtMax: true,
-                                  creditInput: "",
-                                })
-                              }
-                              disabled={form.creditAtMax}
-                            >
-                              Max
-                            </Button>
-                          </div>
-                          {creditError ? (
-                            <p className="text-[11.5px] text-destructive">
-                              {creditError}
-                            </p>
-                          ) : (
-                            <p className="text-[11.5px] text-[#8A8598]">
-                              Max {formatCurrency(maxCredit)} ·{" "}
-                              {creditBalance >= total
-                                ? "the booking total"
-                                : "the customer\u2019s balance"}
-                            </p>
-                          )}
-                        </div>
+                      {/* All-or-nothing (2026-10-02): a balance short of
+                        what's due can't be used at all, so say why the
+                        switch is off rather than leave it greyed out. */}
+                      {hasCredit && !canUseCredit ? (
+                        <p className="text-[11.5px] text-[#8A8598]">
+                          Not enough to cover{" "}
+                          {formatCurrency(dueBeforeCredit)} — take the full
+                          amount by cash or KHQR.
+                        </p>
                       ) : null}
                     </div>
                   ) : null}
@@ -2105,8 +1998,10 @@ export function WalkInDrawer({
                   already answers the question, these are for checking it.
                   Edit-only (`hasSettlementHistory`), and placed above the card
                   so the booking amount stays the last thing in the column.
-                  Read-only — an edit leaves collected money alone. */}
-                  {hasSettlementHistory ? (
+                  Read-only — an edit leaves collected money alone.
+                  Hidden for now (client, 2026-10-02): flip
+                  SHOW_PAYMENT_RECORDS to bring it back. */}
+                  {SHOW_PAYMENT_RECORDS && hasSettlementHistory ? (
                     // Exempt from the read-only guard: opening it changes
                     // nothing, so staff can check the records without Edit.
                     <details
@@ -2239,60 +2134,44 @@ export function WalkInDrawer({
                           </div>
                         </div>
                       ) : null}
-                      {/* Same shape as a new booking: the (edited) price and the
-                        credit taken off it. Booking Amount and Pay more below
-                        then add back up to what is left of it. */}
-                      {editBookingId &&
-                      (creditUsed > 0 || priceChange !== 0) ? (
-                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                      {/* The (edited) price after promo, always shown — with
+                        Voucher + Pay it is the only row above Total Booking
+                        (client, 2026-10-02). Credit, when there is any, sits
+                        under it as how the booking was paid. */}
+                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                        <div className="flex items-center justify-between text-[#6B685F]">
+                          <span>Total</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(total)}
+                          </span>
+                        </div>
+                        {creditUsed > 0 ? (
                           <div className="flex items-center justify-between text-[#6B685F]">
-                            <span>Total</span>
+                            <span>
+                              {isUnpaid && payingWithCredit
+                                ? "Credit applied before"
+                                : "Credit applied"}
+                            </span>
                             <span className="tabular-nums">
-                              {formatCurrency(total)}
+                              -{formatCurrency(creditUsed)}
                             </span>
                           </div>
-                          {creditUsed > 0 ? (
-                            <div className="flex items-center justify-between text-[#6B685F]">
-                              <span>
-                                {isUnpaid && payingWithCredit
-                                  ? "Credit applied before"
-                                  : "Credit applied"}
-                              </span>
-                              <span className="tabular-nums">
-                                -{formatCurrency(creditUsed)}
-                              </span>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {payingWithCredit ? (
-                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                          {/* The price before credit, so the booking amount below
-                            always has something visible to be taken from —
-                            unless the block above already showed it. */}
-                          {editBookingId && creditUsed > 0 ? null : (
-                            <div className="flex items-center justify-between text-[#6B685F]">
-                              <span>Total</span>
-                              <span className="tabular-nums">
-                                {formatCurrency(total)}
-                              </span>
-                            </div>
-                          )}
+                        ) : null}
+                        {payingWithCredit ? (
                           <div className="flex items-center justify-between text-[#6B685F]">
                             <span>Credit applied</span>
                             <span className="tabular-nums">
                               -{formatCurrency(creditApplied)}
                             </span>
                           </div>
-                        </div>
-                      ) : null}
-                      {/* Last, because it is the number staff collect: the total
-                        less any credit. Everything above explains how it was
-                        made up. */}
+                        ) : null}
+                      </div>
+                      {/* Last: the booking's total after promo — credit is
+                        shown above as how it was paid, not taken off here. */}
                       <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                        <span>Booking Amount</span>
+                        <span>Total Booking</span>
                         <span className="tabular-nums">
-                          {formatCurrency(amountToPay)}
+                          {formatCurrency(totalBooking)}
                         </span>
                       </div>
                       {/* An edit that moved the price: the original amount stays
