@@ -31,11 +31,11 @@ describe("bookingTimeRange", () => {
 });
 
 describe("ticketPayment", () => {
-  it("splits credits off the total (GSC-0341: $13 = $5 credits + $8 ABA)", () => {
-    expect(ticketPayment({ total: 13, creditApplied: 5 })).toEqual({ credits: 5, total: 8 });
+  it("keeps the full total beside an older part-credit booking (GSC-0341: $5 credits + $8 ABA)", () => {
+    expect(ticketPayment({ total: 13, creditApplied: 5 })).toEqual({ credits: 5, total: 13 });
   });
-  it("takes all of it off when credits paid it all (GSC-0339: $13.50 credit → $0.00)", () => {
-    expect(ticketPayment({ total: 13.5, creditApplied: 13.5 })).toEqual({ credits: 13.5, total: 0 });
+  it("shows the full total, not $0.00, when credits paid it all (GSC-0339)", () => {
+    expect(ticketPayment({ total: 13.5, creditApplied: 13.5 })).toEqual({ credits: 13.5, total: 13.5 });
   });
   it("shows just the total when no credits were used", () => {
     expect(ticketPayment({ total: 18, creditApplied: 0 })).toEqual({ credits: null, total: 18 });

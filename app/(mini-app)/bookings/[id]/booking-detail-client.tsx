@@ -77,6 +77,7 @@ export function BookingDetailClient() {
             value={`−${formatCurrency(booking.discount)}`}
           />
         ) : null}
+        <TicketRow label="Total" value={formatCurrency(payment.total)} divided />
         {payment.credits != null ? (
           <TicketRow
             label="Credits"
@@ -84,9 +85,10 @@ export function BookingDetailClient() {
           />
         ) : null}
         <TicketRow
-          label="Total Amount"
+          label="Total Booking"
           value={formatCurrency(payment.total)}
           total
+          divided
         />
       </BookingTicket>
     </div>

@@ -1020,9 +1020,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         court: selectedCourt.code,
         total: res.breakdown.total,
         paidVia: "credits",
-        // Not a split (there's no `res.payment`, so no bank half) — carried
-        // for shape consistency only, never read: the render below gates the
-        // two-row split display on `paidVia === "aba"`.
+        // The whole total — shown on the receipt as the Credits row.
         creditApplied: res.breakdown.creditApplied,
         promoCode: appliedPromo?.code ?? null,
         discount: res.breakdown.discount,
@@ -1144,16 +1142,21 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               value={`−${formatCurrency(receipt.discount)}`}
             />
           ) : null}
-          {receiptIsSplit ? (
+          {/* Same rows as the booking detail ticket and the admin card
+              (2026-10-02): Total, the credit that paid it (if any), then
+              Total Booking — the price after promo, never less credit. */}
+          <TicketRow label="Total" value={formatCurrency(receiptNet)} divided />
+          {receipt.creditApplied > 0 ? (
             <TicketRow
               label="Credits"
               value={`−${formatCurrency(receipt.creditApplied)}`}
             />
           ) : null}
           <TicketRow
-            label="Total"
-            value={formatCurrency(receipt.total)}
+            label="Total Booking"
+            value={formatCurrency(receiptNet)}
             total
+            divided
           />
         </BookingTicket>
 
