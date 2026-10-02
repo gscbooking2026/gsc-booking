@@ -48,6 +48,8 @@ type BookingDetail = {
   discountTotal: string;
   total: string;
   internalNote: string | null;
+  /** From the customer — so far only a Mini App cancel reason. */
+  externalNote: string | null;
   createdAt: string;
   createdByName: string | null;
   updatedByName: string | null;
@@ -291,6 +293,22 @@ export function BookingDetailDialog({
                     />
                   ))}
                 </div>
+              </Section>
+            ) : null}
+
+            {/* The customer's own words (2026-10-02) — today only the
+                reason picked when cancelling in the Mini App. */}
+            {booking.externalNote ? (
+              <Section
+                title={
+                  booking.status === "cancelled"
+                    ? "Cancel Reason"
+                    : "Customer Note"
+                }
+              >
+                <p className="rounded-lg bg-[#F5F6F8] p-3 text-[13px] whitespace-pre-wrap">
+                  {booking.externalNote}
+                </p>
               </Section>
             ) : null}
 

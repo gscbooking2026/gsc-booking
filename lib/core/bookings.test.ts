@@ -685,7 +685,7 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
       expect.anything(),
       BigInt(7),
       20,
-      expect.objectContaining({ action: "Booking refund", bookingId: BigInt(101) }),
+      expect.objectContaining({ action: "Cancel booking refund", bookingId: BigInt(101) }),
     );
     expect(result.refunded).toBe(20);
   });
@@ -710,7 +710,7 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
       expect.anything(),
       BigInt(7),
       20,
-      expect.objectContaining({ action: "Booking refund", bookingId: BigInt(101) }),
+      expect.objectContaining({ action: "Cancel booking refund", bookingId: BigInt(101) }),
     );
     expect(result.refunded).toBe(20);
   });
