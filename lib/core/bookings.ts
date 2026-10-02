@@ -1387,6 +1387,9 @@ export async function cancelBooking(
      *  self-service cancel can't cancel a phone booking staff made for the
      *  customer. A Mini App booking waiting for ABA never matches. */
     allowStaffPending?: boolean;
+    /** The customer's cancel reason (Mini App, 2026-10-02), saved to
+     *  `external_note`. Left untouched when not given. */
+    externalNote?: string;
   },
 ) {
   return prisma.$transaction(async (tx) => {
@@ -1397,7 +1400,13 @@ export async function cancelBooking(
             status: { in: ["paid", "unpaid"] },
           }
         : { id, status: "paid" },
-      data: { status: "cancelled", updatedBy: updatedById },
+      data: {
+        status: "cancelled",
+        updatedBy: updatedById,
+        ...(options?.externalNote !== undefined
+          ? { externalNote: options.externalNote }
+          : {}),
+      },
     });
     if (result.count === 0) {
       throw new BookingError(
@@ -1485,8 +1494,10 @@ export async function cancelBooking(
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
     }
 
+    // Named for the cancel (2026-10-02), so the customer's credit history
+    // says why the money came back.
     const entry = await refundCustomerCreditTx(tx, booking.customerId, refunded, {
-      action: "Booking refund",
+      action: "Cancel booking refund",
       bookingId: id,
     });
 
@@ -1510,7 +1521,12 @@ export const CUSTOMER_CANCELLATION_WINDOW_HOURS = 2;
  * `refundAmountForCancellation` — a booking the customer never paid for from
  * credit frees the court and moves no money.
  */
-export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
+export async function cancelCustomerBooking(
+  id: bigint,
+  customerId: bigint,
+  /** Why they cancelled — see lib/cancel-reasons.ts. */
+  reason: string,
+) {
   const booking = await prisma.booking.findFirst({
     where: { id, customerId },
     include: {
@@ -1531,7 +1547,10 @@ export async function cancelCustomerBooking(id: bigint, customerId: bigint) {
     }
   }
 
-  return cancelBooking(id, null, { refundCreditToCustomer: true });
+  return cancelBooking(id, null, {
+    refundCreditToCustomer: true,
+    externalNote: reason,
+  });
 }
 
 /** `slotDate` is a date column and `hour` a time column; a booking's real start

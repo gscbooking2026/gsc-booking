@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
+import { CancelBookingSheet } from "../_components/cancel-booking-sheet";
 import { LoadingSpinner } from "../_components/loading-spinner";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { canPreviewBooking } from "../_lib/booking-detail";
@@ -25,9 +26,12 @@ type CancelResponse = {
 export function BookingsClient() {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("upcoming");
-  // The id in flight, not a bare boolean — the list can show several cancel
-  // buttons at once and only the tapped card should read "Cancelling…".
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  // The booking whose Cancel was tapped: CancelBookingSheet asks to confirm
+  // it (2026-10-02, replacing the confirm that unfolded inside the card).
+  const [cancelTarget, setCancelTarget] = useState<CustomerBooking | null>(
+    null,
+  );
+  const [cancelling, setCancelling] = useState(false);
 
   const { data: me, mutate: mutateMe } = useSWR<{ customer: CustomerProfile }>(
     "/api/customer/me",
@@ -40,11 +44,13 @@ export function BookingsClient() {
   });
   const bookings = data?.bookings ?? [];
 
-  async function cancelBooking(booking: CustomerBooking) {
-    setCancellingId(booking.id);
+  async function cancelBooking(booking: CustomerBooking, reason: string) {
+    setCancelling(true);
     try {
+      // The reason is saved to the booking's external_note (2026-10-02).
       const { refund } = await customerPost<CancelResponse>(
         `/api/customer/bookings/${booking.id}/cancel`,
+        { reason },
       );
       haptic("medium");
       // Both refetched together: the balance card sits at the top of this same
@@ -67,7 +73,10 @@ export function BookingsClient() {
       // reads as an error here, and the list should stop offering to cancel it.
       void mutateBookings();
     } finally {
-      setCancellingId(null);
+      // Closed either way: on success the booking has left Upcoming, and on
+      // failure the toast says why and the list has been refreshed.
+      setCancelling(false);
+      setCancelTarget(null);
     }
   }
 
@@ -116,7 +125,10 @@ export function BookingsClient() {
             <BookingCard
               key={booking.id}
               booking={booking}
-              onCancel={cancelBooking}
+              onCancel={(b) => {
+                haptic();
+                setCancelTarget(b);
+              }}
               // Modify is hidden for now (user, 2026-10-02) — My Bookings
               // offers Cancel only. Restore this prop to bring it back.
               // onModify={(b) => {
@@ -131,11 +143,17 @@ export function BookingsClient() {
                     }
                   : undefined
               }
-              cancelling={cancellingId === booking.id}
             />
           ))
         )}
       </div>
+
+      <CancelBookingSheet
+        booking={cancelTarget}
+        cancelling={cancelling}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={cancelBooking}
+      />
     </div>
   );
 }
