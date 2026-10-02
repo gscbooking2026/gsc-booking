@@ -10,6 +10,7 @@ import {
   History,
   Plus,
   Wallet,
+  XIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1263,6 +1264,43 @@ export function WalkInDrawer({
     else handleSave();
   }
 
+  /** The rate row(s) and Total under "Court · time" — in the summary strip
+   *  and the pay-on-arrival popup alike. */
+  const rateRows =
+    summaryLines.length === 1 ? (
+      <div className="mt-1 flex items-baseline justify-between gap-3">
+        <span className="text-[#6B685F]">
+          {summaryRateLabel(summaryLines[0])}
+        </span>
+        <span className="flex shrink-0 items-baseline gap-2 text-[13.5px] font-bold tabular-nums">
+          <span className="text-[12.5px] font-semibold text-[#6B685F]">
+            Total
+          </span>
+          {formatCurrency(subTotal)}
+        </span>
+      </div>
+    ) : (
+      <div className="mt-1 space-y-0.5">
+        {map(summaryLines, (l) => (
+          <div
+            key={l.hourlyRate}
+            className="flex items-baseline justify-between gap-3 text-[#6B685F]"
+          >
+            <span>{summaryRateLabel(l)}</span>
+            <span className="shrink-0 tabular-nums">
+              {formatCurrency(l.amount)}
+            </span>
+          </div>
+        ))}
+        <div className="flex items-baseline justify-end gap-2 pt-0.5 text-[13.5px] font-bold tabular-nums">
+          <span className="text-[12.5px] font-semibold text-[#6B685F]">
+            Total
+          </span>
+          {formatCurrency(subTotal)}
+        </div>
+      </div>
+    );
+
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
       <DialogContent className="sm:max-w-[min(1248px,calc(100%-2rem))]">
@@ -1749,39 +1787,7 @@ export function WalkInDrawer({
                             {selectedCourt?.code} ·{" "}
                             {formatHourRanges(form.hours)}
                           </div>
-                          {summaryLines.length === 1 ? (
-                            <div className="mt-1 flex items-baseline justify-between gap-3">
-                              <span className="text-[#6B685F]">
-                                {summaryRateLabel(summaryLines[0])}
-                              </span>
-                              <span className="flex shrink-0 items-baseline gap-2 text-[13.5px] font-bold tabular-nums">
-                                <span className="text-[12.5px] font-semibold text-[#6B685F]">
-                                  Total
-                                </span>
-                                {formatCurrency(subTotal)}
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="mt-1 space-y-0.5">
-                              {map(summaryLines, (l) => (
-                                <div
-                                  key={l.hourlyRate}
-                                  className="flex items-baseline justify-between gap-3 text-[#6B685F]"
-                                >
-                                  <span>{summaryRateLabel(l)}</span>
-                                  <span className="shrink-0 tabular-nums">
-                                    {formatCurrency(l.amount)}
-                                  </span>
-                                </div>
-                              ))}
-                              <div className="flex items-baseline justify-end gap-2 pt-0.5 text-[13.5px] font-bold tabular-nums">
-                                <span className="text-[12.5px] font-semibold text-[#6B685F]">
-                                  Total
-                                </span>
-                                {formatCurrency(subTotal)}
-                              </div>
-                            </div>
-                          )}
+                          {rateRows}
                         </div>
                       ) : (
                         <p className="rounded-lg border border-dashed border-[#E4E1DA] px-3 py-2.5 text-[12px] text-[#8A8598]">
@@ -2320,25 +2326,78 @@ export function WalkInDrawer({
             nested
             overlayClassName="supports-backdrop-filter:backdrop-blur-xs"
           >
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {editBookingId
-                  ? "Save without payment?"
-                  : "Book now, pay on arrival?"}
+            {/* Pay on arrival (2026-10-02, option D "Big total"): the
+              amount first — it is what staff say to the customer — then the
+              booking as a short list. Pay goes back to the drawer with Pay
+              switched on; Confirm saves it Unpaid; × just closes. */}
+            <AlertDialogCancel
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-2 right-2"
+            >
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </AlertDialogCancel>
+            <AlertDialogHeader className="place-items-start pr-8 text-left">
+              <AlertDialogTitle className="text-[15px]">
+                {editBookingId ? "Save without payment?" : "Pay on arrival?"}
               </AlertDialogTitle>
-              <AlertDialogDescription>
-                {/* Court and time stay on one line, so a wrap never strands
-                    "PM" at the start of the next. */}
-                <span className="whitespace-nowrap">
-                  {selectedCourt?.code} · {formatHourRanges(form.hours)}
-                </span>{" "}
-                {editBookingId
-                  ? "stays reserved and Unpaid."
-                  : "is reserved now and saved as Unpaid."}
-              </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogDescription
+              render={<div />}
+              className="space-y-3 text-[12.5px] text-[#16151F]"
+            >
+              <div className="text-center">
+                <div className="text-[12px] text-[#6B685F]">
+                  Total due at check-in
+                </div>
+                <div className="mt-0.5 text-[32px] leading-tight font-bold tracking-tight tabular-nums">
+                  {formatCurrency(subTotal)}
+                </div>
+              </div>
+              {/* Option D (2026-10-02): customer and date too, so staff
+                read the whole booking back before it is saved Unpaid. */}
+              <dl className="grid grid-cols-[72px_1fr] gap-y-1.5 border-t border-[#E4E1DA] pt-3">
+                <dt className="text-[#6B685F]">Customer</dt>
+                <dd className="truncate font-medium">
+                  {selectedCustomer?.name ?? "—"}
+                </dd>
+                <dt className="text-[#6B685F]">Date</dt>
+                <dd className="font-medium">
+                  {form.date
+                    ? // A plain "YYYY-MM-DD": read and shown in UTC so the
+                      // viewer's timezone can't shift it a day.
+                      new Date(`${form.date}T00:00:00Z`).toLocaleDateString(
+                        "en-GB",
+                        {
+                          weekday: "short",
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                          timeZone: "UTC",
+                        },
+                      )
+                    : "—"}
+                </dd>
+                <dt className="text-[#6B685F]">Court</dt>
+                <dd className="font-medium">{selectedCourt?.code}</dd>
+                <dt className="text-[#6B685F]">Time</dt>
+                <dd className="font-medium">{formatHourRanges(form.hours)}</dd>
+                <dt className="text-[#6B685F]">Rate</dt>
+                {/* One line per rate when the session crosses rates. */}
+                <dd className="space-y-0.5 font-medium tabular-nums">
+                  {map(summaryLines, (l) => (
+                    <div key={l.hourlyRate}>{summaryRateLabel(l)}</div>
+                  ))}
+                </dd>
+              </dl>
+            </AlertDialogDescription>
+            <AlertDialogFooter className="sm:justify-between">
+              <AlertDialogCancel
+                onClick={() => setForm({ ...form, payNow: true })}
+              >
+                Pay
+              </AlertDialogCancel>
               <AlertDialogAction
                 variant="gradient"
                 disabled={saving}
