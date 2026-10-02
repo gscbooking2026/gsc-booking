@@ -70,14 +70,19 @@ export function BookingDetailClient() {
         }}
         bookingNo={booking.no}
       >
-        <TicketRow label="Subtotal" value={formatCurrency(booking.subTotal)} />
         {booking.discount > 0 ? (
           <TicketRow
             label={booking.promoCode ? `Promo · ${booking.promoCode}` : "Promo"}
             value={`−${formatCurrency(booking.discount)}`}
           />
         ) : null}
-        <TicketRow label="Total" value={formatCurrency(payment.total)} divided />
+        {/* The line item above already carries the court's price, so there is
+            no Subtotal row; the rule only separates Total from a promo. */}
+        <TicketRow
+          label="Total"
+          value={formatCurrency(payment.total)}
+          divided={booking.discount > 0}
+        />
         {payment.credits != null ? (
           <TicketRow
             label="Credits"
