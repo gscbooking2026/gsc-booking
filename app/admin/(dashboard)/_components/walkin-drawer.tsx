@@ -4,12 +4,19 @@ import { useState, type SyntheticEvent } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
-import { ChevronDown, ChevronsUpDown, History, Plus } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronsUpDown,
+  History,
+  Plus,
+  Wallet,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Popover,
@@ -582,6 +589,9 @@ export function WalkInDrawer({
   // New or unpaid booking without "Pay now" (2026-10-01): Save asks first,
   // so a booking isn't left unpaid by forgetting to switch on "Pay now".
   const [confirmingPayLater, setConfirmingPayLater] = useState(false);
+  // Set when Save is pressed with Credit ticked but a balance that can't pay
+  // (2026-10-02): the checkbox is never disabled, so Save is where it's caught.
+  const [creditError, setCreditError] = useState(false);
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -619,6 +629,7 @@ export function WalkInDrawer({
       setPromo(null);
       setConfirmingCancel(false);
       setConfirmingPayLater(false);
+      setCreditError(false);
       setEditing(false);
       setHistoryOpen(false);
     }
@@ -815,12 +826,21 @@ export function WalkInDrawer({
     !!selectedCustomer && !isWalkInPlaceholder && creditBalance > 0;
   const canUseCredit =
     hasCredit && creditCoversDue(creditBalance, dueBeforeCredit);
+  /** The balance the Credit row shows — $0.00 for the General customer or
+   *  before one is picked, since the row is always there (2026-10-02). */
+  const shownCreditBalance = hasCredit ? creditBalance : 0;
   // Only when taking payment: a paid booking opened for editing must not show
   // a fresh credit preview — nor have its Save blocked by a balance that has
   // since been spent on something else. Turns itself off if the total grows
   // past the balance after staff switched it on.
   const payingWithCredit =
     canSettle && !payLater && form.applyCredit && canUseCredit;
+  /** What the Credit checkbox shows. It is never disabled (2026-10-02), so it
+   *  can be ticked with a balance that can't pay — Save then refuses
+   *  (`creditInvalid`) rather than quietly saving without credit. */
+  const creditTicked = canSettle && !payLater && form.applyCredit;
+  const creditInvalid = creditTicked && !canUseCredit;
+  const creditErrorMessage = "No credit balance";
   // Credit pays everything due, or nothing.
   const creditApplied = payingWithCredit ? dueBeforeCredit : 0;
   const dueAtCounter = roundToCents(dueBeforeCredit - creditApplied);
@@ -849,6 +869,9 @@ export function WalkInDrawer({
   /** Taking payment must say how the counter part was paid, unless there is
    *  none (credit covers it) or it is paid on arrival. */
   const needsPaymentMethod = canSettle && !creditCoversAll && !payLater;
+  /** Save stays enabled while Credit is ticked, so pressing it can say what's
+   *  wrong with the credit instead of waiting on a method staff won't pick. */
+  const methodBlocksSave = needsPaymentMethod && !creditTicked;
   const paymentMethodLocked =
     creditCoversAll ||
     payLater ||
@@ -1226,7 +1249,19 @@ export function WalkInDrawer({
     selectedCustomer &&
     !hoursLoading &&
     seeded &&
-    (!needsPaymentMethod || !!form.paymentMethod);
+    (!methodBlocksSave || !!form.paymentMethod);
+
+  function submit() {
+    if (creditInvalid) {
+      setCreditError(true);
+      toast.error(creditErrorMessage);
+      return;
+    }
+    // New or unpaid booking saved without "Pay now" (an unpaid edit since
+    // 2026-10-01): ask first.
+    if (payLater) setConfirmingPayLater(true);
+    else handleSave();
+  }
 
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
@@ -1771,21 +1806,14 @@ export function WalkInDrawer({
                   {canSettle ? (
                     <>
                       <label
-                        className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 ${
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2.5 ${
                           form.payNow
                             ? "border-[#1E3FBF] bg-[#EEF1FC]"
                             : "border-[#E4E1DA]"
                         }`}
                       >
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[13px] font-semibold text-[#16151F]">
-                            Pay now
-                          </span>
-                          <span className="mt-0.5 block text-[11.5px] leading-snug text-[#6B685F]">
-                            {form.payNow
-                              ? "Record how the customer paid."
-                              : "Turn on to take payment now."}
-                          </span>
+                        <span className="min-w-0 flex-1 text-[13px] font-semibold text-[#16151F]">
+                          Pay
                         </span>
                         <Switch
                           checked={form.payNow}
@@ -1867,74 +1895,69 @@ export function WalkInDrawer({
                   )}
 
                   {/* Asked before the method, because it decides whether there
-                    is a method to pick at all. Shown for any real customer so
-                    staff can see the balance even when it's empty. Not on an
-                    edit: that never re-settles money. */}
-                  {canSettle &&
-                  !payLater &&
-                  selectedCustomer &&
-                  !isWalkInPlaceholder ? (
-                    <div
-                      className={`space-y-2.5 rounded-lg border px-2.5 py-2 text-[12.5px] ${
-                        payingWithCredit
-                          ? "border-[#1E3FBF] bg-[#F5F6F8]"
-                          : "border-[#E4E1DA]"
-                      } ${canUseCredit ? "" : "opacity-60"}`}
-                    >
-                      <label
-                        className={`flex items-center gap-2.5 ${
-                          canUseCredit ? "cursor-pointer" : "cursor-not-allowed"
-                        }`}
-                      >
-                        <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
+                    is a method to pick at all. Always shown (2026-10-02), even
+                    for the General customer or before one is picked — then
+                    with a $0.00 balance and the checkbox off. Not on an edit:
+                    that never re-settles money. */}
+                  {canSettle && !payLater ? (
+                    // Wallet card (2026-10-02): a "Credit" checkbox above it,
+                    // like the Promo Code label above its field. Never
+                    // disabled — a balance that can't cover the whole amount
+                    // due (all-or-nothing) is caught on Save instead.
+                    <div className="space-y-1.5">
+                      <label className="flex w-fit cursor-pointer items-center gap-2">
+                        <Checkbox
+                          checked={creditTicked}
+                          onCheckedChange={(checked) => {
+                            setForm({ ...form, applyCredit: checked === true });
+                            setCreditError(false);
+                          }}
+                        />
+                        <span className="text-[13px] font-semibold text-[#16151F]">
                           Credit
                         </span>
-                        {/* Once credit is actually being spent, the balance reads
-                          as before → after, so staff can tell the customer what
-                          they'll have left. Until a court and time are picked
-                          nothing is spent yet, and a "$7 → $7" would only be
-                          noise — the plain balance stays. */}
+                      </label>
+
+                      <div
+                        className={`rounded-lg border text-[12.5px] ${
+                          creditError && creditInvalid
+                            ? "border-[#C0362C]"
+                            : payingWithCredit
+                              ? "border-[#1E3FBF] bg-[#F5F6F8]"
+                              : "border-[#E4E1DA]"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 px-3 py-2.5">
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[#EEF1FC] text-[#1E3FBF]">
+                            <Wallet className="size-4" aria-hidden />
+                          </span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
+                            Wallet credit
+                          </span>
+                          <span className="shrink-0 text-[14px] font-semibold tabular-nums text-[#16151F]">
+                            {formatCurrency(shownCreditBalance)}
+                          </span>
+                        </div>
+
+                        {/* Once credit is actually being spent, say what the
+                          customer keeps. Until a court and time are picked
+                          nothing is spent yet, so the line stays hidden. */}
                         {payingWithCredit && creditApplied > 0 ? (
-                          <span className="flex shrink-0 items-baseline gap-1.5 tabular-nums">
-                            <span className="text-[#8A8598] line-through">
-                              {formatCurrency(creditBalance)}
-                            </span>
-                            <span aria-hidden className="text-[#8A8598]">
-                              →
-                            </span>
-                            <span className="font-semibold text-[#16151F]">
+                          <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
+                            <span>After booking</span>
+                            <span className="font-semibold tabular-nums text-[#16151F]">
                               {formatCurrency(
                                 roundToCents(creditBalance - creditApplied),
                               )}
                             </span>
-                            <span className="sr-only">remaining</span>
-                          </span>
-                        ) : (
-                          <span
-                            className={`shrink-0 tabular-nums ${
-                              canUseCredit ? "text-[#16151F]" : "text-[#8A8598]"
-                            }`}
-                          >
-                            {formatCurrency(creditBalance)}
-                          </span>
-                        )}
-                        <Switch
-                          checked={payingWithCredit}
-                          disabled={!canUseCredit}
-                          onCheckedChange={(checked) =>
-                            setForm({ ...form, applyCredit: checked === true })
-                          }
-                        />
-                      </label>
-
-                      {/* All-or-nothing (2026-10-02): a balance short of
-                        what's due can't be used at all, so say why the
-                        switch is off rather than leave it greyed out. */}
-                      {hasCredit && !canUseCredit ? (
-                        <p className="text-[11.5px] text-[#8A8598]">
-                          Not enough to cover{" "}
-                          {formatCurrency(dueBeforeCredit)} — take the full
-                          amount by cash or KHQR.
+                          </p>
+                        ) : null}
+                      </div>
+                      {/* Only after a Save attempt, and gone as soon as the
+                        credit can pay (a cheaper booking) or is unticked. */}
+                      {creditError && creditInvalid ? (
+                        <p className="text-[11.5px] text-[#C0362C]">
+                          {creditErrorMessage}
                         </p>
                       ) : null}
                     </div>
@@ -2250,11 +2273,7 @@ export function WalkInDrawer({
                 </Button>
               ) : null}
               <Button
-                onClick={() =>
-                  // New or unpaid booking saved without "Pay now" (an
-                  // unpaid edit since 2026-10-01): ask first.
-                  payLater ? setConfirmingPayLater(true) : handleSave()
-                }
+                onClick={submit}
                 disabled={saving || cancelling || !canSave}
                 variant="gradient"
               >
