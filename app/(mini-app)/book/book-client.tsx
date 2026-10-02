@@ -156,25 +156,6 @@ export function paymentTotalRow(
   return { label: "Total", amount: bankDue > 0 ? bankDue : payable };
 }
 
-/**
- * The small text behind the Credits row. Credit is all-or-nothing (client
- * rule, 2026-10-02): a balance short of what's left to pay is not used at all,
- * so the row states that instead of showing "—" beside an unexplained balance.
- * Nothing to pay (a voucher covered it) is not "not enough".
- */
-export function creditsRowHint(
-  balance: number,
-  creditApplied: number,
-  payable: number,
-): string | undefined {
-  if (balance <= 0) return undefined;
-  if (creditApplied === 0 && payable > 0) {
-    return `${formatCurrency(balance)} credits — not enough`;
-  }
-  const left = Math.round((balance - creditApplied) * 100) / 100;
-  return `${formatCurrency(left)} credits left`;
-}
-
 /** Why a booking payment came back as credit — mirrors `CreditedReason` in
  *  lib/core/payments.ts, which is where the value is decided. */
 export type CreditedReason = "hold-expired" | "balance-spent" | null;
@@ -1130,7 +1111,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           bookingNo={receipt.bookingNo}
           roomy
         >
-          <TicketRow label="Subtotal" value={formatCurrency(receiptSubtotal)} />
           {/* Gated on the amount, not on the code: a resumed checkout knows
               neither (see resumeBookingPayment), and a code that somehow took
               nothing off is not worth a row. */}
@@ -1144,8 +1124,14 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           ) : null}
           {/* Same rows as the booking detail ticket and the admin card
               (2026-10-02): Total, the credit that paid it (if any), then
-              Total Booking — the price after promo, never less credit. */}
-          <TicketRow label="Total" value={formatCurrency(receiptNet)} divided />
+              Total Booking — the price after promo, never less credit. No
+              Subtotal row: the line item above already carries the court's
+              price, and the rule only separates Total from a promo. */}
+          <TicketRow
+            label="Total"
+            value={formatCurrency(receiptNet)}
+            divided={receipt.discount > 0}
+          />
           {receipt.creditApplied > 0 ? (
             <TicketRow
               label="Credits"
@@ -1854,20 +1840,21 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  is the right trade for customers reading English as a second
                *  language (see the bilingual note in docs/DESIGN.md).
                *
-               *  Holds its place like the promo row above rather than vanishing
-               *  on an empty balance, so the card's makeup doesn't change shape
-               *  between customers — and someone with no credits still learns
-               *  they exist and are spent here automatically. */}
-              <SummaryRow
-                label="Credits"
-                value={creditApplied > 0 ? formatCurrency(creditApplied) : "—"}
-                struck={creditApplied > 0}
-                hint={creditsRowHint(
-                  me.customer.creditBalance,
-                  creditApplied,
-                  payable,
-                )}
-              />
+               *  Only when credit is actually paying (client, 2026-10-02): with
+               *  credit all-or-nothing, a balance that doesn't cover the booking
+               *  isn't used, and the row would only be noise. */}
+              {creditApplied > 0 ? (
+                <SummaryRow
+                  label="Credits"
+                  value={formatCurrency(creditApplied)}
+                  struck
+                  hint={`${formatCurrency(
+                    Math.round(
+                      (me.customer.creditBalance - creditApplied) * 100,
+                    ) / 100,
+                  )} credits left`}
+                />
+              ) : null}
               {/* The bold row IS the bank half when there is one — per the
                *  spec, and because a gross "Total" sitting under a −$15.00
                *  credits line reads as though the credits were never applied.
