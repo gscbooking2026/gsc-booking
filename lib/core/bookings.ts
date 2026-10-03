@@ -1045,7 +1045,7 @@ const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed"] as const;
  */
 export async function updateBooking(
   id: bigint,
-  input: WalkInBookingInput,
+  input: UpdateBookingInput,
   updatedById: bigint,
 ) {
   const existing = await prisma.booking.findUnique({ where: { id } });
@@ -1072,13 +1072,70 @@ export async function updateBooking(
   // The discount is whatever was already granted — this edit doesn't re-run coupon
   // rules, so a re-priced booking keeps its discount rather than losing it. A
   // discount larger than the new subtotal would otherwise make the total negative.
-  const discountTotal = Math.min(Number(existing.discountTotal), subTotal);
+  const keptDiscount = Math.min(Number(existing.discountTotal), subTotal);
+
+  // Staff manage a paid booking's promo code on edit (2026-10-03): add one,
+  // replace it, or remove it — still one code per booking. Read outside the
+  // transaction like at create — configuration, not contended state; only the
+  // usage counts are judged under the coupon's lock below.
+  const candidate = input.redeemCode
+    ? await findCouponByCode(input.redeemCode)
+    : null;
+  if (input.redeemCode || input.clearCoupon) {
+    if (existing.status !== "paid") {
+      throw new BookingError("A promo code can only be changed on a paid booking here.", 422);
+    }
+    if (input.redeemCode && !candidate) {
+      throw new BookingError("That code isn't valid.", 422);
+    }
+  }
+  // Re-sending the code it already has changes nothing.
+  const replacing = !!candidate && candidate.id !== existing.couponId;
+  const dropOld = existing.couponId != null && (!!input.clearCoupon || replacing);
 
   try {
     return await prisma.$transaction(async (tx) => {
       const customer = await tx.customer.findUniqueOrThrow({
         where: { id: BigInt(input.customerId) },
       });
+
+      // Same rules as New Booking, judged under the coupon's row lock. The
+      // discount lowers the total: a smaller "Pay more", or money owed back —
+      // which, like any cheaper edit, the drawer shows and Save doesn't move.
+      // The old code's use is deactivated first: that hands it back (only
+      // active uses count), so its limits don't count this booking against
+      // the code that replaces it — or against itself, re-applied later.
+      let couponId = dropOld ? null : existing.couponId;
+      let discountTotal = dropOld ? 0 : keptDiscount;
+      if (dropOld) {
+        await tx.couponRedemption.updateMany({
+          where: { bookingId: id, isActive: true },
+          data: { isActive: false },
+        });
+      }
+      if (replacing) {
+        const uses = await lockAndCountCouponUses(tx, candidate.id, customer.id);
+        const applied = applyCoupon(candidate, {
+          branchId: court.branchId,
+          subTotal,
+          ...uses,
+        });
+        if (!applied.ok) throw new BookingError(applied.reason, 422);
+        couponId = applied.couponId;
+        discountTotal = applied.discount;
+      }
+
+      const total = roundToCents(subTotal - discountTotal);
+      const creditExtra = input.payExtraWithCredit
+        ? await payEditExtraWithCredit(tx, {
+            id,
+            existing,
+            customer,
+            newTotal: total,
+            paymentMethodId,
+            couponId,
+          })
+        : 0;
 
       await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
 
@@ -1087,13 +1144,26 @@ export async function updateBooking(
       // report totals stop matching the bookings they came from. A reopened
       // booking's redemption goes active again for the same reason cancelling
       // deactivated it.
-      await tx.couponRedemption.updateMany({
-        where: { bookingId: id },
-        data: {
-          discountAmount: discountTotal,
-          ...(reopened ? { isActive: true } : {}),
-        },
-      });
+      if (!dropOld) {
+        await tx.couponRedemption.updateMany({
+          where: { bookingId: id },
+          data: {
+            discountAmount: discountTotal,
+            ...(reopened ? { isActive: true } : {}),
+          },
+        });
+      }
+      if (replacing && couponId != null) {
+        await tx.couponRedemption.create({
+          data: {
+            couponId,
+            bookingId: id,
+            customerId: customer.id,
+            discountAmount: discountTotal,
+            isActive: true,
+          },
+        });
+      }
 
       return tx.booking.update({
         where: { id },
@@ -1105,7 +1175,9 @@ export async function updateBooking(
           // edit form, so clearing it back to "not recorded" has to be possible
           // too — this is a replacement, not a merge, exactly like every other
           // field this update rebuilds from the submitted form.
-          paymentMethodId,
+          // Any credit makes credits the booking's method, the parts in its
+          // allocations — the same record Mark as Paid writes.
+          paymentMethodId: creditExtra > 0 ? undefined : paymentMethodId,
           // Cleared alongside the method it belongs to: switching a booking
           // from KHQR back to Cash must not leave the old KHQR reference
           // attached to it. Same replace-not-merge rule as every other field
@@ -1116,8 +1188,9 @@ export async function updateBooking(
           peopleCount: input.peopleCount,
           billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
           subTotal,
+          couponId,
           discountTotal,
-          total: subTotal - discountTotal,
+          total,
           internalNote: input.internalNote || null,
           ...(reopened ? { status: "paid" as const } : {}),
           updatedBy: updatedById,
@@ -1134,9 +1207,121 @@ export async function updateBooking(
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);
     }
+    // The balance was spent elsewhere between the drawer's check and the
+    // debit's guarded update — matched by type, as at create.
+    if (e instanceof InsufficientCreditError) {
+      throw new BookingError("Insufficient credit balance.", 402);
+    }
     throw e;
   }
 }
+
+/**
+ * An edit that made a paid booking pricier, paid from the customer's credit
+ * (2026-10-03). The extra is the server's own number — the new total less the
+ * total already paid — never one from the drawer, and credit pays all of it
+ * or none (the all-or-nothing rule of 2026-10-02).
+ *
+ * The claim on the booking's current total runs first, so two staff saving
+ * the same booking can't both charge for one price change. Then the debit
+ * (tied to the booking, so a refunding cancel counts it), and the records
+ * Mark as Paid writes: credits becomes the booking's method and allocations
+ * say how the total split. A booking that had no allocations gets one for
+ * what it was already paid — unless that was credit too, which stays a
+ * single-method booking — and one for the extra.
+ */
+async function payEditExtraWithCredit(
+  tx: Prisma.TransactionClient,
+  {
+    id,
+    existing,
+    customer,
+    newTotal,
+    paymentMethodId,
+    couponId,
+  }: {
+    id: bigint;
+    existing: { status: string; total: Prisma.Decimal | number | string; paymentMethodId: bigint | null };
+    customer: { id: bigint; uuid: string };
+    newTotal: number;
+    paymentMethodId: bigint | null;
+    couponId: bigint | null;
+  },
+): Promise<number> {
+  if (existing.status !== "paid") {
+    throw new BookingError("Only a paid booking can pay a price change with credit.", 422);
+  }
+  if (customer.uuid === WALKIN_CUSTOMER_UUID) {
+    throw new BookingError("Pick a real customer to pay with credit.", 422);
+  }
+  const paidTotal = roundToCents(Number(existing.total));
+  const extra = roundToCents(newTotal - paidTotal);
+  if (extra <= 0) {
+    throw new BookingError("This change has no extra to pay.", 422);
+  }
+
+  const claimed = await tx.booking.updateMany({
+    where: { id, status: "paid", total: paidTotal },
+    data: { total: paidTotal },
+  });
+  if (claimed.count === 0) {
+    throw new BookingError("This booking was just changed — reopen it and try again.", 409);
+  }
+
+  await debitCustomerCreditTx(tx, customer.id, extra, {
+    action: "Booking change payment",
+    bookingId: id,
+  });
+
+  const credits = await tx.paymentMethod.findUniqueOrThrow({
+    where: { code: WALKIN_CREDIT_METHOD_CODE },
+  });
+  const allocations = await tx.bookingPaymentAllocation.findMany({
+    where: { bookingId: id, isActive: true },
+  });
+  const paidWith = paymentMethodId ?? existing.paymentMethodId;
+  const creditOnly = allocations.length === 0 && paidWith === credits.id;
+  if (allocations.length === 0 && paidWith != null && !creditOnly && paidTotal > 0) {
+    await tx.bookingPaymentAllocation.create({
+      data: {
+        bookingId: id,
+        paymentMethodId: paidWith,
+        couponId,
+        amount: paidTotal,
+        status: "confirmed",
+        isActive: true,
+      },
+    });
+  }
+  if (!creditOnly) {
+    await tx.bookingPaymentAllocation.create({
+      data: {
+        bookingId: id,
+        paymentMethodId: credits.id,
+        couponId: null,
+        amount: extra,
+        status: "confirmed",
+        isActive: true,
+      },
+    });
+  }
+  await tx.booking.update({ where: { id }, data: { paymentMethodId: credits.id } });
+  return extra;
+}
+
+/**
+ * The walk-in drawer's edit body: the booking's details, plus — on a paid
+ * booking whose edit made it pricier — whether the customer pays that extra
+ * from their credit (2026-10-03). Edit-only, so it never reaches the create
+ * or customer schemas.
+ */
+export const updateBookingInputSchema = walkInBookingInputSchema.extend({
+  payExtraWithCredit: z.boolean().optional(),
+  // Staff removing a paid booking's promo code. With `redeemCode` too, the
+  // code is replaced rather than removed.
+  clearCoupon: z.boolean().optional(),
+});
+export type UpdateBookingInput = z.infer<typeof updateBookingInputSchema>;
 
 /** Mark as Paid: how the customer paid for a staff unpaid booking — and,
  *  optionally, a promo code and/or credit applied at that moment

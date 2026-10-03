@@ -55,7 +55,7 @@ const {
   const txBookingSlot = { deleteMany: vi.fn() };
   const txCreditHistoryLog = { findFirst: vi.fn(), findMany: vi.fn() };
   const txPaymentMethod = { findUniqueOrThrow: vi.fn() };
-  const txBookingPaymentAllocation = { create: vi.fn() };
+  const txBookingPaymentAllocation = { create: vi.fn(), findMany: vi.fn() };
   const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
     cb({
       customer: txCustomer,
@@ -1029,6 +1029,231 @@ describe("updateBooking — a credit booking keeps its method", () => {
   });
 });
 
+/* Editing a paid booking into a pricier one can take the extra from the
+ * customer's credit (2026-10-03). The server prices the extra itself — the new
+ * total less what was already paid — and records it the way Mark as Paid does. */
+describe("updateBooking — paying a price change with credit", () => {
+  const CASH = BigInt(3);
+  const CREDITS = BigInt(9);
+  const PAID_BEFORE = 5;
+
+  beforeEach(() => {
+    resetMocks();
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101),
+      status: "paid",
+      discountTotal: 0,
+      total: PAID_BEFORE,
+      paymentMethodId: CASH,
+      couponId: null,
+    });
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), uuid: "real-customer" });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txPaymentMethod.findUniqueOrThrow.mockResolvedValue({ id: CREDITS });
+    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+    paymentMethodDb.findUnique.mockResolvedValue({ id: CASH });
+  });
+
+  const edit = (over: Record<string, unknown> = {}) =>
+    updateBooking(
+      BigInt(101),
+      {
+        ...INPUT,
+        customerId: "7",
+        internalNote: null,
+        paymentMethod: "cash" as const,
+        payExtraWithCredit: true,
+        ...over,
+      },
+      BigInt(3),
+    );
+
+  it("debits exactly the extra, tied to the booking", async () => {
+    await edit();
+    const newTotal = Number(txBooking.update.mock.calls.at(-1)![0].data.total);
+    expect(newTotal).toBeGreaterThan(PAID_BEFORE);
+    expect(debitMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), newTotal - PAID_BEFORE, {
+      action: "Booking change payment",
+      bookingId: BigInt(101),
+    });
+  });
+
+  it("records the split: what was paid in cash, then the extra in credit", async () => {
+    await edit();
+    const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
+    expect(rows).toEqual([
+      expect.objectContaining({ paymentMethodId: CASH, amount: PAID_BEFORE, status: "confirmed" }),
+      expect.objectContaining({ paymentMethodId: CREDITS, status: "confirmed" }),
+    ]);
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: { paymentMethodId: CREDITS },
+    });
+    // The main rebuild must not write the cash method back over credits.
+    expect(txBooking.update.mock.calls.at(-1)![0].data.paymentMethodId).toBeUndefined();
+  });
+
+  it("keeps a credit-only booking single-method — no allocations", async () => {
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101), status: "paid", discountTotal: 0, total: PAID_BEFORE, paymentMethodId: CREDITS, couponId: null,
+    });
+    paymentMethodDb.findUnique.mockResolvedValue({ id: CREDITS });
+    await edit({ paymentMethod: "credits" as const });
+    expect(debitMock).toHaveBeenCalled();
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the change didn't make the booking pricier", async () => {
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101), status: "paid", discountTotal: 0, total: 999, paymentMethodId: CASH, couponId: null,
+    });
+    await expect(edit()).rejects.toMatchObject({ status: 422 });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses the General walk-in customer", async () => {
+    const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(1), uuid: WALKIN_CUSTOMER_UUID });
+    await expect(edit()).rejects.toMatchObject({ status: 422 });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unpaid booking — Pay now is how that one gets paid", async () => {
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101), status: "unpaid", discountTotal: 0, total: PAID_BEFORE, paymentMethodId: null, couponId: null,
+    });
+    await expect(edit()).rejects.toMatchObject({ status: 422 });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses when another save changed the total first", async () => {
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+    await expect(edit()).rejects.toMatchObject({ status: 409 });
+    expect(debitMock).not.toHaveBeenCalled();
+  });
+
+  it("turns a balance spent elsewhere into a 402, not a crash", async () => {
+    const { InsufficientCreditError } = await import("@/lib/core/customers");
+    debitMock.mockRejectedValue(new InsufficientCreditError());
+    await expect(edit()).rejects.toMatchObject({ status: 402 });
+  });
+
+  it("charges nothing when credit isn't asked for", async () => {
+    await edit({ payExtraWithCredit: false });
+    expect(debitMock).not.toHaveBeenCalled();
+    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+});
+
+/* A paid booking with no code can get one on edit (2026-10-03): same coupon
+ * rules as New Booking, judged under the coupon's lock, one code per booking. */
+describe("updateBooking — adding a promo code on edit", () => {
+  const COUPON = { id: BigInt(77), redeemCode: "WELCOME10" };
+
+  beforeEach(() => {
+    resetMocks();
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101),
+      status: "paid",
+      discountTotal: 0,
+      total: 20,
+      paymentMethodId: BigInt(3),
+      couponId: null,
+    });
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), uuid: "real-customer" });
+    couponsMocks.findCouponByCode.mockResolvedValue(COUPON);
+    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ usesAllTime: 0, usesByCustomer: 0 });
+    couponsMocks.applyCoupon.mockReturnValue({ ok: true, couponId: COUPON.id, discount: 4 });
+  });
+
+  const edit = (over: Record<string, unknown> = {}) =>
+    updateBooking(
+      BigInt(101),
+      { ...INPUT, customerId: "7", internalNote: null, redeemCode: "WELCOME10", ...over },
+      BigInt(3),
+    );
+
+  it("discounts the total and records the coupon use", async () => {
+    await edit();
+    const data = txBooking.update.mock.calls.at(-1)![0].data;
+    expect(data.couponId).toBe(COUPON.id);
+    expect(data.discountTotal).toBe(4);
+    expect(Number(data.total)).toBe(Number(data.subTotal) - 4);
+    expect(couponsMocks.lockAndCountCouponUses).toHaveBeenCalledWith(expect.anything(), COUPON.id, BigInt(7));
+    expect(txCouponRedemption.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ couponId: COUPON.id, bookingId: BigInt(101), discountAmount: 4, isActive: true }),
+    });
+    // Cheaper is shown, never refunded by the save.
+    expect(refundMock).not.toHaveBeenCalled();
+  });
+
+  const WITH_OLD_CODE = {
+    id: BigInt(101), status: "paid", discountTotal: 2, total: 18, paymentMethodId: BigInt(3), couponId: BigInt(5),
+  };
+
+  it("replaces an existing code: hands the old use back first, then records the new one", async () => {
+    bookingFindUniqueMock.mockResolvedValue(WITH_OLD_CODE);
+    await edit();
+    const deactivate = txCouponRedemption.updateMany.mock.invocationCallOrder[0];
+    const lock = couponsMocks.lockAndCountCouponUses.mock.invocationCallOrder[0];
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(101), isActive: true },
+      data: { isActive: false },
+    });
+    // Deactivated before the new code's limits are counted.
+    expect(deactivate).toBeLessThan(lock);
+    expect(txCouponRedemption.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ couponId: COUPON.id, discountAmount: 4 }),
+    });
+    const data = txBooking.update.mock.calls.at(-1)![0].data;
+    expect(data.couponId).toBe(COUPON.id);
+    expect(data.discountTotal).toBe(4);
+  });
+
+  it("removes the code: no discount, its use handed back", async () => {
+    bookingFindUniqueMock.mockResolvedValue(WITH_OLD_CODE);
+    await edit({ redeemCode: null, clearCoupon: true });
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(101), isActive: true },
+      data: { isActive: false },
+    });
+    expect(txCouponRedemption.create).not.toHaveBeenCalled();
+    const data = txBooking.update.mock.calls.at(-1)![0].data;
+    expect(data.couponId).toBeNull();
+    expect(data.discountTotal).toBe(0);
+    expect(Number(data.total)).toBe(Number(data.subTotal));
+  });
+
+  it("changes nothing when the same code is sent again", async () => {
+    bookingFindUniqueMock.mockResolvedValue({ ...WITH_OLD_CODE, couponId: COUPON.id });
+    await edit();
+    expect(couponsMocks.lockAndCountCouponUses).not.toHaveBeenCalled();
+    expect(txCouponRedemption.create).not.toHaveBeenCalled();
+    expect(txBooking.update.mock.calls.at(-1)![0].data.discountTotal).toBe(2);
+  });
+
+  it("refuses to change the code of a booking that isn't paid", async () => {
+    bookingFindUniqueMock.mockResolvedValue({ ...WITH_OLD_CODE, status: "unpaid" });
+    await expect(edit({ redeemCode: null, clearCoupon: true })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("refuses a code the coupon rules turn down, with their reason", async () => {
+    couponsMocks.applyCoupon.mockReturnValue({ ok: false, reason: "This code has expired." });
+    await expect(edit()).rejects.toMatchObject({ status: 422, message: "This code has expired." });
+  });
+
+  it("refuses an unknown code", async () => {
+    couponsMocks.findCouponByCode.mockResolvedValue(null);
+    await expect(edit()).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("leaves the discount alone when no code is sent", async () => {
+    await edit({ redeemCode: null });
+    expect(couponsMocks.findCouponByCode).not.toHaveBeenCalled();
+    expect(txCouponRedemption.create).not.toHaveBeenCalled();
+  });
+});
+
 /* The admin-side twin of quoteCustomerBooking, behind the walk-in drawer's
  * promo APPLY button. Same rate card and the same coupon rules — the only
  * differences are the ones the two surfaces genuinely have: staff name the
@@ -1555,7 +1780,7 @@ describe("confirmPendingBooking — promo and credit", () => {
 
   it("applies a promo code: new total, a redemption, then the rest on the chosen method", async () => {
     couponsMocks.findCouponByCode.mockResolvedValue({ id: BigInt(60) });
-    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ totalUses: 0, customerUses: 0 });
+    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ usesAllTime: 0, usesByCustomer: 0 });
     couponsMocks.applyCoupon.mockReturnValue({ ok: true, couponId: BigInt(60), discount: 4.8 });
 
     await confirm({ redeemCode: "WEEKEND20", paymentMethod: "cash" });
@@ -1695,7 +1920,7 @@ describe("confirmPendingBooking — review fixes", () => {
 
   it("refuses a promo that would bring the total below credit already paid", async () => {
     couponsMocks.findCouponByCode.mockResolvedValue({ id: BigInt(60) });
-    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ totalUses: 0, customerUses: 0 });
+    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ usesAllTime: 0, usesByCustomer: 0 });
     couponsMocks.applyCoupon.mockReturnValue({ ok: true, couponId: BigInt(60), discount: 10 });
     txBooking.findUniqueOrThrow.mockResolvedValue(
       claimed({

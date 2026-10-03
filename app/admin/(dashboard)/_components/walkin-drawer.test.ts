@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canCancelBooking,
   drawerMode,
+  paidEditNeedsMethod,
   createPaymentFields,
   creditCoversDue,
   formFromBooking,
@@ -369,5 +370,24 @@ describe("settleUnpaidPayload", () => {
       redeemCode: "SAVE5",
       useCredit: true,
     });
+  });
+});
+
+describe("paidEditNeedsMethod", () => {
+  it("marks the method required on a booking paid at the counter", () => {
+    expect(paidEditNeedsMethod("paid", "cash")).toBe(true);
+  });
+
+  it("not for a booking paid with credit — the field is locked on an edit", () => {
+    expect(paidEditNeedsMethod("paid", "credits")).toBe(false);
+  });
+
+  it("not when no counter method was recorded", () => {
+    expect(paidEditNeedsMethod("paid", null)).toBe(false);
+    expect(paidEditNeedsMethod("paid", "some_other_gateway")).toBe(false);
+  });
+
+  it("not for an unpaid booking — Pay now decides that one", () => {
+    expect(paidEditNeedsMethod("unpaid", "cash")).toBe(false);
   });
 });
