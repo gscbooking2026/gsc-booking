@@ -104,6 +104,20 @@ describe("formatBookingConfirmation", () => {
     expect(text).toContain("⏱️ Duration: 1.5 hour(s)");
   });
 
+  it("uses 🏸 for a badminton court type, whatever its suffix or case", () => {
+    const text = formatBookingConfirmation(
+      data({
+        court: {
+          code: "Badminton Court 1",
+          courtType: { name: "badminton-L" },
+          branch: { name: "Grand Sports — Phnom Penh" },
+        },
+      }),
+    );
+    expect(text).toContain("🏸 Sport: badminton-L");
+    expect(text).not.toContain("🥎");
+  });
+
   it("escapes HTML in values from the database", () => {
     const text = formatBookingConfirmation(
       data({ customer: { name: "Tom & <Jerry>", username: null, telegramId: "1" } }),

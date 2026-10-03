@@ -88,6 +88,13 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   });
 }
 
+/** 🏸 for badminton courts, 🥎 for everything else (pickleball). Court type
+ *  names carry a size suffix ("Badminton-L"), so this matches the word
+ *  anywhere in the name, any case. */
+export function sportEmoji(courtTypeName: string): string {
+  return /badminton/i.test(courtTypeName) ? "🏸" : "🥎";
+}
+
 /** The template's shared body: who, what, when, where, how much. */
 function noticeLines(
   booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
@@ -112,7 +119,7 @@ function noticeLines(
     `👤 Customer: ${escapeHtml(booking.customer.name)}`,
     `📱 Telegram: ${escapeHtml(telegram)}`,
     "",
-    `🥎 Sport: ${escapeHtml(booking.court.courtType.name)}`,
+    `${sportEmoji(booking.court.courtType.name)} Sport: ${escapeHtml(booking.court.courtType.name)}`,
     `📍 Branch: ${escapeHtml(booking.court.branch.name)}`,
     `📅 Date: ${first ? longDate(first.slotDate) : "—"}`,
     `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
