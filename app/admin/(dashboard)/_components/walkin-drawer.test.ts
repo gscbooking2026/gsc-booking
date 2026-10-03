@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canCancelBooking,
   drawerMode,
+  isBookingDataKey,
   paidEditNeedsMethod,
   createPaymentFields,
   creditCoversDue,
@@ -389,5 +390,24 @@ describe("paidEditNeedsMethod", () => {
 
   it("not for an unpaid booking — Pay now decides that one", () => {
     expect(paidEditNeedsMethod("unpaid", "cash")).toBe(false);
+  });
+});
+
+describe("isBookingDataKey", () => {
+  it("matches the Live Courts board for any date or filter", () => {
+    expect(isBookingDataKey("/api/admin/live-courts?date=2026-10-03&branchId=1")).toBe(true);
+  });
+
+  it("matches every Bookings list and a booking's detail", () => {
+    expect(isBookingDataKey("/api/admin/bookings")).toBe(true);
+    expect(isBookingDataKey("/api/admin/bookings?dateFrom=2026-10-03&dateTo=2026-10-03")).toBe(true);
+    expect(isBookingDataKey("/api/admin/bookings/42")).toBe(true);
+  });
+
+  it("leaves everything else alone", () => {
+    expect(isBookingDataKey("/api/admin/branches")).toBe(false);
+    expect(isBookingDataKey("/api/admin/customers?q=dara")).toBe(false);
+    expect(isBookingDataKey(["/api/admin/bookings", 1])).toBe(false);
+    expect(isBookingDataKey(null)).toBe(false);
   });
 });

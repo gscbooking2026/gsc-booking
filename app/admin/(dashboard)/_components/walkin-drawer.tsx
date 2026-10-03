@@ -513,6 +513,21 @@ export function paidEditNeedsMethod(
   );
 }
 
+/**
+ * The SWR keys a walk-in save or cancel makes stale (2026-10-03): the Live
+ * Courts board, every Bookings list (the Bookings page, Live Courts' New and
+ * Upcoming feed) and every booking's detail. Matched by prefix so any date,
+ * branch or filter variant open anywhere is refreshed, not just the list of
+ * the page that opened the drawer.
+ */
+export function isBookingDataKey(key: unknown): boolean {
+  return (
+    typeof key === "string" &&
+    (key.startsWith("/api/admin/live-courts") ||
+      key.startsWith("/api/admin/bookings"))
+  );
+}
+
 /** Segmented control for the short, always-visible choices (branch, pricing mode,
  * rate tier) — one tap instead of open-then-pick, and every option stays readable
  * at a glance. Longer lists (courts, customers) still belong in a Select. */
@@ -630,6 +645,12 @@ export function WalkInDrawer({
   // its discount comes off, and the field opens for another code.
   const [couponRemoved, setCouponRemoved] = useState(false);
   const { mutate: revalidate } = useSWRConfig();
+  /** Refetches Live Courts and Bookings after a save, payment or cancel —
+   *  including this booking's own detail, which the detail dialog and a second
+   *  pass through this drawer read and would otherwise re-seed from stale. */
+  function refreshBookingData() {
+    revalidate(isBookingDataKey);
+  }
 
   // Re-seed the form with the latest prefill each time the drawer opens. This is the
   // React-endorsed "adjust state during render" pattern (plain useState comparison,
@@ -1175,7 +1196,7 @@ export function WalkInDrawer({
     // Dropped for the same reason a save drops it: the detail dialog and a
     // second pass through this drawer both read this key, and without this
     // they would re-seed from the pre-cancel copy.
-    revalidate(`/api/admin/bookings/${editBookingId}`);
+    refreshBookingData();
     toast.success("Booking cancelled — the slot is free again.");
     onOpenChange(false);
     // `onSaved` is the board's `mutate` — the freed hour has to repaint as open
@@ -1266,7 +1287,7 @@ export function WalkInDrawer({
       });
       if (!paid.ok) {
         setSaving(false);
-        revalidate(`/api/admin/bookings/${editBookingId}`);
+        refreshBookingData();
         onSaved();
         const body = await paid.json().catch(() => ({}));
         toast.error(
@@ -1277,11 +1298,7 @@ export function WalkInDrawer({
     }
     setSaving(false);
 
-    if (editBookingId) {
-      // The detail dialog and a second pass through this drawer both read this
-      // key; without dropping it they'd re-seed from the pre-edit copy.
-      revalidate(`/api/admin/bookings/${editBookingId}`);
-    }
+    refreshBookingData();
     toast.success(
       !editBookingId
         ? "Booking created."
