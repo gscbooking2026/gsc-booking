@@ -496,6 +496,23 @@ export function creditCoversDue(balance: number, due: number): boolean {
   return balance > 0 && creditAllOrNothing(due, balance).bankDue === 0;
 }
 
+/**
+ * Whether editing an already-paid booking marks Payment Method as required:
+ * yes when it was paid with a method the counter can pick (Cash, ABA…), so
+ * staff see it is part of the record they are saving. No for credit — that
+ * field is locked on an edit — or when no counter method was recorded.
+ */
+export function paidEditNeedsMethod(
+  status: string | undefined,
+  recordedMethod: string | null | undefined,
+): boolean {
+  return (
+    status !== "unpaid" &&
+    recordedMethod !== WALKIN_CREDIT_METHOD_CODE &&
+    includes(WALKIN_SETTLEMENT_METHOD_CODES, recordedMethod)
+  );
+}
+
 /** Segmented control for the short, always-visible choices (branch, pricing mode,
  * rate tier) — one tap instead of open-then-pick, and every option stays readable
  * at a glance. Longer lists (courts, customers) still belong in a Select. */
@@ -609,6 +626,9 @@ export function WalkInDrawer({
     name: string;
     discount: number;
   } | null>(null);
+  // Staff pressed Remove on the code a paid booking already has (2026-10-03):
+  // its discount comes off, and the field opens for another code.
+  const [couponRemoved, setCouponRemoved] = useState(false);
   const { mutate: revalidate } = useSWRConfig();
 
   // Re-seed the form with the latest prefill each time the drawer opens. This is the
@@ -628,6 +648,7 @@ export function WalkInDrawer({
       setPromoInput("");
       setPromoError(null);
       setPromo(null);
+      setCouponRemoved(false);
       setConfirmingCancel(false);
       setConfirmingPayLater(false);
       setCreditError(false);
@@ -774,21 +795,36 @@ export function WalkInDrawer({
   /** Pay on arrival unless staff switch on "Pay now": nothing is collected,
    *  and the hidden promo and credit don't touch the total. */
   const payLater = canSettle && !form.payNow;
+  /** Editing a paid booking (2026-10-03): it can take a promo code it doesn't
+   *  have yet, and Credit can pay a "Pay more" extra. */
+  const isPaidEdit = editBooking?.status === "paid";
+  /** The code a paid booking already has, while staff haven't removed it. */
+  const keptCoupon =
+    isPaidEdit && !couponRemoved ? (editBooking?.coupon ?? null) : null;
+  /** Where the Promo Code section shows: taking payment while the booking has
+   *  no code, or any paid booking's edit — admin can add, replace or remove
+   *  its code there (2026-10-03). One code per booking either way. */
+  const showPromo =
+    (canSettle && !payLater && !editBooking?.coupon) || isPaidEdit;
   const appliedPromo =
-    canSettle && !payLater && promo && promo.key === selectionKey
-      ? promo
-      : null;
+    showPromo && promo && promo.key === selectionKey ? promo : null;
   // Clamped: a fixed-value coupon worth more than the booking can only ever
   // discount it to zero, never pay the customer to book.
   // An edit carries the booking's stored discount — same clamp as
   // `updateBooking`, so a shortened session can't be discounted below zero —
   // plus, when settling an unpaid booking, a code applied now.
+  // A paid booking whose code staff removed carries no stored discount.
+  const storedDiscount =
+    editBookingId && !(isPaidEdit && couponRemoved)
+      ? Number(editBooking?.discountTotal ?? 0)
+      : 0;
   const discount = Math.min(
-    (editBookingId ? Number(editBooking?.discountTotal ?? 0) : 0) +
-      (appliedPromo?.discount ?? 0),
+    storedDiscount + (appliedPromo?.discount ?? 0),
     subTotal,
   );
-  const promoCode = editBooking?.coupon?.redeemCode ?? appliedPromo?.code;
+  const promoCode = isPaidEdit
+    ? (keptCoupon?.redeemCode ?? appliedPromo?.code)
+    : (editBooking?.coupon?.redeemCode ?? appliedPromo?.code);
   const total = roundToCents(subTotal - discount);
 
   /* ---- What an existing booking has already settled (edit mode only) ----
@@ -839,9 +875,8 @@ export function WalkInDrawer({
   /** What the Credit checkbox shows. It is never disabled (2026-10-02), so it
    *  can be ticked with a balance that can't pay — Save then refuses
    *  (`creditInvalid`) rather than quietly saving without credit. */
-  const creditTicked = canSettle && !payLater && form.applyCredit;
-  const creditInvalid = creditTicked && !canUseCredit;
-  const creditErrorMessage = "No credit balance";
+  const settleCreditTicked = canSettle && !payLater && form.applyCredit;
+  const settleCreditInvalid = settleCreditTicked && !canUseCredit;
   // Credit pays everything due, or nothing.
   const creditApplied = payingWithCredit ? dueBeforeCredit : 0;
   const dueAtCounter = roundToCents(dueBeforeCredit - creditApplied);
@@ -854,6 +889,29 @@ export function WalkInDrawer({
   const originalTotal = Number(editBooking?.total ?? total);
   const priceChange =
     editBookingId && !isUnpaid ? roundToCents(total - originalTotal) : 0;
+
+  /** Editing a paid booking (2026-10-03): the Credit card shows here too, and
+   *  ticking it pays the "Pay more" amount from the wallet — all of it or
+   *  none, the create rule. The server re-prices the extra itself. */
+  const extraDue = isPaidEdit ? Math.max(priceChange, 0) : 0;
+  const extraCreditTicked = isPaidEdit && form.applyCredit;
+  const payingExtraWithCredit =
+    extraCreditTicked &&
+    hasCredit &&
+    extraDue > 0 &&
+    creditCoversDue(creditBalance, extraDue);
+  /** Where the Credit card shows: taking payment, or editing a paid booking. */
+  const showCredit = (canSettle && !payLater) || isPaidEdit;
+  /** What the Credit checkbox shows, on create and edit alike. Never
+   *  disabled, so a balance that can't pay is caught on Save
+   *  (`creditInvalid`) rather than quietly saving without credit. */
+  const creditTicked = settleCreditTicked || extraCreditTicked;
+  const creditInvalid =
+    settleCreditInvalid || (extraCreditTicked && !payingExtraWithCredit);
+  const creditErrorMessage =
+    extraCreditTicked && extraDue === 0
+      ? "No extra to pay"
+      : "No credit balance";
   /** The one number the summary ends on — "Total Booking" (2026-10-02): the
    *  booking's price after promo, NOT less credit, so a booking paid with
    *  credit reads $13.00 rather than $0.00. When taking payment it is the
@@ -873,6 +931,12 @@ export function WalkInDrawer({
   /** Save stays enabled while Credit is ticked, so pressing it can say what's
    *  wrong with the credit instead of waiting on a method staff won't pick. */
   const methodBlocksSave = needsPaymentMethod && !creditTicked;
+  /** The asterisk on Payment Method: required when taking payment, and on
+   *  an edit of a booking that was paid with a counter method. */
+  const paymentMethodRequired =
+    needsPaymentMethod ||
+    (!!editBooking &&
+      paidEditNeedsMethod(editBooking.status, editBooking.paymentMethod?.code));
   const paymentMethodLocked =
     creditCoversAll ||
     payLater ||
@@ -885,6 +949,18 @@ export function WalkInDrawer({
   async function applyPromo() {
     const code = promoInput.trim();
     if (!code) return;
+    // The code this booking already had: put it back as it was rather than
+    // quote it, since its own use would count against its limits.
+    if (
+      isPaidEdit &&
+      couponRemoved &&
+      editBooking?.coupon?.redeemCode.toUpperCase() === code.toUpperCase()
+    ) {
+      setCouponRemoved(false);
+      setPromoInput("");
+      setPromoError(null);
+      return;
+    }
     setApplyingPromo(true);
     setPromoError(null);
     try {
@@ -1118,8 +1194,10 @@ export function WalkInDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...bookingPayload(),
-          // An edit never re-settles: it sends no remainder and no coupon
-          // (it doesn't re-run coupon rules). A paid booking sends the method
+          // An edit never re-settles the original payment: no remainder, and
+          // no coupon except one newly applied to a paid booking (2026-10-03),
+          // sent as its code — the server re-judges it and prices the
+          // discount itself. A paid booking sends the method
           // as shown ("" → not recorded); an unpaid one keeps what it has —
           // payment, if any, is the separate step below. A new booking: see
           // newBookingPayment.
@@ -1130,10 +1208,16 @@ export function WalkInDrawer({
                   : form.paymentMethod || null,
                 remainderPaymentMethod: null,
                 creditAmount: null,
-                redeemCode: null,
+                redeemCode: isPaidEdit ? (appliedPromo?.code ?? null) : null,
+                // Removing (or replacing) the code it had.
+                ...(isPaidEdit && couponRemoved && editBooking?.coupon
+                  ? { clearCoupon: true }
+                  : {}),
                 paymentReference: isUnpaid
                   ? (editBooking?.paymentReference ?? null)
                   : form.paymentReference.trim() || null,
+                // A flag, never an amount: the server prices the extra.
+                ...(payingExtraWithCredit ? { payExtraWithCredit: true } : {}),
               }
             : newBookingPayment({
                 payNow: !payLater,
@@ -1223,6 +1307,7 @@ export function WalkInDrawer({
     setPromoInput("");
     setPromoError(null);
     setPromo(null);
+    setCouponRemoved(false);
     setEditing(false);
   }
 
@@ -1834,16 +1919,36 @@ export function WalkInDrawer({
                   ) : null}
 
                   {/* Promo lives above the method, because it changes the number
-                  staff are about to take money for. An edit never re-runs
-                  coupon rules (updateBooking leaves settled money alone), so
-                  the field simply isn't offered there rather than sitting
-                  inert. */}
-                  {/* An unpaid booking that already has a code keeps it — one
-                    code per booking; it shows in the card below. */}
-                  {!canSettle || payLater || editBooking?.coupon ? null : (
+                  staff are about to take money for. On a paid booking's edit
+                  (2026-10-03) a code lowers the total: a smaller "Pay more", or
+                  a refund that, like any cheaper edit, is shown and not moved.
+                  A booking that already has a code keeps it — one code per
+                  booking; it shows in the card below. */}
+                  {!showPromo ? null : (
                     <div className="space-y-1.5">
                       <Label htmlFor="wi-promo">Promo Code</Label>
-                      {appliedPromo ? (
+                      {keptCoupon ? (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
+                          <span className="flex min-w-0 flex-col">
+                            <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
+                              {keptCoupon.redeemCode}
+                            </span>
+                            <span className="truncate text-[11.5px] text-[#6B685F]">
+                              Current code
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCouponRemoved(true);
+                              setPromoError(null);
+                            }}
+                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : appliedPromo ? (
                         <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
                           <span className="flex min-w-0 flex-col">
                             <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
@@ -1903,9 +2008,9 @@ export function WalkInDrawer({
                   {/* Asked before the method, because it decides whether there
                     is a method to pick at all. Always shown (2026-10-02), even
                     for the General customer or before one is picked — then
-                    with a $0.00 balance and the checkbox off. Not on an edit:
-                    that never re-settles money. */}
-                  {canSettle && !payLater ? (
+                    with a $0.00 balance and the checkbox off. On a paid
+                    booking's edit it pays the "Pay more" extra (2026-10-03). */}
+                  {showCredit ? (
                     // Wallet card (2026-10-02): a "Credit" checkbox above it,
                     // like the Promo Code label above its field. Never
                     // disabled — a balance that can't cover the whole amount
@@ -1928,7 +2033,7 @@ export function WalkInDrawer({
                         className={`rounded-lg border text-[12.5px] ${
                           creditError && creditInvalid
                             ? "border-[#C0362C]"
-                            : payingWithCredit
+                            : payingWithCredit || payingExtraWithCredit
                               ? "border-[#1E3FBF] bg-[#F5F6F8]"
                               : "border-[#E4E1DA]"
                         }`}
@@ -1948,7 +2053,16 @@ export function WalkInDrawer({
                         {/* Once credit is actually being spent, say what the
                           customer keeps. Until a court and time are picked
                           nothing is spent yet, so the line stays hidden. */}
-                        {payingWithCredit && creditApplied > 0 ? (
+                        {payingExtraWithCredit ? (
+                          <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
+                            <span>After this change</span>
+                            <span className="font-semibold tabular-nums text-[#16151F]">
+                              {formatCurrency(
+                                roundToCents(creditBalance - extraDue),
+                              )}
+                            </span>
+                          </p>
+                        ) : payingWithCredit && creditApplied > 0 ? (
                           <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
                             <span>After booking</span>
                             <span className="font-semibold tabular-nums text-[#16151F]">
@@ -1976,8 +2090,9 @@ export function WalkInDrawer({
                     <>
                       <div className="space-y-1.5">
                         {/* Required on a new booking (2026-09-29) unless credit
-                      covers it all. */}
-                        <Label required={needsPaymentMethod}>
+                      covers it all, and on an edit of a booking paid with a
+                      counter method. */}
+                        <Label required={paymentMethodRequired}>
                           Payment Method
                         </Label>
                         <ButtonGroup
@@ -2205,14 +2320,25 @@ export function WalkInDrawer({
                       </div>
                       {/* An edit that moved the price: the original amount stays
                         above, and the difference is the one thing to act on.
-                        Saving doesn't collect or refund it — it tells staff. */}
+                        Saving doesn't collect or refund it — it tells staff —
+                        unless Credit is ticked, which pays the extra. */}
                       {priceChange > 0 ? (
-                        <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#C0362C]">
-                          <span>Pay more</span>
-                          <span className="tabular-nums">
-                            {formatCurrency(priceChange)}
-                          </span>
-                        </div>
+                        <>
+                          <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#C0362C]">
+                            <span>Pay more</span>
+                            <span className="tabular-nums">
+                              {formatCurrency(priceChange)}
+                            </span>
+                          </div>
+                          {payingExtraWithCredit ? (
+                            <div className="mt-0.5 flex items-center justify-between text-[12.5px] text-[#6B685F]">
+                              <span>Paid by credit</span>
+                              <span className="tabular-nums">
+                                {formatCurrency(extraDue)}
+                              </span>
+                            </div>
+                          ) : null}
+                        </>
                       ) : priceChange < 0 ? (
                         <div className="mt-1 flex items-center justify-between text-[13.5px] font-bold text-[#1E3FBF]">
                           <span>Refund to customer</span>

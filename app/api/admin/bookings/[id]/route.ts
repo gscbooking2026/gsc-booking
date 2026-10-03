@@ -7,7 +7,7 @@ import {
   confirmPendingInputSchema,
   getBooking,
   updateBooking,
-  walkInBookingInputSchema,
+  updateBookingInputSchema,
 } from "@/lib/core/bookings";
 import { parseIdParam } from "@/lib/params";
 import { z } from "zod";
@@ -57,7 +57,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
       return NextResponse.json({ booking });
     }
 
-    const parsed = walkInBookingInputSchema.safeParse(body);
+    const parsed = updateBookingInputSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
     }
