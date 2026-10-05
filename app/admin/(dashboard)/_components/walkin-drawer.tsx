@@ -1935,225 +1935,240 @@ export function WalkInDrawer({
                     </>
                   ) : null}
 
-                  {/* Promo lives above the method, because it changes the number
+                  {/* Until Edit is pressed (2026-10-05), promo, credit, method
+                  and reference show greyed out so the payment reads as
+                  view-only; Edit brings them back. The summary card below
+                  stays at full strength either way. */}
+                  <fieldset
+                    disabled={readOnly}
+                    aria-label={readOnly ? "Payment (read-only)" : undefined}
+                    className={`min-w-0 space-y-4 ${readOnly ? "opacity-60" : ""}`}
+                  >
+                    {/* Promo lives above the method, because it changes the number
                   staff are about to take money for. On a paid booking's edit
                   (2026-10-03) a code lowers the total: a smaller "Pay more", or
                   a refund that, like any cheaper edit, is shown and not moved.
                   A booking that already has a code keeps it — one code per
                   booking; it shows in the card below. */}
-                  {!showPromo ? null : (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="wi-promo">Promo Code</Label>
-                      {keptCoupon ? (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
-                          <span className="flex min-w-0 flex-col">
-                            <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
-                              {keptCoupon.redeemCode}
+                    {!showPromo ? null : (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="wi-promo">Promo Code</Label>
+                        {keptCoupon ? (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
+                                {keptCoupon.redeemCode}
+                              </span>
+                              <span className="truncate text-[11.5px] text-[#6B685F]">
+                                Current code
+                              </span>
                             </span>
-                            <span className="truncate text-[11.5px] text-[#6B685F]">
-                              Current code
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCouponRemoved(true);
+                                setPromoError(null);
+                              }}
+                              className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : appliedPromo ? (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
+                                {appliedPromo.code}
+                              </span>
+                              <span className="truncate text-[11.5px] text-[#6B685F]">
+                                {appliedPromo.name}
+                              </span>
                             </span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCouponRemoved(true);
-                              setPromoError(null);
-                            }}
-                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ) : appliedPromo ? (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1E3FBF] bg-[#F5F6F8] px-2.5 py-2">
-                          <span className="flex min-w-0 flex-col">
-                            <span className="truncate text-[12.5px] font-semibold text-[#16151F]">
-                              {appliedPromo.code}
-                            </span>
-                            <span className="truncate text-[11.5px] text-[#6B685F]">
-                              {appliedPromo.name}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={removePromo}
-                            className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <Input
-                            id="wi-promo"
-                            value={promoInput}
-                            onChange={(e) => {
-                              setPromoInput(e.target.value);
-                              setPromoError(null);
-                            }}
-                            placeholder="Enter a code"
-                          />
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="h-9 shrink-0"
-                            // Quoting needs the booking it is quoting for: the
-                            // server prices the selection rather than trusting a
-                            // total, so there has to be one to price.
-                            disabled={
-                              applyingPromo ||
-                              !promoInput.trim() ||
-                              !form.courtId ||
-                              form.hours.length === 0 ||
-                              !selectedCustomer
-                            }
-                            onClick={applyPromo}
-                          >
-                            {applyingPromo ? "…" : "Apply"}
-                          </Button>
-                        </div>
-                      )}
-                      {promoError ? (
-                        <p className="text-[11.5px] text-[#C0362C]">
-                          {promoError}
-                        </p>
-                      ) : null}
-                    </div>
-                  )}
+                            <button
+                              type="button"
+                              onClick={removePromo}
+                              className="shrink-0 cursor-pointer text-[11.5px] font-semibold text-[#6B685F] underline hover:text-[#16151F]"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <Input
+                              id="wi-promo"
+                              value={promoInput}
+                              onChange={(e) => {
+                                setPromoInput(e.target.value);
+                                setPromoError(null);
+                              }}
+                              placeholder="Enter a code"
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-9 shrink-0"
+                              // Quoting needs the booking it is quoting for: the
+                              // server prices the selection rather than trusting a
+                              // total, so there has to be one to price.
+                              disabled={
+                                applyingPromo ||
+                                !promoInput.trim() ||
+                                !form.courtId ||
+                                form.hours.length === 0 ||
+                                !selectedCustomer
+                              }
+                              onClick={applyPromo}
+                            >
+                              {applyingPromo ? "…" : "Apply"}
+                            </Button>
+                          </div>
+                        )}
+                        {promoError ? (
+                          <p className="text-[11.5px] text-[#C0362C]">
+                            {promoError}
+                          </p>
+                        ) : null}
+                      </div>
+                    )}
 
-                  {/* Asked before the method, because it decides whether there
+                    {/* Asked before the method, because it decides whether there
                     is a method to pick at all. Always shown (2026-10-02), even
                     for the General customer or before one is picked — then
                     with a $0.00 balance and the checkbox off. On a paid
                     booking's edit it pays the "Pay more" extra (2026-10-03). */}
-                  {showCredit ? (
-                    // Wallet card (2026-10-02): a "Credit" checkbox above it,
-                    // like the Promo Code label above its field. Never
-                    // disabled — a balance that can't cover the whole amount
-                    // due (all-or-nothing) is caught on Save instead.
-                    <div className="space-y-1.5">
-                      <label className="flex w-fit cursor-pointer items-center gap-2">
-                        <Checkbox
-                          checked={creditTicked}
-                          onCheckedChange={(checked) => {
-                            setForm({ ...form, applyCredit: checked === true });
-                            setCreditError(false);
-                          }}
-                        />
-                        <span className="text-[13px] font-semibold text-[#16151F]">
-                          Credit
-                        </span>
-                      </label>
+                    {showCredit ? (
+                      // Wallet card (2026-10-02): a "Credit" checkbox above it,
+                      // like the Promo Code label above its field. Never
+                      // disabled — a balance that can't cover the whole amount
+                      // due (all-or-nothing) is caught on Save instead.
+                      <div className="space-y-1.5">
+                        <label className="flex w-fit cursor-pointer items-center gap-2">
+                          <Checkbox
+                            checked={creditTicked}
+                            onCheckedChange={(checked) => {
+                              setForm({
+                                ...form,
+                                applyCredit: checked === true,
+                              });
+                              setCreditError(false);
+                            }}
+                          />
+                          <span className="text-[13px] font-semibold text-[#16151F]">
+                            Credit
+                          </span>
+                        </label>
 
-                      <div
-                        className={`rounded-lg border text-[12.5px] ${
-                          creditError && creditInvalid
-                            ? "border-[#C0362C]"
-                            : payingWithCredit || payingExtraWithCredit
-                              ? "border-[#1E3FBF] bg-[#F5F6F8]"
-                              : "border-[#E4E1DA]"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 px-3 py-2.5">
-                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[#EEF1FC] text-[#1E3FBF]">
-                            <Wallet className="size-4" aria-hidden />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
-                            Wallet credit
-                          </span>
-                          <span className="shrink-0 text-[14px] font-semibold tabular-nums text-[#16151F]">
-                            {formatCurrency(shownCreditBalance)}
-                          </span>
-                        </div>
+                        <div
+                          className={`rounded-lg border text-[12.5px] ${
+                            creditError && creditInvalid
+                              ? "border-[#C0362C]"
+                              : payingWithCredit || payingExtraWithCredit
+                                ? "border-[#1E3FBF] bg-[#F5F6F8]"
+                                : "border-[#E4E1DA]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 px-3 py-2.5">
+                            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[#EEF1FC] text-[#1E3FBF]">
+                              <Wallet className="size-4" aria-hidden />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
+                              Wallet credit
+                            </span>
+                            <span className="shrink-0 text-[14px] font-semibold tabular-nums text-[#16151F]">
+                              {formatCurrency(shownCreditBalance)}
+                            </span>
+                          </div>
 
-                        {/* Once credit is actually being spent, say what the
+                          {/* Once credit is actually being spent, say what the
                           customer keeps. Until a court and time are picked
                           nothing is spent yet, so the line stays hidden. */}
-                        {payingExtraWithCredit ? (
-                          <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                            <span>After this change</span>
-                            <span className="font-semibold tabular-nums text-[#16151F]">
-                              {formatCurrency(
-                                roundToCents(creditBalance - extraDue),
-                              )}
-                            </span>
-                          </p>
-                        ) : payingWithCredit && creditApplied > 0 ? (
-                          <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                            <span>After booking</span>
-                            <span className="font-semibold tabular-nums text-[#16151F]">
-                              {formatCurrency(
-                                roundToCents(creditBalance - creditApplied),
-                              )}
-                            </span>
+                          {payingExtraWithCredit ? (
+                            <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
+                              <span>After this change</span>
+                              <span className="font-semibold tabular-nums text-[#16151F]">
+                                {formatCurrency(
+                                  roundToCents(creditBalance - extraDue),
+                                )}
+                              </span>
+                            </p>
+                          ) : payingWithCredit && creditApplied > 0 ? (
+                            <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
+                              <span>After booking</span>
+                              <span className="font-semibold tabular-nums text-[#16151F]">
+                                {formatCurrency(
+                                  roundToCents(creditBalance - creditApplied),
+                                )}
+                              </span>
+                            </p>
+                          ) : null}
+                        </div>
+                        {/* Only after a Save attempt, and gone as soon as the
+                        credit can pay (a cheaper booking) or is unticked. */}
+                        {creditError && creditInvalid ? (
+                          <p className="text-[11.5px] text-[#C0362C]">
+                            {creditErrorMessage}
                           </p>
                         ) : null}
                       </div>
-                      {/* Only after a Save attempt, and gone as soon as the
-                        credit can pay (a cheaper booking) or is unticked. */}
-                      {creditError && creditInvalid ? (
-                        <p className="text-[11.5px] text-[#C0362C]">
-                          {creditErrorMessage}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  {/* Nothing is taken now on a pay-on-arrival booking, so there
+                    {/* Nothing is taken now on a pay-on-arrival booking, so there
                     is no method or receipt to record — both come with Mark as
                     Paid at check-in. */}
-                  {payLater ? null : (
-                    <>
-                      <div className="space-y-1.5">
-                        {/* Required on a new booking (2026-09-29) unless credit
+                    {payLater ? null : (
+                      <>
+                        <div className="space-y-1.5">
+                          {/* Required on a new booking (2026-09-29) unless credit
                       covers it all, and on an edit of a booking paid with a
                       counter method. */}
-                        <Label required={paymentMethodRequired}>
-                          Payment Method
-                        </Label>
-                        <ButtonGroup
-                          value={paymentMethodLocked ? "" : form.paymentMethod}
-                          onChange={(paymentMethod) =>
-                            setForm({ ...form, paymentMethod })
-                          }
-                          options={PAYMENT_METHOD_OPTIONS}
-                          disabled={paymentMethodLocked}
-                        />
-                        {creditCoversAll ? (
-                          <p className="text-[11.5px] text-[#8A8598]">
-                            Paid in full by credit — nothing to collect.
-                          </p>
-                        ) : paymentMethodLocked ? (
-                          <p className="text-[11.5px] text-[#8A8598]">
-                            Paid with credit — can&rsquo;t be changed on an
-                            edit.
-                          </p>
-                        ) : needsRemainderMethod ? (
-                          <p className="text-[11.5px] text-[#8A8598]">
-                            Credit doesn&rsquo;t cover it all — collect{" "}
-                            {formatCurrency(dueAtCounter)} at the desk.
-                          </p>
-                        ) : null}
-                      </div>
+                          <Label required={paymentMethodRequired}>
+                            Payment Method
+                          </Label>
+                          <ButtonGroup
+                            value={
+                              paymentMethodLocked ? "" : form.paymentMethod
+                            }
+                            onChange={(paymentMethod) =>
+                              setForm({ ...form, paymentMethod })
+                            }
+                            options={PAYMENT_METHOD_OPTIONS}
+                            disabled={paymentMethodLocked}
+                          />
+                          {creditCoversAll ? (
+                            <p className="text-[11.5px] text-[#8A8598]">
+                              Paid in full by credit — nothing to collect.
+                            </p>
+                          ) : paymentMethodLocked ? (
+                            <p className="text-[11.5px] text-[#8A8598]">
+                              Paid with credit — can&rsquo;t be changed on an
+                              edit.
+                            </p>
+                          ) : needsRemainderMethod ? (
+                            <p className="text-[11.5px] text-[#8A8598]">
+                              Credit doesn&rsquo;t cover it all — collect{" "}
+                              {formatCurrency(dueAtCounter)} at the desk.
+                            </p>
+                          ) : null}
+                        </div>
 
-                      <div className="space-y-1.5">
-                        <Label htmlFor="wi-payment-ref">Reference ID</Label>
-                        <Input
-                          id="wi-payment-ref"
-                          value={form.paymentReference}
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              paymentReference: e.target.value,
-                            })
-                          }
-                          placeholder="From the receipt"
-                          className="h-9"
-                        />
-                      </div>
-                    </>
-                  )}
+                        <div className="space-y-1.5">
+                          <Label htmlFor="wi-payment-ref">Reference ID</Label>
+                          <Input
+                            id="wi-payment-ref"
+                            value={form.paymentReference}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                paymentReference: e.target.value,
+                              })
+                            }
+                            placeholder="From the receipt"
+                            className="h-9"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </fieldset>
 
                   {/* The raw rows behind the summary, folded away: the card below
                   already answers the question, these are for checking it.
