@@ -1,13 +1,27 @@
 "use client"
 
 import { useTheme } from "next-themes"
-import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { Toaster as Sonner, toast, type ToasterProps } from "sonner"
 import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme()
 
   return (
+    // Tap a toast to close it (2026-10-05). On a phone, a tap fires sonner's
+    // mouseenter (which pauses the auto-close timer) but never mouseleave, so
+    // a touched toast stayed on screen for good — and sonner has no
+    // tap-to-close of its own. Touch only, so desktop hover/click is
+    // unchanged, and never from a button inside the toast (its own action).
+    <div
+      className="contents"
+      onPointerUp={(e) => {
+        if (e.pointerType !== "touch") return
+        const target = e.target as HTMLElement
+        if (!target.closest("[data-sonner-toast]") || target.closest("button")) return
+        toast.dismiss()
+      }}
+    >
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
@@ -43,6 +57,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }}
       {...props}
     />
+    </div>
   )
 }
 

@@ -6,9 +6,8 @@ import { formatCurrency } from "@/lib/format";
 import { formatBookingWhen } from "./booking-card";
 import type { CustomerBooking } from "../_lib/types";
 import {
+  CANCEL_NOTE_MAX_LENGTH,
   CANCEL_REASONS,
-  OTHER_REASON_MAX_LENGTH,
-  cancelReasonText,
   type CancelReason,
 } from "@/lib/cancel-reasons";
 
@@ -34,15 +33,19 @@ export function CancelBookingSheet({
   booking: CustomerBooking | null;
   cancelling: boolean;
   onClose: () => void;
-  /** `reason` is the picked choice, or "Other: <their words>". */
-  onConfirm: (booking: CustomerBooking, reason: string) => void;
+  /** The picked choice and the note — both required — saved as
+   *  cancel_reason / cancel_note. */
+  onConfirm: (
+    booking: CustomerBooking,
+    cancel: { reason: CancelReason; note: string },
+  ) => void;
 }) {
   const open = !!booking;
   const [step, setStep] = useState<Step>(1);
   const [reason, setReason] = useState<CancelReason | null>(null);
-  // What the customer typed under "Other" — kept if they pick another reason
-  // and come back, so switching doesn't wipe it.
-  const [otherText, setOtherText] = useState("");
+  // The note box under the reasons — always shown (2026-10-05), and kept
+  // when the customer switches reason.
+  const [note, setNote] = useState("");
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
@@ -54,7 +57,7 @@ export function CancelBookingSheet({
     setShownId(bookingId);
     setStep(1);
     setReason(null);
-    setOtherText("");
+    setNote("");
   }
 
   // Focus onto the sheet when it opens, back to the card's Cancel button once
@@ -82,10 +85,8 @@ export function CancelBookingSheet({
   if (!booking) return null;
 
   const refund = formatCurrency(booking.total);
-  const otherTrimmed = otherText.trim();
-  /** "Other" needs their own words too (2026-10-02). */
-  const reasonReady = reason === "Other" ? otherTrimmed.length > 0 : !!reason;
-  const finalReason = reason ? cancelReasonText(reason, otherText) : "";
+  /** A reason and a note, both required (2026-10-05). */
+  const reasonReady = !!reason && note.trim().length > 0;
   const heading =
     step === 1 ? (
       <>
@@ -113,7 +114,7 @@ export function CancelBookingSheet({
   const continueButton = (
     <button
       onClick={() => setStep((s) => (s + 1) as Step)}
-      // Step 2 needs a reason picked before moving on (2026-10-02).
+      // Step 2 needs a reason and a note before moving on (2026-10-05).
       disabled={step === 2 && !reasonReady}
       className="min-h-11 flex-1 rounded-full bg-[#16151F] text-[12.5px] font-bold text-white disabled:opacity-40"
     >
@@ -220,7 +221,7 @@ export function CancelBookingSheet({
           ) : step === 2 ? (
             <>
               <p className="text-[12.5px] text-[#6B685F]">
-                Pick one to continue.
+                Pick one and tell us why to continue.
               </p>
               <div
                 role="radiogroup"
@@ -256,30 +257,29 @@ export function CancelBookingSheet({
                   );
                 })}
               </div>
-              {reason === "Other" ? (
-                <div className="mt-3">
-                  <label
-                    htmlFor="cancel-other-reason"
-                    className="text-[12px] font-bold text-[#16151F]"
-                  >
-                    Tell us why
-                  </label>
-                  {/* 16px text: smaller makes iOS zoom the page on focus. */}
-                  <textarea
-                    id="cancel-other-reason"
-                    value={otherText}
-                    onChange={(e) => setOtherText(e.target.value)}
-                    maxLength={OTHER_REASON_MAX_LENGTH}
-                    rows={3}
-                    autoFocus
-                    placeholder="Type your reason"
-                    className="mt-1.5 w-full resize-none rounded-2xl border border-[#E1DDD3] bg-white px-3.5 py-2.5 text-[16px] text-[#16151F] placeholder:text-[#8A8598] focus:border-brand-blue focus:outline-none"
-                  />
-                  <p className="mt-1 text-right text-[11px] text-[#8A8598] tabular-nums">
-                    {otherText.length}/{OTHER_REASON_MAX_LENGTH}
-                  </p>
-                </div>
-              ) : null}
+              {/* Always open and always required (2026-10-05). */}
+              <div className="mt-3">
+                <label
+                  htmlFor="cancel-note"
+                  className="text-[12px] font-bold text-[#16151F]"
+                >
+                  Tell us why{" "}
+                  <span className="font-normal text-[#8A8598]">(required)</span>
+                </label>
+                {/* 16px text: smaller makes iOS zoom the page on focus. */}
+                <textarea
+                  id="cancel-note"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  maxLength={CANCEL_NOTE_MAX_LENGTH}
+                  rows={3}
+                  placeholder="Type your reason"
+                  className="mt-1.5 w-full resize-none rounded-2xl border border-[#E1DDD3] bg-white px-3.5 py-2.5 text-[16px] text-[#16151F] placeholder:text-[#8A8598] focus:border-brand-blue focus:outline-none"
+                />
+                <p className="mt-1 text-right text-[11px] text-[#8A8598] tabular-nums">
+                  {note.length}/{CANCEL_NOTE_MAX_LENGTH}
+                </p>
+              </div>
               <div className="mt-5 flex gap-2">
                 {keepButton}
                 {continueButton}
@@ -287,16 +287,17 @@ export function CancelBookingSheet({
             </>
           ) : (
             <>
-              <ul className="space-y-2 rounded-2xl border border-[#E1DDD3] bg-[#FAF9F6] p-3.5 text-[13px] text-[#16151F]">
-                <li>{refund} goes back to your credit</li>
-                <li className="font-bold text-danger-text">
-                  This can&rsquo;t be undone.
-                </li>
-              </ul>
+              {/* One line (2026-10-05) — the "Are you sure?" heading and the
+               *  red Cancel booking button already carry the warning. */}
+              <p className="rounded-2xl border border-[#E1DDD3] bg-[#FAF9F6] p-3.5 text-[13px] text-[#16151F]">
+                Refund <span className="font-bold">{refund}</span> as credit.
+              </p>
               <div className="mt-5 flex gap-2">
                 {keepButton}
                 <button
-                  onClick={() => onConfirm(booking, finalReason)}
+                  onClick={() =>
+                    reason ? onConfirm(booking, { reason, note }) : undefined
+                  }
                   disabled={cancelling}
                   className="min-h-11 flex-1 rounded-full bg-danger-text text-[12.5px] font-bold text-white disabled:opacity-50"
                 >

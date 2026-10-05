@@ -527,9 +527,10 @@ model Booking {
   status           String         @db.VarChar(255)
   holdExpiresAt    DateTime?      @map("hold_expires_at") // 15-minute payment hold (T8)
   internalNote     String?        @map("internal_note") // staff-only, never shown to the customer
-  // From the customer, not staff (2026-10-02) — for now the reason picked in
-  // the Mini App's cancel sheet (lib/cancel-reasons.ts).
-  externalNote     String?        @map("external_note")
+  // Why the customer cancelled in the Mini App (2026-10-05): the option they
+  // picked (lib/cancel-reasons.ts) and what they typed, if anything.
+  cancelReason     String?        @map("cancel_reason") @db.VarChar(255)
+  cancelNote       String?        @map("cancel_note")
   createdBy        BigInt?        @map("created_by")
   updatedBy        BigInt?        @map("updated_by")
   createdAt        DateTime?      @default(now()) @map("created_at")

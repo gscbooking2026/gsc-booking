@@ -8,12 +8,16 @@ import { ScreenHeader } from "../_components/screen-header";
 import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
 import { CancelBookingSheet } from "../_components/cancel-booking-sheet";
-import { LoadingSpinner } from "../_components/loading-spinner";
+import {
+  BalanceCardSkeleton,
+  BookingListSkeleton,
+} from "../_components/skeletons";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { canPreviewBooking } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking, CustomerProfile } from "../_lib/types";
+import type { CancelReason } from "@/lib/cancel-reasons";
 
 type Filter = "upcoming" | "past";
 
@@ -44,13 +48,16 @@ export function BookingsClient() {
   });
   const bookings = data?.bookings ?? [];
 
-  async function cancelBooking(booking: CustomerBooking, reason: string) {
+  async function cancelBooking(
+    booking: CustomerBooking,
+    cancel: { reason: CancelReason; note: string },
+  ) {
     setCancelling(true);
     try {
-      // The reason is saved to the booking's external_note (2026-10-02).
+      // Saved to the booking's cancel_reason and cancel_note (2026-10-05).
       const { refund } = await customerPost<CancelResponse>(
         `/api/customer/bookings/${booking.id}/cancel`,
-        { reason },
+        cancel,
       );
       haptic("medium");
       // Both refetched together: the balance card sits at the top of this same
@@ -88,16 +95,15 @@ export function BookingsClient() {
     filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
   );
 
-  // Waiting for both together avoids "Nothing here yet" flashing before the
-  // real list has actually arrived — `bookings` alone can't tell "empty" from
-  // "still loading" apart.
-  if (!me || !data) return <LoadingSpinner />;
-
   return (
     <div>
       <ScreenHeader title="MY" accent="BOOKINGS" />
 
-      <BalanceCard balance={me.customer.creditBalance} />
+      {me ? (
+        <BalanceCard balance={me.customer.creditBalance} />
+      ) : (
+        <BalanceCardSkeleton />
+      )}
 
       <div className="mt-4 flex gap-2 px-5">
         {(["upcoming", "past"] as Filter[]).map((id) => (
@@ -116,7 +122,12 @@ export function BookingsClient() {
       </div>
 
       <div className="mt-4 space-y-3 px-5 pb-4">
-        {visible.length === 0 ? (
+        {/* Checked on `data`, not `bookings` — the empty-array fallback
+          can't tell "empty" from "still loading", and "Nothing here yet"
+          would flash before the real list arrives. */}
+        {!data ? (
+          <BookingListSkeleton />
+        ) : visible.length === 0 ? (
           <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
             Nothing here yet.
           </p>
