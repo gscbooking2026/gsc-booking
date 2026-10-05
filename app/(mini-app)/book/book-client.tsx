@@ -1490,6 +1490,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               Pick a date
             </p>
+            {/* Each card on its own layer (2026-10-05): iOS WebKit left the old
+              blue paint on part of a card after the selection moved off it. */}
             <div className="flex gap-2 overflow-x-auto pb-1">
               {days.map((day) => {
                 const parsed = new Date(`${day}T00:00:00`);
@@ -1498,7 +1500,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   <button
                     key={day}
                     onClick={() => pickDate(day)}
-                    className={`w-14 shrink-0 rounded-2xl border py-2 text-center ${
+                    className={`w-14 shrink-0 transform-gpu rounded-2xl border py-2 text-center ${
                       isActive
                         ? "border-brand-blue bg-brand-blue text-white"
                         : "card-shadow border-[#E1DDD3] bg-white"
