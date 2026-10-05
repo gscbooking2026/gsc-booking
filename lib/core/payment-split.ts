@@ -36,3 +36,27 @@ export function creditAllOrNothing(
   if (owed > 0 && available >= owed) return { creditApplied: owed, bankDue: 0 };
   return { creditApplied: 0, bankDue: owed };
 }
+
+/** How the customer chose to pay on the Mini App's payment step. */
+export type PayWith = "credits" | "khqr";
+
+/**
+ * `creditAllOrNothing`, with the customer's own pick on top (2026-10-05):
+ *
+ * - `"khqr"` — credit is never touched, even a balance that would cover it;
+ *   the bank takes the whole amount.
+ * - `"credits"` — credit must cover the whole amount. A short balance gives
+ *   `null`, never a split: the caller refuses (the server) or never sends it
+ *   (the Mini App blocks the pick with a toast).
+ * - absent — the automatic rule, for callers that don't ask.
+ */
+export function splitForPayWith(
+  total: number,
+  creditBalance: number,
+  payWith: PayWith | undefined,
+): { creditApplied: number; bankDue: number } | null {
+  if (payWith === "khqr") return creditAllOrNothing(total, 0);
+  const split = creditAllOrNothing(total, creditBalance);
+  if (payWith === "credits" && split.bankDue > 0) return null;
+  return split;
+}

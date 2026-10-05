@@ -22,7 +22,7 @@ import {
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
-import { creditAllOrNothing } from "./payment-split";
+import { creditAllOrNothing, splitForPayWith, type PayWith } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 
 export const BOOKING_STATUSES = [
@@ -339,6 +339,24 @@ function counterCreditSpend(
   return result;
 }
 
+/** `splitForPayWith`, refusing "credits" on a short balance with a 422 —
+ *  the balance is re-read inside the transaction, so it can have dropped
+ *  since the payment step showed the customer it was enough. */
+function miniAppSplit(
+  total: number,
+  balance: number,
+  payWith: PayWith | undefined,
+): { creditApplied: number; bankDue: number } {
+  const split = splitForPayWith(total, balance, payWith);
+  if (!split) {
+    throw new BookingError(
+      `Not enough credits — your balance (${formatUsd(balance)}) doesn't cover ${formatUsd(total)}. Pay with KHQR instead.`,
+      422,
+    );
+  }
+  return split;
+}
+
 function formatUsd(amount: number): string {
   return `$${(Number.isFinite(amount) ? Math.max(0, amount) : 0).toFixed(2)}`;
 }
@@ -366,6 +384,9 @@ export async function createWalkInBooking(
      *  the bank covers any of it, `credits` when the balance covers it all —
      *  so the admin drawer shows how it was paid rather than nothing. */
     recordMethodFromWaterfall?: boolean;
+    /** Mini App: the customer's pick on the payment step — see
+     *  `splitForPayWith`. Only read alongside `holdForPayment`. */
+    payWith?: PayWith;
   },
 ) {
   const court = await prisma.court.findUnique({
@@ -440,8 +461,9 @@ export async function createWalkInBooking(
           : options?.holdForPayment
             ? // Mini App: credit pays the whole total or none of it — a short
               // balance is left alone and ABA takes everything (client rule,
-              // 2026-10-02), so this path never writes a split.
-              creditAllOrNothing(total, Number(customer.creditBalance))
+              // 2026-10-02), so this path never writes a split. The customer's
+              // own pick (2026-10-05) can turn credit off, never on short.
+              miniAppSplit(total, Number(customer.creditBalance), options.payWith)
             : // No hold means no bank half at all, so `bankDue` is 0 either way —
               // but the credit half is the whole total ONLY when this booking
               // actually debits credit. A staff walk-in is settled in person at
@@ -712,7 +734,7 @@ export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 export function createCustomerBooking(
   input: CustomerBookingInput,
   customerId: bigint,
-  options?: { paymentMethod?: "credits" | "aba" },
+  options?: { paymentMethod?: "credits" | "aba"; payWith?: PayWith },
 ) {
   // Default (absent, or explicitly "credits") is today's exact behaviour:
   // debit credit and confirm in one transaction. "aba" instead holds the
@@ -732,7 +754,11 @@ export function createCustomerBooking(
     },
     null,
     holdForPayment
-      ? { holdForPayment: true, recordMethodFromWaterfall: true }
+      ? {
+          holdForPayment: true,
+          recordMethodFromWaterfall: true,
+          payWith: options?.payWith,
+        }
       : { debitCreditFromCustomer: true, recordMethodFromWaterfall: true },
   );
 }
@@ -1572,9 +1598,9 @@ export async function cancelBooking(
      *  self-service cancel can't cancel a phone booking staff made for the
      *  customer. A Mini App booking waiting for ABA never matches. */
     allowStaffPending?: boolean;
-    /** The customer's cancel reason (Mini App, 2026-10-02), saved to
-     *  `external_note`. Left untouched when not given. */
-    externalNote?: string;
+    /** Why the customer cancelled (Mini App): the picked option and their
+     *  note — `cancel_reason` / `cancel_note`. Left untouched when not given. */
+    cancel?: { reason: string; note: string | null };
   },
 ) {
   return prisma.$transaction(async (tx) => {
@@ -1588,8 +1614,11 @@ export async function cancelBooking(
       data: {
         status: "cancelled",
         updatedBy: updatedById,
-        ...(options?.externalNote !== undefined
-          ? { externalNote: options.externalNote }
+        ...(options?.cancel
+          ? {
+              cancelReason: options.cancel.reason,
+              cancelNote: options.cancel.note,
+            }
           : {}),
       },
     });
@@ -1710,7 +1739,7 @@ export async function cancelCustomerBooking(
   id: bigint,
   customerId: bigint,
   /** Why they cancelled — see lib/cancel-reasons.ts. */
-  reason: string,
+  cancel: { reason: string; note: string | null },
 ) {
   const booking = await prisma.booking.findFirst({
     where: { id, customerId },
@@ -1734,7 +1763,7 @@ export async function cancelCustomerBooking(
 
   return cancelBooking(id, null, {
     refundCreditToCustomer: true,
-    externalNote: reason,
+    cancel,
   });
 }
 

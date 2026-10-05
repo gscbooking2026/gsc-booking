@@ -353,6 +353,41 @@ describe("POST /api/customer/bookings — the credits waterfall", () => {
   });
 });
 
+describe("POST /api/customer/bookings — payWith", () => {
+  const confirmed = {
+    id: BigInt(101), no: "GSC-0001", status: "paid",
+    subTotal: 20, discountTotal: 0, total: 20,
+    creditApplied: 20, bankDue: 0,
+  };
+
+  it.each(["credits", "khqr"] as const)("passes the customer's pick (%s) through to the waterfall", async (payWith) => {
+    createCustomerBookingMock.mockResolvedValue(confirmed);
+
+    await post(bookingBody({ payWith }));
+
+    expect(createCustomerBookingMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(42),
+      { paymentMethod: "aba", payWith },
+    );
+  });
+
+  it("leaves it out when the client sends none, keeping the automatic rule", async () => {
+    createCustomerBookingMock.mockResolvedValue(confirmed);
+
+    await post(bookingBody());
+
+    expect(createCustomerBookingMock.mock.calls[0][2]).toStrictEqual({ paymentMethod: "aba" });
+  });
+
+  it("rejects an unknown pick with a 400", async () => {
+    const res = await post(bookingBody({ payWith: "cash" }));
+
+    expect(res.status).toBe(400);
+    expect(createCustomerBookingMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("POST /api/customer/bookings — error mapping", () => {
   it("maps a BookingError (e.g. a taken slot) to its own status and message", async () => {
     createCustomerBookingMock.mockRejectedValue(new BookingError("That slot was just taken — pick another.", 409));

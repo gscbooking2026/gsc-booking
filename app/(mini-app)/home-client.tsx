@@ -6,7 +6,11 @@ import useSWR from "swr";
 import { ChevronRight } from "lucide-react";
 import { HomeHeader } from "./_components/home-header";
 import { BookingCard } from "./_components/booking-card";
-import { LoadingSpinner } from "./_components/loading-spinner";
+import {
+  BranchCardsSkeleton,
+  HomeSkeleton,
+  UpcomingCardSkeleton,
+} from "./_components/skeletons";
 import { haptic } from "./_lib/telegram";
 import { useTelegram } from "./_components/telegram-provider";
 import { customerFetcher } from "./_lib/api";
@@ -58,7 +62,7 @@ export function HomeClient() {
 
   // Home's header needs the branch + a resolved name before it can render
   // anything meaningful — bookings can trail in after.
-  if (!venue || !name) return <LoadingSpinner />;
+  if (!venue || !name) return <HomeSkeleton />;
 
   return (
     <div>
@@ -75,44 +79,48 @@ export function HomeClient() {
         </section>
       </div>
 
-      {branches && branches.branches.length > 0 ? (
+      {!branches || branches.branches.length > 0 ? (
         <section className="mt-6 px-5">
           <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
             Choose a branch to book
           </h2>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            {branches.branches.map((branch, index) => (
-              <Link
-                key={branch.id}
-                href={`/book?branchId=${branch.id}`}
-                onClick={() => haptic()}
-                aria-label={`Book a court at ${branch.name}`}
-                className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
-              >
-                <Image
-                  src={BRANCH_PHOTOS[index % BRANCH_PHOTOS.length]}
-                  alt=""
-                  fill
-                  sizes="200px"
-                  className="object-cover"
-                />
-                <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
-                <span className="absolute right-2 top-2 flex h-6 items-center gap-0.5 rounded-full bg-white pl-2.5 pr-1.5 text-[11px] font-bold uppercase text-brand-blue">
-                  Book
-                  <ChevronRight className="h-3 w-3" />
-                </span>
-                <div className="absolute inset-x-0 bottom-0 p-3">
-                  <p className="text-[11px] text-white/80">
-                    {branch.courtCount}{" "}
-                    {branch.courtCount === 1 ? "court" : "courts"}
-                  </p>
-                  <p className="text-[14px] font-bold leading-tight text-white">
-                    {branch.name}
-                  </p>
-                </div>
-              </Link>
-            ))}
-          </div>
+          {!branches ? (
+            <BranchCardsSkeleton />
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {branches.branches.map((branch, index) => (
+                <Link
+                  key={branch.id}
+                  href={`/book?branchId=${branch.id}`}
+                  onClick={() => haptic()}
+                  aria-label={`Book a court at ${branch.name}`}
+                  className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
+                >
+                  <Image
+                    src={BRANCH_PHOTOS[index % BRANCH_PHOTOS.length]}
+                    alt=""
+                    fill
+                    sizes="200px"
+                    className="object-cover"
+                  />
+                  <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
+                  <span className="absolute right-2 top-2 flex h-6 items-center gap-0.5 rounded-full bg-white pl-2.5 pr-1.5 text-[11px] font-bold uppercase text-brand-blue">
+                    Book
+                    <ChevronRight className="h-3 w-3" />
+                  </span>
+                  <div className="absolute inset-x-0 bottom-0 p-3">
+                    <p className="text-[11px] text-white/80">
+                      {branch.courtCount}{" "}
+                      {branch.courtCount === 1 ? "court" : "courts"}
+                    </p>
+                    <p className="text-[14px] font-bold leading-tight text-white">
+                      {branch.name}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </section>
       ) : null}
 
@@ -129,7 +137,10 @@ export function HomeClient() {
           </Link>
         </div>
         <div className="mt-3">
-          {nextBooking ? (
+          {/* Until bookings arrive, "no upcoming sessions" would be a guess. */}
+          {!bookings ? (
+            <UpcomingCardSkeleton />
+          ) : nextBooking ? (
             <BookingCard booking={nextBooking} compact />
           ) : (
             <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">

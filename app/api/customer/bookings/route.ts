@@ -29,6 +29,9 @@ import { dateToHHMM } from "@/lib/time";
 // time and used only when there is a remainder to charge.
 const createBookingSchema = customerBookingInputSchema.extend({
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
+  // The customer's pick on the payment step (2026-10-05). Optional so an
+  // older client keeps the automatic credit-or-KHQR rule.
+  payWith: z.enum(["credits", "khqr"]).optional(),
 });
 
 /** Payment method codes that paid for a booking — the active allocations
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { paymentOption, ...bookingInput } = parsed.data;
+  const { paymentOption, payWith, ...bookingInput } = parsed.data;
 
   // Opportunistic: frees up any court a lapsed hold is still sitting on
   // before this booking tries to claim a slot. A failure here must never
@@ -171,6 +174,7 @@ export async function POST(req: NextRequest) {
       BigInt(session.customerId),
       {
         paymentMethod: "aba",
+        ...(payWith ? { payWith } : {}),
       },
     );
 
