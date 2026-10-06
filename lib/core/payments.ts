@@ -1103,29 +1103,89 @@ export async function expireStaleBookingHolds() {
   });
 
   for (const { id } of candidates) {
-    await prisma.$transaction(async (tx) => {
-      const claimed = await tx.booking.updateMany({
-        where: { id, status: "pending" },
-        data: { status: "expired" },
-      });
-      if (claimed.count === 0) return; // settlement won the race
-      await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
-
-      // I1: hand the coupon use back, exactly as cancelBooking does for an
-      // explicit cancellation (lib/core/bookings.ts) — otherwise a
-      // usePerUser: 1 code applied to a booking that never got paid is
-      // consumed forever, refused on every future attempt, for a booking the
-      // customer never actually completed. Only active redemptions count
-      // toward maxUse/usePerUser, so deactivating this one lets the code be
-      // used again. Scoped to this booking and done in the same transaction
-      // as the claim and slot deletion — the claim above is what decides
-      // whether this sweep or settlePayment won the race, and only the
-      // winner may touch anything else about the booking, coupon use
-      // included.
-      await tx.couponRedemption.updateMany({
-        where: { bookingId: id },
-        data: { isActive: false },
-      });
-    });
+    await prisma.$transaction((tx) => expireBookingHoldTx(tx, id));
   }
+}
+
+/**
+ * Releases one pending booking's hold: `expired`, its court hours freed, its
+ * coupon use handed back. Returns false when the booking was no longer
+ * pending (settlement won the race) and nothing was touched. Shared by the
+ * sweep above and a customer leaving the checkout (`abandonBookingPayment`).
+ */
+async function expireBookingHoldTx(
+  tx: Prisma.TransactionClient,
+  id: bigint,
+): Promise<boolean> {
+  const claimed = await tx.booking.updateMany({
+    where: { id, status: "pending" },
+    data: { status: "expired" },
+  });
+  if (claimed.count === 0) return false; // settlement won the race
+  await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+
+  // I1: hand the coupon use back, exactly as cancelBooking does for an
+  // explicit cancellation (lib/core/bookings.ts) — otherwise a
+  // usePerUser: 1 code applied to a booking that never got paid is
+  // consumed forever, refused on every future attempt, for a booking the
+  // customer never actually completed. Only active redemptions count
+  // toward maxUse/usePerUser, so deactivating this one lets the code be
+  // used again. Scoped to this booking and done in the same transaction
+  // as the claim and slot deletion — the claim above is what decides
+  // whether this sweep or settlePayment won the race, and only the
+  // winner may touch anything else about the booking, coupon use
+  // included.
+  await tx.couponRedemption.updateMany({
+    where: { bookingId: id },
+    data: { isActive: false },
+  });
+  return true;
+}
+
+/**
+ * The customer left the "Confirming your payment" screen with its back
+ * button (2026-10-06): they're not paying this checkout, so the court is
+ * released now instead of at `holdExpiresAt`, and they can book again.
+ *
+ * ABA is asked once first — a customer can pay and close before the
+ * push-back lands, and that is a booking, not an abandon. If ABA can't be
+ * reached the hold is released anyway: the payment row is marked `expired`,
+ * which stays claimable (`claimableStatesFor`), so money that does arrive
+ * later is credited to them — the same path as a hold that lapsed.
+ * `expired` also keeps it out of the "Payment in progress" resume offer.
+ */
+export async function abandonBookingPayment(tranId: string, customerId: bigint) {
+  const payment = await prisma.payment.findUnique({ where: { tranId } });
+  if (!payment || payment.customerId !== customerId || payment.purpose !== "booking") {
+    throw new PaymentError("Payment not found.", 404);
+  }
+
+  if (claimableStatesFor(payment.purpose).includes(payment.status)) {
+    try {
+      const settled = await settlePayment(tranId);
+      if (settled.settled) {
+        return {
+          outcome: "paid" as const,
+          settledAs: settled.settledAs,
+          creditedReason: settled.creditedReason,
+        };
+      }
+    } catch (e) {
+      console.error("[payway] abandon check failed — releasing anyway", {
+        tranId,
+        error: e instanceof Error ? e.message : e,
+      });
+    }
+  }
+
+  const released = await prisma.$transaction(async (tx) => {
+    await tx.payment.updateMany({
+      where: { id: payment.id, status: "pending" },
+      data: { status: "expired" },
+    });
+    return payment.bookingId != null
+      ? expireBookingHoldTx(tx, payment.bookingId)
+      : false;
+  });
+  return { outcome: released ? ("released" as const) : ("unchanged" as const) };
 }
