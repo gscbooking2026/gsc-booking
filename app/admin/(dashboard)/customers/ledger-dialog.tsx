@@ -26,7 +26,11 @@ import { formatCurrency, formatSignedCurrency } from "@/lib/format";
 import { useConfirmClose } from "../_components/confirm-close";
 import { InternalNoteField } from "../_components/internal-note-field";
 import { TextSkeleton } from "../_components/table-skeleton";
-import { PAGE_SIZES, TablePagination, useTablePagination } from "../_components/table-pagination";
+import {
+  PAGE_SIZES,
+  TablePagination,
+  useTablePagination,
+} from "../_components/table-pagination";
 
 type LedgerEntry = {
   id: string;
@@ -40,7 +44,12 @@ type LedgerEntry = {
 };
 
 type Ledger = {
-  customer: { id: string; name: string; creditBalance: string; _count: { bookings: number } };
+  customer: {
+    id: string;
+    name: string;
+    creditBalance: string;
+    _count: { bookings: number };
+  };
   entries: LedgerEntry[];
 };
 
@@ -60,10 +69,9 @@ export function LedgerDialog({
     fetcher,
     { onError: () => toast.error("Failed to load ledger.") },
   );
-  const { data: typeData, isLoading: typesLoading } = useSWR<{ creditAdjustmentTypes: AdjustmentType[] }>(
-    "/api/admin/credit-adjustment-types",
-    fetcher,
-  );
+  const { data: typeData, isLoading: typesLoading } = useSWR<{
+    creditAdjustmentTypes: AdjustmentType[];
+  }>("/api/admin/credit-adjustment-types", fetcher);
   const adjustmentTypes = typeData?.creditAdjustmentTypes ?? [];
 
   const [adjustmentTypeId, setAdjustmentTypeId] = useState("");
@@ -77,8 +85,11 @@ export function LedgerDialog({
   const pagination = useTablePagination(entries, PAGE_SIZES[0]);
 
   // Signed input: "+10" adds credits, "-10" deducts. A bare number adds.
-  const signedAmount = /^[+-]?\d*\.?\d+$/.test(amount.trim()) ? Number(amount) : NaN;
-  const canApply = !!adjustmentTypeId && Number.isFinite(signedAmount) && signedAmount !== 0;
+  const signedAmount = /^[+-]?\d*\.?\d+$/.test(amount.trim())
+    ? Number(amount)
+    : NaN;
+  const canApply =
+    !!adjustmentTypeId && Number.isFinite(signedAmount) && signedAmount !== 0;
 
   async function handleApply() {
     if (!customerId || !canApply) return;
@@ -86,7 +97,11 @@ export function LedgerDialog({
     const res = await fetch(`/api/admin/customers/${customerId}/adjust`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ adjustmentTypeId, amount: signedAmount, internalNote: internalNote.trim() || null }),
+      body: JSON.stringify({
+        adjustmentTypeId,
+        amount: signedAmount,
+        internalNote: internalNote.trim() || null,
+      }),
     });
     setSaving(false);
 
@@ -123,9 +138,18 @@ export function LedgerDialog({
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl border border-[#E4E1DA] bg-[#F5F6F8] p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">Current Balance</div>
-            <div className="mt-1 text-[28px]" style={{ fontFamily: "var(--font-display)" }}>
-              {data ? formatCurrency(data.customer.creditBalance) : <Skeleton className="h-7 w-24" />}
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">
+              Current Balance
+            </div>
+            <div
+              className="mt-1 text-[28px]"
+              style={{ fontFamily: "var(--font-display)" }}
+            >
+              {data ? (
+                formatCurrency(data.customer.creditBalance)
+              ) : (
+                <Skeleton className="h-7 w-24" />
+              )}
             </div>
           </div>
 
@@ -147,10 +171,14 @@ export function LedgerDialog({
             <Select
               value={adjustmentTypeId}
               onValueChange={(v) => v && setAdjustmentTypeId(v)}
-              items={Object.fromEntries(map(adjustmentTypes, (t) => [t.id, t.name]))}
+              items={Object.fromEntries(
+                map(adjustmentTypes, (t) => [t.id, t.name]),
+              )}
             >
               <SelectTrigger className="w-full" disabled={typesLoading}>
-                <SelectValue placeholder={typesLoading ? "Loading reasons…" : "Reason"} />
+                <SelectValue
+                  placeholder={typesLoading ? "Loading reasons…" : "Reason"}
+                />
               </SelectTrigger>
               <SelectContent>
                 {map(adjustmentTypes, (t) => (
@@ -160,7 +188,11 @@ export function LedgerDialog({
                 ))}
               </SelectContent>
             </Select>
-            <InternalNoteField id="credit-adjust-internal-note" value={internalNote} onChange={setInternalNote} />
+            <InternalNoteField
+              id="credit-adjust-internal-note"
+              value={internalNote}
+              onChange={setInternalNote}
+            />
             <Button
               onClick={handleApply}
               disabled={saving || isLoading || !canApply}
@@ -174,7 +206,9 @@ export function LedgerDialog({
 
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">History</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">
+              History
+            </span>
             <span className="h-px flex-1 bg-[#E4E1DA]" />
           </div>
           <div className="max-h-[40vh] space-y-1.5 overflow-y-auto">
@@ -196,32 +230,45 @@ export function LedgerDialog({
                 ))
               : null}
             {map(pagination.rows, (e) => (
-              <div key={e.id} className="flex items-start justify-between gap-3 rounded-lg border border-[#E4E1DA] px-3 py-2">
+              <div
+                key={e.id}
+                className="flex items-start justify-between gap-3 rounded-lg border border-[#E4E1DA] px-3 py-2"
+              >
                 <div>
                   <div className="text-[13px] font-semibold">{e.action}</div>
                   <div className="text-[11px] text-[#8A8598]">
                     {e.bookingNo ? (
                       <>
-                        <span className="font-semibold text-brand-blue underline underline-offset-2">{e.bookingNo}</span>
+                        <span className="font-semibold text-brand-blue">
+                          {e.bookingNo}
+                        </span>
                         {" · "}
                       </>
                     ) : null}
                     {new Date(e.createdAt).toLocaleString()}
                   </div>
                   {e.internalNote ? (
-                    <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-[#6B6678]">{e.internalNote}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-[11.5px] text-[#6B6678]">
+                      {e.internalNote}
+                    </p>
                   ) : null}
                 </div>
                 <div className="text-right">
-                  <div className={`text-[13px] font-bold ${Number(e.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}`}>
+                  <div
+                    className={`text-[13px] font-bold ${Number(e.amount) < 0 ? "text-[#C0392B]" : "text-[#2E6B4F]"}`}
+                  >
                     {formatSignedCurrency(e.amount)}
                   </div>
-                  <div className="text-[11px] text-[#8A8598]">Balance: {formatCurrency(e.balanceAfter)}</div>
+                  <div className="text-[11px] text-[#8A8598]">
+                    Balance: {formatCurrency(e.balanceAfter)}
+                  </div>
                 </div>
               </div>
             ))}
             {data && data.entries.length === 0 ? (
-              <p className="py-6 text-center text-[12px] text-[#8A8598]">No ledger activity yet.</p>
+              <p className="py-6 text-center text-[12px] text-[#8A8598]">
+                No ledger activity yet.
+              </p>
             ) : null}
           </div>
           <TablePagination pagination={pagination} label="entries" />

@@ -686,7 +686,7 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
       expect.anything(),
       BigInt(7),
       20,
-      expect.objectContaining({ action: "Cancel booking refund", bookingId: BigInt(101) }),
+      expect.objectContaining({ action: "Cancel booking refund by Customer (Mini App)", bookingId: BigInt(101) }),
     );
     expect(result.refunded).toBe(20);
   });
@@ -711,7 +711,7 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
       expect.anything(),
       BigInt(7),
       20,
-      expect.objectContaining({ action: "Cancel booking refund", bookingId: BigInt(101) }),
+      expect.objectContaining({ action: "Cancel booking refund by Customer (Mini App)", bookingId: BigInt(101) }),
     );
     expect(result.refunded).toBe(20);
   });
@@ -2038,5 +2038,113 @@ describe("admin Cancel and refund", () => {
     const preview = await getCancelRefundPreview(BigInt(101));
     expect(preview.blockedReason).toBe("walk_in");
     expect(txPayment.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-10-06: cash / KHQR taken at the desk refunds as credit too.
+describe("cancel refund — staff counter payments", () => {
+  beforeEach(resetMocks);
+
+  const counterBooking = (over: Record<string, unknown> = {}) => ({
+    id: BigInt(101), total: 12, source: "walk_in",
+    paymentMethod: { code: "khqr" },
+    customer: { name: "Chan Sopheak", uuid: "c-9", creditBalance: 13 },
+    ...over,
+  });
+
+  it("refunds a single-method KHQR counter booking in full", async () => {
+    txBooking.findUnique.mockResolvedValue(counterBooking());
+    txCreditHistoryLog.findMany.mockResolvedValue([]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+
+    const preview = await getCancelRefundPreview(BigInt(101));
+    expect(preview).toMatchObject({ refundAmount: 12, creditAfter: 25, blockedReason: null });
+  });
+
+  it("counts only the counter part of a split, plus the credit", async () => {
+    txBooking.findUnique.mockResolvedValue(counterBooking({ total: 20, paymentMethod: { code: "credits" } }));
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -8 }]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+    txBookingPaymentAllocation.findMany.mockResolvedValue([
+      { amount: 8, paymentMethod: { code: "credits" } },
+      { amount: 12, paymentMethod: { code: "cash" } },
+    ]);
+
+    expect((await getCancelRefundPreview(BigInt(101))).refundAmount).toBe(20);
+  });
+
+  it("doesn't read a Mini App booking's khqr method as counter money", async () => {
+    txBooking.findUnique.mockResolvedValue(counterBooking({ source: "mini_app" }));
+    txCreditHistoryLog.findMany.mockResolvedValue([]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+
+    const preview = await getCancelRefundPreview(BigInt(101));
+    expect(preview.blockedReason).toBe("nothing_paid");
+  });
+
+  it("refunds nothing on a Pay later booking (no method yet)", async () => {
+    txBooking.findUnique.mockResolvedValue(counterBooking({ paymentMethod: null }));
+    txCreditHistoryLog.findMany.mockResolvedValue([]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+
+    expect((await getCancelRefundPreview(BigInt(101))).refundAmount).toBe(0);
+  });
+});
+
+describe("cancel refund — ledger names the staff member", () => {
+  beforeEach(resetMocks);
+
+  it("writes 'Cancel booking refund by <staff>' for an admin cancel", async () => {
+    const txUser = { findUnique: vi.fn().mockResolvedValue({ name: "Admin" }) };
+    transactionMock.mockImplementationOnce(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        customer: txCustomer, booking: txBooking, couponRedemption: txCouponRedemption,
+        payment: txPayment, bookingSlot: txBookingSlot, creditHistoryLog: txCreditHistoryLog,
+        paymentMethod: txPaymentMethod, bookingPaymentAllocation: txBookingPaymentAllocation,
+        user: txUser,
+      }),
+    );
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -12 }]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101), customerId: BigInt(7), total: 12,
+      customer: { id: BigInt(7), uuid: "c-7", creditBalance: 0 }, court: { branch: {} }, bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 12 });
+
+    await cancelBooking(BigInt(101), BigInt(3), { allowStaffPending: true, refundCreditToCustomer: true });
+
+    expect(txUser.findUnique).toHaveBeenCalledWith({ where: { id: BigInt(3) }, select: { name: true } });
+    expect(refundMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 12, {
+      action: "Cancel booking refund by Admin",
+      bookingId: BigInt(101),
+    });
+  });
+
+  it("writes 'by Customer (Mini App)' for a customer's own cancel", async () => {
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -12 }]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101), customerId: BigInt(7), total: 12,
+      customer: { id: BigInt(7), uuid: "c-7", creditBalance: 0 }, court: { branch: {} }, bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 12 });
+
+    await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
+
+    expect(refundMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 12, {
+      action: "Cancel booking refund by Customer (Mini App)",
+      bookingId: BigInt(101),
+    });
   });
 });

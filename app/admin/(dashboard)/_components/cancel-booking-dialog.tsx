@@ -29,7 +29,7 @@ type CancelRefundPreview = {
 
 const BLOCKED_NOTE: Record<CancelRefundBlock, string> = {
   walk_in: "Walk-in guest has no credit account — nothing to refund to.",
-  nothing_paid: "Nothing was paid by credit or KHQR — nothing to refund.",
+  nothing_paid: "Nothing has been paid on this booking — nothing to refund.",
 };
 
 /**
