@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import Image from "next/image";
-import { customerFetcher } from "../_lib/api";
+import useSWR from "swr";
+import { Check, X } from "lucide-react";
+import { customerFetcher, customerPost } from "../_lib/api";
+import { hapticSuccess } from "../_lib/telegram";
 import {
   hasExhaustedExpiredGrace,
   isDefinitivePollFailure,
@@ -16,6 +19,9 @@ export type { TopUpCheckout };
 
 /** Why the wait ended without credits — picks the failure sheet's one line. */
 type TopUpFailure = { kind: "failed" | "expired" | "error" };
+
+/** What the thank-you sheet shows once the credits land (2026-10-06). */
+type TopUpSuccess = { credits: number | null; amount: number; tranId: string };
 
 type PollResult = {
   status: string;
@@ -93,6 +99,8 @@ export function TopUpConfirming({
   // Set when the wait ends without credits (2026-09-29): the loading screen
   // gives way to a bottom sheet saying so, instead of a toast.
   const [failure, setFailure] = useState<TopUpFailure | null>(null);
+  // Set when the credits land (2026-10-06): a thank-you sheet, not a toast.
+  const [success, setSuccess] = useState<TopUpSuccess | null>(null);
 
   const active = checkout ?? resumed;
   const isResumed = checkout == null && resumed != null;
@@ -160,7 +168,7 @@ export function TopUpConfirming({
         if (res.status === "confirmed") {
           done = true;
           clearInterval(timer);
-          toast.success(`${formatCurrency(res.credits)} in credits added`);
+          setSuccess({ credits: res.credits, amount: active.amount, tranId });
           setResumed(null);
           setStillConfirming(false);
           onSettled();
@@ -258,6 +266,43 @@ export function TopUpConfirming({
     };
   }, [active, onDismiss, onSettled]);
 
+  // Leaving the top-up (2026-10-06): the ✕ below, or the customer closing
+  // ABA's popup. Either one means they aren't paying this QR, so the
+  // checkout ends — the overlay goes, and no later visit brings the wait
+  // back. The server asks ABA first: paid after all, and the overlay stays
+  // for the next poll to show the credits. If the request fails the overlay
+  // still goes; money that lands later is still credited server-side.
+  const [leaving, setLeaving] = useState(false);
+  const leave = useCallback(async () => {
+    if (!active || leaving) return;
+    setLeaving(true);
+    try {
+      const res = await customerPost<{ outcome: "paid" | "released" | "unchanged" }>(
+        `/api/customer/payments/${active.tranId}/abandon`,
+      );
+      if (res.outcome === "paid") return;
+    } catch {
+      // Ended locally anyway — see above.
+    } finally {
+      setLeaving(false);
+    }
+    toast("Top-up cancelled.");
+    setResumed(null);
+    setStillConfirming(false);
+    // Keep this mount's resume lookup from adopting it again.
+    setDismissed(true);
+    onDismiss();
+  }, [active, leaving, onDismiss]);
+
+  const onPopupClosed = abaPopup.onClosed;
+  useEffect(
+    () =>
+      onPopupClosed((tranId) => {
+        if (tranId === active?.tranId) leave();
+      }),
+    [onPopupClosed, active, leave],
+  );
+
   // ABA's popup shows the QR for `active`. Settled, failed, or dismissed, it
   // clears — and the QR is stale. A no-op when the popup was never opened.
   const closeAbaPopup = abaPopup.close;
@@ -267,7 +312,11 @@ export function TopUpConfirming({
 
   // Stable, so the sheet's focus/Escape effect doesn't re-run every render.
   const closeFailure = useCallback(() => setFailure(null), []);
+  const closeSuccess = useCallback(() => setSuccess(null), []);
 
+  if (success) {
+    return <TopUpSuccessSheet success={success} onClose={closeSuccess} />;
+  }
   if (failure) {
     return (
       <TopUpFailedSheet
@@ -292,6 +341,15 @@ export function TopUpConfirming({
       aria-label="Confirming payment"
       className="fixed inset-0 z-40 flex flex-col items-center justify-center px-8 backdrop-blur-xs"
     >
+      <button
+        type="button"
+        onClick={leave}
+        disabled={leaving}
+        aria-label="Cancel top-up"
+        className="card-shadow absolute right-5 top-5 flex h-9 w-9 items-center justify-center rounded-full border border-[#E1DDD3] bg-white disabled:opacity-50"
+      >
+        <X className="h-4 w-4 text-[#16151F]" />
+      </button>
       {/* The Mini App's loading mark (see LoadingSpinner), at splash size. */}
       <div className="relative flex h-16 w-16 items-center justify-center">
         <span className="brand-spinner-ring absolute inset-0 animate-spin rounded-full [mask:radial-gradient(farthest-side,transparent_calc(100%-3px),#000_calc(100%-3px))]" />
@@ -414,6 +472,153 @@ function TopUpFailedSheet({
           className="mt-2 min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-[#16151F]"
         >
           Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Counts from 0 up to `target` once, easing out — or lands on it at once
+ *  when the customer prefers reduced motion. */
+function useCountUp(target: number, durationMs = 900): number {
+  const [value, setValue] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      const id = requestAnimationFrame(() => setValue(target));
+      return () => cancelAnimationFrame(id);
+    }
+    const start = performance.now();
+    let id = 0;
+    const tick = (now: number) => {
+      const t = Math.min((now - start) / durationMs, 1);
+      setValue(target * (1 - Math.pow(1 - t, 3)));
+      if (t < 1) id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [target, durationMs]);
+  return value;
+}
+
+/** Where the few confetti dots start and how late each one falls. */
+const CONFETTI = [
+  { left: "12%", delay: 0, color: "#1E3FBF" },
+  { left: "24%", delay: 180, color: "#F5B800" },
+  { left: "38%", delay: 60, color: "#7B5CF5" },
+  { left: "62%", delay: 240, color: "#2E6B4F" },
+  { left: "76%", delay: 120, color: "#F5B800" },
+  { left: "88%", delay: 300, color: "#1E3FBF" },
+];
+
+/**
+ * The thank-you after a top-up lands (2026-10-06) — the same bottom sheet as
+ * "Top-up failed", so the two outcomes read as one pair. The check pops in
+ * with a single ring pulse, a few confetti dots fall, the credits count up,
+ * and Telegram buzzes once. The balance comes from /api/customer/me, which
+ * BalanceCard's `onSettled` has just revalidated.
+ */
+function TopUpSuccessSheet({
+  success,
+  onClose,
+}: {
+  success: TopUpSuccess;
+  onClose: () => void;
+}) {
+  const doneButtonRef = useRef<HTMLButtonElement>(null);
+  const shownCredits = useCountUp(success.credits ?? success.amount);
+  const { data: me } = useSWR<{ customer: { creditBalance: number } }>(
+    "/api/customer/me",
+    customerFetcher,
+  );
+
+  useEffect(() => {
+    hapticSuccess();
+    doneButtonRef.current?.focus();
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="topup-success-heading"
+        aria-describedby="topup-success-copy"
+        className="card-shadow-lg relative w-full max-w-[430px] overflow-hidden rounded-t-3xl border-t border-[#E1DDD3] bg-white px-5 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] text-center animate-in slide-in-from-bottom duration-300"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mx-auto h-1 w-10 rounded-full bg-[#E1DDD3]" />
+
+        {/* Decorative only — hidden from screen readers. */}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-3 h-28">
+          {CONFETTI.map((c) => (
+            <span
+              key={c.left}
+              className="animate-confetti absolute top-0 h-2 w-1.5 rounded-[2px]"
+              style={{
+                left: c.left,
+                backgroundColor: c.color,
+                animationDelay: `${c.delay}ms`,
+              }}
+            />
+          ))}
+        </div>
+
+        <div className="relative mx-auto mt-5 flex h-16 w-16 items-center justify-center">
+          <span
+            aria-hidden
+            className="animate-success-ring absolute inset-0 rounded-full bg-[#2E6B4F]"
+          />
+          <span className="animate-success-pop relative flex h-16 w-16 items-center justify-center rounded-full bg-[#2E6B4F] shadow-[0_8px_20px_rgba(46,107,79,0.35)]">
+            <Check className="h-8 w-8 text-white" strokeWidth={3} aria-hidden />
+          </span>
+        </div>
+
+        <h2
+          id="topup-success-heading"
+          className="mt-4 inline-block -skew-x-3 text-[24px] leading-none uppercase text-[#16151F]"
+          style={{ fontFamily: "var(--font-display)" }}
+        >
+          Thank <span className="brand-gradient-text">you!</span>
+        </h2>
+        <p id="topup-success-copy" className="mt-2 text-[14px] text-[#16151F]">
+          <span className="font-bold tabular-nums">
+            +{formatCurrency(shownCredits)}
+          </span>{" "}
+          in credits added to your balance.
+        </p>
+
+        <div className="mt-4 space-y-1.5 rounded-2xl bg-[#F5F6F8] px-4 py-3 text-left text-[13px]">
+          <div className="flex items-center justify-between">
+            <span className="text-[#6B685F]">Paid</span>
+            <span className="tabular-nums text-[#16151F]">
+              {formatCurrency(success.amount)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[#6B685F]">New balance</span>
+            <span className="font-bold tabular-nums text-[#16151F]">
+              {me ? formatCurrency(me.customer.creditBalance) : "…"}
+            </span>
+          </div>
+        </div>
+        <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
+          Ref: {success.tranId}
+        </p>
+
+        <button
+          ref={doneButtonRef}
+          onClick={onClose}
+          className="brand-gradient-bg mt-4 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
+        >
+          Done
         </button>
       </div>
     </div>
