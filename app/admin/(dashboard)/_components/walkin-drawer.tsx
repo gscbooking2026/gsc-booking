@@ -2372,7 +2372,7 @@ export function WalkInDrawer({
                       {/* Last: the booking's total after promo — credit is
                         shown above as how it was paid, not taken off here. */}
                       <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                        <span>Amount to Pay</span>
+                        <span>Total Booking</span>
                         <span className="tabular-nums">
                           {formatCurrency(totalBooking)}
                         </span>
