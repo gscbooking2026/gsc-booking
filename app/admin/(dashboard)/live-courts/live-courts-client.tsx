@@ -175,6 +175,7 @@ type RawBooking = {
   total: string;
   createdAt: string | null;
   createdBy: string | null;
+  source: FeedBooking["source"];
   customer: { name: string };
   court: { id: string; code: string; branch: { name: string } };
   bookingSlots: { slotDate: string; hour: string }[];
@@ -289,10 +290,8 @@ export function LiveCourtsClient() {
             durationMinutes: daySlots.length * 30,
             createdAt: b.createdAt,
             status: b.status,
-            // Nothing stores booking channel directly — `createdBy` is only ever
-            // set on the staff/walk-in write path (`createWalkInBooking`'s admin
-            // caller); the customer-facing Mini App flow always leaves it null.
-            source: b.createdBy == null ? "mini_app" : "walk_in",
+            // Stored on the booking since 2026-10-05 (`bookings.source`).
+            source: b.source,
             total: b.total,
           },
         ];

@@ -9,16 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -35,6 +25,7 @@ import {
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingStatusBadge } from "../_components/booking-status-badge";
+import { CancelBookingDialog } from "../_components/cancel-booking-dialog";
 
 type BookingDetail = {
   id: string;
@@ -108,7 +99,6 @@ export function BookingDetailDialog({
     { onError: () => toast.error("Failed to load booking.") },
   );
   const booking = data?.booking;
-  const [cancelling, setCancelling] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   // Same shape the booking form itself works from, so viewing a booking and
@@ -117,27 +107,6 @@ export function BookingDetailDialog({
     ? sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour)))
     : [];
   const firstSlotDate = booking?.bookingSlots[0]?.slotDate.slice(0, 10) ?? "—";
-
-  async function handleCancel() {
-    if (!booking) return;
-    setCancelling(true);
-    const res = await fetch(`/api/admin/bookings/${booking.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "cancelled" }),
-    });
-    setCancelling(false);
-    setConfirmingCancel(false);
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to cancel booking.");
-      return;
-    }
-    toast.success("Booking cancelled — the slot is free again.");
-    mutate();
-    onCancelled?.();
-    onOpenChange(false);
-  }
 
   return (
     <Dialog open={!!bookingId} onOpenChange={onOpenChange}>
@@ -358,24 +327,16 @@ export function BookingDetailDialog({
         {/* Nested inside DialogContent, not a sibling of it — a sibling would sit
             behind the open dialog's own focus trap (same rule confirm-close.tsx
             documents for the discard-changes prompt). */}
-        <AlertDialog open={confirmingCancel} onOpenChange={setConfirmingCancel}>
-          <AlertDialogContent nested>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Cancel booking {booking?.no}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This frees the slot for rebooking. No refund is issued
-                automatically — use a manual credit adjustment on the
-                customer&apos;s ledger if one is owed.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep Booking</AlertDialogCancel>
-              <AlertDialogAction onClick={handleCancel} disabled={cancelling}>
-                {cancelling ? "Cancelling…" : "Cancel Booking"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <CancelBookingDialog
+          booking={confirmingCancel ? booking ?? null : null}
+          onOpenChange={setConfirmingCancel}
+          onCancelled={() => {
+            mutate();
+            onCancelled?.();
+            onOpenChange(false);
+          }}
+          nested
+        />
       </DialogContent>
     </Dialog>
   );

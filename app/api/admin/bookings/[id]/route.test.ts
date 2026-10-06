@@ -72,6 +72,24 @@ describe("PATCH /api/admin/bookings/[id] — which command", () => {
     expect(confirmMock).not.toHaveBeenCalled();
   });
 
+  it("cancels and refunds as credit when staff pick Cancel and refund", async () => {
+    cancelMock.mockResolvedValue({ booking: { id: "101" }, refunded: 20, creditBalance: 32 });
+
+    const res = await patch({ status: "cancelled", refund: true });
+
+    expect(cancelMock).toHaveBeenCalledWith(BigInt(101), BigInt(3), {
+      allowStaffPending: true,
+      refundCreditToCustomer: true,
+    });
+    expect((await res.json()).refund).toEqual({ amount: 20, creditBalance: 32 });
+  });
+
+  it("does not refund when refund is false", async () => {
+    await patch({ status: "cancelled", refund: false });
+
+    expect(cancelMock).toHaveBeenCalledWith(BigInt(101), BigInt(3), { allowStaffPending: true });
+  });
+
   it("still edits", async () => {
     await patch({
       courtId: "1",

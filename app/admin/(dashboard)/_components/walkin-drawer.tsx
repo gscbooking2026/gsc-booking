@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type SyntheticEvent } from "react";
+import { useState, type ReactNode, type SyntheticEvent } from "react";
 import { filter, find, includes, map, sortBy, sumBy } from "lodash-es";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import {
   ChevronsUpDown,
   History,
   Plus,
+  QrCode,
   Wallet,
   XIcon,
 } from "lucide-react";
@@ -17,7 +18,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Popover,
@@ -64,11 +64,13 @@ import {
 } from "./change-history-dialog";
 import { fetcher } from "@/lib/fetcher";
 import {
+  STAFF_BOOKING_SOURCES,
   WALKIN_CREDIT_METHOD_CODE,
   WALKIN_PAY_LATER_CODE,
   WALKIN_PAYMENT_METHOD_CODES,
   WALKIN_SETTLEMENT_METHOD_CODES,
   isUnpaidBooking,
+  type BookingSource,
   type WalkInPaymentMethodCode,
   type WalkInSettlementMethodCode,
 } from "@/lib/core/bookings";
@@ -83,6 +85,7 @@ import {
   halfHoursFromStart,
 } from "@/lib/time";
 import { useConfirmClose } from "./confirm-close";
+import { CancelBookingDialog } from "./cancel-booking-dialog";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { OptionsSkeleton, TextSkeleton } from "./table-skeleton";
 import {
@@ -298,6 +301,7 @@ type EditableBooking = {
   createdByName: string | null;
   pricingMode: "full_court" | "per_person";
   rateTier: RateTier;
+  source: BookingSource;
   peopleCount: number;
   internalNote: string | null;
   paymentMethod: { code: string } | null;
@@ -309,7 +313,7 @@ type EditableBooking = {
   // The saved total, before this edit — what "Pay more"/"Refund" is measured
   // against when staff change the session.
   total: string;
-  coupon: { redeemCode: string } | null;
+  coupon: { redeemCode: string; name: string } | null;
   customer: Customer;
   // Money already taken against this booking, read-only here — an edit never
   // re-settles (see `payingWithCredit`), so these only inform the summary.
@@ -337,14 +341,27 @@ type RateTier = "weekday" | "weekend" | "holiday";
  *  or `credits` from the payment waterfall (see createCustomerBooking). */
 type PaymentMethodChoice = WalkInSettlementMethodCode | "";
 
+const SOURCE_LABELS: Record<BookingSource, string> = {
+  mini_app: "Mini App",
+  walk_in: "Walk-in",
+  phone_call: "Phone call",
+};
+
+/** The two sources staff can pick (2026-10-05). A Mini App booking shows its
+ *  own source instead, read-only — see the Source field. */
+const STAFF_SOURCE_OPTIONS = [...STAFF_BOOKING_SOURCES].map((code) => ({
+  value: code as BookingSource,
+  label: SOURCE_LABELS[code],
+}));
+
 const PAYMENT_METHOD_LABELS: Record<WalkInPaymentMethodCode, string> = {
   cash: "Cash",
   khqr: "KHQR",
 };
 
 /** Only the money-at-the-desk methods. Credit isn't one of the choices: it is
- *  the separate "Credit" switch, and this group then picks how whatever
- *  the balance didn't cover is collected. Built from the core list so the
+ *  the "Pay With" Credit option, and this group shows only when
+ *  Cash / KHQR is picked. Built from the core list so the
  *  counter can never offer a method the write path would reject — spread
  *  first because that list is `as const`, and ButtonGroup takes a mutable
  *  array. */
@@ -382,6 +399,8 @@ function emptyForm(prefill?: Prefill) {
     applyCredit: false,
     paymentReference: "",
     internalNote: "",
+    // Walk-in by default (2026-10-05); staff switch to Phone call.
+    source: "walk_in" as BookingSource,
   };
 }
 
@@ -421,6 +440,7 @@ export function formFromBooking(
     payNow: false,
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
+    source: booking.source ?? "walk_in",
   };
 }
 
@@ -536,16 +556,28 @@ function ButtonGroup<T extends string>({
   onChange,
   options,
   disabled,
+  bare,
 }: {
   value: T;
   onChange: (value: T) => void;
   /** `hint` replaces the tooltip, and is how a disabled option says WHY it is
-   *  disabled — a greyed-out Credit button with no explanation reads as broken. */
-  options: { value: T; label: string; disabled?: boolean; hint?: string }[];
+   *  disabled — a greyed-out Credit button with no explanation reads as broken.
+   *  `icon` sits before the label. */
+  options: {
+    value: T;
+    label: string;
+    icon?: ReactNode;
+    disabled?: boolean;
+    hint?: string;
+  }[];
   disabled?: boolean;
+  /** No border of its own — for a group set inside a card that has one. */
+  bare?: boolean;
 }) {
   return (
-    <div className="flex gap-0.5 rounded-lg border border-[#E4E1DA] p-0.5">
+    <div
+      className={`flex gap-0.5 p-0.5 ${bare ? "" : "rounded-lg border border-[#E4E1DA]"}`}
+    >
       {map(options, (o) => {
         const selected = value === o.value;
         return (
@@ -556,13 +588,14 @@ function ButtonGroup<T extends string>({
             disabled={disabled || o.disabled}
             aria-pressed={selected}
             onClick={() => onChange(o.value)}
-            className={`min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
               selected
                 ? "bg-[#1E3FBF] font-semibold text-white"
                 : "cursor-pointer text-[#6B685F] hover:bg-[#F5F6F8]"
             }`}
           >
-            {o.label}
+            {o.icon}
+            <span className="truncate">{o.label}</span>
           </button>
         );
       })}
@@ -617,7 +650,6 @@ export function WalkInDrawer({
   const [creatingCustomer, setCreatingCustomer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [seededBookingId, setSeededBookingId] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState(false);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // New or unpaid booking without "Pay now" (2026-10-01): Save asks first,
   // so a booking isn't left unpaid by forgetting to switch on "Pay now".
@@ -953,19 +985,25 @@ export function WalkInDrawer({
    *  wrong with the credit instead of waiting on a method staff won't pick. */
   const methodBlocksSave = needsPaymentMethod && !creditTicked;
   /** The asterisk on Payment Method: required when taking payment, and on
-   *  an edit of a booking that was paid with a counter method. */
+   *  an edit of a booking that was paid with a counter method — but never
+   *  while Credit is picked (2026-10-05), which greys the group out. */
   const paymentMethodRequired =
-    needsPaymentMethod ||
-    (!!editBooking &&
-      paidEditNeedsMethod(editBooking.status, editBooking.paymentMethod?.code));
-  const paymentMethodLocked =
-    creditCoversAll ||
-    payLater ||
-    // A paid booking that was paid with credit keeps `credits` — an edit
-    // never re-settles.
-    (!!editBookingId &&
-      !isUnpaid &&
-      form.paymentMethod === WALKIN_CREDIT_METHOD_CODE);
+    !creditTicked &&
+    (needsPaymentMethod ||
+      (!!editBooking &&
+        paidEditNeedsMethod(
+          editBooking.status,
+          editBooking.paymentMethod?.code,
+        )));
+  /** A paid booking that was paid with credit keeps `credits` — an edit
+   *  never re-settles, so its method can't be changed. */
+  const paidWithCreditLocked =
+    !!editBookingId &&
+    !isUnpaid &&
+    form.paymentMethod === WALKIN_CREDIT_METHOD_CODE;
+  /** Disabled whenever Credit is picked (2026-10-05), even before a Save
+   *  finds the balance short — Cash / KHQR is the other option. */
+  const paymentMethodLocked = creditTicked || payLater || paidWithCreditLocked;
 
   async function applyPromo() {
     const code = promoInput.trim();
@@ -1089,7 +1127,8 @@ export function WalkInDrawer({
 
   const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
   const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as
-    "00" | "30";
+    | "00"
+    | "30";
 
   function pickCell(cell: LiveCourtsCell) {
     // A past hour stays pickable (staff make backdated/corrective bookings), it
@@ -1174,30 +1213,13 @@ export function WalkInDrawer({
   }
 
   /** Cancelling from here is what Live Courts lost when a booked cell started
-   *  opening this drawer instead of the detail dialog. Same endpoint and same
-   *  confirm step the dialog used — the capability moved, it didn't change. */
-  async function handleCancel() {
-    if (!editBookingId) return;
-    setCancelling(true);
-    const res = await fetch(`/api/admin/bookings/${editBookingId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "cancelled" }),
-    });
-    setCancelling(false);
-    setConfirmingCancel(false);
-
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to cancel booking.");
-      return;
-    }
-
+   *  opening this drawer instead of the detail dialog. The confirm (and its
+   *  refund choice) is the shared CancelBookingDialog; this is what follows. */
+  function handleCancelled() {
     // Dropped for the same reason a save drops it: the detail dialog and a
     // second pass through this drawer both read this key, and without this
     // they would re-seed from the pre-cancel copy.
     refreshBookingData();
-    toast.success("Booking cancelled — the slot is free again.");
     onOpenChange(false);
     // `onSaved` is the board's `mutate` — the freed hour has to repaint as open
     // straight away, or staff rebook against a cell that still looks taken.
@@ -1251,6 +1273,8 @@ export function WalkInDrawer({
                 paymentReference: form.paymentReference.trim() || null,
               })),
           internalNote: form.internalNote || null,
+          // A Mini App booking's source isn't the drawer's to change.
+          ...(form.source === "mini_app" ? {} : { source: form.source }),
         }),
       },
     );
@@ -1520,7 +1544,7 @@ export function WalkInDrawer({
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
               <section className="min-w-0 space-y-3 lg:col-span-7">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="space-y-1.5 sm:col-span-3">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label required>Customer</Label>
                     <div className="flex items-center gap-2">
                       <Popover
@@ -1629,6 +1653,28 @@ export function WalkInDrawer({
                         <Plus className="h-4 w-4" />
                       </Button>
                     </div>
+                  </div>
+
+                  {/* Where the booking came from (2026-10-05), stored on the
+                  booking. A Mini App booking shows "Mini App", read-only. */}
+                  <div className="space-y-1.5">
+                    <Label required>Source</Label>
+                    {form.source === "mini_app" ? (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={() => {}}
+                        options={[
+                          { value: "mini_app", label: SOURCE_LABELS.mini_app },
+                        ]}
+                        disabled
+                      />
+                    ) : (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={(source) => setForm({ ...form, source })}
+                        options={STAFF_SOURCE_OPTIONS}
+                      />
+                    )}
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
@@ -1960,7 +2006,7 @@ export function WalkInDrawer({
                                 {keptCoupon.redeemCode}
                               </span>
                               <span className="truncate text-[11.5px] text-[#6B685F]">
-                                Current code
+                                {keptCoupon.name}
                               </span>
                             </span>
                             <button
@@ -2032,59 +2078,56 @@ export function WalkInDrawer({
                     )}
 
                     {/* Asked before the method, because it decides whether there
-                    is a method to pick at all. Always shown (2026-10-02), even
-                    for the General customer or before one is picked — then
-                    with a $0.00 balance and the checkbox off. On a paid
-                    booking's edit it pays the "Pay more" extra (2026-10-03). */}
+                    is a method to pick at all. Credit or Cash / KHQR, one tap
+                    (2026-10-05) — replaces the Credit checkbox and wallet
+                    card; the balance rides on the Credit option. Always
+                    shown, $0.00 for the General customer or before one is
+                    picked, and never disabled — a balance that can't cover
+                    the whole amount due (all-or-nothing) is caught on Save.
+                    On a paid booking's edit Credit pays the "Pay more" extra
+                    (2026-10-03). */}
                     {showCredit ? (
-                      // Wallet card (2026-10-02): a "Credit" checkbox above it,
-                      // like the Promo Code label above its field. Never
-                      // disabled — a balance that can't cover the whole amount
-                      // due (all-or-nothing) is caught on Save instead.
                       <div className="space-y-1.5">
-                        <label className="flex w-fit cursor-pointer items-center gap-2">
-                          <Checkbox
-                            checked={creditTicked}
-                            onCheckedChange={(checked) => {
+                        <Label>Pay With</Label>
+                        {/* One card (2026-10-05): the toggle, and under it what
+                        the customer keeps once credit is actually being spent. */}
+                        <div className="rounded-lg border border-[#E4E1DA]">
+                          <ButtonGroup
+                            bare
+                            value={creditTicked ? "credit" : "counter"}
+                            onChange={(payWith) => {
                               setForm({
                                 ...form,
-                                applyCredit: checked === true,
+                                applyCredit: payWith === "credit",
                               });
                               setCreditError(false);
                             }}
+                            options={[
+                              {
+                                value: "credit",
+                                label: `Credit · ${formatCurrency(shownCreditBalance)}`,
+                                icon: (
+                                  <Wallet
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden
+                                  />
+                                ),
+                              },
+                              {
+                                value: "counter",
+                                label: "Cash / KHQR",
+                                icon: (
+                                  <QrCode
+                                    className="size-3.5 shrink-0"
+                                    aria-hidden
+                                  />
+                                ),
+                              },
+                            ]}
                           />
-                          <span className="text-[13px] font-semibold text-[#16151F]">
-                            Credit
-                          </span>
-                        </label>
-
-                        <div
-                          className={`rounded-lg border text-[12.5px] ${
-                            creditError && creditInvalid
-                              ? "border-[#C0362C]"
-                              : payingWithCredit || payingExtraWithCredit
-                                ? "border-[#1E3FBF] bg-[#F5F6F8]"
-                                : "border-[#E4E1DA]"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 px-3 py-2.5">
-                            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-[#EEF1FC] text-[#1E3FBF]">
-                              <Wallet className="size-4" aria-hidden />
-                            </span>
-                            <span className="min-w-0 flex-1 truncate font-medium text-[#16151F]">
-                              Wallet credit
-                            </span>
-                            <span className="shrink-0 text-[14px] font-semibold tabular-nums text-[#16151F]">
-                              {formatCurrency(shownCreditBalance)}
-                            </span>
-                          </div>
-
-                          {/* Once credit is actually being spent, say what the
-                          customer keeps. Until a court and time are picked
-                          nothing is spent yet, so the line stays hidden. */}
                           {payingExtraWithCredit ? (
                             <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                              <span>After this change</span>
+                              <span>Balance after this change</span>
                               <span className="font-semibold tabular-nums text-[#16151F]">
                                 {formatCurrency(
                                   roundToCents(creditBalance - extraDue),
@@ -2093,7 +2136,7 @@ export function WalkInDrawer({
                             </p>
                           ) : payingWithCredit && creditApplied > 0 ? (
                             <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                              <span>After booking</span>
+                              <span>Balance after booking</span>
                               <span className="font-semibold tabular-nums text-[#16151F]">
                                 {formatCurrency(
                                   roundToCents(creditBalance - creditApplied),
@@ -2103,7 +2146,8 @@ export function WalkInDrawer({
                           ) : null}
                         </div>
                         {/* Only after a Save attempt, and gone as soon as the
-                        credit can pay (a cheaper booking) or is unticked. */}
+                        credit can pay (a cheaper booking) or Cash / KHQR is
+                        picked. */}
                         {creditError && creditInvalid ? (
                           <p className="text-[11.5px] text-[#C0362C]">
                             {creditErrorMessage}
@@ -2118,9 +2162,8 @@ export function WalkInDrawer({
                     {payLater ? null : (
                       <>
                         <div className="space-y-1.5">
-                          {/* Required on a new booking (2026-09-29) unless credit
-                      covers it all, and on an edit of a booking paid with a
-                      counter method. */}
+                          {/* Required on a new booking (2026-09-29), and on an
+                        edit of a booking paid with a counter method. */}
                           <Label required={paymentMethodRequired}>
                             Payment Method
                           </Label>
@@ -2134,19 +2177,10 @@ export function WalkInDrawer({
                             options={PAYMENT_METHOD_OPTIONS}
                             disabled={paymentMethodLocked}
                           />
-                          {creditCoversAll ? (
-                            <p className="text-[11.5px] text-[#8A8598]">
-                              Paid in full by credit — nothing to collect.
-                            </p>
-                          ) : paymentMethodLocked ? (
+                          {paidWithCreditLocked ? (
                             <p className="text-[11.5px] text-[#8A8598]">
                               Paid with credit — can&rsquo;t be changed on an
                               edit.
-                            </p>
-                          ) : needsRemainderMethod ? (
-                            <p className="text-[11.5px] text-[#8A8598]">
-                              Credit doesn&rsquo;t cover it all — collect{" "}
-                              {formatCurrency(dueAtCounter)} at the desk.
                             </p>
                           ) : null}
                         </div>
@@ -2293,27 +2327,30 @@ export function WalkInDrawer({
                           ? ` · ${people} people`
                           : " · full court"}
                       </div>
-                      {/* Subtotal only appears once something has moved it — on an
-                      undiscounted cash booking the old single "Total" line is
-                      still all staff read back. */}
-                      {discount > 0 ? (
-                        <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                          <div className="flex items-center justify-between text-[#6B685F]">
-                            <span>Subtotal</span>
-                            <span>{formatCurrency(subTotal)}</span>
-                          </div>
-                          <div className="flex items-center justify-between text-[#6B685F]">
-                            <span className="truncate">
-                              Promo code{promoCode ? ` · ${promoCode}` : ""}
-                            </span>
-                            <span>-{formatCurrency(discount)}</span>
-                          </div>
+                      {/* Every summary row is always shown (2026-10-05), with
+                      "-" for an amount that is nothing, rather than rows that
+                      come and go. */}
+                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                        <div className="flex items-center justify-between text-[#6B685F]">
+                          <span>Subtotal</span>
+                          <span className="tabular-nums">
+                            {formatCurrency(subTotal)}
+                          </span>
                         </div>
-                      ) : null}
-                      {/* The (edited) price after promo, always shown — with
-                        Voucher + Pay it is the only row above Total Booking
-                        (client, 2026-10-02). Credit, when there is any, sits
-                        under it as how the booking was paid. */}
+                        <div className="flex items-center justify-between gap-2 text-[#6B685F]">
+                          <span className="truncate">
+                            Promo code
+                            {discount > 0 && promoCode ? ` · ${promoCode}` : ""}
+                          </span>
+                          <span className="shrink-0 tabular-nums">
+                            {discount > 0
+                              ? `-${formatCurrency(discount)}`
+                              : "-"}
+                          </span>
+                        </div>
+                      </div>
+                      {/* The (edited) price after promo, always shown. Credit
+                        sits under it as how the booking was paid. */}
                       <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
                         <div className="flex items-center justify-between text-[#6B685F]">
                           <span>Total</span>
@@ -2321,31 +2358,21 @@ export function WalkInDrawer({
                             {formatCurrency(total)}
                           </span>
                         </div>
-                        {creditUsed > 0 ? (
-                          <div className="flex items-center justify-between text-[#6B685F]">
-                            <span>
-                              {isUnpaid && payingWithCredit
-                                ? "Credit applied before"
-                                : "Credit applied"}
-                            </span>
-                            <span className="tabular-nums">
-                              -{formatCurrency(creditUsed)}
-                            </span>
-                          </div>
-                        ) : null}
-                        {payingWithCredit ? (
-                          <div className="flex items-center justify-between text-[#6B685F]">
-                            <span>Credit applied</span>
-                            <span className="tabular-nums">
-                              -{formatCurrency(creditApplied)}
-                            </span>
-                          </div>
-                        ) : null}
+                        {/* One row for all the credit on this booking: what
+                          an earlier save spent plus what is spent now. */}
+                        <div className="flex items-center justify-between text-[#6B685F]">
+                          <span>Credit applied</span>
+                          <span className="tabular-nums">
+                            {creditUsed + creditApplied > 0
+                              ? `-${formatCurrency(roundToCents(creditUsed + creditApplied))}`
+                              : "-"}
+                          </span>
+                        </div>
                       </div>
                       {/* Last: the booking's total after promo — credit is
                         shown above as how it was paid, not taken off here. */}
                       <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                        <span>Total Booking</span>
+                        <span>Amount to Pay</span>
                         <span className="tabular-nums">
                           {formatCurrency(totalBooking)}
                         </span>
@@ -2393,32 +2420,26 @@ export function WalkInDrawer({
             </div>
           </fieldset>
         )}
-        {/* `justify-between` only once there is something on the left to
-            separate from — otherwise Save keeps its usual trailing position. */}
-        <DialogFooter
-          className={
-            canCancelBooking(editBooking?.status)
-              ? "items-center sm:justify-between"
-              : undefined
-          }
-        >
-          {canCancelBooking(editBooking?.status) ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setConfirmingCancel(true)}
-              disabled={cancelling || saving}
-            >
-              Cancel Booking
-            </Button>
-          ) : null}
+        <DialogFooter>
           {mode === "view" ? (
             <div className="flex items-center gap-2">
+              {/* Next to Edit, and only while viewing (2026-10-05) — once
+                  Edit is pressed the footer is about saving the change. */}
+              {canCancelBooking(editBooking?.status) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setConfirmingCancel(true)}
+                  disabled={saving}
+                >
+                  Cancel Booking
+                </Button>
+              ) : null}
               {/* An unpaid booking is paid by Edit → "Pay now" → Save
                   (2026-10-01); there is no separate Mark as Paid. */}
               <Button
                 onClick={() => setEditing(true)}
-                disabled={!seeded || cancelling}
+                disabled={!seeded}
                 variant="gradient"
               >
                 Edit
@@ -2431,14 +2452,14 @@ export function WalkInDrawer({
                   type="button"
                   variant="outline"
                   onClick={discardGuard.ask}
-                  disabled={saving || cancelling}
+                  disabled={saving}
                 >
                   Discard
                 </Button>
               ) : null}
               <Button
                 onClick={submit}
-                disabled={saving || cancelling || !canSave}
+                disabled={saving || !canSave}
                 variant="gradient"
               >
                 {saving ? "Saving…" : editLoading ? "Loading…" : "Save"}
@@ -2450,30 +2471,15 @@ export function WalkInDrawer({
         {/* Nested inside DialogContent, not a sibling of it — a sibling would sit
             behind this drawer's own focus trap (the same rule confirm-close.tsx
             documents for the discard-changes prompt). */}
-        <AlertDialog open={confirmingCancel} onOpenChange={setConfirmingCancel}>
-          <AlertDialogContent
-            // Inside the drawer: `nested` gives it its own backdrop, so the
-            // drawer behind can't be clicked while it is open.
-            nested
-            overlayClassName="supports-backdrop-filter:backdrop-blur-xs"
-          >
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                Cancel booking {editBooking?.no}?
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                This frees the slot for rebooking. No refund is issued
-                automatically — handle any refund separately.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep Booking</AlertDialogCancel>
-              <AlertDialogAction onClick={handleCancel} disabled={cancelling}>
-                {cancelling ? "Cancelling…" : "Cancel Booking"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <CancelBookingDialog
+          booking={confirmingCancel ? (editBooking ?? null) : null}
+          onOpenChange={setConfirmingCancel}
+          onCancelled={handleCancelled}
+          // Inside the drawer: `nested` gives it its own backdrop, so the
+          // drawer behind can't be clicked while it is open.
+          nested
+          overlayClassName="supports-backdrop-filter:backdrop-blur-xs"
+        />
         <AlertDialog
           open={confirmingPayLater}
           onOpenChange={setConfirmingPayLater}
@@ -2486,8 +2492,9 @@ export function WalkInDrawer({
           >
             {/* Pay on arrival (2026-10-02, option D "Big total"): the
               amount first — it is what staff say to the customer — then the
-              booking as a short list. Pay goes back to the drawer with Pay
-              switched on; Confirm saves it Unpaid; × just closes. */}
+              booking as a short list. Confirm saves it Unpaid; × just
+              closes and leaves the drawer as it was — the Pay button that
+              switched "Pay" on for staff was removed (2026-10-05). */}
             <AlertDialogCancel
               variant="ghost"
               size="icon-sm"
@@ -2550,12 +2557,7 @@ export function WalkInDrawer({
                 </dd>
               </dl>
             </AlertDialogDescription>
-            <AlertDialogFooter className="sm:justify-between">
-              <AlertDialogCancel
-                onClick={() => setForm({ ...form, payNow: true })}
-              >
-                Pay
-              </AlertDialogCancel>
+            <AlertDialogFooter>
               <AlertDialogAction
                 variant="gradient"
                 disabled={saving}

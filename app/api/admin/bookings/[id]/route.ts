@@ -17,7 +17,12 @@ import { z } from "zod";
  *  booking's details. The two command shapes are checked first — each carries
  *  a `status` literal an edit body never has, so neither can be mistaken for
  *  an edit. */
-const cancelSchema = z.object({ status: z.literal("cancelled") });
+const cancelSchema = z.object({
+  status: z.literal("cancelled"),
+  /** "Cancel and refund" (2026-10-06): hand what was paid back as credit.
+   *  Absent or false is "Cancel, no refund". */
+  refund: z.boolean().optional(),
+});
 
 export async function GET(_req: NextRequest, { params }: RouteContext<"/api/admin/bookings/[id]">) {
   const { error } = await requireApiPermission("bookings.manage");
@@ -43,12 +48,14 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
   const body = await req.json().catch(() => null);
 
   try {
-    if (cancelSchema.safeParse(body).success) {
+    const cancel = cancelSchema.safeParse(body);
+    if (cancel.success) {
       // Staff may also cancel a "Pay later" booking (2026-09-25).
-      const { booking } = await cancelBooking(id, BigInt(session.userId), {
+      const { booking, refunded, creditBalance } = await cancelBooking(id, BigInt(session.userId), {
         allowStaffPending: true,
+        ...(cancel.data.refund ? { refundCreditToCustomer: true } : {}),
       });
-      return NextResponse.json({ booking });
+      return NextResponse.json({ booking, refund: { amount: refunded, creditBalance } });
     }
 
     const confirm = confirmPendingInputSchema.safeParse(body);

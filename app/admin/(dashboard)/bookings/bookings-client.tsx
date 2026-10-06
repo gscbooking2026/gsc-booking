@@ -15,16 +15,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
@@ -35,6 +25,7 @@ import { formatCurrency, formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingDetailDialog } from "./booking-detail-dialog";
+import { CancelBookingDialog } from "../_components/cancel-booking-dialog";
 
 type Booking = {
   id: string;
@@ -102,24 +93,6 @@ export function BookingsClient() {
   });
   const sortedBookings = sort.apply(bookings, bookingSortValue);
   const pagination = useTablePagination(sortedBookings);
-
-  async function handleCancel() {
-    if (!cancelTarget) return;
-    const res = await fetch(`/api/admin/bookings/${cancelTarget.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "cancelled" }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      toast.error(body.error ?? "Failed to cancel booking.");
-      setCancelTarget(null);
-      return;
-    }
-    toast.success("Booking cancelled — the slot is free again.");
-    setCancelTarget(null);
-    mutate();
-  }
 
   return (
     <div>
@@ -248,21 +221,11 @@ export function BookingsClient() {
         onCancelled={mutate}
       />
 
-      <AlertDialog open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel booking {cancelTarget?.no}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This frees the slot for rebooking. No refund is issued automatically — use a manual credit
-              adjustment on the customer&apos;s ledger if one is owed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep Booking</AlertDialogCancel>
-            <AlertDialogAction onClick={handleCancel}>Cancel Booking</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <CancelBookingDialog
+        booking={cancelTarget}
+        onOpenChange={(open) => !open && setCancelTarget(null)}
+        onCancelled={mutate}
+      />
     </div>
   );
 }
