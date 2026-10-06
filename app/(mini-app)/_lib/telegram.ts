@@ -27,6 +27,7 @@ export interface TelegramWebApp {
   setBackgroundColor(color: string): void;
   HapticFeedback?: {
     impactOccurred(style: "light" | "medium" | "heavy"): void;
+    notificationOccurred?(type: "error" | "success" | "warning"): void;
   };
   /** Opens an http/https link outside the Mini App's WebView. Optional
    *  because older Telegram clients (pre Bot API 6.1) do not define it —
@@ -56,6 +57,12 @@ export function getTelegramUser(): TelegramUser | null {
 
 export function haptic(style: "light" | "medium" | "heavy" = "light"): void {
   getWebApp()?.HapticFeedback?.impactOccurred(style);
+}
+
+/** Telegram's "it worked" buzz — for a moment worth celebrating (a top-up
+ *  landing), not every tap. */
+export function hapticSuccess(): void {
+  getWebApp()?.HapticFeedback?.notificationOccurred?.("success");
 }
 
 /** Set by the <Script> tag's onLoad/onError in TelegramProvider, so a broken

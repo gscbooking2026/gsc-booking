@@ -86,6 +86,11 @@ export type AbaPopupCheckout = {
   /** Removes the popup if this hook opened it. No-op otherwise. Stable
    *  identity. */
   close: () => void;
+  /** Hears the customer close the popup themselves — ABA's ✕ or its own
+   *  close message — with the tranId it was showing (2026-10-06; the top-up
+   *  ends its checkout on it). Never fired by `close()`. One listener at a
+   *  time; returns the unsubscribe. Stable identity. */
+  onClosed: (listener: (tranId: string) => void) => () => void;
   /** The plugin script and its form. Render exactly once per page. */
   element: ReactNode;
 };
@@ -105,6 +110,9 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   /** Set once the plugin is known not to be coming (load error/timeout). */
   const failedRef = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
+  /** The tranId the popup is showing, for `onClosed` listeners. */
+  const tranIdRef = useRef<string | null>(null);
+  const closedListenerRef = useRef<((tranId: string) => void) | null>(null);
 
   /** Shows ABA's popup for `tranId`. Only ever called once the plugin is
    *  ready (via the deferred checkout below). */
@@ -125,6 +133,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
       aba,
       () => {
         openedRef.current = false;
+        const closedTranId = tranIdRef.current;
+        if (closedTranId !== null) closedListenerRef.current?.(closedTranId);
       },
       document,
     );
@@ -141,6 +151,7 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     );
     aba.checkout();
     openedRef.current = true;
+    tranIdRef.current = tranId;
 
     // On phones the plugin hard-sets the sheet to 400px ~1.3 s after
     // opening. When PayWay's page reported its real height sooner, that
@@ -239,5 +250,12 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     </>
   ) : null;
 
-  return { inApp, phone, open, close, element };
+  const onClosed = useCallback((listener: (tranId: string) => void) => {
+    closedListenerRef.current = listener;
+    return () => {
+      if (closedListenerRef.current === listener) closedListenerRef.current = null;
+    };
+  }, []);
+
+  return { inApp, phone, open, close, onClosed, element };
 }

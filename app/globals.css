@@ -216,3 +216,69 @@
 .animate-progress-slide {
   animation: progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
+
+/* Top-up success sheet (2026-10-06): the check pops in, a ring pulses out
+   once, and a few confetti dots fall. All of it is skipped under
+   prefers-reduced-motion. */
+@keyframes success-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes success-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-8px) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(92px) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+.animate-success-pop {
+  animation: success-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.animate-success-ring {
+  animation: success-ring 900ms ease-out 250ms both;
+}
+
+.animate-confetti {
+  animation: confetti-fall 1.6s ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-success-pop,
+  .animate-success-ring,
+  .animate-confetti {
+    animation: none;
+  }
+  .animate-success-ring,
+  .animate-confetti {
+    display: none;
+  }
+}

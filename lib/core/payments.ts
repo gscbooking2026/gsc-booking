@@ -1111,7 +1111,7 @@ export async function expireStaleBookingHolds() {
  * Releases one pending booking's hold: `expired`, its court hours freed, its
  * coupon use handed back. Returns false when the booking was no longer
  * pending (settlement won the race) and nothing was touched. Shared by the
- * sweep above and a customer leaving the checkout (`abandonBookingPayment`).
+ * sweep above and a customer leaving the checkout (`abandonCheckout`).
  */
 async function expireBookingHoldTx(
   tx: Prisma.TransactionClient,
@@ -1143,20 +1143,28 @@ async function expireBookingHoldTx(
 }
 
 /**
- * The customer left the "Confirming your payment" screen with its back
- * button (2026-10-06): they're not paying this checkout, so the court is
- * released now instead of at `holdExpiresAt`, and they can book again.
+ * The customer backed out of a checkout (2026-10-06) — a booking's
+ * "Confirming your payment" back button, or a top-up's popup ✕ / the ✕ on
+ * its confirming overlay. They're not paying it, so it ends now instead of
+ * at its expiry: a booking's court is released so they can book again, and
+ * either way the wait stops coming back.
  *
  * ABA is asked once first — a customer can pay and close before the
- * push-back lands, and that is a booking, not an abandon. If ABA can't be
- * reached the hold is released anyway: the payment row is marked `expired`,
- * which stays claimable (`claimableStatesFor`), so money that does arrive
- * later is credited to them — the same path as a hold that lapsed.
- * `expired` also keeps it out of the "Payment in progress" resume offer.
+ * push-back lands, and that is a payment, not an abandon. If ABA can't be
+ * reached it ends anyway: the row is marked `expired`, which stays
+ * claimable (`claimableStatesFor`), so money that does arrive later is still
+ * settled — a booking's as credit (the lapsed-hold path), a top-up's as the
+ * credits it bought. `expired` keeps a booking out of the "Payment in
+ * progress" offer; a top-up's resume lookup reads `expiresAt` instead, so
+ * that is pulled back past its grace window too.
  */
-export async function abandonBookingPayment(tranId: string, customerId: bigint) {
+export async function abandonCheckout(tranId: string, customerId: bigint) {
   const payment = await prisma.payment.findUnique({ where: { tranId } });
-  if (!payment || payment.customerId !== customerId || payment.purpose !== "booking") {
+  if (
+    !payment ||
+    payment.customerId !== customerId ||
+    (payment.purpose !== "booking" && payment.purpose !== "topup")
+  ) {
     throw new PaymentError("Payment not found.", 404);
   }
 
@@ -1171,21 +1179,29 @@ export async function abandonBookingPayment(tranId: string, customerId: bigint) 
         };
       }
     } catch (e) {
-      console.error("[payway] abandon check failed — releasing anyway", {
+      console.error("[payway] abandon check failed — ending it anyway", {
         tranId,
         error: e instanceof Error ? e.message : e,
       });
     }
   }
 
-  const released = await prisma.$transaction(async (tx) => {
-    await tx.payment.updateMany({
-      where: { id: payment.id, status: "pending" },
-      data: { status: "expired" },
+  const ended = await prisma.$transaction(async (tx) => {
+    const marked = await tx.payment.updateMany({
+      where: { id: payment.id, status: { in: claimableStatesFor(payment.purpose) } },
+      data: {
+        status: "expired",
+        ...(payment.purpose === "topup"
+          ? { expiresAt: new Date(Date.now() - RESUMABLE_TOPUP_GRACE_MS - 1000) }
+          : {}),
+      },
     });
-    return payment.bookingId != null
-      ? expireBookingHoldTx(tx, payment.bookingId)
-      : false;
+    if (payment.purpose === "booking") {
+      return payment.bookingId != null
+        ? expireBookingHoldTx(tx, payment.bookingId)
+        : false;
+    }
+    return marked.count > 0;
   });
-  return { outcome: released ? ("released" as const) : ("unchanged" as const) };
+  return { outcome: ended ? ("released" as const) : ("unchanged" as const) };
 }
