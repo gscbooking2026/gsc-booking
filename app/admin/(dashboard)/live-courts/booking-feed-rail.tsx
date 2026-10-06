@@ -7,6 +7,12 @@ import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { type FeedBooking } from "./shared";
 
+const SOURCE_LABELS: Record<FeedBooking["source"], string> = {
+  mini_app: "Mini App",
+  walk_in: "Walk-in",
+  phone_call: "Phone call",
+};
+
 /** However busy the board gets, the pane stays a quick scan rather than a
  *  full ledger — staff who need the rest already have Bookings. */
 const NEW_BOOKINGS_LIMIT = 15;
@@ -207,7 +213,7 @@ function NewBookingRow({
           <div className="flex min-w-0 items-center gap-1.5">
             <StatusPill status={booking.status} />
             <span className="truncate text-[10px] text-muted-foreground">
-              {booking.source === "mini_app" ? "Mini App" : "Walk-in"}
+              {SOURCE_LABELS[booking.source]}
             </span>
           </div>
           <span className="shrink-0 text-[12px] font-bold">

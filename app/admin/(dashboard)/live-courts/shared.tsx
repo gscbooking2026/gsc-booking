@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { sortBy } from "lodash-es";
 import { formatCurrency } from "@/lib/format";
 import { halfHoursFromStart } from "@/lib/time";
+import type { BookingSource } from "@/lib/core/bookings";
 
 export type Branch = { id: string; name: string };
 
@@ -108,7 +109,7 @@ export type FeedBooking = {
   durationMinutes: number;
   createdAt: string | null;
   status: string;
-  source: "mini_app" | "walk_in";
+  source: BookingSource;
   total: string;
 };
 

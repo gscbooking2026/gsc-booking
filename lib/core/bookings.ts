@@ -125,6 +125,14 @@ export function isUnpaidBooking(booking: { status: string }): boolean {
   return booking.status === "unpaid";
 }
 
+/** Where a booking came from (2026-10-05), stored on `bookings.source`. The
+ *  Mini App always writes `mini_app`; staff pick one of
+ *  `STAFF_BOOKING_SOURCES` in the walk-in drawer. */
+export const BOOKING_SOURCES = ["mini_app", "walk_in", "phone_call"] as const;
+export type BookingSource = (typeof BOOKING_SOURCES)[number];
+export const STAFF_BOOKING_SOURCES = ["walk_in", "phone_call"] as const;
+export type StaffBookingSource = (typeof STAFF_BOOKING_SOURCES)[number];
+
 export const walkInBookingInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
@@ -173,6 +181,11 @@ export const walkInBookingInputSchema = z.object({
   // validated against a format: the string comes off whatever terminal the
   // branch uses, so any shape check here would reject a real reference.
   paymentReference: z.string().trim().max(255).optional().nullable(),
+  // Walk-in or phone call (2026-10-05). Optional so an older client that
+  // doesn't send it still saves: a new staff booking defaults to walk_in and
+  // an edit keeps what the booking had. Never mini_app — only the Mini App
+  // path writes that, and staff can't relabel one.
+  source: z.enum(STAFF_BOOKING_SOURCES).optional().nullable(),
 });
 
 export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
@@ -588,6 +601,9 @@ export async function createWalkInBooking(
               : null,
             paymentReference: input.paymentReference || null,
             internalNote: input.internalNote || null,
+            // No staff user means the Mini App made it (createCustomerBooking
+            // passes null) — the same rule the board used before this column.
+            source: createdById == null ? "mini_app" : (input.source ?? "walk_in"),
             createdBy: createdById,
             bookingSlots: { create: slots },
           },
@@ -724,6 +740,7 @@ export const customerBookingInputSchema = walkInBookingInputSchema.omit({
   customerId: true,
   internalNote: true,
   rateTier: true,
+  source: true,
   paymentMethod: true,
   remainderPaymentMethod: true,
   paymentReference: true,
@@ -1218,6 +1235,9 @@ export async function updateBooking(
           discountTotal,
           total,
           internalNote: input.internalNote || null,
+          // Staff can switch walk-in ↔ phone call; a Mini App booking stays
+          // mini_app, and leaving it out keeps what the booking had.
+          source: existing.source === "mini_app" ? undefined : (input.source ?? undefined),
           ...(reopened ? { status: "paid" as const } : {}),
           updatedBy: updatedById,
           bookingSlots: { create: slots },
@@ -1580,8 +1600,10 @@ export async function confirmPendingBooking(
  * manual credit adjustment via the ledger is available if the client wants to
  * make an exception") — it also runs mostly against the walk-in placeholder
  * customer, whose always-zero-balance invariant an automatic refund would
- * break. Customer self-service cancellation inside the ≥2h window is the path
- * that does refund; it passes `refundCreditToCustomer`.
+ * break. Customer self-service cancellation inside the ≥2h window always
+ * refunds; it passes `refundCreditToCustomer`. Since 2026-10-06 staff choose
+ * per cancel — "Cancel, no refund" or "Cancel and refund" — and the latter
+ * passes it too; the walk-in placeholder is refused (see below).
  *
  * T12: idempotency — a refund must never be issued twice for one booking. The
  * confirmed→cancelled transition below is that guard: it is a conditional
@@ -1659,50 +1681,13 @@ export async function cancelBooking(
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
     }
 
-    // What this booking actually paid comes from two sources, and a split
-    // booking routinely carries BOTH: the credit half debits the ledger
-    // (`debitCustomerCreditTx` — alongside the booking insert for a
-    // credits-only booking, or at settlement for a split one), while the bank
-    // half writes no ledger row at all (by design — ARCHITECTURE.md line 102)
-    // and is proven by a `confirmed` `Payment` row instead. Both are looked
-    // up and handed to `refundAmountForCancellation`, which SUMS them and
-    // caps at the booking total. Summing is not defensive bookkeeping against
-    // a freak double-payment — it is how a split booking gets refunded in
-    // full. Reading only one source would refund half of every split.
-    // Every debit, not just the first: a booking can be paid with credit
-    // twice — when made (credit + pay later) and again at Mark as Paid.
-    const creditDebits = await tx.creditHistoryLog.findMany({
-      where: { bookingId: id, amount: { lt: 0 } },
-    });
-    const creditPayment =
-      creditDebits.length > 0
-        ? { amount: creditDebits.reduce((sum, d) => sum + Number(d.amount), 0) }
-        : null;
-    const confirmedPayment = await tx.payment.findFirst({
-      where: { bookingId: id, purpose: "booking", status: "confirmed" },
-      orderBy: { id: "asc" },
-    });
+    // The walk-in placeholder's balance must stay zero, so a staff "Cancel
+    // and refund" against it is refused (the throw rolls the cancel back too).
+    if (booking.customer.uuid === WALKIN_CUSTOMER_UUID) {
+      throw new BookingError("A walk-in guest has no credit account to refund to.", 409);
+    }
 
-    // A pricier customer change (booking modification) may have taken a
-    // second ABA payment. Only an applied change counts — one that couldn't
-    // be made was already handed back as credit at settlement.
-    const changePayments = await tx.payment.findMany({
-      where: {
-        bookingId: id,
-        purpose: "modification",
-        status: "confirmed",
-        modification: { status: "applied" },
-      },
-    });
-    const bankPaid =
-      (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
-      changePayments.reduce((sum, p) => sum + Number(p.amount), 0);
-
-    const refunded = refundAmountForCancellation(
-      Number(booking.total),
-      creditPayment ? Number(creditPayment.amount) : null,
-      bankPaid > 0 ? bankPaid : null,
-    );
+    const refunded = await cancelRefundAmountTx(tx, id, Number(booking.total));
 
     if (refunded === 0) {
       return { booking, refunded: 0, creditBalance: Number(booking.customer.creditBalance) };
@@ -1716,6 +1701,97 @@ export async function cancelBooking(
     });
 
     return { booking, refunded, creditBalance: Number(entry.balanceAfter) };
+  });
+}
+
+/**
+ * What cancelling this booking would refund as credit, read inside `tx`.
+ *
+ * What this booking actually paid comes from two sources, and a split
+ * booking routinely carries BOTH: the credit half debits the ledger
+ * (`debitCustomerCreditTx` — alongside the booking insert for a
+ * credits-only booking, or at settlement for a split one), while the bank
+ * half writes no ledger row at all (by design — ARCHITECTURE.md line 102)
+ * and is proven by a `confirmed` `Payment` row instead. Both are looked
+ * up and handed to `refundAmountForCancellation`, which SUMS them and
+ * caps at the booking total. Summing is not defensive bookkeeping against
+ * a freak double-payment — it is how a split booking gets refunded in
+ * full. Reading only one source would refund half of every split.
+ * Every debit, not just the first: a booking can be paid with credit
+ * twice — when made (credit + pay later) and again at Mark as Paid.
+ *
+ * Shared by the cancel itself and the admin cancel dialog's preview, so the
+ * figure staff are shown is the figure the ledger gets.
+ */
+async function cancelRefundAmountTx(
+  tx: Prisma.TransactionClient,
+  id: bigint,
+  total: number,
+): Promise<number> {
+  const creditDebits = await tx.creditHistoryLog.findMany({
+    where: { bookingId: id, amount: { lt: 0 } },
+  });
+  const creditPaid =
+    creditDebits.length > 0
+      ? creditDebits.reduce((sum, d) => sum + Number(d.amount), 0)
+      : null;
+  const confirmedPayment = await tx.payment.findFirst({
+    where: { bookingId: id, purpose: "booking", status: "confirmed" },
+    orderBy: { id: "asc" },
+  });
+
+  // A pricier customer change (booking modification) may have taken a
+  // second ABA payment. Only an applied change counts — one that couldn't
+  // be made was already handed back as credit at settlement.
+  const changePayments = await tx.payment.findMany({
+    where: {
+      bookingId: id,
+      purpose: "modification",
+      status: "confirmed",
+      modification: { status: "applied" },
+    },
+  });
+  const bankPaid =
+    (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
+    changePayments.reduce((sum, p) => sum + Number(p.amount), 0);
+
+  return refundAmountForCancellation(total, creditPaid, bankPaid > 0 ? bankPaid : null);
+}
+
+/** Why "Cancel and refund" can't be picked for a booking, or null when it can. */
+export type CancelRefundBlock = "walk_in" | "nothing_paid";
+
+/**
+ * What the admin cancel dialog shows before staff confirm: who the customer
+ * is, their credit now, and what "Cancel and refund" would add. Read-only —
+ * the cancel recomputes the amount inside its own transaction.
+ */
+export async function getCancelRefundPreview(id: bigint) {
+  return prisma.$transaction(async (tx) => {
+    const booking = await tx.booking.findUnique({
+      where: { id },
+      include: { customer: true },
+    });
+    if (!booking) throw new BookingError("Booking not found.", 404);
+
+    const creditBalance = Number(booking.customer.creditBalance);
+    const isWalkIn = booking.customer.uuid === WALKIN_CUSTOMER_UUID;
+    const refundAmount = isWalkIn
+      ? 0
+      : await cancelRefundAmountTx(tx, id, Number(booking.total));
+    const blockedReason: CancelRefundBlock | null = isWalkIn
+      ? "walk_in"
+      : refundAmount === 0
+        ? "nothing_paid"
+        : null;
+
+    return {
+      customerName: booking.customer.name,
+      creditBalance,
+      refundAmount,
+      creditAfter: creditBalance + refundAmount,
+      blockedReason,
+    };
   });
 }
 

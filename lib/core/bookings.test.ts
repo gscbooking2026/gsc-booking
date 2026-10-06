@@ -141,6 +141,7 @@ const {
   BOOKING_HOLD_MINUTES,
   isUnpaidBooking,
   confirmPendingBooking,
+  getCancelRefundPreview,
 } = await import("./bookings");
 const { InsufficientCreditError } = await import("./customers");
 const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
@@ -1971,5 +1972,71 @@ describe("cancelBooking — refunds every credit debit", () => {
       where: { bookingId: BigInt(101), amount: { lt: 0 } },
     });
     expect(result.refunded).toBe(20);
+  });
+});
+
+// 2026-10-06: staff pick "Cancel, no refund" or "Cancel and refund". The
+// dialog previews the refund; the walk-in placeholder can never be refunded.
+describe("admin Cancel and refund", () => {
+  beforeEach(resetMocks);
+
+  const paidBooking = (customer: Record<string, unknown>) => ({
+    id: BigInt(101), customerId: BigInt(7), total: 20, customer,
+    court: { branch: {} }, bookingSlots: [],
+  });
+
+  it("refuses to refund the walk-in placeholder (and never writes a ledger row)", async () => {
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.findUniqueOrThrow.mockResolvedValue(
+      paidBooking({ uuid: WALKIN_CUSTOMER_UUID, creditBalance: 0 }),
+    );
+
+    await expect(
+      cancelBooking(BigInt(101), BigInt(3), { allowStaffPending: true, refundCreditToCustomer: true }),
+    ).rejects.toThrow(/walk-in/i);
+    expect(refundMock).not.toHaveBeenCalled();
+  });
+
+  it("previews the refund with the customer's credit before and after", async () => {
+    txBooking.findUnique.mockResolvedValue({
+      id: BigInt(101), total: 20,
+      customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 12 },
+    });
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -5 }]);
+    txPayment.findFirst.mockResolvedValue({ amount: 15 });
+    txPayment.findMany.mockResolvedValue([]);
+
+    expect(await getCancelRefundPreview(BigInt(101))).toEqual({
+      customerName: "Sok Dara",
+      creditBalance: 12,
+      refundAmount: 20,
+      creditAfter: 32,
+      blockedReason: null,
+    });
+  });
+
+  it("blocks the refund when nothing was paid by credit or KHQR", async () => {
+    txBooking.findUnique.mockResolvedValue({
+      id: BigInt(101), total: 20,
+      customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 12 },
+    });
+    txCreditHistoryLog.findMany.mockResolvedValue([]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txPayment.findMany.mockResolvedValue([]);
+
+    const preview = await getCancelRefundPreview(BigInt(101));
+    expect(preview.blockedReason).toBe("nothing_paid");
+    expect(preview.creditAfter).toBe(12);
+  });
+
+  it("blocks the refund for the walk-in placeholder without reading payments", async () => {
+    txBooking.findUnique.mockResolvedValue({
+      id: BigInt(101), total: 20,
+      customer: { name: "Walk-in", uuid: WALKIN_CUSTOMER_UUID, creditBalance: 0 },
+    });
+
+    const preview = await getCancelRefundPreview(BigInt(101));
+    expect(preview.blockedReason).toBe("walk_in");
+    expect(txPayment.findFirst).not.toHaveBeenCalled();
   });
 });
