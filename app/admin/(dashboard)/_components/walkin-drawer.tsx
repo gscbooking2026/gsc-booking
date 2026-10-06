@@ -434,9 +434,12 @@ export function formFromBooking(
         : includes(WALKIN_SETTLEMENT_METHOD_CODES, booking.paymentMethod?.code)
           ? (booking.paymentMethod!.code as WalkInSettlementMethodCode)
           : "",
-    // An edit never re-settles, so there is nothing to tick — a booking
-    // already paid with credit keeps `credits` above instead.
-    applyCredit: false,
+    // Pay With opens on how a paid booking was paid (2026-10-06): Credit for
+    // one paid with credit. An edit still never re-settles — with no extra
+    // to pay, saving on Credit charges nothing (see `creditInvalid`).
+    applyCredit:
+      booking.status === "paid" &&
+      booking.paymentMethod?.code === WALKIN_CREDIT_METHOD_CODE,
     payNow: false,
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
@@ -959,8 +962,15 @@ export function WalkInDrawer({
    *  disabled, so a balance that can't pay is caught on Save
    *  (`creditInvalid`) rather than quietly saving without credit. */
   const creditTicked = settleCreditTicked || extraCreditTicked;
+  /** Credit is how this paid booking was already paid — so Credit with no
+   *  extra is just showing that, not a payment to refuse. */
+  const paidWithCreditBefore =
+    isPaidEdit &&
+    editBooking?.paymentMethod?.code === WALKIN_CREDIT_METHOD_CODE;
   const creditInvalid =
-    settleCreditInvalid || (extraCreditTicked && !payingExtraWithCredit);
+    settleCreditInvalid ||
+    (extraCreditTicked &&
+      (extraDue > 0 ? !payingExtraWithCredit : !paidWithCreditBefore));
   const creditErrorMessage =
     extraCreditTicked && extraDue === 0
       ? "No extra to pay"
