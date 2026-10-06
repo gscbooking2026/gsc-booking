@@ -122,6 +122,18 @@ describe("formFromBooking", () => {
     );
   });
 
+  it("opens Pay With on Credit for a booking paid with credit", () => {
+    expect(
+      formFromBooking(booking({ status: "paid", paymentMethod: { code: "credits" } })).applyCredit,
+    ).toBe(true);
+  });
+
+  it("opens Pay With on Cash / KHQR for a booking paid at the counter", () => {
+    expect(
+      formFromBooking(booking({ status: "paid", paymentMethod: { code: "cash" } })).applyCredit,
+    ).toBe(false);
+  });
+
   it("reads a method the counter doesn't settle with as not recorded", () => {
     expect(formFromBooking(booking({ paymentMethod: { code: "card" } })).paymentMethod).toBe("");
     expect(formFromBooking(booking({ paymentMethod: null })).paymentMethod).toBe("");
