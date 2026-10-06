@@ -1694,9 +1694,18 @@ export async function cancelBooking(
     }
 
     // Named for the cancel (2026-10-02), so the customer's credit history
-    // says why the money came back.
+    // says why the money came back — and who cancelled (2026-10-06), since
+    // the ledger has no column of its own for that: the staff member by name
+    // (copied at the time, so a later rename doesn't rewrite history), or
+    // the customer — no staff user means the Mini App self-cancel
+    // (`cancelCustomerBooking`), the only caller without one.
+    const staff = updatedById
+      ? await tx.user.findUnique({ where: { id: updatedById }, select: { name: true } })
+      : null;
     const entry = await refundCustomerCreditTx(tx, booking.customerId, refunded, {
-      action: "Cancel booking refund",
+      action: staff
+        ? `Cancel booking refund by ${staff.name}`
+        : "Cancel booking refund by Customer (Mini App)",
       bookingId: id,
     });
 
@@ -1751,11 +1760,54 @@ async function cancelRefundAmountTx(
       modification: { status: "applied" },
     },
   });
-  const bankPaid =
+  const abaPaid =
     (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
     changePayments.reduce((sum, p) => sum + Number(p.amount), 0);
 
+  // Staff counter payments (2026-10-06): cash or KHQR taken at the desk
+  // writes no Payment or ledger row — the booking's method is the record.
+  // A split says how much went through the counter in its allocations;
+  // a single-method counter booking was paid whatever credit and ABA
+  // didn't cover. Mini App bookings never take counter money (their
+  // `khqr` method means ABA, counted above).
+  const counterPaid = await counterPaidTx(tx, id, total, {
+    creditPaid: creditPaid != null ? -creditPaid : 0,
+    abaPaid,
+  });
+  const bankPaid = abaPaid + counterPaid;
+
   return refundAmountForCancellation(total, creditPaid, bankPaid > 0 ? bankPaid : null);
+}
+
+/** What a staff booking took at the counter (cash / KHQR) — see above. */
+async function counterPaidTx(
+  tx: Prisma.TransactionClient,
+  id: bigint,
+  total: number,
+  other: { creditPaid: number; abaPaid: number },
+): Promise<number> {
+  const booking = await tx.booking.findUnique({
+    where: { id },
+    select: { source: true, paymentMethod: { select: { code: true } } },
+  });
+  if (!booking || booking.source === "mini_app") return 0;
+
+  const allocations = await tx.bookingPaymentAllocation.findMany({
+    where: { bookingId: id, isActive: true, status: "confirmed" },
+    include: { paymentMethod: { select: { code: true } } },
+  });
+  if (allocations.length > 0) {
+    return roundToCents(
+      sumBy(
+        filter(allocations, (a) =>
+          includes(WALKIN_PAYMENT_METHOD_CODES, a.paymentMethod.code),
+        ),
+        (a) => Number(a.amount),
+      ),
+    );
+  }
+  if (!includes(WALKIN_PAYMENT_METHOD_CODES, booking.paymentMethod?.code)) return 0;
+  return Math.max(roundToCents(total - other.creditPaid - other.abaPaid), 0);
 }
 
 /** Why "Cancel and refund" can't be picked for a booking, or null when it can. */

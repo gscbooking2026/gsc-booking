@@ -53,9 +53,10 @@ export function refundAmountForCancellation(
     confirmedPaymentAmount != null && confirmedPaymentAmount > 0 ? confirmedPaymentAmount : 0;
   const paidAmount = creditPaid + abaPaid;
 
-  // Nothing was paid through either source, so there is nothing to give back.
-  // Today this is the staff walk-in settled in cash at the desk: cancelling
-  // frees the court, and the cash refund is settled in person.
+  // Nothing was paid through either source, so there is nothing to give back
+  // — e.g. a "Pay later" booking. Staff counter payments (cash / KHQR at the
+  // desk) are passed in with the bank half since 2026-10-06 (see
+  // `cancelRefundAmountTx`).
   if (paidAmount <= 0) return 0;
 
   // The customer gets their booking total back. That equals what was paid in
