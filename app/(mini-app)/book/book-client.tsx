@@ -116,9 +116,10 @@ type BookingCheckout = {
    *  omits the promo row rather than inventing one. */
   promoCode: string | null;
   discount: number;
-  /** Mirrors `resumablePayment.expiresAtMs` — `dismissConfirming` rebuilds
-   *  the resume offer out of this object, so the expiry has to survive the
-   *  round trip or the restored prompt would have no way to go stale. */
+  /** Mirrors `resumablePayment.expiresAtMs` — `leaveCheckout` rebuilds the
+   *  resume offer out of this object when it can't reach the server, so the
+   *  expiry has to survive the round trip or the restored prompt would have
+   *  no way to go stale. */
   expiresAtMs: number | null;
 };
 
@@ -945,24 +946,49 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setStep("payment");
   }
 
-  /** C3: the confirming screen's exit — returns to the wizard without
-   *  cancelling the payment. Clearing `bookingCheckout` also stops the poll
-   *  effect above (it's keyed on `bookingCheckout` alone), and restoring
-   *  `resumablePayment` from the same data means the "Continue" prompt is
-   *  still there afterward — dismissing isn't abandoning, the payment stays
-   *  exactly as settleable (by a later poll, the webhook, or staff) as it
-   *  was before the customer looked at this screen. */
-  function dismissConfirming() {
-    if (!bookingCheckout) return;
+  /** The confirming screen's back button (2026-10-06): the customer is not
+   *  paying this checkout, so the server releases the court now instead of
+   *  at the hold's expiry, and they land back on the summary to Pay again
+   *  (a fresh booking) or go elsewhere. The server asks ABA first — if it
+   *  was paid after all, this screen stays and the poll shows the receipt.
+   *  Closing ABA's popup alone does none of this: they may still be paying
+   *  on another phone or in the ABA app. If the request itself fails, it
+   *  falls back to the old exit — the payment stays resumable. */
+  const [leavingCheckout, setLeavingCheckout] = useState(false);
+  async function leaveCheckout() {
+    if (!bookingCheckout || leavingCheckout) return;
     haptic();
-    setResumablePayment({
-      tranId: bookingCheckout.tranId,
-      amount: bookingCheckout.amount,
-      bookingNo: bookingCheckout.bookingNo,
-      creditApplied: bookingCheckout.creditApplied,
-      expiresAtMs: bookingCheckout.expiresAtMs,
-    });
-    setBookingCheckout(null);
+    const checkout = bookingCheckout;
+    setLeavingCheckout(true);
+    try {
+      const res = await customerPost<{
+        outcome: "paid" | "released" | "unchanged";
+      }>(`/api/customer/payments/${checkout.tranId}/abandon`);
+      if (res.outcome === "paid") {
+        toast.success("Your payment went through — confirming your booking.");
+        return;
+      }
+      setBookingCheckout(null);
+      setResumablePayment(null);
+      toast("Payment cancelled — the court is free. You can pay again.");
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.startsWith("/api/customer/availability") ||
+            key === "/api/customer/bookings"),
+      );
+    } catch {
+      setResumablePayment({
+        tranId: checkout.tranId,
+        amount: checkout.amount,
+        bookingNo: checkout.bookingNo,
+        creditApplied: checkout.creditApplied,
+        expiresAtMs: checkout.expiresAtMs,
+      });
+      setBookingCheckout(null);
+    } finally {
+      setLeavingCheckout(false);
+    }
   }
 
   async function confirmBooking() {
@@ -1326,8 +1352,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   //
   // C3: unlike before this fix, this screen is never a dead end — a
   // `bookingCheckout` (i.e. this is the ABA flow, not a synchronous credits
-  // submission) gets a dismiss control that returns to the wizard without
-  // cancelling the payment (`dismissConfirming`); leaving via it (or the
+  // submission) gets a back control (`leaveCheckout`, 2026-10-06) that
+  // releases the booking and returns to the summary; leaving via it (or the
   // poll settling) clears `bookingCheckout`, which also stops the poll
   // effect above.
   if (step === "payment" && (submitting || bookingCheckout)) {
@@ -1336,7 +1362,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
         {bookingCheckout ? (
           <button
-            onClick={dismissConfirming}
+            onClick={leaveCheckout}
+            disabled={leavingCheckout}
             aria-label="Back to booking"
             className="card-shadow absolute left-5 top-5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
           >

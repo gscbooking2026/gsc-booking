@@ -142,6 +142,7 @@ const {
   PaymentError,
   CREDITED_ACTION_HOLD_EXPIRED,
   CREDITED_ACTION_BALANCE_SPENT,
+  abandonBookingPayment,
 } = await import("./payments");
 const { BOOKING_HOLD_MINUTES } = await import("./bookings");
 
@@ -1556,5 +1557,68 @@ describe("settlePayment — Telegram top-up notice", () => {
     await settlePayment("TP-1");
 
     expect(topUpNotifyMock).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-10-06: the confirming screen's back button releases the court now.
+describe("abandonBookingPayment", () => {
+  beforeEach(resetMocks);
+
+  const bookingPayment = (over: Record<string, unknown> = {}) =>
+    basePayment({ purpose: "booking", bookingId: BigInt(55), creditsGranted: null, ...over });
+
+  it("releases an unpaid checkout: payment and booking expired, slots freed, coupon handed back", async () => {
+    paymentDb.findUnique.mockResolvedValue(bookingPayment());
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 2, total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "pending", isApproved: false });
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await abandonBookingPayment("TP-1", BigInt(7));
+
+    expect(result).toEqual({ outcome: "released" });
+    expect(txPayment.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(1), status: "pending" },
+      data: { status: "expired" },
+    });
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(55), status: "pending" },
+      data: { status: "expired" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(55) } });
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(55) },
+      data: { isActive: false },
+    });
+  });
+
+  it("releases anyway when ABA can't be reached — late money still becomes credit", async () => {
+    paymentDb.findUnique.mockResolvedValue(bookingPayment());
+    paywayMocks.checkTransaction.mockRejectedValue(new Error("unreachable"));
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await abandonBookingPayment("TP-1", BigInt(7))).toEqual({ outcome: "released" });
+  });
+
+  it("reports 'unchanged' when the booking was no longer pending", async () => {
+    paymentDb.findUnique.mockResolvedValue(bookingPayment({ status: "confirmed" }));
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    expect(await abandonBookingPayment("TP-1", BigInt(7))).toEqual({ outcome: "unchanged" });
+    expect(paywayMocks.checkTransaction).not.toHaveBeenCalled();
+    expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses someone else's payment as not found", async () => {
+    paymentDb.findUnique.mockResolvedValue(bookingPayment({ customerId: BigInt(99) }));
+    await expect(abandonBookingPayment("TP-1", BigInt(7))).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("refuses a top-up payment", async () => {
+    paymentDb.findUnique.mockResolvedValue(basePayment());
+    await expect(abandonBookingPayment("TP-1", BigInt(7))).rejects.toMatchObject({ status: 404 });
   });
 });
