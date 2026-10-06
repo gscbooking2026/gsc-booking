@@ -245,7 +245,10 @@ export function paywayConfig(): PaywayConfig {
 /** The push-back URL handed to ABA: ABA_PAYWAY_RETURN_URL with the callback
  *  secret added as `key`, which ABA sends back to us unchanged. Without a
  *  secret it is the return URL as configured. */
-export function pushBackUrl(returnUrl: string, secret: string | undefined): string {
+export function pushBackUrl(
+  returnUrl: string,
+  secret: string | undefined,
+): string {
   if (!secret) return returnUrl;
   const url = new URL(returnUrl);
   url.searchParams.set("key", secret);
@@ -448,7 +451,6 @@ export async function createTransaction(
     acceptCheckoutRedirect: true,
   });
 
-  console.log("body", body);
   const status = (body.status ?? {}) as { code?: string; message?: string };
 
   if (status.code && status.code !== "00" && status.code !== "0") {
