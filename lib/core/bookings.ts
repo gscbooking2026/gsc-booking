@@ -433,17 +433,6 @@ export async function createWalkInBooking(
         const customer = await tx.customer.findUniqueOrThrow({
           where: { id: BigInt(input.customerId) },
         });
-        // A phone-call booking (2026-10-07) is for someone staff may need to
-        // call back, so the anonymous placeholder can't stand in for them.
-        if (
-          input.source === "phone_call" &&
-          customer.uuid === WALKIN_CUSTOMER_UUID
-        ) {
-          throw new BookingError(
-            "Pick or add the caller as a customer for a phone-call booking.",
-            422,
-          );
-        }
 
         // Re-judged here rather than trusting the preview the customer was
         // shown: a `maxUse` coupon's last use can be taken between them tapping
