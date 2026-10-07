@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CustomerFetchError } from "./api";
-import { formatTimeLeft, isCheckoutClosed, isDefinitivePollFailure } from "./payment-poll";
+import {
+  abandonRetryDelayMs,
+  formatTimeLeft,
+  isCheckoutClosed,
+  isDefinitivePollFailure,
+  shouldRetryAbandon,
+} from "./payment-poll";
 
 // R1 (final-fix-report, round 2): the poll's catch block used to key "stop
 // polling" on `status === 500` alone, which a transport blip surfaced by the
@@ -87,5 +93,31 @@ describe("isCheckoutClosed", () => {
   it("never closes on the clock with no known expiry", () => {
     expect(isCheckoutClosed("pending", null, 1e15)).toBe(false);
     expect(isCheckoutClosed(null, undefined, 1e15)).toBe(false);
+  });
+});
+
+// Closing ABA's popup expires the booking at once (2026-10-07) — so a failed
+// /abandon is retried rather than left for the hold to run out.
+describe("shouldRetryAbandon", () => {
+  it("retries a dropped request (no response at all)", () => {
+    expect(shouldRetryAbandon(new TypeError("Failed to fetch"))).toBe(true);
+  });
+
+  it("retries a server-side failure", () => {
+    expect(shouldRetryAbandon(new CustomerFetchError("x", 500))).toBe(true);
+    expect(shouldRetryAbandon(new CustomerFetchError("x", 503))).toBe(true);
+  });
+
+  it("does not retry a client error — the same request would fail again", () => {
+    expect(shouldRetryAbandon(new CustomerFetchError("x", 404))).toBe(false);
+    expect(shouldRetryAbandon(new CustomerFetchError("x", 401))).toBe(false);
+  });
+});
+
+describe("abandonRetryDelayMs", () => {
+  it("backs off from 1s, doubling, capped at 10s", () => {
+    expect([0, 1, 2, 3, 4, 5].map(abandonRetryDelayMs)).toEqual([
+      1000, 2000, 4000, 8000, 10000, 10000,
+    ]);
   });
 });

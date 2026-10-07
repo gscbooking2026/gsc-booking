@@ -16,6 +16,7 @@ import {
   installQuietClose,
   interceptOpenApp,
   quietClose,
+  watchSheetHidden,
   type AbaPaywayPlugin,
   type MessageTarget,
 } from "../_lib/aba-plugin";
@@ -113,6 +114,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   /** The tranId the popup is showing, for `onClosed` listeners. */
   const tranIdRef = useRef<string | null>(null);
   const closedListenerRef = useRef<((tranId: string) => void) | null>(null);
+  /** Stops watching the phone drawer for a background tap / swipe down. */
+  const stopSheetWatchRef = useRef<(() => void) | null>(null);
 
   /** Shows ABA's popup for `tranId`. Only ever called once the plugin is
    *  ready (via the deferred checkout below). */
@@ -127,17 +130,18 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     // Not React-rendered inputs — see fillCheckoutForm for the re-render
     // that wiped the tranId before the plugin submitted.
     fillCheckoutForm<HTMLInputElement>(form, document, tranId);
+    // The customer closed it — reported once, however they did it.
+    const reportClosed = () => {
+      if (!openedRef.current) return;
+      openedRef.current = false;
+      stopSheetWatchRef.current?.();
+      stopSheetWatchRef.current = null;
+      const closedTranId = tranIdRef.current;
+      if (closedTranId !== null) closedListenerRef.current?.(closedTranId);
+    };
     // ABA's own ✕ and close message would otherwise confirm() or reload
     // the Mini App — see installQuietClose.
-    installQuietClose(
-      aba,
-      () => {
-        openedRef.current = false;
-        const closedTranId = tranIdRef.current;
-        if (closedTranId !== null) closedListenerRef.current?.(closedTranId);
-      },
-      document,
-    );
+    installQuietClose(aba, reportClosed, document);
     // ABA's "open the app" would navigate the Mini App to
     // abamobilebank:// (dropped on iOS, an "Oops" page on Android). Taken
     // away from the plugin and deliberately ignored: nothing here leaves
@@ -152,6 +156,13 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     aba.checkout();
     openedRef.current = true;
     tranIdRef.current = tranId;
+    // Phones: a tap on the drawer's background or a swipe down hides it
+    // without calling closeCheckout — see watchSheetHidden.
+    stopSheetWatchRef.current?.();
+    const sheet = document.getElementById("aba_checkout_sheet");
+    stopSheetWatchRef.current = sheet
+      ? watchSheetHidden(sheet, reportClosed)
+      : null;
 
     // On phones the plugin hard-sets the sheet to 400px ~1.3 s after
     // opening. When PayWay's page reported its real height sooner, that
@@ -218,6 +229,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   const close = useCallback(() => {
     if (!openedRef.current) return;
     openedRef.current = false;
+    stopSheetWatchRef.current?.();
+    stopSheetWatchRef.current = null;
     // NOT closeCheckout(false): despite reading like "close without
     // asking", its false branch calls location.reload(), which would wipe
     // the receipt the poll just put on screen. See quietClose.
@@ -253,7 +266,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   const onClosed = useCallback((listener: (tranId: string) => void) => {
     closedListenerRef.current = listener;
     return () => {
-      if (closedListenerRef.current === listener) closedListenerRef.current = null;
+      if (closedListenerRef.current === listener)
+        closedListenerRef.current = null;
     };
   }, []);
 
