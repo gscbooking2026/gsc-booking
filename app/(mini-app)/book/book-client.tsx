@@ -1040,27 +1040,25 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               value={`−${formatCurrency(receipt.discount)}`}
             />
           ) : null}
-          {/* Same rows as the booking detail ticket and the admin card
-              (2026-10-02): Total, the credit that paid it (if any), then
-              Total Booking — the price after promo, never less credit. No
-              Subtotal row: the line item above already carries the court's
-              price, and the rule only separates Total from a promo. */}
-          <TicketRow
-            label="Total"
-            value={formatCurrency(receiptNet)}
-            divided={receipt.discount > 0}
-          />
+          {/* Same rows as the booking detail ticket (2026-10-07): the credit
+              that paid it (if any), then Total — the price after promo,
+              never less credit. No separate pre-credit "Total" row any more,
+              and no Subtotal: the line item above carries the court's price. */}
           {receipt.creditApplied > 0 ? (
             <TicketRow
-              label="Credits"
+              label="Credit"
               value={`−${formatCurrency(receipt.creditApplied)}`}
+              divided={receipt.discount > 0}
             />
           ) : null}
           <TicketRow
-            label="Total Booking"
+            label="Total"
             value={formatCurrency(receiptNet)}
             total
-            divided
+            // Only under a Promo or Credit row — straight under the line
+            // item, whose own bottom rule is already there, it drew a double
+            // line.
+            divided={receipt.discount > 0 || receipt.creditApplied > 0}
           />
         </BookingTicket>
 

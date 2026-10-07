@@ -77,23 +77,22 @@ export function BookingDetailClient() {
           />
         ) : null}
         {/* The line item above already carries the court's price, so there is
-            no Subtotal row; the rule only separates Total from a promo. */}
-        <TicketRow
-          label="Total"
-          value={formatCurrency(payment.total)}
-          divided={booking.discount > 0}
-        />
+            no Subtotal row. Credit (if any), then Total — the price after
+            promo, never less credit (2026-10-07: no separate "Total" row). */}
         {payment.credits != null ? (
           <TicketRow
-            label="Credits"
+            label="Credit"
             value={`−${formatCurrency(payment.credits)}`}
+            divided={booking.discount > 0}
           />
         ) : null}
         <TicketRow
-          label="Total Booking"
+          label="Total"
           value={formatCurrency(payment.total)}
           total
-          divided
+          // Only under a Promo or Credit row — straight under the line item,
+          // whose own bottom rule is already there, it drew a double line.
+          divided={booking.discount > 0 || payment.credits != null}
         />
       </BookingTicket>
     </div>
