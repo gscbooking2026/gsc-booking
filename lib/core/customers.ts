@@ -3,14 +3,36 @@ import { find } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+import { phoneDigits } from "@/lib/phone";
 import type { Prisma } from "@prisma/client";
 
 export const CUSTOMER_STATUSES = ["active", "inactive", "blocked"] as const;
 export const CUSTOMER_GENDERS = ["male", "female", "other"] as const;
 
+/** Shortest digit run treated as a phone search — fewer would match half the
+ *  customer list on any name that happens to carry a number. */
+const MIN_PHONE_SEARCH_DIGITS = 3;
+
 export async function searchCustomers(query: string) {
+  // Name OR phone (2026-10-07): on a phone call the number is the one thing
+  // staff are sure of. Phone is free text, so it is matched on digits only.
+  const digits = phoneDigits(query);
+  const phoneIds =
+    digits.length >= MIN_PHONE_SEARCH_DIGITS
+      ? await prisma.$queryRaw<{ id: bigint }[]>`
+          SELECT id FROM customers
+          WHERE regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') LIKE ${`%${digits}%`}
+          LIMIT 20`
+      : [];
   const customers = await prisma.customer.findMany({
-    where: query ? { name: { contains: query, mode: "insensitive" } } : undefined,
+    where: query
+      ? {
+          OR: [
+            { name: { contains: query, mode: "insensitive" } },
+            { id: { in: phoneIds.map((r) => r.id) } },
+          ],
+        }
+      : undefined,
     orderBy: { name: "asc" },
     take: 20,
   });

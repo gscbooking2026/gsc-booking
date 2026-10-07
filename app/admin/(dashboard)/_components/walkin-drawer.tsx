@@ -87,6 +87,7 @@ import {
 import { useConfirmClose } from "./confirm-close";
 import { CancelBookingDialog } from "./cancel-booking-dialog";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+import { MIN_PHONE_MATCH_DIGITS, phoneDigits, samePhone } from "@/lib/phone";
 import { OptionsSkeleton, TextSkeleton } from "./table-skeleton";
 import {
   SlotButton,
@@ -273,6 +274,7 @@ type Customer = {
   uuid: string;
   name: string;
   telegramId: string | null;
+  phone: string | null;
   creditBalance: string;
 };
 // The raw half-hour breakdown the Live Courts snapshot always returns — same
@@ -760,8 +762,64 @@ export function WalkInDrawer({
   );
   // Pin the default once the list arrives; holding the whole record (not just an
   // id) keeps the trigger labelled even when a search filters that row away.
-  if (!selectedCustomer && walkinCustomer && !editBookingId) {
+  // Never on a phone call — the caller is someone staff may need to ring back.
+  const phoneCall = form.source === "phone_call";
+  if (!selectedCustomer && walkinCustomer && !editBookingId && !phoneCall) {
     setSelectedCustomer(walkinCustomer);
+  }
+  /** The picker's rows — the General placeholder can't take a phone call. */
+  const pickerCustomers = phoneCall
+    ? filter(customers, (c) => c.uuid !== WALKIN_CUSTOMER_UUID)
+    : customers;
+
+  // The New Customer dialog's duplicate check (2026-10-07): the number typed
+  // may already belong to a customer, who should be picked, not created twice.
+  const newCustomerDigits = phoneDigits(newCustomer.phone);
+  const { data: phoneMatchData } = useSWR<{ customers: Customer[] }>(
+    newCustomerOpen && newCustomerDigits.length >= MIN_PHONE_MATCH_DIGITS
+      ? `/api/admin/customers?q=${newCustomerDigits}`
+      : null,
+    fetcher,
+  );
+  const phoneMatch = newCustomerOpen
+    ? find(phoneMatchData?.customers, (c) =>
+        samePhone(c.phone, newCustomer.phone),
+      )
+    : undefined;
+
+  /** Staff call the caller back on it, so a phone call's new customer must
+   *  come with a number. */
+  const newCustomerNeedsPhone = phoneCall && !newCustomer.phone.trim();
+
+  /** Walk-in ⇄ phone call. A new booking switched to a phone call drops the
+   *  General placeholder so staff pick or add the caller; switching back lets
+   *  the placeholder pin again. */
+  function changeSource(source: BookingSource) {
+    setForm((f) => ({ ...f, source }));
+    if (source === "phone_call" && !editBookingId && isWalkInPlaceholder) {
+      setSelectedCustomer(null);
+    }
+  }
+
+  /** Search found nobody (or the wrong person): open New Customer with what
+   *  was typed — digits go to Phone, words to Name. */
+  function openNewCustomerFromSearch() {
+    const q = customerQuery.trim();
+    const looksLikePhone = /^[\d\s+()-]+$/.test(q);
+    setNewCustomer({
+      ...EMPTY_CUSTOMER_FORM,
+      name: looksLikePhone ? "" : q,
+      phone: looksLikePhone ? q : "",
+    });
+    setCustomerPickerOpen(false);
+    setNewCustomerOpen(true);
+  }
+
+  /** Picks a customer from anywhere in the customer field. A tick given for one
+   *  customer's balance must never quietly spend another's. */
+  function pickCustomer(c: Customer) {
+    setSelectedCustomer(c);
+    setForm((f) => ({ ...f, applyCredit: false }));
   }
 
   const courtsInBranch = form.branchId
@@ -1137,8 +1195,7 @@ export function WalkInDrawer({
 
   const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
   const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as
-    | "00"
-    | "30";
+    "00" | "30";
 
   function pickCell(cell: LiveCourtsCell) {
     // A past hour stays pickable (staff make backdated/corrective bookings), it
@@ -1199,7 +1256,7 @@ export function WalkInDrawer({
     }
 
     const { customer } = await res.json();
-    setSelectedCustomer(customer);
+    pickCustomer(customer);
     setCustomerQuery("");
     setNewCustomer(EMPTY_CUSTOMER_FORM);
     setNewCustomerOpen(false);
@@ -1384,6 +1441,8 @@ export function WalkInDrawer({
     form.date &&
     form.hours.length > 0 &&
     selectedCustomer &&
+    // A new phone-call booking needs the real caller, not General.
+    !(phoneCall && isWalkInPlaceholder && !editBookingId) &&
     !hoursLoading &&
     seeded &&
     (!methodBlocksSave || !!form.paymentMethod);
@@ -1554,6 +1613,29 @@ export function WalkInDrawer({
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
               <section className="min-w-0 space-y-3 lg:col-span-7">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                  {/* Where the booking came from (2026-10-05), stored on the
+                  booking. A Mini App booking shows "Mini App", read-only.
+                  Asked first (2026-10-07): it decides who the customer can be. */}
+                  <div className="space-y-1.5">
+                    <Label required>Source</Label>
+                    {form.source === "mini_app" ? (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={() => {}}
+                        options={[
+                          { value: "mini_app", label: SOURCE_LABELS.mini_app },
+                        ]}
+                        disabled
+                      />
+                    ) : (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={changeSource}
+                        options={STAFF_SOURCE_OPTIONS}
+                      />
+                    )}
+                  </div>
+
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label required>Customer</Label>
                     <div className="flex items-center gap-2">
@@ -1577,7 +1659,10 @@ export function WalkInDrawer({
                               </AvatarFallback>
                             </Avatar>
                             <span className="truncate text-[13px]">
-                              {selectedCustomer?.name ?? "Select a customer"}
+                              {selectedCustomer?.name ??
+                                (phoneCall
+                                  ? "Search or add the caller"
+                                  : "Select a customer")}
                             </span>
                           </span>
                           <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
@@ -1591,7 +1676,7 @@ export function WalkInDrawer({
                             <CommandInput
                               value={customerQuery}
                               onValueChange={setCustomerQuery}
-                              placeholder="Search by name…"
+                              placeholder="Search by name or phone…"
                             />
                             <CommandList>
                               {customersLoading ? (
@@ -1614,19 +1699,13 @@ export function WalkInDrawer({
                                   No matching customers.
                                 </CommandEmpty>
                               )}
-                              {map(customers, (c) => (
+                              {map(pickerCustomers, (c) => (
                                 <CommandItem
                                   key={c.id}
                                   value={c.id}
                                   data-checked={selectedCustomer?.id === c.id}
                                   onSelect={() => {
-                                    setSelectedCustomer(c);
-                                    // A tick given for one customer's balance
-                                    // must never quietly spend another's.
-                                    setForm((f) => ({
-                                      ...f,
-                                      applyCredit: false,
-                                    }));
+                                    pickCustomer(c);
                                     setCustomerPickerOpen(false);
                                   }}
                                 >
@@ -1640,14 +1719,29 @@ export function WalkInDrawer({
                                       {c.name}
                                     </span>
                                     <span className="truncate text-[11.5px] text-[#8A8598]">
-                                      {c.telegramId
-                                        ? `@${c.telegramId}`
-                                        : "No telegram"}{" "}
+                                      {c.phone ??
+                                        (c.telegramId
+                                          ? `@${c.telegramId}`
+                                          : "No contact")}{" "}
                                       · {formatCurrency(c.creditBalance)} credit
                                     </span>
                                   </span>
                                 </CommandItem>
                               ))}
+                              {/* Nobody found, or the wrong person:
+                                  open New Customer with what was typed
+                                  (2026-10-07). */}
+                              {customerQuery.trim() && !customersLoading && (
+                                <CommandItem
+                                  value="__new_customer__"
+                                  onSelect={openNewCustomerFromSearch}
+                                >
+                                  <Plus className="h-4 w-4" />
+                                  <span className="truncate text-[13px] font-medium">
+                                    New customer “{customerQuery.trim()}”
+                                  </span>
+                                </CommandItem>
+                              )}
                             </CommandList>
                           </Command>
                         </PopoverContent>
@@ -1663,28 +1757,6 @@ export function WalkInDrawer({
                         <Plus className="h-4 w-4" />
                       </Button>
                     </div>
-                  </div>
-
-                  {/* Where the booking came from (2026-10-05), stored on the
-                  booking. A Mini App booking shows "Mini App", read-only. */}
-                  <div className="space-y-1.5">
-                    <Label required>Source</Label>
-                    {form.source === "mini_app" ? (
-                      <ButtonGroup
-                        value={form.source}
-                        onChange={() => {}}
-                        options={[
-                          { value: "mini_app", label: SOURCE_LABELS.mini_app },
-                        ]}
-                        disabled
-                      />
-                    ) : (
-                      <ButtonGroup
-                        value={form.source}
-                        onChange={(source) => setForm({ ...form, source })}
-                        options={STAFF_SOURCE_OPTIONS}
-                      />
-                    )}
                   </div>
 
                   <div className="space-y-1.5 sm:col-span-2">
@@ -2601,10 +2673,41 @@ export function WalkInDrawer({
                 onChange={setNewCustomer}
               />
             </div>
+            {phoneMatch && (
+              <div className="flex items-center justify-between gap-2 rounded-md bg-[#FDF6E7] px-3 py-2 text-[12.5px] text-[#8A5A00]">
+                <span className="min-w-0 truncate">
+                  {newCustomer.phone.trim()} already belongs to{" "}
+                  {phoneMatch.name}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0"
+                  onClick={() => {
+                    pickCustomer(phoneMatch);
+                    setCustomerQuery("");
+                    setNewCustomer(EMPTY_CUSTOMER_FORM);
+                    setNewCustomerOpen(false);
+                  }}
+                >
+                  Use {phoneMatch.name}
+                </Button>
+              </div>
+            )}
+            {newCustomerNeedsPhone && (
+              <p className="text-[12px] text-[#8A8598]">
+                A phone-call booking needs the caller&apos;s phone number.
+              </p>
+            )}
             <DialogFooter>
               <Button
                 onClick={handleCreateCustomer}
-                disabled={creatingCustomer || !isCustomerFormValid(newCustomer)}
+                disabled={
+                  creatingCustomer ||
+                  !isCustomerFormValid(newCustomer) ||
+                  newCustomerNeedsPhone
+                }
                 variant="gradient"
               >
                 {creatingCustomer ? "Saving…" : "Save"}
