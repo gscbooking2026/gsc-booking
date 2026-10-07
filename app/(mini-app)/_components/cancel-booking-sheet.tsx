@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, MapPin, X } from "lucide-react";
+import { MapPin, X } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { formatBookingWhen } from "./booking-card";
 import type { CustomerBooking } from "../_lib/types";
@@ -17,7 +17,8 @@ type Step = 1 | 2 | 3;
  * The cancel flow for My Bookings (2026-10-02), as a bottom sheet in three
  * steps: review the booking and refund → say why → confirm. Cancelling frees
  * the court and moves money with no undo, so the tap that does it is the
- * last of several, and every step offers a way out (Keep booking, Back, ×).
+ * last of several, and every step offers a way out (Back, ×). Back on step 1
+ * closes the sheet (2026-10-07 — it replaced "Keep booking").
  *
  * Same surface as TopUpSheet (backdrop, handle, Anton headline, round close
  * button, Escape, focus hand-back) — the one overlay pattern the Customer
@@ -33,7 +34,7 @@ export function CancelBookingSheet({
   booking: CustomerBooking | null;
   cancelling: boolean;
   onClose: () => void;
-  /** The picked choice and the note — both required — saved as
+  /** The picked choice and the optional note (2026-10-07), saved as
    *  cancel_reason / cancel_note. */
   onConfirm: (
     booking: CustomerBooking,
@@ -85,8 +86,8 @@ export function CancelBookingSheet({
   if (!booking) return null;
 
   const refund = formatCurrency(booking.total);
-  /** A reason and a note, both required (2026-10-05). */
-  const reasonReady = !!reason && note.trim().length > 0;
+  /** A reason is required; the note is optional (2026-10-07). */
+  const reasonReady = !!reason;
   const heading =
     step === 1 ? (
       <>
@@ -102,21 +103,23 @@ export function CancelBookingSheet({
       </>
     );
 
-  const keepButton = (
+  // Back (2026-10-07, replacing "Keep booking"): one step back, or out of
+  // the sheet from step 1.
+  const backButton = (
     <button
-      onClick={onClose}
+      onClick={() => (step === 1 ? onClose() : setStep((s) => (s - 1) as Step))}
       disabled={cancelling}
       className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F] disabled:opacity-50"
     >
-      Keep booking
+      Back
     </button>
   );
   const continueButton = (
     <button
       onClick={() => setStep((s) => (s + 1) as Step)}
-      // Step 2 needs a reason and a note before moving on (2026-10-05).
+      // Step 2 needs a reason before moving on; the note is optional.
       disabled={step === 2 && !reasonReady}
-      className="min-h-11 flex-1 rounded-full bg-[#16151F] text-[12.5px] font-bold text-white disabled:opacity-40"
+      className="brand-gradient-bg min-h-11 flex-1 rounded-full text-[12.5px] font-bold text-white transition-transform duration-150 active:scale-95 disabled:opacity-40 motion-reduce:transition-none"
     >
       Continue
     </button>
@@ -138,24 +141,16 @@ export function CancelBookingSheet({
 
         <div className="flex items-start justify-between gap-3 px-5 pt-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              {step > 1 ? (
-                <button
-                  onClick={() => setStep((s) => (s - 1) as Step)}
-                  disabled={cancelling}
-                  className="-ml-1 flex min-h-8 items-center gap-0.5 rounded-full pr-1 text-[12px] font-bold text-brand-blue disabled:opacity-50"
-                >
-                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                  Back
-                </button>
-              ) : null}
-              <span
-                className="text-[11px] font-bold tracking-wide text-[#8A8598] uppercase"
-                aria-live="polite"
-              >
-                Step {step} of 3
-              </span>
-            </div>
+            {/* No Back link up here (2026-10-07) — the Back button
+                beside Continue does it. */}
+            {/* Block, on its own line above the heading — inline, it ran
+                into the inline-block heading beside it. */}
+            <p
+              className="flex min-h-8 items-center text-[11px] font-bold tracking-wide text-[#8A8598] uppercase"
+              aria-live="polite"
+            >
+              Step {step} of 3
+            </p>
             <h2
               id="cancel-sheet-heading"
               className="mt-1.5 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
@@ -205,23 +200,15 @@ export function CancelBookingSheet({
                   {booking.branchName}
                 </p>
               </div>
-              <div className="mt-4 flex items-baseline justify-between gap-3">
-                <span className="text-[13px] text-[#6B685F]">
-                  Refund to your credit
-                </span>
-                <span className="text-[16px] font-bold text-[#16151F] tabular-nums">
-                  {refund}
-                </span>
-              </div>
               <div className="mt-5 flex gap-2">
-                {keepButton}
+                {backButton}
                 {continueButton}
               </div>
             </>
           ) : step === 2 ? (
             <>
               <p className="text-[12.5px] text-[#6B685F]">
-                Pick one and tell us why to continue.
+                Pick one to continue.
               </p>
               <div
                 role="radiogroup"
@@ -257,14 +244,14 @@ export function CancelBookingSheet({
                   );
                 })}
               </div>
-              {/* Always open and always required (2026-10-05). */}
+              {/* Always open; optional since 2026-10-07. */}
               <div className="mt-3">
                 <label
                   htmlFor="cancel-note"
                   className="text-[12px] font-bold text-[#16151F]"
                 >
                   Tell us why{" "}
-                  <span className="font-normal text-[#8A8598]">(required)</span>
+                  <span className="font-normal text-[#8A8598]">(optional)</span>
                 </label>
                 {/* 16px text: smaller makes iOS zoom the page on focus. */}
                 <textarea
@@ -281,7 +268,7 @@ export function CancelBookingSheet({
                 </p>
               </div>
               <div className="mt-5 flex gap-2">
-                {keepButton}
+                {backButton}
                 {continueButton}
               </div>
             </>
@@ -293,7 +280,7 @@ export function CancelBookingSheet({
                 Refund <span className="font-bold">{refund}</span> as credit.
               </p>
               <div className="mt-5 flex gap-2">
-                {keepButton}
+                {backButton}
                 <button
                   onClick={() =>
                     reason ? onConfirm(booking, { reason, note }) : undefined

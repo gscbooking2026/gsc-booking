@@ -347,6 +347,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // The customer's pick on the payment step (2026-10-05). Starts unpicked —
   // Pay stays off until they choose.
   const [payWith, setPayWith] = useState<PayWith | null>(null);
+  // Set when Pay is pressed with Credit picked and a balance that can't
+  // cover it (2026-10-07): shows the message under the Credit row, cleared by
+  // the next pick.
+  const [creditShortShown, setCreditShortShown] = useState(false);
+  const creditShortRef = useRef<HTMLParagraphElement>(null);
 
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
@@ -994,6 +999,20 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   async function confirmBooking() {
     const selection = selectionBody();
     if (!selection || !selectedCourt) return;
+    // A short balance is caught here, on Pay (2026-10-07) — picking Credit
+    // itself no longer warns. Shown under the Credit row, not as a toast,
+    // and scrolled into view: the fixed Pay bar can sit far below it.
+    if (payWith === "credits" && !creditCovers) {
+      haptic("medium");
+      setCreditShortShown(true);
+      requestAnimationFrame(() =>
+        creditShortRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        }),
+      );
+      return;
+    }
     setSubmitting(true);
     setError(null);
     // The button is disabled while an offer is showing, so this only clears
@@ -1094,8 +1113,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const creditBalance = me.customer.creditBalance;
   const creditCovers =
     splitForPayWith(payable, creditBalance, "credits") !== null;
-  // A credits pick that stopped covering (a promo removed, so the price went
-  // back up) reads as no pick at all, rather than one the server would refuse.
+  // The pick that can actually pay — what the figures and the request use. A
+  // Credit pick that doesn't cover stays selected on screen (2026-10-07), but
+  // prices as KHQR here and is refused by Pay (confirmBooking).
   const activePayWith = payWith === "credits" && !creditCovers ? null : payWith;
   // Unpicked shows the KHQR figures: nothing taken from credit, full total.
   const { creditApplied, bankDue } = splitForPayWith(
@@ -1104,16 +1124,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     activePayWith ?? "khqr",
   )!;
 
+  // Any method can be picked, short balance or not (2026-10-07); the
+  // balance is checked when Pay is pressed.
   function pickPayWith(method: PayWith) {
     haptic();
-    if (method === "credits" && !creditCovers) {
-      toast.error(
-        `Not enough credits — your ${formatCurrency(creditBalance)} balance doesn't cover ${formatCurrency(payable)}.`,
-        // Top, not the default bottom, where it would cover the Pay bar.
-      );
-      return;
-    }
     setPayWith(method);
+    setCreditShortShown(false);
   }
   // The bold row of the summary card: what is actually due now, and what to
   // call it. See `paymentTotalRow` above for why it is not the gross total.
@@ -1863,10 +1879,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           </section>
 
           {/* Payment Method (2026-10-05, after the client's reference): one
-           *  white card, a full-width row per method with the amount it would
-           *  charge. Never disabled: a short balance still takes the tap and
-           *  says why in a toast (pickPayWith), and its row already shows the
-           *  shortfall in red. */}
+           *  white card, a full-width row per method. No amount on the rows
+           *  (2026-10-07) — the summary below carries it. Never disabled: a
+           *  short balance can still be picked, and Pay shows why under the
+           *  Credit row (confirmBooking) — no shortfall line on the row (2026-10-07). */}
           <section className="mt-5 px-5">
             <div className="card-shadow rounded-3xl border border-[#E1DDD3] bg-white p-4">
               <h2 className="mb-3 text-[16px] font-bold text-[#16151F]">
@@ -1882,7 +1898,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     {
                       id: "credits",
                       Icon: Wallet,
-                      label: "GSC Credits",
+                      label: "Credit",
                       hint: `Balance ${formatCurrency(creditBalance)}`,
                     },
                     {
@@ -1893,48 +1909,54 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     },
                   ] as const
                 ).map(({ id, Icon, label, hint }) => {
-                  const isActive = activePayWith === id;
-                  const short = id === "credits" && !creditCovers;
+                  const isActive = payWith === id;
+                  const showShort =
+                    id === "credits" &&
+                    isActive &&
+                    creditShortShown &&
+                    !creditCovers;
                   return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={isActive}
-                      onClick={() => pickPayWith(id)}
-                      className={`flex w-full transform-gpu items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors duration-150 active:scale-[0.99] ${
-                        isActive
-                          ? "border-brand-blue bg-[#F3F5FF]"
-                          : "border-[#E1DDD3] bg-white"
-                      }`}
-                    >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC] text-brand-blue">
-                        <Icon className="h-5 w-5" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[14px] font-bold whitespace-nowrap text-[#16151F]">
-                          {label}
+                    <div key={id}>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isActive}
+                        aria-describedby={
+                          showShort ? "credit-short" : undefined
+                        }
+                        onClick={() => pickPayWith(id)}
+                        className={`flex w-full transform-gpu items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors duration-150 active:scale-[0.99] ${
+                          showShort
+                            ? "border-danger-text bg-danger-bg"
+                            : isActive
+                              ? "border-brand-blue bg-[#F3F5FF]"
+                              : "border-[#E1DDD3] bg-white"
+                        }`}
+                      >
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC] text-brand-blue">
+                          <Icon className="h-5 w-5" aria-hidden="true" />
                         </span>
-                        <span className="block text-[12px] text-[#6B685F]">
-                          {hint}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block text-[14px] font-bold text-[#16151F] tabular-nums">
-                          {formatCurrency(payable)}
-                        </span>
-                        {short ? (
-                          <span className="block text-[11.5px] font-bold text-danger-text tabular-nums">
-                            Need{" "}
-                            {formatCurrency(
-                              Math.round((payable - creditBalance) * 100) / 100,
-                            )}{" "}
-                            more
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[14px] font-bold whitespace-nowrap text-[#16151F]">
+                            {label}
                           </span>
-                        ) : null}
-                      </span>
-                      <RadioDot selected={isActive} />
-                    </button>
+                          <span className="block text-[12px] text-[#6B685F]">
+                            {hint}
+                          </span>
+                        </span>
+                        <RadioDot selected={isActive} />
+                      </button>
+                      {showShort ? (
+                        <p
+                          id="credit-short"
+                          ref={creditShortRef}
+                          role="alert"
+                          className="mt-1.5 px-1 text-[12px] font-bold text-danger-text"
+                        >
+                          Not enough credits balance
+                        </p>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
@@ -1985,12 +2007,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  is the right trade for customers reading English as a second
                *  language (see the bilingual note in docs/DESIGN.md).
                *
-               *  Always shown (2026-10-05), "—" until GSC Credits is picked —
+               *  Always shown (2026-10-05), "—" until Credit is picked —
                *  same as the Promo code row, so the card doesn't change shape
                *  when the customer switches payment method. */}
               {creditApplied > 0 ? (
                 <SummaryRow
-                  label="Credits"
+                  label="Credit"
                   value={formatCurrency(creditApplied)}
                   struck
                   hint={`${formatCurrency(
@@ -2000,7 +2022,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   )} credits left`}
                 />
               ) : (
-                <SummaryRow label="Credits" value="—" />
+                <SummaryRow label="Credit" value="—" />
               )}
               {/* The bold row IS the bank half when there is one — per the
                *  spec, and because a gross "Total" sitting under a −$15.00
@@ -2042,9 +2064,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
               onClick={confirmBooking}
-              // A short balance never disables this on its own — the Credits
-              // chip refuses the pick with a toast, so the customer picks
-              // KHQR instead (see "Pay with" above).
+              // A short balance never disables this — pressing it with
+              // Credit picked shows "Not enough credits balance" under the
+              // Credit row (2026-10-07).
               //
               // `!selectedCourt` is a different thing entirely and does have
               // to disable it. `selectedCourt` is derived from SWR
@@ -2061,10 +2083,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               //
               // And off until the customer picks how to pay (2026-10-05).
               disabled={
-                submitting ||
-                !selectedCourt ||
-                !!resumablePayment ||
-                !activePayWith
+                submitting || !selectedCourt || !!resumablePayment || !payWith
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white tabular-nums disabled:opacity-50"
             >

@@ -1,22 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
-import { BalanceCard } from "../_components/balance-card";
 import { BookingCard } from "../_components/booking-card";
 import { CancelBookingSheet } from "../_components/cancel-booking-sheet";
-import {
-  BalanceCardSkeleton,
-  BookingListSkeleton,
-} from "../_components/skeletons";
+import { BookingListSkeleton } from "../_components/skeletons";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { canPreviewBooking } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
-import type { CustomerBooking, CustomerProfile } from "../_lib/types";
+import type { CustomerBooking } from "../_lib/types";
 import type { CancelReason } from "@/lib/cancel-reasons";
 
 type Filter = "upcoming" | "past";
@@ -37,10 +33,7 @@ export function BookingsClient() {
   );
   const [cancelling, setCancelling] = useState(false);
 
-  const { data: me, mutate: mutateMe } = useSWR<{ customer: CustomerProfile }>(
-    "/api/customer/me",
-    customerFetcher,
-  );
+  const { mutate } = useSWRConfig();
   const { data, mutate: mutateBookings } = useSWR<{
     bookings: CustomerBooking[];
   }>("/api/customer/bookings", customerFetcher, {
@@ -60,10 +53,9 @@ export function BookingsClient() {
         cancel,
       );
       haptic("medium");
-      // Both refetched together: the balance card sits at the top of this same
-      // screen, so a refund that showed in the toast but not in the balance
-      // would read as if it hadn't landed.
-      await Promise.all([mutateBookings(), mutateMe()]);
+      // The profile too: a refund lands in the credit Home shows
+      // (2026-10-07), and it should be there when the customer goes back.
+      await Promise.all([mutateBookings(), mutate("/api/customer/me")]);
       toast.success(
         refund.amount > 0
           ? `Booking cancelled. ${formatCurrency(refund.amount)} returned to your credit.`
@@ -99,13 +91,7 @@ export function BookingsClient() {
     <div>
       <ScreenHeader title="MY" accent="BOOKINGS" />
 
-      {me ? (
-        <BalanceCard balance={me.customer.creditBalance} />
-      ) : (
-        <BalanceCardSkeleton />
-      )}
-
-      <div className="mt-4 flex gap-2 px-5">
+      <div className="flex gap-2 px-5">
         {(["upcoming", "past"] as Filter[]).map((id) => (
           <button
             key={id}

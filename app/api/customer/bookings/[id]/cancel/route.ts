@@ -12,17 +12,16 @@ export async function POST(req: NextRequest, { params }: RouteContext<"/api/cust
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  // The cancel sheet's step 2 needs a reason and a note, so the request
-  // does too (cancelBodySchema).
+  // The cancel sheet's step 2 needs a reason; the note is optional
+  // (cancelBodySchema, 2026-10-07).
   const parsed = cancelBodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
       {
-        // Customer-facing: the reason is checked first, then the note —
-        // both are required (2026-10-05).
+        // Customer-facing: a missing reason, or a note over the limit.
         error: parsed.error.issues.some((i) => i.path[0] === "reason")
           ? "Pick a reason for cancelling."
-          : "Tell us why you're cancelling.",
+          : "That note is too long.",
       },
       { status: 400 },
     );

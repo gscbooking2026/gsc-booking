@@ -60,24 +60,6 @@ export function BookingListSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
-/** The gradient credit-balance card, before /api/customer/me answers. */
-export function BalanceCardSkeleton() {
-  return (
-    <div
-      className="brand-gradient-bg card-shadow-lg mx-5 rounded-3xl p-5"
-      aria-hidden
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-2">
-          <Skeleton className="h-3 w-24 bg-white/30" />
-          <Skeleton className="h-8.5 w-32 bg-white/30" />
-        </div>
-        <Skeleton className="h-7 w-18 rounded-full bg-white/30" />
-      </div>
-    </div>
-  );
-}
-
 /**
  * The whole Home screen while the venue and name load. The hero keeps its
  * real photo so the screen doesn't flash from grey to photo; only the text

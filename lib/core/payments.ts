@@ -146,12 +146,12 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
   const appUrl = process.env.ABA_PAYWAY_CONTINUE_SUCCESS_URL ?? "";
 
   try {
-    // Back to /bookings, not the app root. On Telegram Desktop/Web ABA's
-    // popup navigates the Mini App itself to these URLs, and TopUpConfirming
-    // — the one thing that resumes an unsettled top-up — mounts on /bookings
-    // (via BalanceCard). The root would land the customer on Home with a paid
-    // top-up and nothing on screen acknowledging it.
-    const returnUrl = `${appUrl.replace(/\/+$/, "")}/bookings?tranId=${tranId}`;
+    // Back to Home. On Telegram Desktop/Web ABA's popup navigates the Mini
+    // App itself to these URLs, and TopUpConfirming — the one thing that
+    // resumes an unsettled top-up — mounts on Home (via BalanceCard, moved
+    // off My Bookings 2026-10-07). Any other page would land the customer
+    // with a paid top-up and nothing on screen acknowledging it.
+    const returnUrl = `${appUrl.replace(/\/+$/, "")}/?tranId=${tranId}`;
     const result = await createTransaction({
       tranId,
       amount,

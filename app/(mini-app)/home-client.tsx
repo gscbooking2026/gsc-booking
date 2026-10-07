@@ -3,9 +3,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import useSWR from "swr";
-import { ChevronRight } from "lucide-react";
 import { HomeHeader } from "./_components/home-header";
 import { BookingCard } from "./_components/booking-card";
+import { BalanceCard } from "./_components/balance-card";
 import {
   BranchCardsSkeleton,
   HomeSkeleton,
@@ -70,12 +70,7 @@ export function HomeClient() {
         <HomeHeader branch={venue.branch} name={name} />
 
         <section className="relative -mt-8 px-5">
-          <div className="card-shadow-lg rounded-2xl border border-[#E1DDD3] bg-white p-4">
-            <p className="text-[11px] font-bold uppercase tracking-wide text-[#8A8598]">
-              Welcome back
-            </p>
-            <p className="mt-1 text-[17px] font-bold text-[#16151F]">{name}</p>
-          </div>
+          <BalanceCard name={name} balance={me?.customer.creditBalance} />
         </section>
       </div>
 
@@ -104,10 +99,6 @@ export function HomeClient() {
                     className="object-cover"
                   />
                   <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
-                  <span className="absolute right-2 top-2 flex h-6 items-center gap-0.5 rounded-full bg-white pl-2.5 pr-1.5 text-[11px] font-bold uppercase text-brand-blue">
-                    Book
-                    <ChevronRight className="h-3 w-3" />
-                  </span>
                   <div className="absolute inset-x-0 bottom-0 p-3">
                     <p className="text-[11px] text-white/80">
                       {branch.courtCount}{" "}
