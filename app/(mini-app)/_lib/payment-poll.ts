@@ -107,3 +107,19 @@ export function isCheckoutClosed(
   if (status === "expired") return true;
   return expiresAtMs != null && nowMs >= expiresAtMs;
 }
+
+/** Whether a failed /abandon (the customer closed ABA's popup) is worth
+ *  sending again. Closing the popup expires the booking at once (2026-10-07),
+ *  so a dropped request or a server-side failure is retried rather than left
+ *  for the hold to run out. A 4xx is the server's final answer (no such
+ *  payment, not this customer's) — the same request would fail the same way. */
+export function shouldRetryAbandon(e: unknown): boolean {
+  if (e instanceof CustomerFetchError) return e.status >= 500;
+  return true;
+}
+
+/** Wait before /abandon retry number `attempt` (0-based): 1s, doubling,
+ *  capped at 10s. */
+export function abandonRetryDelayMs(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 10_000);
+}

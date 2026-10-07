@@ -17,7 +17,10 @@ import type { CancelReason } from "@/lib/cancel-reasons";
 
 type Filter = "upcoming" | "past";
 
-const OPEN_STATUSES = ["paid", "pending", "unpaid"];
+/** The only statuses My Bookings lists (2026-10-07): a booking the customer
+ *  has, or one they cancelled. Expired (a closed ABA popup), pending, unpaid
+ *  and failed bookings are left out. */
+const LISTED_STATUSES = ["paid", "cancelled"];
 
 type CancelResponse = {
   refund: { amount: number; creditBalance: number };
@@ -80,12 +83,14 @@ export function BookingsClient() {
   }
 
   const isUpcoming = (booking: CustomerBooking) =>
-    OPEN_STATUSES.includes(booking.status) &&
+    booking.status === "paid" &&
     (!booking.startsAt || new Date(booking.startsAt) >= new Date());
 
-  const visible = bookings.filter((booking) =>
-    filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
-  );
+  const visible = bookings
+    .filter((booking) => LISTED_STATUSES.includes(booking.status))
+    .filter((booking) =>
+      filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
+    );
 
   return (
     <div>

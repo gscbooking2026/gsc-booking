@@ -5,6 +5,7 @@ import {
   installQuietClose,
   interceptOpenApp,
   quietClose,
+  watchSheetHidden,
   type AbaPaywayPlugin,
 } from "./aba-plugin";
 
@@ -101,7 +102,9 @@ describe("interceptOpenApp", () => {
 
   function target() {
     const original = vi.fn();
-    const win: { onmessage: ((e: { origin: string; data: unknown }) => void) | null } = {
+    const win: {
+      onmessage: ((e: { origin: string; data: unknown }) => void) | null;
+    } = {
       onmessage: original,
     };
     return { win, original };
@@ -135,7 +138,10 @@ describe("interceptOpenApp", () => {
     const onOpenApp = vi.fn();
 
     interceptOpenApp(win, onOpenApp);
-    win.onmessage?.({ origin: "https://evil.example", data: { openApp: "abamobilebank://x" } });
+    win.onmessage?.({
+      origin: "https://evil.example",
+      data: { openApp: "abamobilebank://x" },
+    });
 
     expect(onOpenApp).not.toHaveBeenCalled();
     expect(original).not.toHaveBeenCalled();
@@ -164,7 +170,10 @@ describe("interceptOpenApp", () => {
     interceptOpenApp(win, vi.fn(), onFrameHeight);
     win.onmessage?.({ origin: PAYWAY, data: { frameHeight: "612" } });
     win.onmessage?.({ origin: PAYWAY, data: { frameHeight: 0 } });
-    win.onmessage?.({ origin: "https://evil.example", data: { frameHeight: 612 } });
+    win.onmessage?.({
+      origin: "https://evil.example",
+      data: { frameHeight: 612 },
+    });
 
     expect(onFrameHeight).not.toHaveBeenCalled();
   });
@@ -289,5 +298,73 @@ describe("fillCheckoutForm", () => {
       "tranId=GSC-NEW",
       "embed=1",
     ]);
+  });
+});
+
+// On phones ABA's drawer also closes by a tap on its grey background or a
+// swipe down (bs.js) — both only set `aria-hidden="true"` on
+// #aba_checkout_sheet and never call closeCheckout, so installQuietClose
+// never heard them and a closed popup left Pay on "Processing…" (on-device,
+// 2026-10-07). watchSheetHidden hears the attribute itself.
+describe("watchSheetHidden", () => {
+  function fakeSheet(initial: string) {
+    let value = initial;
+    let callback: (() => void) | null = null;
+    const sheet = {
+      getAttribute: (name: string) => (name === "aria-hidden" ? value : null),
+    };
+    class FakeObserver {
+      constructor(cb: () => void) {
+        callback = cb;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn(() => {
+        callback = null;
+      });
+    }
+    const set = (next: string) => {
+      value = next;
+      callback?.();
+    };
+    return { sheet, FakeObserver, set };
+  }
+
+  it("fires once when the shown drawer is hidden (background tap / swipe down)", () => {
+    const { sheet, FakeObserver, set } = fakeSheet("false");
+    const onHidden = vi.fn();
+    watchSheetHidden(sheet, onHidden, FakeObserver);
+    set("true");
+    set("true");
+    expect(onHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fire while the drawer stays shown", () => {
+    const { sheet, FakeObserver, set } = fakeSheet("false");
+    const onHidden = vi.fn();
+    watchSheetHidden(sheet, onHidden, FakeObserver);
+    set("false");
+    expect(onHidden).not.toHaveBeenCalled();
+  });
+
+  it("waits for the drawer to be shown before a hide counts", () => {
+    // The plugin shows the sheet a moment after checkout() — a hidden sheet
+    // at watch time is not yet a close.
+    const { sheet, FakeObserver, set } = fakeSheet("true");
+    const onHidden = vi.fn();
+    watchSheetHidden(sheet, onHidden, FakeObserver);
+    set("true");
+    expect(onHidden).not.toHaveBeenCalled();
+    set("false");
+    set("true");
+    expect(onHidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops listening once disconnected", () => {
+    const { sheet, FakeObserver, set } = fakeSheet("false");
+    const onHidden = vi.fn();
+    const stop = watchSheetHidden(sheet, onHidden, FakeObserver);
+    stop();
+    set("true");
+    expect(onHidden).not.toHaveBeenCalled();
   });
 });

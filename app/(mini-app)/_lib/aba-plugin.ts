@@ -36,6 +36,50 @@ export function installQuietClose(
   };
 }
 
+/** What watchSheetHidden reads of `#aba_checkout_sheet`. */
+export type SheetLike = { getAttribute(name: string): string | null };
+type ObserverCtor = new (callback: () => void) => {
+  observe(
+    target: unknown,
+    options: { attributes: boolean; attributeFilter: string[] },
+  ): void;
+  disconnect(): void;
+};
+
+/**
+ * Hears ABA's phone drawer being dismissed without its ✕.
+ *
+ * On phones the drawer (bs.js) also closes on a tap on its grey background
+ * and on a swipe down. Both only set `aria-hidden="true"` on
+ * `#aba_checkout_sheet` — neither calls `closeCheckout`, so
+ * installQuietClose never hears them (on-device, 2026-10-07: the popup was
+ * gone and Pay stayed on "Processing…"). This watches the attribute itself
+ * and calls `onHidden` once, the first time a shown drawer goes hidden. A
+ * sheet still hidden at watch time doesn't count — the plugin shows it a
+ * moment after `checkout()`. Returns the disconnect.
+ */
+export function watchSheetHidden(
+  sheet: SheetLike,
+  onHidden: () => void,
+  Observer: ObserverCtor = MutationObserver as unknown as ObserverCtor,
+): () => void {
+  let shown = sheet.getAttribute("aria-hidden") === "false";
+  const observer = new Observer(() => {
+    const hidden = sheet.getAttribute("aria-hidden") === "true";
+    if (!hidden) {
+      shown = true;
+    } else if (shown) {
+      observer.disconnect();
+      onHidden();
+    }
+  });
+  observer.observe(sheet, {
+    attributes: true,
+    attributeFilter: ["aria-hidden"],
+  });
+  return () => observer.disconnect();
+}
+
 /** The one DOM call quietClose makes — a parameter so node tests can fake it. */
 export type ElementLookup = {
   getElementById(id: string): { remove(): void } | null;
@@ -127,7 +171,11 @@ export function interceptOpenApp(
     }
     if (data !== null && typeof data === "object" && "frameHeight" in data) {
       const height = (data as { frameHeight: unknown }).frameHeight;
-      if (isPaywayOrigin(event.origin) && typeof height === "number" && height > 0) {
+      if (
+        isPaywayOrigin(event.origin) &&
+        typeof height === "number" &&
+        height > 0
+      ) {
         state.onFrameHeight(height);
       }
     }
@@ -174,7 +222,9 @@ export type CheckoutFormLike<T> = {
   replaceChildren(): void;
   appendChild(node: T): unknown;
 };
-export type InputFactory<T extends { type: string; name: string; value: string }> = {
+export type InputFactory<
+  T extends { type: string; name: string; value: string },
+> = {
   createElement(tag: "input"): T;
 };
 
@@ -190,11 +240,9 @@ export type InputFactory<T extends { type: string; name: string; value: string }
  * right then) restored a hidden input's `defaultValue=""` and the sheet
  * showed "Missing payment reference" (on-device, 2026-09-24).
  */
-export function fillCheckoutForm<T extends { type: string; name: string; value: string }>(
-  form: CheckoutFormLike<T>,
-  doc: InputFactory<T>,
-  tranId: string,
-): void {
+export function fillCheckoutForm<
+  T extends { type: string; name: string; value: string },
+>(form: CheckoutFormLike<T>, doc: InputFactory<T>, tranId: string): void {
   form.replaceChildren();
   for (const [name, value] of [
     ["tranId", tranId],

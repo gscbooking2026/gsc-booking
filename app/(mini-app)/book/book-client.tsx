@@ -4,17 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import {
-  Check,
-  ChevronLeft,
-  Coins,
-  Landmark,
-  TriangleAlert,
-  Wallet,
-} from "lucide-react";
+import { Check, Coins, Landmark, TriangleAlert, Wallet } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { CourtTypeIcon } from "../_components/court-type-icon";
-import { TimeLeft, useTimeLeft } from "../_components/time-left";
 import { SummaryRow } from "../_components/summary-row";
 import {
   BookingTicket,
@@ -41,6 +33,8 @@ import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
   isDefinitivePollFailure,
+  abandonRetryDelayMs,
+  shouldRetryAbandon,
 } from "../_lib/payment-poll";
 import { formatCurrency } from "@/lib/format";
 import { splitForPayWith, type PayWith } from "@/lib/core/payment-split";
@@ -86,13 +80,10 @@ export {
 
 /** An ABA booking-payment checkout in flight — the booking counterpart of
  *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
- *  confirming screen and the poll need (`tranId`, `amount`, `bookingNo`,
- *  `court`) is captured into this one object at the moment the checkout
- *  starts (or is resumed), so neither has to reach back into wizard state
- *  that a resumed mount may no longer have. Nothing of ABA's is in here any
- *  more — no checkout URL, no QR, no deeplink: the checkout lives outside
- *  this WebView entirely, behind /pay/open?tranId, so a resumed checkout and
- *  a fresh one now carry exactly the same fields and render the same screen. */
+ *  poll and the receipt need (`tranId`, `amount`, `bookingNo`, `court`) is
+ *  captured into this one object at the moment the checkout starts. Nothing
+ *  of ABA's is in here — no checkout URL, no QR, no deeplink: ABA's popup
+ *  opens it by `tranId`. */
 type BookingCheckout = {
   tranId: string;
   amount: number;
@@ -102,24 +93,14 @@ type BookingCheckout = {
    *  applied. Task 5 debits credits at settlement, not at checkout-open time,
    *  so this is display-only: it tells the confirming screen and the receipt
    *  what the credit side of the waterfall was, never what has actually left
-   *  the balance yet. A resumed checkout (`resumeBookingPayment`) carries the
-   *  real figure too — GET /api/customer/payments/open (Task 8) reads it off
-   *  the booking's BookingPaymentAllocation row, the same source of truth
-   *  settlePayment itself debits from, so a resumed split payment gets
-   *  exactly the same copy and receipt as a fresh one. */
+   *  the balance yet. */
   creditApplied: number;
   /** Carried for the receipt the poll builds when this settles — the ABA path
    *  never returns to `confirmBooking`, so anything the receipt needs has to
-   *  be captured here, at checkout-open time, alongside `creditApplied`.
-   *  Null/0 on a resumed checkout: `GET /api/customer/payments/open` answers
-   *  for the payment, which carries no coupon, so a resumed receipt simply
-   *  omits the promo row rather than inventing one. */
+   *  be captured here, at checkout-open time, alongside `creditApplied`. */
   promoCode: string | null;
   discount: number;
-  /** Mirrors `resumablePayment.expiresAtMs` — `leaveCheckout` rebuilds the
-   *  resume offer out of this object when it can't reach the server, so the
-   *  expiry has to survive the round trip or the restored prompt would have
-   *  no way to go stale. */
+  /** When ABA's checkout stops being payable — the poll's cut-off. */
   expiresAtMs: number | null;
 };
 
@@ -272,6 +253,46 @@ export function BookClient() {
   );
 }
 
+/** Most /abandon attempts for one closed checkout (~5 min of backoff) —
+ *  past that, the hold sweep ends it anyway. */
+const MAX_ABANDON_ATTEMPTS = 30;
+
+/**
+ * Expires a booking whose ABA popup the customer closed (2026-10-07), in the
+ * background: the customer is already back on the wizard and is never kept
+ * waiting on this. `/abandon` asks ABA once and, unless it was paid after
+ * all, marks the booking `expired` and frees the court at once — retried
+ * through a dropped connection or a server blip (not a 4xx, the server's
+ * final answer), so it doesn't fall back to the hold running out.
+ */
+async function expireClosedCheckout(checkout: BookingCheckout) {
+  for (let attempt = 0; attempt < MAX_ABANDON_ATTEMPTS; attempt++) {
+    try {
+      const res = await customerPost<{
+        outcome: "paid" | "released" | "unchanged";
+      }>(`/api/customer/payments/${checkout.tranId}/abandon`);
+      if (res.outcome === "paid") {
+        // Paid just before closing: the booking stands. They have moved on
+        // from the screen that would show the receipt, so say it here.
+        toast.success(
+          `Payment received — booking ${checkout.bookingNo} is confirmed.`,
+        );
+        globalMutate("/api/customer/me");
+      }
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.startsWith("/api/customer/availability") ||
+            key === "/api/customer/bookings"),
+      );
+      return;
+    } catch (e) {
+      if (!shouldRetryAbandon(e)) return;
+      await new Promise((r) => setTimeout(r, abandonRetryDelayMs(attempt)));
+    }
+  }
+}
+
 function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -298,39 +319,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [error, setError] = useState<string | null>(null);
 
   // The ABA checkout in flight, if any — see the `BookingCheckout` type.
-  // Non-null only while the confirming screen is actually showing: set right
-  // after `confirmBooking()` starts one, or after the customer taps
-  // "Continue" on the resume prompt below (`resumeBookingPayment`). Setting
-  // this back to null (the dismiss control on the confirming screen, or the
-  // poll settling) also stops the poll effect below, which is keyed on it.
+  // Non-null only while ABA's popup is up: set right after `confirmBooking()`
+  // starts one. Setting it back to null (the popup closed — leaveCheckout —
+  // or the poll settling) also stops the poll effect below, which is keyed
+  // on it. Not resumed after leaving the app (resume removed 2026-10-07): a
+  // payment made meanwhile still settles through ABA's push-back.
   const [bookingCheckout, setBookingCheckout] =
     useState<BookingCheckout | null>(null);
-  // C3: a booking payment the server reports as open, offered as a dismissible
-  // prompt on the normal wizard screens rather than forcing the confirming
-  // screen on every mount (the C3 fix — see the resume effect below). Set by
-  // the resume effect on mount and by the confirming screen's dismiss
-  // control (so "Continue" reappears after leaving); cleared once the
-  // customer actually resumes it or the payment resolves.
-  const [resumablePayment, setResumablePayment] = useState<{
-    tranId: string;
-    amount: number;
-    bookingNo: string;
-    /** When the checkout this offer points at stops being payable, in epoch
-     *  ms — or null when the server had no expiry to give. The server already
-     *  refuses to hand back a payment past its expiry, but this prompt then
-     *  sits on the wizard for as long as the customer stays there, and a
-     *  lifetime of minutes lapses easily in that time. Null means "no expiry
-     *  known", which keeps the offer rather than hiding it: the server
-     *  vouched for the row by returning it at all. */
-    expiresAtMs: number | null;
-    // The credit half of the original split, straight from the resume
-    // lookup's own BookingPaymentAllocation read (Task 8) — 0 for a booking
-    // that never split. This is real, not a placeholder: unlike
-    // `BookingCheckout.creditApplied`'s doc comment used to say, the server
-    // now answers this for a resumed payment too, so `resumeBookingPayment`
-    // below carries it straight through instead of guessing.
-    creditApplied: number;
-  } | null>(null);
   // Captured when the checkout closes, because the screen it drives
   // outlives `bookingCheckout` — which is cleared at the same moment — and
   // still has to show the customer their reference.
@@ -339,10 +334,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     tranId: string;
     amount: number;
   } | null>(null);
-  // Guards the resume lookup to exactly one attempt per mount, mirroring
-  // topup-sheet.tsx's `resumeAttemptedRef` — this component isn't a sheet
-  // that opens and closes, so "once per mount" is the whole guard needed.
-  const resumeAttemptedRef = useRef(false);
 
   // The customer's pick on the payment step (2026-10-05). Starts unpicked —
   // Pay stays off until they choose.
@@ -413,102 +404,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     reason: CreditedReason;
   } | null>(null);
 
-  // Resume-on-mount: the server, not this component's state, is the source of
-  // truth for "do I have an unsettled booking payment?" The mobile checkout
-  // path hands off to the ABA app via `window.location.assign`, which
-  // navigates away from the Mini App entirely — when the customer comes back,
-  // this component may well have remounted clean, and `bookingCheckout`
-  // (never persisted anywhere else) is gone. Without this, nothing would ever
-  // poll that payment again: the push-back webhook's hash order is still
-  // unverified against real ABA traffic, so it cannot be assumed to be the
-  // sole remaining path.
-  //
-  // C3: unlike topup-sheet.tsx's resume (gated on the sheet being opened,
-  // never on mount alone), this component IS what mounts every time the
-  // customer opens /book — so unconditionally forcing the confirming screen
-  // here, as this used to do, hijacked every visit into a screen polling a
-  // payment the customer may not even remember starting, with no way out
-  // (the confirming screen had no header/back/dismiss). A payment stuck
-  // `pending` forever (e.g. the Payment row was written but `createTransaction`
-  // never reached ABA — a gateway blip) turned that into a permanent lockout.
-  // This is now an offer, not a takeover: it only sets `resumablePayment`, a
-  // dismissible prompt rendered on the normal wizard screens below
-  // (`resumeBookingPayment` is what the customer tapping "Continue" calls).
-  // The lookup itself is also bounded to recent payments server-side
-  // (`RESUMABLE_BOOKING_PAYMENT_MAX_AGE_MINUTES`, lib/core/payments.ts), so a
-  // very old stuck payment is never offered at all.
-
-  useEffect(() => {
-    if (resumeAttemptedRef.current) return;
-    resumeAttemptedRef.current = true;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await customerFetcher<{
-          bookingPayment: {
-            tranId: string;
-            amount: number;
-            bookingId: string | null;
-            bookingNo: string | null;
-            creditApplied: number;
-            expiresAt: string | null;
-          } | null;
-        }>("/api/customer/payments/open");
-        if (!cancelled && res.bookingPayment) {
-          setResumablePayment({
-            tranId: res.bookingPayment.tranId,
-            amount: res.bookingPayment.amount,
-            bookingNo: res.bookingPayment.bookingNo ?? "—",
-            creditApplied: res.bookingPayment.creditApplied,
-            expiresAtMs: res.bookingPayment.expiresAt
-              ? new Date(res.bookingPayment.expiresAt).getTime()
-              : null,
-          });
-        }
-      } catch {
-        // No open booking payment to resume, or a transient failure looking
-        // for one — either way the customer just sees the normal wizard.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // The resume offer retires itself the moment the checkout it points at
-  // stops being payable.
-  //
-  // `listOpenBookingPaymentForCustomer` already refuses to hand back a payment
-  // past its expiry, so this never fires on arrival — it exists for the offer
-  // that lapses while it sits on the wizard, which a lifetime measured in
-  // minutes makes easy. Past that point the prompt is a trap: PayWay has
-  // closed the checkout, `expireStaleBookingHolds` has released the court, and
-  // "Continue" would buy a spinner and then "couldn't confirm".
-  //
-  // A timer rather than a check during render, because `Date.now()` is impure
-  // there (react-hooks/purity, enforced by the React Compiler) — and it reads
-  // better anyway: the prompt disappears exactly when it goes dead, instead of
-  // lingering until something else happens to re-render.
-  useEffect(() => {
-    const expiresAtMs = resumablePayment?.expiresAtMs;
-    // Null expiry: the server gave none, so nothing says this is dead. Keep
-    // the offer — the server vouched for the row by returning it at all.
-    if (expiresAtMs == null) return;
-    // Clamped rather than branched: an offer that is already dead on arrival
-    // retires on the next tick, through the same timer as every other case.
-    // Clearing it synchronously here would be a setState during the effect
-    // (react-hooks/set-state-in-effect) for no gain — nothing can be tapped
-    // in the intervening tick.
-    const timer = setTimeout(
-      () => setResumablePayment(null),
-      Math.max(0, expiresAtMs - Date.now()),
-    );
-    return () => clearTimeout(timer);
-  }, [resumablePayment?.expiresAtMs]);
-  // The offer's countdown (2026-09-29) — same clock as the confirming screen.
-  const offerTimeLeft = useTimeLeft(resumablePayment?.expiresAtMs);
-
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
   // settling, one way or the other — stops the interval immediately, the
@@ -527,7 +422,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       });
       setStep("unconfirmed");
       setBookingCheckout(null);
-      setResumablePayment(null);
       // The booking is `expired` and its slots are gone; a late settlement
       // would land as credit. Both lists are stale either way.
       globalMutate("/api/customer/bookings");
@@ -574,7 +468,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             setError("That payment didn't go through. Try again?");
           }
           setBookingCheckout(null);
-          setResumablePayment(null);
         } else if (
           isCheckoutClosed(res.status, bookingCheckout.expiresAtMs, Date.now())
         ) {
@@ -593,7 +486,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           clearInterval(timer);
           setError(e.message);
           setBookingCheckout(null);
-          setResumablePayment(null);
           return;
         }
         // A 503 (PayWay itself blipped), any other non-500 status, or a
@@ -916,85 +808,32 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setPromoError(null);
   }
 
-  /** C3: what tapping "Continue" on the resume prompt does — enters the
-   *  confirming screen for the payment the resume lookup found, the same
-   *  shape the old unconditional-on-mount effect used to build, just gated
-   *  on an explicit tap instead of firing on every mount. No QR/deeplink:
-   *  those lived only in the component state that was lost when this
-   *  component remounted, not in the payment row — the confirming screen
-   *  renders a generic confirming state for that case
-   *  (`isResumedBookingCheckout`), same as before this fix. */
-  function resumeBookingPayment() {
-    if (!resumablePayment) return;
-    haptic();
-    setBookingCheckout({
-      tranId: resumablePayment.tranId,
-      amount: resumablePayment.amount,
-      bookingNo: resumablePayment.bookingNo,
-      court: "—",
-      // Task 8: real, not a placeholder — GET /api/customer/payments/open
-      // now reads the booking's BookingPaymentAllocation row itself, so a
-      // resumed split payment gets the same confirming-screen copy and the
-      // same two-row receipt as a fresh one.
-      creditApplied: resumablePayment.creditApplied,
-      // No coupon here, and deliberately not guessed at: the resume lookup
-      // answers for the Payment row, which carries none, and the component
-      // state holding the code the customer typed is exactly what was lost on
-      // the remount this path exists to recover from. The receipt omits the
-      // promo row rather than asserting a discount it cannot verify — the
-      // booking itself still records the real one either way.
-      promoCode: null,
-      discount: 0,
-      expiresAtMs: resumablePayment.expiresAtMs,
-    });
-    setResumablePayment(null);
-    setStep("payment");
-  }
-
-  /** The confirming screen's back button (2026-10-06): the customer is not
-   *  paying this checkout, so the server releases the court now instead of
-   *  at the hold's expiry, and they land back on the summary to Pay again
-   *  (a fresh booking) or go elsewhere. The server asks ABA first — if it
-   *  was paid after all, this screen stays and the poll shows the receipt.
-   *  Closing ABA's popup alone does none of this: they may still be paying
-   *  on another phone or in the ABA app. If the request itself fails, it
-   *  falls back to the old exit — the payment stays resumable. */
-  const [leavingCheckout, setLeavingCheckout] = useState(false);
-  async function leaveCheckout() {
-    if (!bookingCheckout || leavingCheckout) return;
+  /** The customer closed ABA's popup (2026-10-07): they are not paying this
+   *  checkout. The screen is theirs again at once — change the time, the
+   *  court, pay again — and the booking is expired in the background
+   *  (`expireClosedCheckout`), never waited on. */
+  function leaveCheckout() {
+    if (!bookingCheckout) return;
     haptic();
     const checkout = bookingCheckout;
-    setLeavingCheckout(true);
-    try {
-      const res = await customerPost<{
-        outcome: "paid" | "released" | "unchanged";
-      }>(`/api/customer/payments/${checkout.tranId}/abandon`);
-      if (res.outcome === "paid") {
-        toast.success("Your payment went through — confirming your booking.");
-        return;
-      }
-      setBookingCheckout(null);
-      setResumablePayment(null);
-      toast("Payment cancelled — the court is free. You can pay again.");
-      globalMutate(
-        (key) =>
-          typeof key === "string" &&
-          (key.startsWith("/api/customer/availability") ||
-            key === "/api/customer/bookings"),
-      );
-    } catch {
-      setResumablePayment({
-        tranId: checkout.tranId,
-        amount: checkout.amount,
-        bookingNo: checkout.bookingNo,
-        creditApplied: checkout.creditApplied,
-        expiresAtMs: checkout.expiresAtMs,
-      });
-      setBookingCheckout(null);
-    } finally {
-      setLeavingCheckout(false);
-    }
+    // Clearing it stops the poll and frees Pay straight away.
+    setBookingCheckout(null);
+    void expireClosedCheckout(checkout);
   }
+
+  // ABA's ✕ (or its own close message) on this booking's checkout ends it.
+  // `close()` from our side — the poll settling — never fires this.
+  const onPopupClosed = abaPopup.onClosed;
+  useEffect(
+    () =>
+      onPopupClosed((tranId) => {
+        if (tranId === bookingCheckout?.tranId) leaveCheckout();
+      }),
+    // leaveCheckout is redefined each render; re-subscribing is cheap and
+    // keeps the listener on the current checkout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onPopupClosed, bookingCheckout],
+  );
 
   async function confirmBooking() {
     const selection = selectionBody();
@@ -1015,9 +854,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     }
     setSubmitting(true);
     setError(null);
-    // The button is disabled while an offer is showing, so this only clears
-    // one that appeared mid-submit (the resume lookup landing late).
-    setResumablePayment(null);
     try {
       // The server owns the numbers: it applies the promo, then the
       // customer's credits, then prices whatever remains against the bank —
@@ -1091,7 +927,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setStartTime(null);
     setCourtId(null);
     setBookingCheckout(null);
-    setResumablePayment(null);
     setReceipt(null);
     setCreditedInfo(null);
     setUnconfirmedInfo(null);
@@ -1153,8 +988,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       ) / 100;
     const receiptSubtotal =
       Math.round((receiptNet + receipt.discount) * 100) / 100;
-    // A resumed checkout lost the wizard state, so these fall back to "—"
-    // exactly as the old summary rows did.
+    // Fall back to "—" if the wizard state is gone.
     const receiptTag =
       selectedCourt?.game?.name ?? selectedCourt?.courtType.name ?? null;
     const receiptDate = date ? ticketDate(date) : "—";
@@ -1196,8 +1030,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           bookingNo={receipt.bookingNo}
           roomy
         >
-          {/* Gated on the amount, not on the code: a resumed checkout knows
-              neither (see resumeBookingPayment), and a code that somehow took
+          {/* Gated on the amount, not on the code: a code that somehow took
               nothing off is not worth a row. */}
           {receipt.discount > 0 ? (
             <TicketRow
@@ -1352,113 +1185,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
   }
 
-  // docs/screens "05 - Processing" — a bare full-page state (no header).
-  //
-  // One screen for every ABA checkout, fresh or resumed. On phones the
-  // checkout is opened in a real browser (confirmBooking above), because its
-  // `abamobilebank://` hand-off cannot fire from inside Telegram's WebView or
-  // a cross-origin subframe. On Telegram Desktop/Web it is ABA's popup over
-  // this screen, where the customer scans the QR with their phone. Either
-  // way, what is left on our side is the waiting.
-  //
-  // Credits skip the reference's "Ref: ABA-…" pill — that's a gateway
-  // reference number from the ABA flow, which credits never have — but for
-  // ABA we do have one, shown in the same mono treatment topup-sheet.tsx
-  // uses for its own `tranId`.
-  //
-  // C3: unlike before this fix, this screen is never a dead end — a
-  // `bookingCheckout` (i.e. this is the ABA flow, not a synchronous credits
-  // submission) gets a back control (`leaveCheckout`, 2026-10-06) that
-  // releases the booking and returns to the summary; leaving via it (or the
-  // poll settling) clears `bookingCheckout`, which also stops the poll
-  // effect above.
-  if (step === "payment" && (submitting || bookingCheckout)) {
-    const isAbaFlow = bankDue > 0 || bookingCheckout != null;
-    return (
-      <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
-        {bookingCheckout ? (
-          <button
-            onClick={leaveCheckout}
-            disabled={leavingCheckout}
-            aria-label="Back to booking"
-            className="card-shadow absolute left-5 top-5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
-          >
-            <ChevronLeft className="h-4 w-4 text-[#16151F]" />
-          </button>
-        ) : null}
-        <svg
-          viewBox="0 0 100 100"
-          className="h-16 w-16 animate-spin"
-          style={{ animationDuration: "0.9s" }}
-        >
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#E4E1F5"
-            strokeWidth="8"
-          />
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#1E3FBF"
-            strokeWidth="8"
-            strokeLinecap="round"
-            strokeDasharray="66 264"
-          />
-        </svg>
-        <h1
-          className="mt-6 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
-        </h1>
-        <p className="mt-2 text-[13px] text-[#6B685F]">
-          {isAbaFlow ? (
-            bookingCheckout ? (
-              bookingCheckout.creditApplied > 0 ? (
-                <>
-                  {abaPopup.inApp && !abaPopup.phone
-                    ? `Scan the QR code to pay ${formatCurrency(bookingCheckout.amount)}.`
-                    : `Finish paying ${formatCurrency(bookingCheckout.amount)} in the ABA checkout.`}{" "}
-                  Your {formatCurrency(bookingCheckout.creditApplied)} of
-                  credits are applied when it completes.
-                </>
-              ) : abaPopup.inApp && !abaPopup.phone ? (
-                <>
-                  Scan the QR code with ABA Mobile or any KHQR banking app —
-                  this screen updates by itself once ABA confirms.
-                </>
-              ) : (
-                <>
-                  Finish paying in the ABA checkout, then come back here — this
-                  screen updates by itself once ABA confirms.
-                </>
-              )
-            ) : (
-              <>Starting your ABA PayWay checkout…</>
-            )
-          ) : (
-            <>
-              Hang tight — we&apos;re confirming your credits payment. This
-              usually takes a few seconds.
-            </>
-          )}
-        </p>
-
-        <TimeLeft expiresAtMs={bookingCheckout?.expiresAtMs} />
-        {bookingCheckout ? (
-          <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
-            Ref: {bookingCheckout.tranId}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
-
+  // No "Confirming your payment" screen (2026-10-07): Pay opens ABA's popup
+  // over this summary, the poll above turns it into the receipt, and closing
+  // the popup expires the booking (leaveCheckout).
   return (
     <div>
       <ScreenHeader
@@ -1500,32 +1229,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 )
         }
       />
-
-      {/* C3: an unobtrusive offer, not a takeover — a payment resumed from
-       *  the server sits here on whichever wizard step the customer is on,
-       *  rather than forcing the confirming screen open on every mount. Only
-       *  shown while nothing else is already confirming
-       *  (`resumeBookingPayment` clears this the moment it's tapped). */}
-      {resumablePayment ? (
-        <section className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-2xl border border-brand-blue bg-[#F3F5FF] px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-[12.5px] font-bold text-[#16151F]">
-              Payment in progress
-            </p>
-            <p className="truncate text-[11.5px] text-[#6B685F]">
-              Booking {resumablePayment.bookingNo} ·{" "}
-              {formatCurrency(resumablePayment.amount)}
-              {offerTimeLeft ? ` · ${offerTimeLeft}` : ""}
-            </p>
-          </div>
-          <button
-            onClick={resumeBookingPayment}
-            className="min-h-9 shrink-0 rounded-full bg-brand-blue px-4 text-[11.5px] font-bold uppercase tracking-wide text-white"
-          >
-            Continue
-          </button>
-        </section>
-      ) : null}
 
       {step === "court" ? (
         <>
@@ -2076,20 +1779,18 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               // looked live, did nothing, and said nothing. The banner above
               // says what happened.
               //
-              // Also off while a booking payment is still open ("Payment in
-              // progress" above, 2026-09-29): finish or let it close first —
-              // "Continue" on that banner is the way on — rather than opening
-              // a second checkout alongside it.
-              //
-              // And off until the customer picks how to pay (2026-10-05).
+              // And off until the customer picks how to pay (2026-10-05),
+              // and while ABA's popup is open (2026-10-07) — closing it
+              // frees this at once.
               disabled={
-                submitting || !selectedCourt || !!resumablePayment || !payWith
+                submitting || !!bookingCheckout || !selectedCourt || !payWith
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white tabular-nums disabled:opacity-50"
             >
               {/* Just the verb (2026-10-05) — the amount is the bold Total
-               *  row right above. */}
-              Pay
+               *  row right above. "Processing…" while the booking is made
+               *  and ABA's popup is up (2026-10-07). */}
+              {submitting || bookingCheckout ? "Processing…" : "Pay"}
             </button>
           </div>
         </>
