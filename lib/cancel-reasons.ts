@@ -18,13 +18,15 @@ export type CancelReason = (typeof CANCEL_REASONS)[number];
  *  the same figure. */
 export const CANCEL_NOTE_MAX_LENGTH = 200;
 
-/** The cancel request: a reason from the list and a note — both required
- *  (2026-10-05). The note is trimmed, so whitespace alone doesn't count. */
+/** The cancel request: a reason from the list, and an optional note
+ *  (2026-10-07 — both were required from 2026-10-05). The note is trimmed;
+ *  blank or missing is stored as null. */
 export const cancelBodySchema = z.object({
   reason: z.enum(CANCEL_REASONS),
   note: z
     .string()
     .trim()
-    .min(1, "Tell us why you're cancelling.")
-    .max(CANCEL_NOTE_MAX_LENGTH),
+    .max(CANCEL_NOTE_MAX_LENGTH)
+    .nullish()
+    .transform((v) => v || null),
 });

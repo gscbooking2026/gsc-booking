@@ -2438,6 +2438,9 @@ export function WalkInDrawer({
                 <Button
                   type="button"
                   variant="outline"
+                  // Red (2026-10-07): it ends the booking, so it reads as the
+                  // destructive action beside Edit.
+                  className="border-[#C0362C] text-[#C0362C] hover:bg-[#C0362C]/10 hover:text-[#C0362C]"
                   onClick={() => setConfirmingCancel(true)}
                   disabled={saving}
                 >
