@@ -3,6 +3,7 @@
 import { useState } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
+import { XIcon } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -102,7 +103,18 @@ export function CancelBookingDialog({
   return (
     <AlertDialog open={!!booking} onOpenChange={handleOpenChange}>
       <AlertDialogContent nested={nested} overlayClassName={overlayClassName}>
-        <AlertDialogHeader>
+        {/* The standard ✕ (top right, as on every Dialog) is the way out —
+            no "Keep Booking" button beside the destructive one (2026-10-07). */}
+        <AlertDialogCancel
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-2 right-2"
+          disabled={cancelling}
+        >
+          <XIcon />
+          <span className="sr-only">Close</span>
+        </AlertDialogCancel>
+        <AlertDialogHeader className="pr-8">
           <AlertDialogTitle>Cancel booking {booking?.no}?</AlertDialogTitle>
           <AlertDialogDescription>
             This frees the slot for rebooking.
@@ -143,7 +155,6 @@ export function CancelBookingDialog({
         </div>
 
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={cancelling}>Keep Booking</AlertDialogCancel>
           <AlertDialogAction onClick={handleCancel} disabled={cancelling || isLoading}>
             {cancelling
               ? "Cancelling…"

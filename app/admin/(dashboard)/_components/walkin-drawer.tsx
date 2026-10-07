@@ -87,7 +87,6 @@ import {
 import { useConfirmClose } from "./confirm-close";
 import { CancelBookingDialog } from "./cancel-booking-dialog";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
-import { MIN_PHONE_MATCH_DIGITS, phoneDigits, samePhone } from "@/lib/phone";
 import { OptionsSkeleton, TextSkeleton } from "./table-skeleton";
 import {
   SlotButton,
@@ -762,43 +761,8 @@ export function WalkInDrawer({
   );
   // Pin the default once the list arrives; holding the whole record (not just an
   // id) keeps the trigger labelled even when a search filters that row away.
-  // Never on a phone call — the caller is someone staff may need to ring back.
-  const phoneCall = form.source === "phone_call";
-  if (!selectedCustomer && walkinCustomer && !editBookingId && !phoneCall) {
+  if (!selectedCustomer && walkinCustomer && !editBookingId) {
     setSelectedCustomer(walkinCustomer);
-  }
-  /** The picker's rows — the General placeholder can't take a phone call. */
-  const pickerCustomers = phoneCall
-    ? filter(customers, (c) => c.uuid !== WALKIN_CUSTOMER_UUID)
-    : customers;
-
-  // The New Customer dialog's duplicate check (2026-10-07): the number typed
-  // may already belong to a customer, who should be picked, not created twice.
-  const newCustomerDigits = phoneDigits(newCustomer.phone);
-  const { data: phoneMatchData } = useSWR<{ customers: Customer[] }>(
-    newCustomerOpen && newCustomerDigits.length >= MIN_PHONE_MATCH_DIGITS
-      ? `/api/admin/customers?q=${newCustomerDigits}`
-      : null,
-    fetcher,
-  );
-  const phoneMatch = newCustomerOpen
-    ? find(phoneMatchData?.customers, (c) =>
-        samePhone(c.phone, newCustomer.phone),
-      )
-    : undefined;
-
-  /** Staff call the caller back on it, so a phone call's new customer must
-   *  come with a number. */
-  const newCustomerNeedsPhone = phoneCall && !newCustomer.phone.trim();
-
-  /** Walk-in ⇄ phone call. A new booking switched to a phone call drops the
-   *  General placeholder so staff pick or add the caller; switching back lets
-   *  the placeholder pin again. */
-  function changeSource(source: BookingSource) {
-    setForm((f) => ({ ...f, source }));
-    if (source === "phone_call" && !editBookingId && isWalkInPlaceholder) {
-      setSelectedCustomer(null);
-    }
   }
 
   /** Search found nobody (or the wrong person): open New Customer with what
@@ -1195,7 +1159,8 @@ export function WalkInDrawer({
 
   const selectedHourPart = sessionStart ? sessionStart.slice(0, 2) : null;
   const selectedHalfPart = (sessionStart ? sessionStart.slice(3, 5) : "00") as
-    "00" | "30";
+    | "00"
+    | "30";
 
   function pickCell(cell: LiveCourtsCell) {
     // A past hour stays pickable (staff make backdated/corrective bookings), it
@@ -1441,8 +1406,6 @@ export function WalkInDrawer({
     form.date &&
     form.hours.length > 0 &&
     selectedCustomer &&
-    // A new phone-call booking needs the real caller, not General.
-    !(phoneCall && isWalkInPlaceholder && !editBookingId) &&
     !hoursLoading &&
     seeded &&
     (!methodBlocksSave || !!form.paymentMethod);
@@ -1469,7 +1432,7 @@ export function WalkInDrawer({
         </span>
         <span className="flex shrink-0 items-baseline gap-2 text-[13.5px] font-bold tabular-nums">
           <span className="text-[12.5px] font-semibold text-[#6B685F]">
-            Total
+            Amount
           </span>
           {formatCurrency(subTotal)}
         </span>
@@ -1489,7 +1452,7 @@ export function WalkInDrawer({
         ))}
         <div className="flex items-baseline justify-end gap-2 pt-0.5 text-[13.5px] font-bold tabular-nums">
           <span className="text-[12.5px] font-semibold text-[#6B685F]">
-            Total
+            Amount
           </span>
           {formatCurrency(subTotal)}
         </div>
@@ -1615,7 +1578,7 @@ export function WalkInDrawer({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   {/* Where the booking came from (2026-10-05), stored on the
                   booking. A Mini App booking shows "Mini App", read-only.
-                  Asked first (2026-10-07): it decides who the customer can be. */}
+                  Asked first (2026-10-07). */}
                   <div className="space-y-1.5">
                     <Label required>Source</Label>
                     {form.source === "mini_app" ? (
@@ -1630,7 +1593,7 @@ export function WalkInDrawer({
                     ) : (
                       <ButtonGroup
                         value={form.source}
-                        onChange={changeSource}
+                        onChange={(source) => setForm({ ...form, source })}
                         options={STAFF_SOURCE_OPTIONS}
                       />
                     )}
@@ -1659,10 +1622,7 @@ export function WalkInDrawer({
                               </AvatarFallback>
                             </Avatar>
                             <span className="truncate text-[13px]">
-                              {selectedCustomer?.name ??
-                                (phoneCall
-                                  ? "Search or add the caller"
-                                  : "Select a customer")}
+                              {selectedCustomer?.name ?? "Select a customer"}
                             </span>
                           </span>
                           <ChevronsUpDown className="h-4 w-4 shrink-0 opacity-50" />
@@ -1699,7 +1659,7 @@ export function WalkInDrawer({
                                   No matching customers.
                                 </CommandEmpty>
                               )}
-                              {map(pickerCustomers, (c) => (
+                              {map(customers, (c) => (
                                 <CommandItem
                                   key={c.id}
                                   value={c.id}
@@ -2171,62 +2131,41 @@ export function WalkInDrawer({
                     {showCredit ? (
                       <div className="space-y-1.5">
                         <Label>Pay With</Label>
-                        {/* One card (2026-10-05): the toggle, and under it what
-                        the customer keeps once credit is actually being spent. */}
-                        <div className="rounded-lg border border-[#E4E1DA]">
-                          <ButtonGroup
-                            bare
-                            value={creditTicked ? "credit" : "counter"}
-                            onChange={(payWith) => {
-                              setForm({
-                                ...form,
-                                applyCredit: payWith === "credit",
-                              });
-                              setCreditError(false);
-                            }}
-                            options={[
-                              {
-                                value: "credit",
-                                label: `Credit · ${formatCurrency(shownCreditBalance)}`,
-                                icon: (
-                                  <Wallet
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden
-                                  />
-                                ),
-                              },
-                              {
-                                value: "counter",
-                                label: "Cash / KHQR",
-                                icon: (
-                                  <QrCode
-                                    className="size-3.5 shrink-0"
-                                    aria-hidden
-                                  />
-                                ),
-                              },
-                            ]}
-                          />
-                          {payingExtraWithCredit ? (
-                            <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                              <span>Balance after this change</span>
-                              <span className="font-semibold tabular-nums text-[#16151F]">
-                                {formatCurrency(
-                                  roundToCents(creditBalance - extraDue),
-                                )}
-                              </span>
-                            </p>
-                          ) : payingWithCredit && creditApplied > 0 ? (
-                            <p className="flex items-baseline justify-between gap-2 border-t border-[#E4E1DA] px-3 py-2 text-[11.5px] text-[#6B685F]">
-                              <span>Balance after booking</span>
-                              <span className="font-semibold tabular-nums text-[#16151F]">
-                                {formatCurrency(
-                                  roundToCents(creditBalance - creditApplied),
-                                )}
-                              </span>
-                            </p>
-                          ) : null}
-                        </div>
+                        {/* No "Balance after" line under the toggle
+                        (2026-10-07) — the Credit option already shows the
+                        balance, and the summary shows what credit pays. */}
+                        <ButtonGroup
+                          value={creditTicked ? "credit" : "counter"}
+                          onChange={(payWith) => {
+                            setForm({
+                              ...form,
+                              applyCredit: payWith === "credit",
+                            });
+                            setCreditError(false);
+                          }}
+                          options={[
+                            {
+                              value: "credit",
+                              label: `Credit · ${formatCurrency(shownCreditBalance)}`,
+                              icon: (
+                                <Wallet
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              ),
+                            },
+                            {
+                              value: "counter",
+                              label: "Cash / KHQR",
+                              icon: (
+                                <QrCode
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden
+                                />
+                              ),
+                            },
+                          ]}
+                        />
                         {/* Only after a Save attempt, and gone as soon as the
                         credit can pay (a cheaper booking) or Cash / KHQR is
                         picked. */}
@@ -2278,7 +2217,6 @@ export function WalkInDrawer({
                                 paymentReference: e.target.value,
                               })
                             }
-                            placeholder="From the receipt"
                             className="h-9"
                           />
                         </div>
@@ -2402,17 +2340,11 @@ export function WalkInDrawer({
                     <Skeleton className="h-[104px] w-full rounded-lg" />
                   ) : priceLines.length > 0 ? (
                     <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
-                      <div className="text-[12.5px] text-[#6B685F]">
-                        {formatHourRanges(form.hours)} ·{" "}
-                        {formatDurationMinutes(sessionDuration)}
-                        {form.pricingMode === "per_person"
-                          ? ` · ${people} people`
-                          : " · full court"}
-                      </div>
                       {/* Every summary row is always shown (2026-10-05), with
                       "-" for an amount that is nothing, rather than rows that
-                      come and go. */}
-                      <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
+                      come and go. No booking-info line on top (2026-10-07) —
+                      the left column already shows it. */}
+                      <div className="space-y-1 text-[12.5px]">
                         <div className="flex items-center justify-between text-[#6B685F]">
                           <span>Subtotal</span>
                           <span className="tabular-nums">
@@ -2431,19 +2363,14 @@ export function WalkInDrawer({
                           </span>
                         </div>
                       </div>
-                      {/* The (edited) price after promo, always shown. Credit
-                        sits under it as how the booking was paid. */}
+                      {/* Credit, as how the booking was paid. No separate
+                        "Total" row above it (2026-10-07) — the bold Total
+                        below is the same figure. */}
                       <div className="mt-2 space-y-1 border-t border-[#E4E1DA] pt-2 text-[12.5px]">
-                        <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Total</span>
-                          <span className="tabular-nums">
-                            {formatCurrency(total)}
-                          </span>
-                        </div>
                         {/* One row for all the credit on this booking: what
                           an earlier save spent plus what is spent now. */}
                         <div className="flex items-center justify-between text-[#6B685F]">
-                          <span>Credit applied</span>
+                          <span>Credit</span>
                           <span className="tabular-nums">
                             {creditUsed + creditApplied > 0
                               ? `-${formatCurrency(roundToCents(creditUsed + creditApplied))}`
@@ -2454,7 +2381,7 @@ export function WalkInDrawer({
                       {/* Last: the booking's total after promo — credit is
                         shown above as how it was paid, not taken off here. */}
                       <div className="mt-2 flex items-center justify-between border-t border-[#E4E1DA] pt-2 text-[13.5px] font-bold">
-                        <span>Total Booking</span>
+                        <span>Total</span>
                         <span className="tabular-nums">
                           {formatCurrency(totalBooking)}
                         </span>
@@ -2673,41 +2600,10 @@ export function WalkInDrawer({
                 onChange={setNewCustomer}
               />
             </div>
-            {phoneMatch && (
-              <div className="flex items-center justify-between gap-2 rounded-md bg-[#FDF6E7] px-3 py-2 text-[12.5px] text-[#8A5A00]">
-                <span className="min-w-0 truncate">
-                  {newCustomer.phone.trim()} already belongs to{" "}
-                  {phoneMatch.name}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 shrink-0"
-                  onClick={() => {
-                    pickCustomer(phoneMatch);
-                    setCustomerQuery("");
-                    setNewCustomer(EMPTY_CUSTOMER_FORM);
-                    setNewCustomerOpen(false);
-                  }}
-                >
-                  Use {phoneMatch.name}
-                </Button>
-              </div>
-            )}
-            {newCustomerNeedsPhone && (
-              <p className="text-[12px] text-[#8A8598]">
-                A phone-call booking needs the caller&apos;s phone number.
-              </p>
-            )}
             <DialogFooter>
               <Button
                 onClick={handleCreateCustomer}
-                disabled={
-                  creatingCustomer ||
-                  !isCustomerFormValid(newCustomer) ||
-                  newCustomerNeedsPhone
-                }
+                disabled={creatingCustomer || !isCustomerFormValid(newCustomer)}
                 variant="gradient"
               >
                 {creatingCustomer ? "Saving…" : "Save"}
