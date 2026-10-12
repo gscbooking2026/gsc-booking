@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, Coins } from "lucide-react";
+import { toast } from "sonner";
 import { ScreenHeader } from "../../../_components/screen-header";
 import { SummaryRow } from "../../../_components/summary-row";
 import { TimeLeft, useTimeLeft } from "../../../_components/time-left";
@@ -108,11 +109,14 @@ type Step = "time" | "duration-courts" | "summary";
 
 type Outcome =
   | { kind: "updated"; line: string; details?: ChangeDetails }
-  | { kind: "credited"; amount: number }
-  /** The checkout closed with nothing settled (`isCheckoutClosed`). The
-   *  booking was never touched (a change applies only once paid), so it
-   *  stands as it was — nothing here says the payment failed. */
-  | { kind: "unconfirmed"; tranId: string; amount: number };
+  | { kind: "credited"; amount: number };
+
+/** Said when the change's checkout runs out unpaid (2026-10-12; was the
+ *  "Couldn't confirm" screen, as on a new booking). The booking was never
+ *  touched — a change applies only once paid — and a payment landing later
+ *  still arrives as credit, which the bot says (credit-notice.ts). */
+const CHANGE_TIMED_OUT =
+  "Payment time ran out, so your booking wasn't changed. If you already paid, it will arrive as credit.";
 
 /** Wall-clock "now" in the viewer's timezone, as "HH:MM" (as book-client). */
 function nowHHMM(): string {
@@ -394,14 +398,20 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // and the screen resolves as soon as the checkout closes.
   useEffect(() => {
     if (!checkout) return;
-    // "Couldn't confirm" the moment the checkout closes — countdown at 0:00
-    // or a poll reading `expired`, no extra wait (user, 2026-09-29). A
+    // The checkout closed — countdown at 0:00 or a poll reading `expired`,
+    // no extra wait (user, 2026-09-29). No screen of its own any more
+    // (2026-10-12), as on a new booking: back to the summary with the picks
+    // kept (from the start when there are none — a fresh mount from ABA's
+    // return URL), with a toast and the error line saying what happened. A
     // payment landing later still becomes credit.
-    const resolveUnconfirmed = (amount: number) => {
+    const resolveTimedOut = () => {
       clearInterval(timer);
-      setOutcome({ kind: "unconfirmed", tranId: checkout.tranId, amount });
       setCheckout(null);
       setResumablePayment(null);
+      setStep(picked ? "summary" : "time");
+      haptic("medium");
+      toast.error(CHANGE_TIMED_OUT);
+      setError(CHANGE_TIMED_OUT);
       // A late settlement lands as credit; both lists may be stale.
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
@@ -434,7 +444,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         } else if (
           isCheckoutClosed(res.status, checkout.expiresAtMs, Date.now())
         ) {
-          resolveUnconfirmed(amount);
+          resolveTimedOut();
         }
       } catch (e) {
         if (isDefinitivePollFailure(e)) {
@@ -447,12 +457,14 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // A blip or dropped poll — keep polling, unless the checkout has
         // closed meanwhile.
         if (isCheckoutClosed(null, checkout.expiresAtMs, Date.now())) {
-          resolveUnconfirmed(checkout.amount);
+          resolveTimedOut();
         }
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [checkout]);
+    // `picked` only decides where a timeout lands; it can't change while a
+    // checkout is being confirmed, so listing it never restarts a live poll.
+  }, [checkout, picked]);
 
   // On mount, look for this booking's open change payment — the same resume
   // hook book-client uses (/api/customer/payments/open). Two uses:
@@ -553,21 +565,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   if (outcome) {
     return (
-      <OutcomeScreen
-        outcome={outcome}
-        // A checkout resumed from ABA's return URL has no captured details;
-        // the bookings list still knows the number.
-        bookingNo={booking?.no ?? null}
-        onDone={() => router.push("/bookings")}
-        onHome={() => router.push("/")}
-        onTryAgain={() => {
-          setOutcome(null);
-          setError(null);
-          // Back to the summary when the picks are still here, otherwise
-          // from the start (a fresh mount from the return URL has none).
-          setStep(picked ? "summary" : "time");
-        }}
-      />
+      <OutcomeScreen outcome={outcome} onHome={() => router.push("/")} />
     );
   }
 
@@ -1236,66 +1234,11 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
 
 function OutcomeScreen({
   outcome,
-  bookingNo,
-  onDone,
   onHome,
-  onTryAgain,
 }: {
   outcome: Outcome;
-  bookingNo: string | null;
-  onDone: () => void;
   onHome: () => void;
-  onTryAgain: () => void;
 }) {
-  // The payment expired and the grace window ran out — the same screen as
-  // book-client's "unconfirmed" step, so both flows read alike. NOT an error:
-  // it may still settle via the push-back webhook, as credit. Unlike a new
-  // booking nothing was released — a change applies only once paid, so the
-  // booking still holds its original session.
-  if (outcome.kind === "unconfirmed") {
-    return (
-      <div className="flex min-h-screen flex-col justify-center py-10">
-        <div className="flex flex-col items-center px-5 text-center">
-          <div className="card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full bg-[#F0A202]">
-            <TriangleAlert className="h-7 w-7 text-white" />
-          </div>
-          <h1
-            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            COULDN&apos;T <span className="brand-gradient-text">CONFIRM</span>
-          </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            We didn&apos;t hear back from the bank in time, so your booking
-            wasn&apos;t changed — it stays as it was. If your payment did go
-            through, it will arrive as credit on your balance — nothing is lost.
-          </p>
-        </div>
-
-        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow label="Booking" value={bookingNo ?? "—"} />
-          <SummaryRow label="Amount" value={formatCurrency(outcome.amount)} />
-          <SummaryRow label="Ref" value={outcome.tranId} />
-        </div>
-
-        <div className="mt-6 space-y-3 px-5 pb-4">
-          <button
-            onClick={onTryAgain}
-            className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
-          >
-            Try the change again
-          </button>
-          <button
-            onClick={onDone}
-            className="min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase text-[#16151F]"
-          >
-            View my bookings
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   const title =
     outcome.kind === "updated" ? (
       <>

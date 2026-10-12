@@ -8,6 +8,7 @@ import {
 } from "@/lib/core/customers";
 import { notifyBookingConfirmed, notifyBookingModified } from "@/lib/core/booking-notice";
 import { notifyTopUpSucceeded } from "@/lib/core/topup-notice";
+import { notifyPaymentCredited } from "@/lib/core/credit-notice";
 import { applyModificationTx } from "@/lib/core/booking-modifications";
 import {
   checkTransaction,
@@ -954,6 +955,13 @@ export async function settlePayment(tranId: string) {
   // claim, so the poll and the push-back never both send it.
   if (result.settled && result.settledAs === "topup") {
     await notifyTopUpSucceeded(payment.id);
+  }
+  // PAYMENT ADDED AS CREDIT (2026-10-12) — a booking or change payment that
+  // settled as credit instead of a court. The Mini App no longer shows a
+  // "Couldn't confirm" screen promising this, so the message is how the
+  // customer learns their late payment landed. Same winner-only rule.
+  if (result.settled && result.settledAs === "credit") {
+    await notifyPaymentCredited(payment.id, result.creditedReason);
   }
   return result;
 }

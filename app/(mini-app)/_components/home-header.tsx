@@ -33,7 +33,7 @@ export function HomeHeader({
   const languageCode = LANGUAGE_CODES[languageIndex];
 
   return (
-    <div className="relative h-72 w-full overflow-hidden">
+    <div className="relative h-60 w-full overflow-hidden">
       <Image
         src="/brand/photo-exterior-night.jpg"
         alt=""

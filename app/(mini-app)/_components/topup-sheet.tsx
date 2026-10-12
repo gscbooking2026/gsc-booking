@@ -32,47 +32,104 @@ type CheckoutResponse = {
   expiresAt: string | null;
 };
 
-/** The Round 7 selection-card body shared by every bordered list in the Mini
- *  App (book-client.tsx's court/payment-method rows, booking-card.tsx) —
- *  icon chip, title + optional badge, subtitle, trailing value. */
+/** Extra credits a package gives over its price, to the cent. */
+function bonusOf(pkg: CreditPackage): number {
+  return Math.round((pkg.credits - pkg.price) * 100) / 100;
+}
+
+/** "+$1" for whole dollars, "+$1.50" otherwise — short enough to sit on the
+ *  subtitle line after "$15.00 in credits". */
+function formatBonus(n: number): string {
+  return Number.isInteger(n) ? `+$${n}` : `+${formatCurrency(n)}`;
+}
+
+/** The package the sheet points customers at (2026-10-12): the one the
+ *  admin badged as popular. Read off the badge text because that is the
+ *  admin's own way of saying which package to push; no such badge, no
+ *  highlighted row. */
+function featuredIdOf(packages: CreditPackage[]): string | null {
+  return packages.find((p) => p.badge && /popular/i.test(p.badge))?.id ?? null;
+}
+
+/** One package (2026-10-12, to the user's reference): icon chip, name and
+ *  badge, "$15.00 in credits · +$1 free", price on the right. The featured
+ *  row is outlined and tinted in brand blue with a filled chip and badge;
+ *  any other badge is amber, so "Best value" still stands out without
+ *  competing with it. The whole row is the tap target. */
 function PackageRow({
   pkg,
+  featured,
   busy,
   disabled,
   onPick,
 }: {
   pkg: CreditPackage;
+  featured: boolean;
   busy: boolean;
   disabled: boolean;
   onPick: () => void;
 }) {
+  const bonus = bonusOf(pkg);
+  const highlighted = featured || busy;
   return (
     <button
       disabled={disabled}
       onClick={onPick}
-      className={`card-shadow flex w-full items-center gap-3 rounded-2xl border p-3.5 text-left disabled:opacity-50 ${
-        busy ? "border-brand-blue bg-[#F3F5FF]" : "border-[#E1DDD3] bg-white"
-      }`}
+      aria-label={`${pkg.name}${pkg.badge ? `, ${pkg.badge}` : ""}: ${formatCurrency(pkg.credits)} in credits${bonus > 0 ? `, ${formatBonus(bonus)} free` : ""}, for ${formatCurrency(pkg.price)}`}
+      className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl p-4 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:transition-none ${
+        highlighted
+          ? "border-2 border-brand-blue bg-[#F3F4FF] shadow-[0_8px_20px_-12px_rgba(30,63,191,0.45)]"
+          : "card-shadow border border-[#E1DDD3] bg-white"
+      } ${disabled && !busy ? "opacity-50" : ""}`}
     >
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC]">
-        <Coins className="h-4.5 w-4.5 text-brand-blue" />
+      <span
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+          featured ? "bg-brand-blue" : "bg-[#EFF1FC]"
+        }`}
+      >
+        <Coins
+          className={`h-5 w-5 ${featured ? "text-white" : "text-brand-blue"}`}
+          aria-hidden
+        />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="text-[13.5px] font-bold text-[#16151F]">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-[15px] font-bold leading-tight text-[#16151F]">
             {pkg.name}
           </span>
           {pkg.badge ? (
-            <span className="shrink-0 rounded-full bg-[#EFF1FC] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-blue">
+            <span
+              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase leading-tight tracking-wide ${
+                featured
+                  ? "bg-brand-blue text-white"
+                  : "bg-[#F6C453] text-[#4A3500]"
+              }`}
+            >
               {pkg.badge}
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 block text-[11.5px] text-[#6B685F]">
-          {formatCurrency(pkg.credits)} in credits
+        <span className="mt-1 block text-[12.5px] leading-snug text-[#6B685F] tabular-nums">
+          {/* Two unbreakable halves: a narrow phone wraps between them —
+           *  never inside "in credits", and the dot travels with the
+           *  bonus. */}
+          <span className="whitespace-nowrap">
+            {formatCurrency(pkg.credits)} in credits
+          </span>
+          {bonus > 0 ? (
+            <>
+              {" "}
+              <span className="whitespace-nowrap">
+                {"· "}
+                <span className="font-bold text-[#1F8A4C]">
+                  {formatBonus(bonus)} free
+                </span>
+              </span>
+            </>
+          ) : null}
         </span>
       </span>
-      <span className="shrink-0 text-[14px] font-bold text-[#16151F]">
+      <span className="shrink-0 text-[16px] font-bold text-[#16151F] tabular-nums">
         {busy ? "…" : formatCurrency(pkg.price)}
       </span>
     </button>
@@ -197,6 +254,8 @@ export function TopUpSheet({
     }
   }
 
+  const featuredId = data ? featuredIdOf(data.creditPackages) : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/40"
@@ -240,11 +299,12 @@ export function TopUpSheet({
             </p>
           ) : (
             <>
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2.5">
                 {data.creditPackages.map((pkg) => (
                   <PackageRow
                     key={pkg.id}
                     pkg={pkg}
+                    featured={pkg.id === featuredId}
                     busy={submittingId === pkg.id}
                     disabled={submittingId !== null}
                     onPick={() => startCheckout(pkg)}
