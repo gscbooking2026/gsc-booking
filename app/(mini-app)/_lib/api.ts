@@ -37,7 +37,8 @@ export async function customerFetcher<T>(url: string): Promise<T> {
   return res.json();
 }
 
-/** POST twin of `customerFetcher`, for booking and cancellation. */
+/** POST twin of `customerFetcher`, for booking and cancellation. Throws
+ *  `CustomerFetchError` the same way. */
 export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
   const initData = getInitData();
   const res = await fetch(url, {
@@ -50,9 +51,13 @@ export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const payload = await res.json().catch(() => ({}));
+  // CustomerFetchError, like the GET twin: the booking screen tells a 409
+  // (court taken) apart by `status`, and `shouldRetryAbandon` stops retrying
+  // on a 4xx — neither can read a status off a plain Error.
   if (!res.ok)
-    throw new Error(
+    throw new CustomerFetchError(
       payload.error ?? `Request to ${url} failed (${res.status})`,
+      res.status,
     );
   return payload;
 }

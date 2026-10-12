@@ -59,38 +59,46 @@ export function BalanceCard({
             {name}
           </p>
         </div>
-        {/* The credit side (2026-10-07): a soft brand-tinted wallet panel —
-            the balance in the display face, and a gradient Top up pill sized
-            for a thumb (44px). The left side stays the plain welcome; a long name
-            wraps to two lines rather than being cut off. */}
-        <div className="flex shrink-0 items-center gap-3 rounded-2xl bg-[#EEF1FC] py-1.5 pr-1.5 pl-3 ring-1 ring-[#1E3FBF]/10">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1 text-[10px] font-bold uppercase leading-none tracking-wide text-[#5A6690]">
+        {/* The credit side (2026-10-08): the whole soft-blue wallet panel is
+            the Top up button — balance in the display face, a gradient "+"
+            beside it. Dropping the "Top up" label gives the name the room it
+            was losing on a 320px phone; next to "Credit" the + still reads as
+            "add credit", and the tap target is the panel, not a small icon. */}
+        <button
+          onClick={() => {
+            haptic();
+            setOpen(true);
+          }}
+          aria-label={
+            balance === undefined
+              ? "Top up credit"
+              : `Top up credit, balance ${formatCurrency(balance)}`
+          }
+          className="flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl border border-[#1E3FBF]/10 bg-[#EEF1FC] py-2 pr-2 pl-3 text-left transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue motion-reduce:transition-none"
+        >
+          <span className="min-w-0">
+            <span className="flex items-center gap-1 text-[10px] font-bold uppercase leading-none tracking-wide text-[#5A6690]">
               <Wallet className="h-3 w-3" aria-hidden />
               Credit
-            </p>
+            </span>
             {balance === undefined ? (
               <Skeleton className="mt-1 h-5 w-12 bg-[#1E3FBF]/10" />
             ) : (
-              <p
-                className="mt-1 text-[20px] leading-none tabular-nums text-brand-blue"
+              <span
+                className="mt-1 block text-[22px] leading-none tabular-nums text-brand-blue"
                 style={{ fontFamily: "var(--font-display)" }}
               >
                 {formatCurrency(balance)}
-              </p>
+              </span>
             )}
-          </div>
-          <button
-            onClick={() => {
-              haptic();
-              setOpen(true);
-            }}
-            className="brand-gradient-bg flex h-11 items-center gap-1 rounded-xl px-3 text-[11px] font-bold uppercase tracking-wide text-white shadow-[0_6px_14px_-6px_rgba(30,63,191,0.6)] transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue motion-reduce:transition-none"
+          </span>
+          <span
+            aria-hidden
+            className="brand-gradient-bg flex h-8 w-8 items-center justify-center rounded-[10px] text-white shadow-[0_6px_14px_-6px_rgba(30,63,191,0.6)]"
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />
-            Top up
-          </button>
-        </div>
+            <Plus className="h-4 w-4" strokeWidth={3} />
+          </span>
+        </button>
       </div>
 
       {abaPopup.element}

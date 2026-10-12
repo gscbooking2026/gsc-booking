@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import { Check, Coins, Landmark, TriangleAlert, Wallet } from "lucide-react";
+import { Check, Coins, Landmark, Wallet } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
@@ -28,7 +28,11 @@ import {
 } from "../_components/aba-popup-checkout";
 import { useClientToday } from "../_lib/use-client-today";
 import { haptic } from "../_lib/telegram";
-import { customerFetcher, customerPost } from "../_lib/api";
+import {
+  CustomerFetchError,
+  customerFetcher,
+  customerPost,
+} from "../_lib/api";
 import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
@@ -60,11 +64,14 @@ type Step =
   | "duration-courts"
   | "payment"
   | "booked"
-  | "credited"
-  /** The payment expired and nothing settled within `EXPIRED_GRACE_MS` — the
-   *  court is already released. Deliberately distinct from an error: nothing
-   *  says the payment failed, because it may still land as credit. */
-  | "unconfirmed";
+  | "credited";
+
+/** Said when the checkout runs out with the ABA popup still open
+ *  (2026-10-12; was the "Couldn't confirm" screen). Not a failure: a payment
+ *  landing later still arrives as credit, and the bot says so
+ *  (credit-notice.ts). */
+const CHECKOUT_TIMED_OUT =
+  "Payment time ran out and the court was released. If you already paid, it will arrive as credit.";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
@@ -314,6 +321,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [startTime, setStartTime] = useState<string | null>(null);
   const [duration, setDuration] = useState(60);
   const [courtId, setCourtId] = useState<string | null>(null);
+  // The court Pay was refused for with a 409 — taken since it was picked, or
+  // put under maintenance. Cleared on leaving the payment step.
+  const [refusedCourtId, setRefusedCourtId] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -326,14 +336,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // payment made meanwhile still settles through ABA's push-back.
   const [bookingCheckout, setBookingCheckout] =
     useState<BookingCheckout | null>(null);
-  // Captured when the checkout closes, because the screen it drives
-  // outlives `bookingCheckout` — which is cleared at the same moment — and
-  // still has to show the customer their reference.
-  const [unconfirmedInfo, setUnconfirmedInfo] = useState<{
-    bookingNo: string;
-    tranId: string;
-    amount: number;
-  } | null>(null);
 
   // The customer's pick on the payment step (2026-10-05). Starts unpicked —
   // Pay stays off until they choose.
@@ -410,22 +412,29 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // same guarantee topup-sheet.tsx's poll makes for its sheet's `open` flag.
   useEffect(() => {
     if (!bookingCheckout) return;
-    // Resolves to "couldn't confirm" the moment the checkout closes — when
-    // the countdown hits 0:00 or a poll reads `expired`, no extra wait
-    // (user, 2026-09-29). A payment landing later still becomes credit.
-    const resolveUnconfirmed = () => {
+    // The checkout closed with the popup still open — the countdown hit
+    // 0:00 or a poll read `expired` (user, 2026-09-29: no extra wait). No
+    // screen of its own any more (2026-10-12): the popup closes (clearing
+    // `bookingCheckout` does that) and the customer is back on the summary,
+    // picks intact, Pay ready to try again — the same place closing the
+    // popup themselves leaves them — with a toast and the banner saying
+    // what happened. A payment landing later still becomes credit.
+    const resolveTimedOut = () => {
       clearInterval(timer);
-      setUnconfirmedInfo({
-        bookingNo: bookingCheckout.bookingNo,
-        tranId: bookingCheckout.tranId,
-        amount: bookingCheckout.amount,
-      });
-      setStep("unconfirmed");
       setBookingCheckout(null);
+      haptic("medium");
+      toast.error(CHECKOUT_TIMED_OUT);
+      setError(CHECKOUT_TIMED_OUT);
       // The booking is `expired` and its slots are gone; a late settlement
-      // would land as credit. Both lists are stale either way.
-      globalMutate("/api/customer/bookings");
-      globalMutate("/api/customer/me");
+      // would land as credit. Bookings, balance and the court list are all
+      // stale.
+      globalMutate(
+        (key) =>
+          typeof key === "string" &&
+          (key.startsWith("/api/customer/availability") ||
+            key === "/api/customer/bookings" ||
+            key === "/api/customer/me"),
+      );
     };
     const timer = setInterval(async () => {
       try {
@@ -473,7 +482,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         ) {
           // Stays claimable — see isTerminalBookingPaymentStatus — so this is
           // never a failure and never says so.
-          resolveUnconfirmed();
+          resolveTimedOut();
         }
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
@@ -492,7 +501,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // dropped poll (no response at all) — none of these is a failed
         // payment. Keep polling — unless the checkout has closed meanwhile.
         if (isCheckoutClosed(null, bookingCheckout.expiresAtMs, Date.now())) {
-          resolveUnconfirmed();
+          resolveTimedOut();
         }
       }
     }, POLL_INTERVAL_MS);
@@ -524,11 +533,21 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // same pattern as activeCourtTypeId below (no state to "correct" here).
   const activeBranchId = selectedBranchId ?? branches?.branches[0]?.id ?? null;
 
+  // No refocus/reconnect refresh on the payment step (2026-10-08): the
+  // customer is reviewing a court they already picked, and a refresh there
+  // used to flash "That court was just taken" with no action of theirs —
+  // e.g. on switching back to Telegram. Pay is the check: the server refuses
+  // a taken court with a 409 (the booking_slots unique index), and only then
+  // does the screen say so (confirmBooking).
   const { data: availability } = useSWR<AvailabilityResponse>(
     date && activeBranchId
       ? `/api/customer/availability?date=${date}&branchId=${activeBranchId}`
       : null,
     customerFetcher,
+    {
+      revalidateOnFocus: step !== "payment",
+      revalidateOnReconnect: step !== "payment",
+    },
   );
 
   const courtTypes = availability?.courtTypes ?? [];
@@ -912,6 +931,24 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
     } catch (e) {
+      // 409: the court can't be booked any more — taken since it was picked
+      // (another customer, or staff at the counter) or put under
+      // maintenance. Shown as a toast plus the court banner, not as a
+      // generic error; the promo stays applied, since it isn't the problem.
+      // Availability is re-read so the court step shows what is really free.
+      if (e instanceof CustomerFetchError && e.status === 409) {
+        haptic("medium");
+        // The toast says it where the customer is looking (the Pay bar);
+        // the banner above the bar keeps saying it once the toast is gone.
+        toast.error("That court was just taken — go back and pick another.");
+        setRefusedCourtId(selectedCourt.id);
+        globalMutate(
+          (key) =>
+            typeof key === "string" &&
+            key.startsWith("/api/customer/availability"),
+        );
+        return;
+      }
       // A promo rejected at confirm time (its last use taken since APPLY) comes
       // back here — drop it so the customer sees the real price rather than a
       // discount the server just refused.
@@ -929,7 +966,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setBookingCheckout(null);
     setReceipt(null);
     setCreditedInfo(null);
-    setUnconfirmedInfo(null);
     setError(null);
     setPromo(null);
     setPromoInput("");
@@ -973,7 +1009,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // data SWR keeps revalidating. `courtId` survives; `selectedCourt` does
   // not — and everything downstream (the card's figures, confirmBooking's own
   // early return) quietly becomes a no-op. Surfaced rather than silent.
-  const courtGone = courtId != null && selectedCourt == null;
+  //
+  // With the payment step no longer refreshing on its own (see the
+  // availability fetch), this only turns on after something the customer
+  // did: Pay refused with a 409 (`refusedCourtId`, then the re-read), or the
+  // re-read after they closed a KHQR sheet.
+  const courtGone =
+    courtId != null && (selectedCourt == null || refusedCourtId === courtId);
 
   if (step === "booked" && receipt) {
     // `receipt.total` is what left the customer's pocket on this path: the
@@ -1125,64 +1167,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
   }
 
-  // The checkout closed (countdown at 0:00, or a poll read `expired`) — see
-  // `isCheckoutClosed`. Deliberately NOT an error screen: nothing here
-  // claims the payment failed, because it may still be settled by the
-  // push-back webhook, in which case it arrives as credit (the booking's slots
-  // are already gone, so it can no longer arrive as a court). What this screen
-  // owes the customer is the two true facts — the court was released, and
-  // their money is not lost — plus a way onward.
-  //
-  // No way back to the checkout here: it really is closed at ABA by this
-  // point (`BOOKING_PAYMENT_LIFETIME_MINUTES` has elapsed), so offering it
-  // would send the customer to a dead page.
-  if (step === "unconfirmed" && unconfirmedInfo) {
-    return (
-      <div className="flex min-h-screen flex-col justify-center py-10">
-        <div className="flex flex-col items-center px-5 text-center">
-          <div className="card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full bg-[#F0A202]">
-            <TriangleAlert className="h-7 w-7 text-white" />
-          </div>
-          <h1
-            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            COULDN&apos;T <span className="brand-gradient-text">CONFIRM</span>
-          </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            We didn&apos;t hear back from the bank in time, so the court was
-            released. If your payment did go through, it will arrive as credit
-            on your balance — nothing is lost.
-          </p>
-        </div>
-
-        <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <SummaryRow label="Booking" value={unconfirmedInfo.bookingNo} />
-          <SummaryRow
-            label="Amount"
-            value={formatCurrency(unconfirmedInfo.amount)}
-          />
-          <SummaryRow label="Ref" value={unconfirmedInfo.tranId} />
-        </div>
-
-        <div className="mt-6 space-y-3 px-5 pb-4">
-          <button
-            onClick={bookAnother}
-            className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
-          >
-            Try booking again
-          </button>
-          <button
-            onClick={() => router.push("/bookings")}
-            className="min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase text-[#16151F]"
-          >
-            View my bookings
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   // No "Confirming your payment" screen (2026-10-07): Pay opens ABA's popup
   // over this summary, the poll above turns it into the receipt, and closing
   // the popup expires the booking (leaveCheckout).
@@ -1221,10 +1205,15 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         onBack={
           step === "court"
             ? () => router.push("/")
-            : () =>
+            : () => {
+                // A refused court is only refused for this visit to the
+                // payment step: by the next one the re-read availability
+                // decides whether it can be picked at all.
+                setRefusedCourtId(null);
                 setStep(
                   step === "duration-courts" ? "court" : "duration-courts",
-                )
+                );
+              }
         }
       />
 
@@ -1745,7 +1734,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           </section>
 
           {courtGone ? (
-            <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
+            <p
+              role="alert"
+              className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text"
+            >
               That court was just taken — go back and pick another.
             </p>
           ) : null}
@@ -1781,7 +1773,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               // and while ABA's popup is open (2026-10-07) — closing it
               // frees this at once.
               disabled={
-                submitting || !!bookingCheckout || !selectedCourt || !payWith
+                submitting ||
+                !!bookingCheckout ||
+                !selectedCourt ||
+                courtGone ||
+                !payWith
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white tabular-nums disabled:opacity-50"
             >

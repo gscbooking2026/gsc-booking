@@ -125,6 +125,7 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
 const { notifyMock, topUpNotifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn(), topUpNotifyMock: vi.fn() }));
 vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: vi.fn() }));
 vi.mock("@/lib/core/topup-notice", () => ({ notifyTopUpSucceeded: topUpNotifyMock }));
+vi.mock("@/lib/core/credit-notice", () => ({ notifyPaymentCredited: vi.fn() }));
 
 const {
   amountsAgree,
