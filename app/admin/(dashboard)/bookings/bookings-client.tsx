@@ -4,7 +4,7 @@ import { useState } from "react";
 import { filter, includes, map, some } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Pencil } from "lucide-react";
+import { Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -16,10 +16,24 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
-import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
-import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
-import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
-import { TablePagination, useTablePagination } from "../_components/table-pagination";
+import {
+  TableSkeletonRows,
+  ListCountSkeleton,
+} from "../_components/table-skeleton";
+import {
+  ManageFilterBar,
+  chipCounts,
+  matchesQuery,
+} from "../_components/manage-filter-bar";
+import {
+  SortableHead,
+  useTableSort,
+  type SortValue,
+} from "../_components/table-sort";
+import {
+  TablePagination,
+  useTablePagination,
+} from "../_components/table-pagination";
 import { dateToHHMM, formatHourRanges } from "@/lib/time";
 import { formatCurrency, formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
@@ -59,9 +73,13 @@ const STATUS_STYLES: Record<string, string> = {
 };
 
 export function BookingsClient() {
-  const { data, isLoading, mutate } = useSWR<{ bookings: Booking[] }>("/api/admin/bookings", fetcher, {
-    onError: () => toast.error("Failed to load bookings."),
-  });
+  const { data, isLoading, mutate } = useSWR<{ bookings: Booking[] }>(
+    "/api/admin/bookings",
+    fetcher,
+    {
+      onError: () => toast.error("Failed to load bookings."),
+    },
+  );
   const allBookings = data?.bookings ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
@@ -75,22 +93,33 @@ export function BookingsClient() {
   const today = new Date().toISOString().slice(0, 10);
   const matchesChip = (b: Booking, chip: string) =>
     chip === "all" ||
-    (chip === "today" ? some(b.bookingSlots, (s) => s.slotDate.slice(0, 10) === today) : b.status === chip);
+    (chip === "today"
+      ? some(b.bookingSlots, (s) => s.slotDate.slice(0, 10) === today)
+      : b.status === chip);
   const searched = filter(allBookings, (b) =>
-    matchesQuery(search, b.no, b.customer.name, b.court.code, b.court.branch.name),
+    matchesQuery(
+      search,
+      b.no,
+      b.customer.name,
+      b.court.code,
+      b.court.branch.name,
+    ),
   );
   const bookings = filter(searched, (b) => matchesChip(b, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
-  const sort = useTableSort({ key: "id", dir: "desc" }, {
-    id: "ID",
-    no: "booking no.",
-    customer: "customer",
-    court: "court",
-    slot: "date / time",
-    total: "total",
-    status: "status",
-  });
+  const sort = useTableSort(
+    { key: "id", dir: "desc" },
+    {
+      id: "ID",
+      no: "booking no.",
+      customer: "customer",
+      court: "court",
+      slot: "date / time",
+      total: "total",
+      status: "status",
+    },
+  );
   const sortedBookings = sort.apply(bookings, bookingSortValue);
   const pagination = useTablePagination(sortedBookings);
 
@@ -123,21 +152,46 @@ export function BookingsClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="no">No.</SortableHead>
-              <SortableHead sort={sort} sortKey="customer">Customer</SortableHead>
-              <SortableHead sort={sort} sortKey="court">Court</SortableHead>
-              <SortableHead sort={sort} sortKey="slot" defaultDir="desc">Date / Time</SortableHead>
-              <SortableHead sort={sort} sortKey="total" defaultDir="desc">Total</SortableHead>
-              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead
+                sort={sort}
+                sortKey="id"
+                defaultDir="desc"
+                className="w-[70px]"
+              >
+                ID
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="no">
+                No.
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="customer">
+                Customer
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="court">
+                Court
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="slot" defaultDir="desc">
+                Date / Time
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="total" defaultDir="desc">
+                Total
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="status">
+                Status
+              </SortableHead>
               <TableHead className="w-[160px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(pagination.rows, (b) => (
-              <TableRow key={b.id} className="cursor-pointer" onClick={() => setDetailId(b.id)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
+              <TableRow
+                key={b.id}
+                className="cursor-pointer"
+                onClick={() => setDetailId(b.id)}
+              >
+                <TableCell className="text-[#6B685F] tabular-nums">
+                  {b.id}
+                </TableCell>
                 <TableCell className="font-medium">{b.no}</TableCell>
                 <TableCell>{b.customer.name}</TableCell>
                 <TableCell className="text-[#6B685F]">
@@ -148,22 +202,17 @@ export function BookingsClient() {
                     ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
                     : "—"}
                 </TableCell>
-                <TableCell className="text-[#6B685F]">{formatCurrency(b.total)}</TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {formatCurrency(b.total)}
+                </TableCell>
                 <TableCell>
-                  <Badge className={STATUS_STYLES[b.status] ?? ""}>{formatEnum(b.status)}</Badge>
+                  <Badge className={STATUS_STYLES[b.status] ?? ""}>
+                    {formatEnum(b.status)}
+                  </Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDetailId(b.id);
-                    }}
-                    aria-label={`View ${b.no}`}
-                  >
-                    <Eye className="h-4 w-4" />
-                  </Button>
+                  {/* The row click already opens the detail dialog, so the eye goes
+                      straight to the edit drawer. */}
                   {isEditable(b.status) ? (
                     <Button
                       variant="ghost"
@@ -174,10 +223,10 @@ export function BookingsClient() {
                       }}
                       aria-label={`Edit ${b.no}`}
                     >
-                      <Pencil className="h-4 w-4" />
+                      <Eye className="h-4 w-4" />
                     </Button>
                   ) : null}
-                  {b.status === "paid" ? (
+                  {/* {b.status === "paid" ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -188,14 +237,19 @@ export function BookingsClient() {
                     >
                       Cancel
                     </Button>
-                  ) : null}
+                  ) : null} */}
                 </TableCell>
               </TableRow>
             ))}
             {!isLoading && bookings.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  {filtered ? "No bookings match these filters." : "No bookings yet."}
+                <TableCell
+                  colSpan={8}
+                  className="py-10 text-center text-[13px] text-[#8A8598]"
+                >
+                  {filtered
+                    ? "No bookings match these filters."
+                    : "No bookings yet."}
                 </TableCell>
               </TableRow>
             ) : null}
