@@ -1093,7 +1093,7 @@ export function listOpenModificationPaymentForCustomer(customerId: bigint) {
  *
  * CRITICAL MECHANICAL DETAIL: the `booking_slots_slot` unique index — the
  * only double-booking guarantee in this schema — lives on `BookingSlot` rows,
- * not on `Booking`. Marking a booking `expired` without deleting its
+ * not on `Booking`. Marking a booking `failed` without deleting its
  * `BookingSlot` rows leaves that court blocked forever, so both happen
  * together.
  *
@@ -1116,10 +1116,14 @@ export async function expireStaleBookingHolds() {
 }
 
 /**
- * Releases one pending booking's hold: `expired`, its court hours freed, its
+ * Releases one pending booking's hold: `failed`, its court hours freed, its
  * coupon use handed back. Returns false when the booking was no longer
  * pending (settlement won the race) and nothing was touched. Shared by the
  * sweep above and a customer leaving the checkout (`abandonCheckout`).
+ *
+ * The BOOKING is `failed` (2026-10-13; it used to be `expired`) — the payment
+ * row keeps `expired`, which unlike `failed` stays claimable
+ * (`claimableStatesFor`), so money that lands late is still credited.
  */
 async function expireBookingHoldTx(
   tx: Prisma.TransactionClient,
@@ -1127,7 +1131,7 @@ async function expireBookingHoldTx(
 ): Promise<boolean> {
   const claimed = await tx.booking.updateMany({
     where: { id, status: "pending" },
-    data: { status: "expired" },
+    data: { status: "failed" },
   });
   if (claimed.count === 0) return false; // settlement won the race
   await tx.bookingSlot.deleteMany({ where: { bookingId: id } });

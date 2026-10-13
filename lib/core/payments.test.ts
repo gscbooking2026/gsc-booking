@@ -1220,7 +1220,7 @@ describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(11), status: "pending" },
-      data: { status: "expired" },
+      data: { status: "failed" },
     });
     expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({
       where: { bookingId: BigInt(11) },
@@ -1568,7 +1568,7 @@ describe("abandonCheckout", () => {
   const bookingPayment = (over: Record<string, unknown> = {}) =>
     basePayment({ purpose: "booking", bookingId: BigInt(55), creditsGranted: null, ...over });
 
-  it("releases an unpaid checkout: payment and booking expired, slots freed, coupon handed back", async () => {
+  it("releases an unpaid checkout: payment expired, booking failed, slots freed, coupon handed back", async () => {
     paymentDb.findUnique.mockResolvedValue(bookingPayment());
     paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 2, total: 20, raw: {} });
     paywayMocks.mapStatusCode.mockReturnValue({ status: "pending", isApproved: false });
@@ -1584,7 +1584,7 @@ describe("abandonCheckout", () => {
     });
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(55), status: "pending" },
-      data: { status: "expired" },
+      data: { status: "failed" },
     });
     expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(55) } });
     expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
