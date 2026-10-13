@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { filter, includes, map, some } from "lodash-es";
+import { useEffect, useState } from "react";
+import { includes, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye } from "lucide-react";
+import { Eye, MapPin, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -20,26 +20,22 @@ import {
   TableSkeletonRows,
   ListCountSkeleton,
 } from "../_components/table-skeleton";
-import {
-  ManageFilterBar,
-  chipCounts,
-  matchesQuery,
-} from "../_components/manage-filter-bar";
-import {
-  SortableHead,
-  useTableSort,
-  type SortValue,
-} from "../_components/table-sort";
+import { ManageFilterBar } from "../_components/manage-filter-bar";
+import { SortableHead, useTableSort } from "../_components/table-sort";
 import {
   TablePagination,
-  useTablePagination,
+  useServerPagination,
 } from "../_components/table-pagination";
+import { DateRangeFilter } from "../_components/date-range-filter";
+import { FilterSelect } from "../_components/filter-select";
 import { dateToHHMM, formatHourRanges } from "@/lib/time";
 import { formatCurrency, formatEnum } from "@/lib/format";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingDetailDialog } from "./booking-detail-dialog";
 import { CancelBookingDialog } from "../_components/cancel-booking-dialog";
+import { RefreshBar } from "../_components/refresh-bar";
+import { cn } from "@/lib/utils";
 
 type Booking = {
   id: string;
@@ -72,42 +68,46 @@ const STATUS_STYLES: Record<string, string> = {
   failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
 };
 
-export function BookingsClient() {
-  const { data, isLoading, mutate } = useSWR<{ bookings: Booking[] }>(
-    "/api/admin/bookings",
-    fetcher,
-    {
-      onError: () => toast.error("Failed to load bookings."),
-    },
-  );
-  const allBookings = data?.bookings ?? [];
+type BookingPage = {
+  bookings: Booking[];
+  /** Rows matching every filter — what the pager pages through. */
+  total: number;
+  /** Per chip, over search + date range (see listBookingsPage). */
+  counts: Record<string, number>;
+  /** Every booking, unfiltered. */
+  overall: number;
+  /** The Branch and Sport filters' options. */
+  branches: { id: string; name: string }[];
+  games: { id: string; name: string }[];
+};
 
+/** Waits for typing to pause before the value moves on, so search asks the
+ *  server once per word rather than once per keystroke. */
+function useDebouncedValue<T>(value: T, delayMs = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/**
+ * The Bookings list, paged by the server (2026-10-13): filters, sort and
+ * paging all go to `GET /api/admin/bookings?limit=…&offset=…`, and only the
+ * page on screen is ever loaded. The date range is the created date.
+ */
+export function BookingsClient() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [created, setCreated] = useState({ from: "", to: "" });
+  const [branch, setBranch] = useState("all");
+  const [sport, setSport] = useState("all");
   const [editId, setEditId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
-  // "Today" sits in the same chip row as the statuses but filters on the slot
-  // date instead — a booking made last week for tonight is what staff look for.
-  const today = new Date().toISOString().slice(0, 10);
-  const matchesChip = (b: Booking, chip: string) =>
-    chip === "all" ||
-    (chip === "today"
-      ? some(b.bookingSlots, (s) => s.slotDate.slice(0, 10) === today)
-      : b.status === chip);
-  const searched = filter(allBookings, (b) =>
-    matchesQuery(
-      search,
-      b.no,
-      b.customer.name,
-      b.court.code,
-      b.court.branch.name,
-    ),
-  );
-  const bookings = filter(searched, (b) => matchesChip(b, statusFilter));
-  const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
-  const filtered = statusFilter !== "all" || search.trim() !== "";
+  const query = useDebouncedValue(search.trim());
   const sort = useTableSort(
     { key: "id", dir: "desc" },
     {
@@ -120,8 +120,51 @@ export function BookingsClient() {
       status: "status",
     },
   );
-  const sortedBookings = sort.apply(bookings, bookingSortValue);
-  const pagination = useTablePagination(sortedBookings);
+
+  const { from, to } = created;
+  const filters = {
+    status: statusFilter,
+    q: query,
+    ...(branch !== "all" ? { branchId: branch } : {}),
+    ...(sport !== "all" ? { gameId: sport } : {}),
+    ...(from ? { createdFrom: from } : {}),
+    ...(to ? { createdTo: to } : {}),
+    sort: sort.sort.key,
+    dir: sort.sort.dir,
+  };
+  // Total and the reset key come from the last answer, so the pager is sized
+  // before this render's key is built — see useServerPagination.
+  const [knownTotal, setKnownTotal] = useState(0);
+  const pagination = useServerPagination(knownTotal, JSON.stringify(filters));
+
+  const { data, isLoading, isValidating, mutate } = useSWR<BookingPage>(
+    `/api/admin/bookings?${new URLSearchParams({
+      ...filters,
+      limit: String(pagination.limit),
+      offset: String(pagination.offset),
+    })}`,
+    fetcher,
+    {
+      // The old page stays up while the next loads — no skeleton flash on
+      // every page turn or keystroke.
+      keepPreviousData: true,
+      onError: () => toast.error("Failed to load bookings."),
+    },
+  );
+  if (data && data.total !== knownTotal) setKnownTotal(data.total);
+
+  const bookings = data?.bookings ?? [];
+  // A page turn, filter or sort fetching while the old rows stay up
+  // (keepPreviousData). The very first load has the skeleton rows instead.
+  const refetching = isValidating && !isLoading;
+  const total = data?.total ?? 0;
+  const filtered =
+    statusFilter !== "all" ||
+    query !== "" ||
+    branch !== "all" ||
+    sport !== "all" ||
+    !!from ||
+    !!to;
 
   return (
     <div>
@@ -130,9 +173,9 @@ export function BookingsClient() {
           {isLoading ? (
             <ListCountSkeleton />
           ) : filtered ? (
-            `${bookings.length} of ${allBookings.length} bookings`
+            `${total} of ${data?.overall ?? 0} bookings`
           ) : (
-            `${bookings.length} booking${bookings.length === 1 ? "" : "s"}`
+            `${total} booking${total === 1 ? "" : "s"}`
           )}
         </p>
       </div>
@@ -141,14 +184,45 @@ export function BookingsClient() {
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
-        counts={counts}
+        counts={data?.counts}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search booking ID, customer…"
+        searchExtra={
+          <>
+            <FilterSelect
+              value={branch}
+              onChange={setBranch}
+              allValue="all"
+              allLabel="All branches"
+              icon={MapPin}
+              options={data?.branches ?? []}
+            />
+            <FilterSelect
+              value={sport}
+              onChange={setSport}
+              allValue="all"
+              allLabel="All sports"
+              icon={Trophy}
+              options={data?.games ?? []}
+            />
+            <DateRangeFilter
+              label="Created"
+              value={created}
+              onChange={setCreated}
+            />
+          </>
+        }
         meta={sort.summary}
       />
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+      <div
+        className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+        aria-busy={isLoading || refetching}
+      >
+        {/* The admin's refresh bar, pinned to the table card rather than the
+            window — it's the table that is loading. */}
+        <RefreshBar active={refetching} className="absolute top-0 z-10" />
         <Table>
           <TableHeader>
             <TableRow>
@@ -181,9 +255,14 @@ export function BookingsClient() {
               <TableHead className="w-[160px]" />
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody
+            className={cn(
+              "transition-opacity duration-200",
+              refetching && "opacity-60",
+            )}
+          >
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(pagination.rows, (b) => (
+            {map(bookings, (b) => (
               <TableRow
                 key={b.id}
                 className="cursor-pointer"
@@ -283,27 +362,6 @@ export function BookingsClient() {
       />
     </div>
   );
-}
-
-function bookingSortValue(b: Booking, key: string): SortValue {
-  switch (key) {
-    case "no":
-      return b.no;
-    case "customer":
-      return b.customer.name;
-    case "court":
-      return `${b.court.branch.name} ${b.court.code}`;
-    case "slot":
-      // The first slot is the booking's start — the row's date column reads from
-      // it too, so sorting and display agree on a multi-hour booking.
-      return b.bookingSlots[0]?.slotDate;
-    case "total":
-      return Number(b.total);
-    case "status":
-      return b.status;
-    default:
-      return Number(b.id);
-  }
 }
 
 /** Mirrors the server rule in `updateBooking`. Every status is editable today; the

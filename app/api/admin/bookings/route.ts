@@ -8,6 +8,7 @@ import {
   listBookings,
   walkInBookingInputSchema,
 } from "@/lib/core/bookings";
+import { bookingListQuerySchema, listBookingsPage } from "@/lib/core/booking-list";
 import { parseIdParam } from "@/lib/params";
 
 export async function GET(req: NextRequest) {
@@ -15,6 +16,21 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const params = req.nextUrl.searchParams;
+
+  // Paged mode — the Bookings page (2026-10-13): `limit` and `offset`, plus
+  // the filters and sort that have to run here for paging to mean anything.
+  // Without `limit` this stays the unpaged list Live Courts asks for.
+  if (params.has("limit")) {
+    const parsed = bookingListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid query" },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json(await listBookingsPage(parsed.data));
+  }
+
   const branchIdParam = params.get("branchId");
   const dateFromParam = params.get("dateFrom");
   const dateToParam = params.get("dateTo");

@@ -20,6 +20,14 @@ export function venueWallClockToInstant(dateISO: string, hhmm: string): Date {
   );
 }
 
+/** Today's date at the venue, as `YYYY-MM-DD` — UTC's date is a day behind
+ *  between midnight and 07:00 in Phnom Penh. */
+export function venueTodayISO(now: Date = new Date()): string {
+  return new Date(now.getTime() + VENUE_UTC_OFFSET_MINUTES * 60_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 /** Converts an "HH:MM" input value to a Date Prisma can write to a @db.Time column. */
 export function hhmmToDate(hhmm: string): Date {
   return new Date(`1970-01-01T${hhmm}:00.000Z`);
