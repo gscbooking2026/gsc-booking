@@ -129,7 +129,12 @@ async function customerFromSessionCookie(): Promise<CustomerSession | null> {
   const customer = await prisma.customer.findUnique({
     where: { id: BigInt(claims.customerId) },
   });
-  if (!customer || !customer.isActive || customer.status === "blocked")
+  if (
+    !customer ||
+    !customer.isActive ||
+    customer.status === "blocked" ||
+    customer.status === "inactive"
+  )
     return null;
 
   return toCustomerSession(customer);
@@ -186,7 +191,12 @@ export const getCustomerSession = cache(
       },
     });
 
-    if (!customer.isActive || customer.status === "blocked") return null;
+    if (
+      !customer.isActive ||
+      customer.status === "blocked" ||
+      customer.status === "inactive"
+    )
+      return null;
 
     const token = await signCustomerSessionToken({
       customerId: customer.id.toString(),
