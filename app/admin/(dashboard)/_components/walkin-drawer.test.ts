@@ -7,6 +7,7 @@ import {
   createPaymentFields,
   creditCoversDue,
   formFromBooking,
+  isClosedBooking,
   issuedLine,
   isReadOnlyExempt,
   newBookingPayment,
@@ -24,6 +25,22 @@ import {
  * coupon use back a second time and, where the caller opts into a refund, can
  * pay it out again. Too tight and a no-show's court stays blocked with no way to
  * free it from the board. */
+/* A closed booking (2026-10-13) opens read-only with every section shown and
+ * Cancel Booking / Edit disabled — only the two statuses that have already
+ * given their court hours back. */
+describe("isClosedBooking", () => {
+  it("is true for failed and cancelled", () => {
+    expect(isClosedBooking("failed")).toBe(true);
+    expect(isClosedBooking("cancelled")).toBe(true);
+  });
+
+  it("is false for a booking that still holds or may hold its hours", () => {
+    for (const status of ["paid", "unpaid", "pending", "completed", undefined]) {
+      expect(isClosedBooking(status)).toBe(false);
+    }
+  });
+});
+
 describe("canCancelBooking", () => {
   it("allows cancelling a paid booking", () => {
     expect(canCancelBooking("paid")).toBe(true);
@@ -125,6 +142,13 @@ describe("formFromBooking", () => {
   it("opens Pay With on Credit for a booking paid with credit", () => {
     expect(
       formFromBooking(booking({ status: "paid", paymentMethod: { code: "credits" } })).applyCredit,
+    ).toBe(true);
+  });
+
+  it("opens Pay With on Credit for a cancelled booking that was paid with credit", () => {
+    expect(
+      formFromBooking(booking({ status: "cancelled", paymentMethod: { code: "credits" } }))
+        .applyCredit,
     ).toBe(true);
   });
 

@@ -121,6 +121,17 @@ export function canCancelBooking(status: string | undefined): boolean {
   return status === "paid" || status === "unpaid";
 }
 
+/**
+ * A booking that has ended and given its court hours back — `failed` (an ABA
+ * hold that lapsed or was abandoned) or `cancelled`. The drawer shows it
+ * read-only with every section a paid booking has, its money read from the
+ * saved totals (there are no slot rows left to price), and Cancel Booking and
+ * Edit shown disabled (2026-10-13).
+ */
+export function isClosedBooking(status: string | undefined): boolean {
+  return status === "failed" || status === "cancelled";
+}
+
 /** The "Payment records" fold in the Edit Booking summary column. Hidden
  *  (client, 2026-10-02); the code is kept so it can be switched back on. */
 const SHOW_PAYMENT_RECORDS = false;
@@ -311,6 +322,9 @@ type EditableBooking = {
   // than re-running the coupon (see `updateBooking`), so the drawer has to
   // apply the same number or its total disagrees with what gets saved.
   discountTotal: string;
+  // The saved subtotal — the summary's Subtotal for a closed booking, whose
+  // slot rows are gone so there is nothing to re-price (see isClosedBooking).
+  subTotal: string;
   // The saved total, before this edit — what "Pay more"/"Refund" is measured
   // against when staff change the session.
   total: string;
@@ -437,9 +451,10 @@ export function formFromBooking(
           : "",
     // Pay With opens on how a paid booking was paid (2026-10-06): Credit for
     // one paid with credit. An edit still never re-settles — with no extra
-    // to pay, saving on Credit charges nothing (see `creditInvalid`).
+    // to pay, saving on Credit charges nothing (see `creditInvalid`). A closed
+    // booking shows how it was paid the same way (2026-10-13).
     applyCredit:
-      booking.status === "paid" &&
+      (booking.status === "paid" || isClosedBooking(booking.status)) &&
       booking.paymentMethod?.code === WALKIN_CREDIT_METHOD_CODE,
     payNow: false,
     paymentReference: booking.paymentReference ?? "",
@@ -876,14 +891,19 @@ export function WalkInDrawer({
   /** Editing a paid booking (2026-10-03): it can take a promo code it doesn't
    *  have yet, and Credit can pay a "Pay more" extra. */
   const isPaidEdit = editBooking?.status === "paid";
-  /** The code a paid booking already has, while staff haven't removed it. */
+  /** Failed or cancelled: read-only, every section shown (see isClosedBooking). */
+  const isClosed = isClosedBooking(editBooking?.status);
+  /** The code a paid (or closed) booking already has, while staff haven't
+   *  removed it. */
   const keptCoupon =
-    isPaidEdit && !couponRemoved ? (editBooking?.coupon ?? null) : null;
+    (isPaidEdit || isClosed) && !couponRemoved
+      ? (editBooking?.coupon ?? null)
+      : null;
   /** Where the Promo Code section shows: taking payment while the booking has
    *  no code, or any paid booking's edit — admin can add, replace or remove
    *  its code there (2026-10-03). One code per booking either way. */
   const showPromo =
-    (canSettle && !payLater && !editBooking?.coupon) || isPaidEdit;
+    (canSettle && !payLater && !editBooking?.coupon) || isPaidEdit || isClosed;
   const appliedPromo =
     showPromo && promo && promo.key === selectionKey ? promo : null;
   // Clamped: a fixed-value coupon worth more than the booking can only ever
@@ -965,8 +985,12 @@ export function WalkInDrawer({
    *  refunds the whole drop even when part of the booking was paid with
    *  credit. Nothing for an unpaid booking — nothing has been paid yet. */
   const originalTotal = Number(editBooking?.total ?? total);
+  // A closed booking has no slots to re-price, so its $0 preview total must not
+  // read as a full "Refund to customer".
   const priceChange =
-    editBookingId && !isUnpaid ? roundToCents(total - originalTotal) : 0;
+    editBookingId && !isUnpaid && !isClosed
+      ? roundToCents(total - originalTotal)
+      : 0;
 
   /** Editing a paid booking (2026-10-03): the Credit card shows here too, and
    *  ticking it pays the "Pay more" amount from the wallet — all of it or
@@ -978,12 +1002,15 @@ export function WalkInDrawer({
     hasCredit &&
     extraDue > 0 &&
     creditCoversDue(creditBalance, extraDue);
-  /** Where the Credit card shows: taking payment, or editing a paid booking. */
-  const showCredit = (canSettle && !payLater) || isPaidEdit;
+  /** Where the Credit card shows: taking payment, editing a paid booking, or
+   *  viewing a closed one. */
+  const showCredit = (canSettle && !payLater) || isPaidEdit || isClosed;
   /** What the Credit checkbox shows, on create and edit alike. Never
    *  disabled, so a balance that can't pay is caught on Save
-   *  (`creditInvalid`) rather than quietly saving without credit. */
-  const creditTicked = settleCreditTicked || extraCreditTicked;
+   *  (`creditInvalid`) rather than quietly saving without credit. A closed
+   *  booking shows how it was paid (seeded by formFromBooking). */
+  const creditTicked =
+    settleCreditTicked || extraCreditTicked || (isClosed && form.applyCredit);
   /** Credit is how this paid booking was already paid — so Credit with no
    *  extra is just showing that, not a payment to refuse. */
   const paidWithCreditBefore =
@@ -1004,6 +1031,14 @@ export function WalkInDrawer({
    *  change, and shows the difference on its own line (`priceChange`), so
    *  staff see both what was agreed and what is new. */
   const totalBooking = canSettle ? total : originalTotal;
+  /** Subtotal and promo the summary card shows. A closed booking's slot rows
+   *  are gone, so both come from what was saved on it rather than a re-price. */
+  const summarySubTotal = isClosed
+    ? Number(editBooking?.subTotal ?? 0)
+    : subTotal;
+  const summaryDiscount = isClosed
+    ? Number(editBooking?.discountTotal ?? 0)
+    : discount;
   /** Staff must say which drawer the remainder went into before it can be
    *  attributed to one — see the matching 422 in `createWalkInBooking`. The
    *  method group is that choice whenever credit is applied. */
@@ -1981,7 +2016,9 @@ export function WalkInDrawer({
                         </div>
                       ) : (
                         <p className="rounded-lg border border-dashed border-[#E4E1DA] px-3 py-2.5 text-[12px] text-[#8A8598]">
-                          Pick a court and a time to see the total.
+                          {isClosed
+                            ? `Court hours were released when this booking was ${editBooking?.status}.`
+                            : "Pick a court and a time to see the total."}
                         </p>
                       )}
                     </div>
@@ -2338,7 +2375,7 @@ export function WalkInDrawer({
                     // slot prices at $0, which read as a $0 total and a full
                     // "Refund to customer" on an edit. Hold the card's place.
                     <Skeleton className="h-[104px] w-full rounded-lg" />
-                  ) : priceLines.length > 0 ? (
+                  ) : priceLines.length > 0 || isClosed ? (
                     <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                       {/* Every summary row is always shown (2026-10-05), with
                       "-" for an amount that is nothing, rather than rows that
@@ -2348,17 +2385,19 @@ export function WalkInDrawer({
                         <div className="flex items-center justify-between text-[#6B685F]">
                           <span>Subtotal</span>
                           <span className="tabular-nums">
-                            {formatCurrency(subTotal)}
+                            {formatCurrency(summarySubTotal)}
                           </span>
                         </div>
                         <div className="flex items-center justify-between gap-2 text-[#6B685F]">
                           <span className="truncate">
                             Promo code
-                            {discount > 0 && promoCode ? ` · ${promoCode}` : ""}
+                            {summaryDiscount > 0 && promoCode
+                              ? ` · ${promoCode}`
+                              : ""}
                           </span>
                           <span className="shrink-0 tabular-nums">
-                            {discount > 0
-                              ? `-${formatCurrency(discount)}`
+                            {summaryDiscount > 0
+                              ? `-${formatCurrency(summaryDiscount)}`
                               : "-"}
                           </span>
                         </div>
@@ -2434,7 +2473,9 @@ export function WalkInDrawer({
             <div className="flex items-center gap-2">
               {/* Next to Edit, and only while viewing (2026-10-05) — once
                   Edit is pressed the footer is about saving the change. */}
-              {canCancelBooking(editBooking?.status) ? (
+              {/* A closed (failed/cancelled) booking shows both actions
+                  disabled (2026-10-13) rather than dropping them. */}
+              {canCancelBooking(editBooking?.status) || isClosed ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -2442,7 +2483,7 @@ export function WalkInDrawer({
                   // destructive action beside Edit.
                   className="border-[#C0362C] text-[#C0362C] hover:bg-[#C0362C]/10 hover:text-[#C0362C]"
                   onClick={() => setConfirmingCancel(true)}
-                  disabled={saving}
+                  disabled={saving || isClosed}
                 >
                   Cancel Booking
                 </Button>
@@ -2451,7 +2492,7 @@ export function WalkInDrawer({
                   (2026-10-01); there is no separate Mark as Paid. */}
               <Button
                 onClick={() => setEditing(true)}
-                disabled={!seeded}
+                disabled={!seeded || isClosed}
                 variant="gradient"
               >
                 Edit
