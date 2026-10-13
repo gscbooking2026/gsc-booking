@@ -39,7 +39,7 @@ export const POLL_INTERVAL_MS = 1000;
  *  in book/book-client.tsx) — the payment stays claimable and the push-back webhook can settle
  *  it whether or not this screen is open. What is bounded here is the WAIT.
  *  By the time a poll reads `expired`, `expireStaleBookingHolds`
- *  (lib/core/payments.ts) has already marked the booking expired and deleted
+ *  (lib/core/payments.ts) has already marked the booking failed and deleted
  *  its `BookingSlot` rows, so the court is gone and no amount of further
  *  waiting can give it back. Spinning forever under "no need to do anything"
  *  told the customer to wait for something that could never arrive.
