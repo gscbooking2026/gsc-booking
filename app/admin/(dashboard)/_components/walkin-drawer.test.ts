@@ -225,7 +225,7 @@ describe("canCancelBooking — pay-later bookings", () => {
 describe("formFromBooking — pay-later bookings", () => {
   it("loads a staff pay-later booking with no method selected", () => {
     const booking = {
-      id: "42", no: "GSC-0250", status: "pending", createdBy: "3", holdExpiresAt: null,
+      id: "42", no: "GSC-0250", status: "pending", createdBy: "3",
       pricingMode: "full_court", rateTier: "weekday", peopleCount: 1,
       internalNote: null, paymentMethod: null, paymentReference: null,
       discountTotal: "0", total: "24", coupon: null, customer: { id: "7", name: "A" },

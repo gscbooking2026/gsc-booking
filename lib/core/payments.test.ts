@@ -330,7 +330,7 @@ describe("settlePayment — the conditional claim", () => {
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(9), status: "pending" },
-      data: { status: "paid", holdExpiresAt: null },
+      data: { status: "paid" },
     });
     expect(topUpMock).not.toHaveBeenCalled();
     expect(result).toEqual({
@@ -659,15 +659,22 @@ describe("settlePayment — a split booking", () => {
       settledAs: "credit",
       creditedReason: "balance-spent",
     });
-    // The claim this branch made moments earlier is undone — left pending
-    // with an already-past hold, not confirmed, so the court isn't handed
-    // over for less than it cost, and the next opportunistic sweep
-    // (expireStaleBookingHolds) can release the slots and the coupon
-    // redemption the normal way instead of this booking sitting "pending"
-    // forever with no expiry to match.
+    // The claim this branch made moments earlier is undone, and the booking
+    // released right here exactly as a lapsed hold is — failed, its slots
+    // freed, its coupon use handed back — so the court isn't handed over for
+    // less than it cost and nothing is left "pending" waiting for a sweep.
     expect(txBooking.updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: BigInt(9), status: "paid" },
-      data: { status: "pending", holdExpiresAt: expect.any(Date) },
+      data: { status: "pending" },
+    });
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(3, {
+      where: { id: BigInt(9), status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(9) } });
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(9) },
+      data: { isActive: false },
     });
     // Credited for what the bank actually took, which is Payment.amount
     // (the bank-due half), not the booking total and not the credit
@@ -1272,15 +1279,21 @@ describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
     expect(txCouponRedemption.updateMany).not.toHaveBeenCalled();
   });
 
-  it("only sweeps pending bookings whose hold has lapsed", async () => {
+  it("only sweeps pending bookings older than the hold", async () => {
     bookingDb.findMany.mockResolvedValue([]);
+    const before = Date.now();
 
     await expireStaleBookingHolds();
 
     expect(bookingDb.findMany).toHaveBeenCalledWith({
-      where: { status: "pending", holdExpiresAt: { lt: expect.any(Date) } },
+      where: { status: "pending", createdAt: { lt: expect.any(Date) } },
       select: { id: true },
     });
+    // The cutoff is BOOKING_HOLD_MINUTES before now.
+    const cutoff = bookingDb.findMany.mock.calls[0][0].where.createdAt.lt as Date;
+    const holdMs = BOOKING_HOLD_MINUTES * 60_000;
+    expect(cutoff.getTime()).toBeGreaterThanOrEqual(before - holdMs);
+    expect(cutoff.getTime()).toBeLessThanOrEqual(Date.now() - holdMs);
   });
 });
 

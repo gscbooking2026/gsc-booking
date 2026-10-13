@@ -70,6 +70,10 @@ export const BOOKING_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 10_000 };
  *  payment rather than the rare one. Raising this above the lifetime restores
  *  the slack. */
 export const BOOKING_HOLD_MINUTES = 3;
+// The hold is measured from the booking's own `createdAt` (2026-10-13 —
+// the `hold_expires_at` column it used to be stored in always equalled
+// createdAt + this, and nothing ever moved it). `expireStaleBookingHolds`
+// releases a `pending` booking once it is this old.
 
 /** Staff walk-in booking — speed over completeness (per design review, Pass 3):
  * only customer + court/time are required. Payment is not collected here; the
@@ -544,7 +548,7 @@ export async function createWalkInBooking(
         const holdForPayment = Boolean(options?.holdForPayment) && bankDue > 0;
         // Staff "Pay later": unpaid until Mark as Paid — except when credit
         // already covers the whole booking, which leaves nothing to collect.
-        // No `holdExpiresAt`, so the ABA hold sweep never releases it.
+        // `unpaid`, not `pending`, so the ABA hold sweep never releases it.
         const staffPending =
           Boolean(options?.payLater) &&
           !(options?.counterSplitWithCredit && bankDue === 0);
@@ -586,7 +590,8 @@ export async function createWalkInBooking(
             total,
             // ABA cannot settle instantly — the customer leaves for the ABA
             // app and returns minutes later — so a booking paid that way
-            // holds its court (`pending` + `holdExpiresAt`) rather than
+            // holds its court (`pending`, for BOOKING_HOLD_MINUTES from
+            // `createdAt`) rather than
             // confirming immediately the way a credit debit (below), which
             // settles in the same transaction, can. `expireStaleBookingHolds`
             // (lib/core/payments.ts) is what releases the hold if it lapses;
@@ -596,9 +601,6 @@ export async function createWalkInBooking(
               : staffPending
                 ? "unpaid"
                 : "paid",
-            holdExpiresAt: holdForPayment
-              ? new Date(Date.now() + BOOKING_HOLD_MINUTES * 60_000)
-              : null,
             paymentReference: input.paymentReference || null,
             internalNote: input.internalNote || null,
             // No staff user means the Mini App made it (createCustomerBooking
