@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
@@ -37,58 +37,65 @@ function bonusOf(pkg: CreditPackage): number {
   return Math.round((pkg.credits - pkg.price) * 100) / 100;
 }
 
-/** "+$1" for whole dollars, "+$1.50" otherwise — short enough to sit on the
- *  subtitle line after "$15.00 in credits". */
+/** "$1" for whole dollars, "$1.50" otherwise — short enough to sit on the
+ *  subtitle line after "Get $15.00 credits". */
 function formatBonus(n: number): string {
-  return Number.isInteger(n) ? `+$${n}` : `+${formatCurrency(n)}`;
+  return Number.isInteger(n) ? `$${n}` : formatCurrency(n);
 }
 
 /** The package the sheet points customers at (2026-10-12): the one the
  *  admin badged as popular. Read off the badge text because that is the
- *  admin's own way of saying which package to push; no such badge, no
- *  highlighted row. */
+ *  admin's own way of saying which package to push. It is the row the sheet
+ *  opens with selected; no such badge, the first row is. */
 function featuredIdOf(packages: CreditPackage[]): string | null {
   return packages.find((p) => p.badge && /popular/i.test(p.badge))?.id ?? null;
 }
 
 /** One package (2026-10-12, to the user's reference): icon chip, name and
- *  badge, "$15.00 in credits · +$1 free", price on the right. The featured
- *  row is outlined and tinted in brand blue with a filled chip and badge;
- *  any other badge is amber, so "Best value" still stands out without
- *  competing with it. The whole row is the tap target. */
+ *  badge, "Get $15.00 credits · save $1", price on the right. "Save" rather
+ *  than "+$1 free" (2026-10-13): customers read "$15 in credits +$1 free" as
+ *  $16, but the bonus is already inside the $15. Since the sticky Pay button
+ *  (2026-10-13) the whole row only selects, and the brand-blue treatment
+ *  follows the selection — outline, tint, filled chip and badge all move to
+ *  the picked row. Any other row's badge is amber, so "Popular" or "Best
+ *  value" still stands out without competing with it. */
 function PackageRow({
   pkg,
-  featured,
-  busy,
+  selected,
   disabled,
   onPick,
+  ref,
 }: {
   pkg: CreditPackage;
-  featured: boolean;
-  busy: boolean;
+  selected: boolean;
   disabled: boolean;
   onPick: () => void;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const bonus = bonusOf(pkg);
-  const highlighted = featured || busy;
   return (
     <button
+      ref={ref}
+      role="radio"
+      aria-checked={selected}
       disabled={disabled}
       onClick={onPick}
-      aria-label={`${pkg.name}${pkg.badge ? `, ${pkg.badge}` : ""}: ${formatCurrency(pkg.credits)} in credits${bonus > 0 ? `, ${formatBonus(bonus)} free` : ""}, for ${formatCurrency(pkg.price)}`}
+      aria-label={`${pkg.name}${pkg.badge ? `, ${pkg.badge}` : ""}: get ${formatCurrency(pkg.credits)} credits${bonus > 0 ? `, save ${formatBonus(bonus)}` : ""}, for ${formatCurrency(pkg.price)}`}
       className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl p-4 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:transition-none ${
-        highlighted
-          ? "border-2 border-brand-blue bg-[#F3F4FF] shadow-[0_8px_20px_-12px_rgba(30,63,191,0.45)]"
+        // No focus ring on the selected row (2026-10-13): the sheet focuses
+        // it on open, and its blue border already marks it.
+        selected
+          ? "border-2 border-brand-blue bg-[#F3F4FF] shadow-[0_8px_20px_-12px_rgba(30,63,191,0.45)] outline-none"
           : "card-shadow border border-[#E1DDD3] bg-white"
-      } ${disabled && !busy ? "opacity-50" : ""}`}
+      } ${disabled && !selected ? "opacity-50" : ""}`}
     >
       <span
         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-          featured ? "bg-brand-blue" : "bg-[#EFF1FC]"
+          selected ? "bg-brand-blue" : "bg-[#EFF1FC]"
         }`}
       >
         <Coins
-          className={`h-5 w-5 ${featured ? "text-white" : "text-brand-blue"}`}
+          className={`h-5 w-5 ${selected ? "text-white" : "text-brand-blue"}`}
           aria-hidden
         />
       </span>
@@ -100,7 +107,7 @@ function PackageRow({
           {pkg.badge ? (
             <span
               className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase leading-tight tracking-wide ${
-                featured
+                selected
                   ? "bg-brand-blue text-white"
                   : "bg-[#F6C453] text-[#4A3500]"
               }`}
@@ -111,10 +118,10 @@ function PackageRow({
         </span>
         <span className="mt-1 block text-[12.5px] leading-snug text-[#6B685F] tabular-nums">
           {/* Two unbreakable halves: a narrow phone wraps between them —
-           *  never inside "in credits", and the dot travels with the
-           *  bonus. */}
+           *  never inside "Get … credits", and the dot travels with the
+           *  saving. */}
           <span className="whitespace-nowrap">
-            {formatCurrency(pkg.credits)} in credits
+            Get {formatCurrency(pkg.credits)} credits
           </span>
           {bonus > 0 ? (
             <>
@@ -122,7 +129,7 @@ function PackageRow({
               <span className="whitespace-nowrap">
                 {"· "}
                 <span className="font-bold text-[#1F8A4C]">
-                  {formatBonus(bonus)} free
+                  save {formatBonus(bonus)}
                 </span>
               </span>
             </>
@@ -130,7 +137,7 @@ function PackageRow({
         </span>
       </span>
       <span className="shrink-0 text-[16px] font-bold text-[#16151F] tabular-nums">
-        {busy ? "…" : formatCurrency(pkg.price)}
+        {formatCurrency(pkg.price)}
       </span>
     </button>
   );
@@ -142,7 +149,9 @@ function PackageRow({
  * This sheet used to be the whole top-up: pick a package, then scan a KHQR we
  * drew ourselves and wait here for the poll. The payment is now taken at ABA
  * PayWay's own checkout instead, so picking a package is the last thing that
- * happens inside the Mini App — the sheet opens the checkout and closes, and
+ * happens inside the Mini App. A row only selects (the popular one comes
+ * pre-selected); the Pay button pinned to the sheet's foot (2026-10-13 — just
+ * the verb, like the booking flow's) opens the checkout and closes, and
  * `TopUpConfirming` on the screen behind it carries the wait. Nothing that
  * has to survive the trip out to a browser lives in here any more, which is
  * the reason an overlay is still an acceptable home for this half: it is over
@@ -174,29 +183,48 @@ export function TopUpSheet({
     customerFetcher,
   );
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  /** The customer's own pick; null means "the default" (see `selected`). */
+  const [pickedId, setPickedId] = useState<string | null>(null);
 
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const selectedRowRef = useRef<HTMLButtonElement>(null);
+  /** Whether this opening has already put focus on a package row. */
+  const rowFocusedRef = useRef(false);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
 
   const closeSheet = useCallback(() => {
     setSubmittingId(null);
+    // Every opening starts again from the default package.
+    setPickedId(null);
     onClose();
   }, [onClose]);
 
   // Focus management for the Mini App's one backdrop/dialog overlay: move
-  // focus onto the sheet when it opens (the close button — every other
-  // control is a package row), and hand focus back to whatever had it before
-  // (the "Top up" button, in practice) once it closes. Runs on `open` alone;
-  // the cleanup fires on every close path, including the early
-  // `if (!open) return null` below.
+  // focus into the sheet when it opens, and hand focus back to whatever had
+  // it before (the "Top up" button, in practice) once it closes. Runs on
+  // `open` alone; the cleanup fires on every close path, including the early
+  // `if (!open) return null` below. Focus lands on the sheet itself first —
+  // the packages may still be loading — and the effect below moves it on.
   useEffect(() => {
     if (!open) return;
     previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
-    closeButtonRef.current?.focus();
+    dialogRef.current?.focus();
     return () => {
+      rowFocusedRef.current = false;
       previouslyFocusedRef.current?.focus?.();
     };
   }, [open]);
+
+  // Then onto the selected package (2026-10-13, was the close button, which
+  // came up ringed on open): keyboard and screen-reader users start on the
+  // choice the sheet is about. Once per opening — picking another row later
+  // must not pull focus around.
+  const hasPackages = !!data?.creditPackages.length;
+  useEffect(() => {
+    if (!open || !hasPackages || rowFocusedRef.current) return;
+    rowFocusedRef.current = true;
+    selectedRowRef.current?.focus();
+  }, [open, hasPackages]);
 
   // Escape closes the sheet exactly like the close button. Desktop Telegram
   // is a real surface for this component, so this isn't a keyboard-only
@@ -244,7 +272,7 @@ export function TopUpSheet({
           ? new Date(result.expiresAt).getTime()
           : null,
       });
-      onClose();
+      closeSheet();
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "Could not start the payment",
@@ -254,7 +282,15 @@ export function TopUpSheet({
     }
   }
 
-  const featuredId = data ? featuredIdOf(data.creditPackages) : null;
+  const packages = data?.creditPackages ?? [];
+  const featuredId = featuredIdOf(packages);
+  // The pick if it is still on offer, else the popular package, else the
+  // first — so Pay always has something to pay for.
+  const selected =
+    packages.find((p) => p.id === pickedId) ??
+    packages.find((p) => p.id === featuredId) ??
+    packages[0] ??
+    null;
 
   return (
     <div
@@ -262,15 +298,17 @@ export function TopUpSheet({
       onClick={closeSheet}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="topup-sheet-heading"
-        className="card-shadow-lg max-h-[85vh] w-full overflow-y-auto rounded-t-3xl border-t border-[#E1DDD3] bg-white"
+        className="card-shadow-lg flex outline-none max-h-[85vh] w-full flex-col rounded-t-3xl border-t border-[#E1DDD3] bg-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-[#E1DDD3]" />
+        <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-[#E1DDD3]" />
 
-        <div className="flex items-start justify-between gap-3 px-5 pt-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 px-5 pt-3">
           <div>
             <h2
               id="topup-sheet-heading"
@@ -281,7 +319,6 @@ export function TopUpSheet({
             </h2>
           </div>
           <button
-            ref={closeButtonRef}
             onClick={closeSheet}
             aria-label="Close"
             className="card-shadow flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
@@ -290,7 +327,8 @@ export function TopUpSheet({
           </button>
         </div>
 
-        <div className="px-5 pb-6 pt-4">
+        {/* Only the list scrolls; the heading and the Pay bar stay put. */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4">
           {!data ? (
             <LoadingSpinner />
           ) : data.creditPackages.length === 0 ? (
@@ -298,22 +336,41 @@ export function TopUpSheet({
               No top-up packages are available right now.
             </p>
           ) : (
-            <>
-              <div className="flex flex-col gap-2.5">
-                {data.creditPackages.map((pkg) => (
-                  <PackageRow
-                    key={pkg.id}
-                    pkg={pkg}
-                    featured={pkg.id === featuredId}
-                    busy={submittingId === pkg.id}
-                    disabled={submittingId !== null}
-                    onPick={() => startCheckout(pkg)}
-                  />
-                ))}
-              </div>
-            </>
+            <div
+              role="radiogroup"
+              aria-label="Top-up package"
+              className="flex flex-col gap-2.5"
+            >
+              {data.creditPackages.map((pkg) => (
+                <PackageRow
+                  key={pkg.id}
+                  pkg={pkg}
+                  selected={pkg.id === selected?.id}
+                  ref={pkg.id === selected?.id ? selectedRowRef : undefined}
+                  disabled={submittingId !== null}
+                  onPick={() => {
+                    haptic();
+                    setPickedId(pkg.id);
+                  }}
+                />
+              ))}
+            </div>
           )}
         </div>
+
+        {selected ? (
+          <div className="shrink-0 border-t border-[#E1DDD3] bg-white px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+            <button
+              onClick={() => startCheckout(selected)}
+              disabled={submittingId !== null}
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white transition-transform duration-150 active:scale-95 disabled:opacity-50 motion-reduce:transition-none"
+            >
+              {/* Just the verb (2026-10-13) — the selected row above shows
+               *  the price. */}
+              {submittingId !== null ? "Processing…" : "Pay"}
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
