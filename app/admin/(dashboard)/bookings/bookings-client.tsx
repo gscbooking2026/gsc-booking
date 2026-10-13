@@ -57,8 +57,8 @@ const STATUS_CHIPS = [
   { value: "paid", label: "Paid" },
   { value: "unpaid", label: "Unpaid" },
   { value: "pending", label: "Pending" },
-  { value: "completed", label: "Completed" },
   { value: "cancelled", label: "Cancelled" },
+  { value: "failed", label: "Failed" },
   { value: "today", label: "Today" },
 ];
 
@@ -187,7 +187,10 @@ export function BookingsClient() {
               <TableRow
                 key={b.id}
                 className="cursor-pointer"
-                onClick={() => setDetailId(b.id)}
+                onClick={() => {
+                  if (isEditable(b.status)) setEditId(b.id);
+                  else setDetailId(b.id);
+                }}
               >
                 <TableCell className="text-[#6B685F] tabular-nums">
                   {b.id}
@@ -211,21 +214,19 @@ export function BookingsClient() {
                   </Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                  {/* The row click already opens the detail dialog, so the eye goes
-                      straight to the edit drawer. */}
-                  {isEditable(b.status) ? (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setEditId(b.id);
-                      }}
-                      aria-label={`Edit ${b.no}`}
-                    >
-                      <Eye className="h-4 w-4" />
-                    </Button>
-                  ) : null}
+                  {/* The row click already opens the edit drawer, so the eye opens
+                      the read-only detail dialog. */}
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDetailId(b.id);
+                    }}
+                    aria-label={`View ${b.no}`}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
                   {/* {b.status === "paid" ? (
                     <Button
                       variant="ghost"
