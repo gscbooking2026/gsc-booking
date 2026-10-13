@@ -529,7 +529,6 @@ model Booking {
   // (lib/core/bookings.ts BOOKING_SOURCES). The Mini App always writes
   // mini_app; staff pick walk_in or phone_call in the walk-in drawer.
   source           String         @default("walk_in") @db.VarChar(255)
-  holdExpiresAt    DateTime?      @map("hold_expires_at") // 15-minute payment hold (T8)
   internalNote     String?        @map("internal_note") // staff-only, never shown to the customer
   // Why the customer cancelled in the Mini App (2026-10-05): the option they
   // picked (lib/cancel-reasons.ts) and what they typed, if anything.

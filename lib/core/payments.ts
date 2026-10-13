@@ -18,6 +18,7 @@ import {
   mapStatusCode,
   PaywayError,
 } from "@/lib/payments/payway";
+import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
 
 /** How long a top-up checkout stays payable. No court is being held, so this
  *  is only about not leaving pending rows around forever. */
@@ -787,7 +788,7 @@ export async function settlePayment(tranId: string) {
         const claimedBooking = payment.bookingId
           ? await tx.booking.updateMany({
               where: { id: payment.bookingId, status: "pending" },
-              data: { status: "paid", holdExpiresAt: null },
+              data: { status: "paid" },
             })
           : { count: 0 };
 
@@ -848,19 +849,16 @@ export async function settlePayment(tranId: string) {
               // never an unconditional overwrite of whatever happens to be
               // sitting at this id.
               //
-              // Reverting with a bare `status: "pending"` would leave
-              // `holdExpiresAt` at the `null` the claim above just wrote,
-              // which expireStaleBookingHolds's sweep can never match
-              // (`holdExpiresAt: { lt: now }`) — this booking would sit
-              // "pending" forever, its BookingSlot rows blocking the court
-              // with no path left to release them. Setting holdExpiresAt into
-              // the past instead makes it look exactly like any other lapsed
-              // hold, so the very next opportunistic sweep releases the slots
-              // and the coupon redemption the normal way.
+              // Back to `pending`, then released here and now exactly as a
+              // lapsed hold is — `failed`, its slots deleted, its coupon use
+              // handed back (expireBookingHoldTx). It used to be left for the
+              // next sweep with `hold_expires_at` set to now; releasing it in
+              // this transaction frees the court sooner and needs no column.
               await tx.booking.updateMany({
                 where: { id: payment.bookingId!, status: "paid" },
-                data: { status: "pending", holdExpiresAt: new Date() },
+                data: { status: "pending" },
               });
+              await expireBookingHoldTx(tx, payment.bookingId!);
               await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
                 action: CREDITED_ACTION_BALANCE_SPENT,
                 paymentId: payment.id,
@@ -1087,9 +1085,12 @@ export function listOpenModificationPaymentForCustomer(customerId: bigint) {
 }
 
 /**
- * Sweeps lapsed booking holds: `Booking.holdExpiresAt` in the past and still
- * `pending` means the customer never finished paying (or paid too late) and
- * the court should be released.
+ * Sweeps lapsed booking holds: still `pending` more than
+ * BOOKING_HOLD_MINUTES after it was created means the customer never
+ * finished paying (or paid too late) and the court should be released.
+ * `pending` only ever means an ABA hold (staff pay-later is `unpaid`), so
+ * age alone picks them out — it replaced the `hold_expires_at` column
+ * (2026-10-13), which always held createdAt + the same minutes.
  *
  * CRITICAL MECHANICAL DETAIL: the `booking_slots_slot` unique index — the
  * only double-booking guarantee in this schema — lives on `BookingSlot` rows,
@@ -1106,7 +1107,10 @@ export function listOpenModificationPaymentForCustomer(customerId: bigint) {
  */
 export async function expireStaleBookingHolds() {
   const candidates = await prisma.booking.findMany({
-    where: { status: "pending", holdExpiresAt: { lt: new Date() } },
+    where: {
+      status: "pending",
+      createdAt: { lt: new Date(Date.now() - BOOKING_HOLD_MINUTES * 60_000) },
+    },
     select: { id: true },
   });
 

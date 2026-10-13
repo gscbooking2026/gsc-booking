@@ -222,7 +222,9 @@ Refunds under the `cancel` policy are **handled manually by staff** — not auto
 - `Booking` — one court per booking (multi-court was explicitly declined), with
   `pricingMode` (`full_court | per_person`), `rateTier`, `peopleCount` vs.
   `billedPeople`, `subTotal` / `discountTotal` / `total`, optional `trainerId`
-  and `couponId`, and `holdExpiresAt` for the planned 15-minute payment hold.
+  and `couponId`. An ABA booking is `pending` for `BOOKING_HOLD_MINUTES` (3)
+  from its `createdAt`; there is no stored expiry (`hold_expires_at` removed
+  2026-10-13).
 - Statuses: `pending | confirmed | completed | cancelled | expired | failed`.
 - **`BookingSlot` is where the double-booking guarantee lives**:
   `@@unique([courtId, slotDate, hour])`. Keyed on the *physical court*, not
@@ -310,7 +312,7 @@ Read these before trusting `ARCHITECTURE.md` as a spec.
 | Booking conflict error | Catch Postgres `23P01` | Would be `P2002` / `23505` under the unique-constraint approach — `TODOS.md`'s T3 entry is written against the old design |
 | Trainer double-booking (T9) | Exclusion constraint on `(trainer_id, tsrange)` | Not present. `BookingSlot.trainerId` exists but is not uniquely constrained |
 | Payments | ABA PayWay + KHQR + webhooks | **No webhook route, no payment routes.** The `Payment` model and `abaPaymentMethod` column exist; nothing writes them through a gateway yet |
-| 15-min payment hold (T8) | Hold + expiry background job | `Booking.holdExpiresAt` column exists; no expiry job |
+| 15-min payment hold (T8) | Hold + expiry background job | 3-minute hold measured from `Booking.createdAt` (`hold_expires_at` removed 2026-10-13); no background job — `expireStaleBookingHolds` runs opportunistically (availability / Live Courts reads, new Mini App bookings) |
 | Live courts | SSE/WebSocket, then revised to polling | **Polling**, as revised — `lib/core/live-courts.ts` + `GET /api/admin/live-courts` |
 | Per-user permissions | — | `UserPermission` (grant/revoke) is modeled but not read by `getAdminSession()` |
 | Concurrency test (T6) | Half-day budgeted, a Success Criterion | **No test suite exists in the repo at all** |

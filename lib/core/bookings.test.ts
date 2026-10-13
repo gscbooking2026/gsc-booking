@@ -138,7 +138,6 @@ const {
   cancelBooking,
   quoteCustomerBooking,
   quoteWalkInBooking,
-  BOOKING_HOLD_MINUTES,
   isUnpaidBooking,
   confirmPendingBooking,
   getCancelRefundPreview,
@@ -278,7 +277,6 @@ describe("createCustomerBooking — credits path (default, must not change)", ()
     expect(txBooking.create).toHaveBeenCalledTimes(1);
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("paid");
-    expect(data.holdExpiresAt).toBeNull();
 
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -425,20 +423,15 @@ describe("createCustomerBooking — the balance guard is matched by type, not by
 describe("createCustomerBooking — ABA pending+hold path", () => {
   beforeEach(resetMocks);
 
-  it("writes status pending with holdExpiresAt ~BOOKING_HOLD_MINUTES ahead, and does not debit credit", async () => {
-    const before = Date.now();
+  // The hold is the booking's age (createdAt), not a stored expiry — see
+  // BOOKING_HOLD_MINUTES and expireStaleBookingHolds.
+  it("writes status pending and does not debit credit", async () => {
     await createCustomerBooking(INPUT, BigInt(7), { paymentMethod: "aba" });
-    const after = Date.now();
 
     expect(txBooking.create).toHaveBeenCalledTimes(1);
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("pending");
-
-    const holdExpiresAt = data.holdExpiresAt as Date;
-    expect(holdExpiresAt).toBeInstanceOf(Date);
-    const expectedMs = BOOKING_HOLD_MINUTES * 60_000;
-    expect(holdExpiresAt.getTime()).toBeGreaterThanOrEqual(before + expectedMs - 1000);
-    expect(holdExpiresAt.getTime()).toBeLessThanOrEqual(after + expectedMs + 1000);
+    expect(data).not.toHaveProperty("holdExpiresAt");
 
     expect(debitMock).not.toHaveBeenCalled();
   });
@@ -553,7 +546,6 @@ describe("createCustomerBooking — the credits waterfall", () => {
     // the ABA hold path.
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("pending");
-    expect(data.holdExpiresAt).not.toBeNull();
   });
 
   it("never splits a Mini App booking — no allocations when the balance falls short", async () => {
@@ -582,7 +574,6 @@ describe("createCustomerBooking — the credits waterfall", () => {
     // holds the court for an ABA checkout that bankDue says isn't needed.
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("paid");
-    expect(data.holdExpiresAt).toBeNull();
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
       BigInt(7),
@@ -640,7 +631,6 @@ describe("createCustomerBooking — I5 zero-total routing", () => {
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.total).toBe(0);
     expect(data.status).toBe("paid");
-    expect(data.holdExpiresAt).toBeNull();
     expect(debitMock).toHaveBeenCalledWith(
       expect.anything(),
       BigInt(7),
@@ -929,7 +919,6 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
 
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("paid");
-    expect(data.holdExpiresAt).toBeNull();
   });
 
   it("writes no allocations when the balance covers the whole booking", async () => {
@@ -1478,7 +1467,6 @@ describe("createWalkInBooking — Pay later", () => {
 
     const data = txBooking.create.mock.calls[0][0].data;
     expect(data.status).toBe("unpaid");
-    expect(data.holdExpiresAt).toBeNull();
     expect(data.paymentMethodId).toBeNull();
     expect(debitMock).not.toHaveBeenCalled();
     expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
@@ -1533,7 +1521,6 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       id: BigInt(101),
       status: "unpaid",
       createdBy: BigInt(3),
-      holdExpiresAt: null,
       branchId: BigInt(2),
       subTotal: 24,
       discountTotal: 0,
@@ -1666,7 +1653,6 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       pending({
         status: "pending",
         createdBy: null,
-        holdExpiresAt: new Date("2026-09-25T10:00:00Z"),
       }),
     );
 
@@ -1757,7 +1743,6 @@ describe("confirmPendingBooking — promo and credit", () => {
       id: BigInt(101),
       status: "unpaid",
       createdBy: BigInt(3),
-      holdExpiresAt: null,
       branchId: BigInt(2),
       subTotal: 24,
       discountTotal: 0,
@@ -1899,7 +1884,7 @@ describe("confirmPendingBooking — review fixes", () => {
     resetMocks();
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     txBooking.findUnique.mockResolvedValue({
-      status: "unpaid", createdBy: BigInt(3), holdExpiresAt: null,
+      status: "unpaid", createdBy: BigInt(3),
     });
   });
 
