@@ -1,0 +1,102 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+
+const {
+  bookingChipWhere,
+  bookingListBaseWhere,
+  bookingListOrderBy,
+  bookingListQuerySchema,
+} = await import("./booking-list");
+const { venueTodayISO } = await import("@/lib/time");
+
+describe("bookingListQuerySchema", () => {
+  it("defaults to the first 25, newest first", () => {
+    expect(bookingListQuerySchema.parse({ limit: "25" })).toEqual({
+      limit: 25,
+      offset: 0,
+      status: "all",
+      q: "",
+      sort: "id",
+      dir: "desc",
+    });
+  });
+
+  it.each([
+    { limit: "0" },
+    { limit: "101" },
+    { limit: "25", offset: "-1" },
+    { limit: "25", createdFrom: "13/10/2026" },
+    { limit: "25", sort: "password" },
+    { limit: "25", gameId: "badminton" },
+    { limit: "25", branchId: "1; drop" },
+  ])("refuses %o", (params) => {
+    expect(bookingListQuerySchema.safeParse(params).success).toBe(false);
+  });
+});
+
+describe("venueTodayISO", () => {
+  it("is already tomorrow in Phnom Penh after 17:00 UTC", () => {
+    expect(venueTodayISO(new Date("2026-10-13T16:59:00Z"))).toBe("2026-10-13");
+    expect(venueTodayISO(new Date("2026-10-13T17:00:00Z"))).toBe("2026-10-14");
+  });
+});
+
+describe("bookingListBaseWhere — created range", () => {
+  it("covers whole venue-local days, both ends inclusive", () => {
+    const where = bookingListBaseWhere({
+      q: "",
+      createdFrom: "2026-10-01",
+      createdTo: "2026-10-13",
+    });
+    expect(where.createdAt).toEqual({
+      // Midnight in Phnom Penh is 17:00 UTC the day before.
+      gte: new Date("2026-09-30T17:00:00.000Z"),
+      lt: new Date("2026-10-13T17:00:00.000Z"),
+    });
+  });
+
+  it("takes either end alone", () => {
+    expect(bookingListBaseWhere({ q: "", createdTo: "2026-12-31" }).createdAt).toEqual({
+      lt: new Date("2026-12-31T17:00:00.000Z"),
+    });
+  });
+
+  it("leaves createdAt and search off when unset", () => {
+    expect(bookingListBaseWhere({ q: "" })).toEqual({});
+  });
+
+  it("filters by branch", () => {
+    expect(bookingListBaseWhere({ q: "", branchId: "3" }).branchId).toBe(BigInt(3));
+  });
+
+  it("filters by the court's sport", () => {
+    expect(bookingListBaseWhere({ q: "", gameId: "2" }).court).toEqual({
+      games: { some: { gameId: BigInt(2), isActive: true } },
+    });
+  });
+
+  it("searches booking no., customer, court and branch", () => {
+    expect(bookingListBaseWhere({ q: "sok" }).OR).toHaveLength(4);
+  });
+});
+
+describe("bookingChipWhere", () => {
+  it("All adds nothing; a status matches it; Today matches the slot date", () => {
+    expect(bookingChipWhere("all", "2026-10-13")).toEqual({});
+    expect(bookingChipWhere("paid", "2026-10-13")).toEqual({ status: "paid" });
+    expect(bookingChipWhere("today", "2026-10-13")).toEqual({
+      bookingSlots: { some: { slotDate: new Date("2026-10-13T00:00:00.000Z") } },
+    });
+  });
+});
+
+describe("bookingListOrderBy", () => {
+  it("breaks ties on newest id so pages don't overlap", () => {
+    expect(bookingListOrderBy("total", "asc")).toEqual([
+      { total: "asc" },
+      { id: "desc" },
+    ]);
+    expect(bookingListOrderBy("id", "asc")).toEqual([{ id: "asc" }]);
+  });
+});

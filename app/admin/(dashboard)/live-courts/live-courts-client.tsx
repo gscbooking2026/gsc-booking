@@ -44,13 +44,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { formatCurrency } from "@/lib/format";
@@ -59,6 +52,7 @@ import { BrandLoader } from "../_components/brand-loader";
 import { RefreshBar } from "../_components/refresh-bar";
 import { WalkInDrawer } from "../_components/walkin-drawer";
 import { useConfirmClose } from "../_components/confirm-close";
+import { FilterSelect } from "../_components/filter-select";
 import { BookingFeedRail } from "./booking-feed-rail";
 import {
   type Branch,
@@ -1023,63 +1017,6 @@ export function LiveCourtsClient() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-/**
- * One "All X / a specific X" dropdown in the board's filter bar. The three of them are
- * identical apart from their option list, so they share this. The leading icon tells
- * them apart at a glance — three same-width grey pills in a row otherwise read as one
- * undifferentiated control — and a narrowed filter picks up the brand accent so it's
- * obvious the board is showing a subset. This is what the board uses; `FilterChips`
- * below is the flat alternative.
- */
-function FilterSelect({
-  value,
-  onChange,
-  allValue,
-  allLabel,
-  options,
-  icon: Icon,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  allValue: string;
-  allLabel: string;
-  options: FilterOption[];
-  icon: typeof MapPin;
-}) {
-  const active = value !== allValue;
-
-  return (
-    <Select
-      value={value}
-      onValueChange={(v) => v && onChange(v)}
-      items={{
-        [allValue]: allLabel,
-        ...Object.fromEntries(map(options, (o) => [o.id, o.name])),
-      }}
-    >
-      <SelectTrigger
-        className={cn(
-          "w-[170px] text-[12.5px] font-medium",
-          active
-            ? "border-brand-violet/45 bg-[#EDE8FB] text-brand-violet [&_svg]:text-brand-violet"
-            : "[&_svg]:text-muted-foreground",
-        )}
-      >
-        <Icon className="size-3.5" />
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={allValue}>{allLabel}</SelectItem>
-        {map(options, (o) => (
-          <SelectItem key={o.id} value={o.id}>
-            {o.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }
 
