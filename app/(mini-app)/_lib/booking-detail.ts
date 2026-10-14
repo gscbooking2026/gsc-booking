@@ -8,16 +8,18 @@ export function canPreviewBooking(booking: Pick<CustomerBooking, "status">): boo
 }
 
 const METHOD_NAMES: Record<string, string> = {
-  credits: "Credits",
-  khqr: "ABA PayWay",
-  cash: "Cash",
+  credits: "credit",
+  khqr: "KHQR",
+  cash: "cash",
 };
 
-/** The ticket footer: "Paid with Credits + ABA PayWay". Null when nothing
- *  recorded how it was paid, so the footer is left off rather than guessed. */
+/** The ticket footer, in place of a Credit row (2026-10-14): "Paid by
+ *  credit", "Paid by KHQR", or "Paid by credit + KHQR" for an older split.
+ *  Null when nothing recorded how it was paid, so the footer is left off
+ *  rather than guessed. */
 export function paidWithLabel(codes: string[]): string | null {
   if (codes.length === 0) return null;
-  return `Paid with ${codes.map((c) => METHOD_NAMES[c] ?? c).join(" + ")}`;
+  return `Paid by ${codes.map((c) => METHOD_NAMES[c] ?? c).join(" + ")}`;
 }
 
 /** "06:00 PM - 07:30 PM" from the booking's half-hour marks; "—" if slotless. */
@@ -31,18 +33,4 @@ export function bookingTimeRange(hours: string[]): string {
 /** "1h 30m" — each mark is one 30-minute unit. */
 export function bookingDuration(hours: string[]): string {
   return formatDurationMinutes(hours.length * 30);
-}
-
-/** The ticket's closing rows, matching the admin's pricing panel
- *  (2026-10-02): Total, then any credit used as its own row (how it was
- *  paid), then Total Booking — the price after promo, NOT less credit, so a
- *  booking paid with $13.00 of credit still reads $13.00, not $0.00. */
-export function ticketPayment(booking: Pick<CustomerBooking, "total" | "creditApplied">): {
-  credits: number | null;
-  total: number;
-} {
-  return {
-    credits: booking.creditApplied > 0 ? booking.creditApplied : null,
-    total: booking.total,
-  };
 }

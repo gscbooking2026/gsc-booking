@@ -27,6 +27,7 @@ import {
   type AbaPopupCheckout,
 } from "../_components/aba-popup-checkout";
 import { useClientToday } from "../_lib/use-client-today";
+import { paidWithLabel } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
 import {
   CustomerFetchError,
@@ -1070,6 +1071,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             ),
           }}
           bookingNo={receipt.bookingNo}
+          footer={paidWithLabel(
+            receipt.paidVia === "credits"
+              ? ["credits"]
+              : receipt.creditApplied > 0
+                ? ["credits", "khqr"]
+                : ["khqr"],
+          )}
           roomy
         >
           {/* Gated on the amount, not on the code: a code that somehow took
@@ -1082,25 +1090,17 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               value={`−${formatCurrency(receipt.discount)}`}
             />
           ) : null}
-          {/* Same rows as the booking detail ticket (2026-10-07): the credit
-              that paid it (if any), then Total — the price after promo,
-              never less credit. No separate pre-credit "Total" row any more,
-              and no Subtotal: the line item above carries the court's price. */}
-          {receipt.creditApplied > 0 ? (
-            <TicketRow
-              label="Credit"
-              value={`−${formatCurrency(receipt.creditApplied)}`}
-              divided={receipt.discount > 0}
-            />
-          ) : null}
+          {/* Same rows as the booking detail ticket: Total — the price after
+              promo, never less credit. No Subtotal (the line item above
+              carries the court's price) and no Credit row (2026-10-14): how
+              it was paid is the footer. */}
           <TicketRow
             label="Total"
             value={formatCurrency(receiptNet)}
             total
-            // Only under a Promo or Credit row — straight under the line
-            // item, whose own bottom rule is already there, it drew a double
-            // line.
-            divided={receipt.discount > 0 || receipt.creditApplied > 0}
+            // Only under a Promo row — straight under the line item, whose
+            // own bottom rule is already there, it drew a double line.
+            divided={receipt.discount > 0}
           />
         </BookingTicket>
 
@@ -1679,23 +1679,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 }
                 value={discount > 0 ? `−${formatCurrency(discount)}` : "—"}
               />
-              {/* The deduction is the row's own bold figure, struck through
-               *  rather than signed: the credits are spent, and a line through
-               *  the amount says so at a glance without the reader having to
-               *  spot a minus sign among a column of similar figures. The
-               *  spoken form is restored in `SummaryRow` — a strikethrough is
-               *  silent to a screen reader, so the row emits "minus $15.00".
-               *  What's left of the balance rides inline behind it in the
-               *  regular weight, on the same line, so the two numbers don't
-               *  read as equally important.
-               *
-               *  "credits left", not "left". Sitting at the end of a column of
-               *  money on a payment screen, a bare "$5.00 left" reads just as
-               *  naturally as "$5.00 still to pay" — the single thing it must
-               *  never be mistaken for here. Naming the noun costs a word and
-               *  removes the ambiguity outright; repeating the row's own label
-               *  is the right trade for customers reading English as a second
-               *  language (see the bilingual note in docs/DESIGN.md).
+              {/* Just the amount paid by credit (2026-10-14) — no
+               *  strikethrough, no "credits left" balance behind it.
                *
                *  Always shown (2026-10-05), "—" until Credit is picked —
                *  same as the Promo code row, so the card doesn't change shape
@@ -1704,12 +1689,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 <SummaryRow
                   label="Credit"
                   value={formatCurrency(creditApplied)}
-                  struck
-                  hint={`${formatCurrency(
-                    Math.round(
-                      (me.customer.creditBalance - creditApplied) * 100,
-                    ) / 100,
-                  )} credits left`}
                 />
               ) : (
                 <SummaryRow label="Credit" value="—" />
