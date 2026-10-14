@@ -107,6 +107,13 @@ export function BookingsClient() {
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
+  /** Row click and the eye both land here: the edit drawer, or the read-only
+   *  detail dialog if the status can't be edited. */
+  const openBooking = (b: Booking) => {
+    if (isEditable(b.status)) setEditId(b.id);
+    else setDetailId(b.id);
+  };
+
   const query = useDebouncedValue(search.trim());
   const sort = useTableSort(
     { key: "id", dir: "desc" },
@@ -266,10 +273,7 @@ export function BookingsClient() {
               <TableRow
                 key={b.id}
                 className="cursor-pointer"
-                onClick={() => {
-                  if (isEditable(b.status)) setEditId(b.id);
-                  else setDetailId(b.id);
-                }}
+                onClick={() => openBooking(b)}
               >
                 <TableCell className="text-[#6B685F] tabular-nums">
                   {b.id}
@@ -293,14 +297,13 @@ export function BookingsClient() {
                   </Badge>
                 </TableCell>
                 <TableCell className="text-right">
-                  {/* The row click already opens the edit drawer, so the eye opens
-                      the read-only detail dialog. */}
+                  {/* Same as the row click: the walk-in drawer in edit mode. */}
                   <Button
                     variant="ghost"
                     size="icon"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setDetailId(b.id);
+                      openBooking(b);
                     }}
                     aria-label={`View ${b.no}`}
                   >
