@@ -68,6 +68,29 @@ const STATUS_STYLES: Record<string, string> = {
   failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
 };
 
+/** Failed and cancelled bookings show when they were made in Date / Time,
+ *  not the slot they held. */
+const CREATED_AT_STATUSES = ["failed", "cancelled"];
+
+// Built from parts so the date reads YYYY-MM-DD, like the slot dates in the
+// same column, and the time is 12-hour like the slot ranges ("6:00 PM").
+const CREATED_AT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Phnom_Penh",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "numeric",
+  minute: "2-digit",
+  hour12: true,
+});
+
+function formatCreatedAt(iso: string) {
+  const parts = Object.fromEntries(
+    map(CREATED_AT.formatToParts(new Date(iso)), (p) => [p.type, p.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day} · ${parts.hour}:${parts.minute} ${parts.dayPeriod}`;
+}
+
 type BookingPage = {
   bookings: Booking[];
   /** Rows matching every filter — what the pager pages through. */
@@ -284,9 +307,11 @@ export function BookingsClient() {
                   {b.court.branch.name} — {b.court.code}
                 </TableCell>
                 <TableCell className="text-[#6B685F]">
-                  {b.bookingSlots.length > 0
-                    ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
-                    : "—"}
+                  {includes(CREATED_AT_STATUSES, b.status)
+                    ? formatCreatedAt(b.createdAt)
+                    : b.bookingSlots.length > 0
+                      ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
+                      : "—"}
                 </TableCell>
                 <TableCell className="text-[#6B685F]">
                   {formatCurrency(b.total)}
