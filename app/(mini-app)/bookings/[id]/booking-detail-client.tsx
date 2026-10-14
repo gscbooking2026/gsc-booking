@@ -14,7 +14,7 @@ import {
   bookingDuration,
   bookingTimeRange,
   canPreviewBooking,
-  ticketPayment,
+  paidWithLabel,
 } from "../../_lib/booking-detail";
 import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking } from "../../_lib/types";
@@ -48,8 +48,6 @@ export function BookingDetailClient() {
     );
   }
 
-  const payment = ticketPayment(booking);
-
   return (
     <div className="pb-6">
       <ScreenHeader title="MY" accent="BOOKING" onBack={back} />
@@ -69,6 +67,7 @@ export function BookingDetailClient() {
           ),
         }}
         bookingNo={booking.no}
+        footer={paidWithLabel(booking.paidWith)}
       >
         {booking.discount > 0 ? (
           <TicketRow
@@ -77,22 +76,15 @@ export function BookingDetailClient() {
           />
         ) : null}
         {/* The line item above already carries the court's price, so there is
-            no Subtotal row. Credit (if any), then Total — the price after
-            promo, never less credit (2026-10-07: no separate "Total" row). */}
-        {payment.credits != null ? (
-          <TicketRow
-            label="Credit"
-            value={`−${formatCurrency(payment.credits)}`}
-            divided={booking.discount > 0}
-          />
-        ) : null}
+            no Subtotal row. Then Total — the price after promo, never less
+            credit. No Credit row (2026-10-14): how it was paid is the footer. */}
         <TicketRow
           label="Total"
-          value={formatCurrency(payment.total)}
+          value={formatCurrency(booking.total)}
           total
-          // Only under a Promo or Credit row — straight under the line item,
-          // whose own bottom rule is already there, it drew a double line.
-          divided={booking.discount > 0 || payment.credits != null}
+          // Only under a Promo row — straight under the line item, whose own
+          // bottom rule is already there, it drew a double line.
+          divided={booking.discount > 0}
         />
       </BookingTicket>
     </div>

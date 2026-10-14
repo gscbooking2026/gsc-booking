@@ -13,7 +13,7 @@ export function ticketDate(day: string): string {
 
 /** A label/amount line in the ticket's money section, with an optional
  *  emphasised total row and an optional rule above it (`divided`) that
- *  starts a new group — Credit, then Total. */
+ *  starts a new group — e.g. Total under a Promo row. */
 export function TicketRow({
   label,
   value,
