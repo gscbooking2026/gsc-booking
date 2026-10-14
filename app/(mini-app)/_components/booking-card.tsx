@@ -108,7 +108,7 @@ export function BookingCard({
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-1">
-        <StatusPill status={booking.status} />
+        {/* <StatusPill status={booking.status} /> */}
         {onOpen ? (
           <ChevronRight className="h-4 w-4 text-[#8A8598]" aria-hidden="true" />
         ) : null}
