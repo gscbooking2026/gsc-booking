@@ -146,12 +146,62 @@
   background: linear-gradient(135deg, #1e3fbf 0%, #6b4ce0 60%, #9b4fe0 100%);
 }
 
+/* The loading mark's ring (2026-09-29): an arc that fades out into a gap, so
+   the spin is visible. A full ring in the brand gradient looked the same at
+   every angle and read as not animating at all. */
+.brand-spinner-ring {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 60deg,
+    #1e3fbf 150deg,
+    #6b4ce0 260deg,
+    #9b4fe0 360deg
+  );
+}
+
 .brand-gradient-text {
   background: linear-gradient(135deg, #1e3fbf 0%, #6b4ce0 60%, #9b4fe0 100%);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
 }
+
+/* Round 7 two-tier elevation (docs/DESIGN.md) — border stays the primary
+   definition, these add a soft lift rather than replacing it. */
+.card-shadow {
+  box-shadow:
+    0 1px 2px rgba(22, 21, 31, 0.04),
+    0 8px 24px -12px rgba(22, 21, 31, 0.12);
+}
+.card-shadow-lg {
+  box-shadow:
+    0 4px 8px rgba(22, 21, 31, 0.04),
+    0 24px 48px -16px rgba(30, 63, 191, 0.18);
+}
+/* Round 7's two-tier elevation as a state change: a card at rest carries
+   .card-shadow, and lifts to .card-shadow-lg's depth under the pointer. Written
+   here rather than as `hover:card-shadow-lg` because both are plain classes, not
+   Tailwind utilities, so no variant can reach them. */
+.card-lift {
+  transition:
+    transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 4px 8px rgba(22, 21, 31, 0.04),
+    0 24px 48px -16px rgba(30, 63, 191, 0.18);
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-lift {
+    transition: none;
+  }
+  .card-lift:hover {
+    transform: none;
+  }
+}
+
 /* Indeterminate top bar for background refetches — the poll's duration isn't known
    ahead of time, so the bar travels rather than filling to a percentage. */
 @keyframes progress-slide {
@@ -165,4 +215,70 @@
 
 .animate-progress-slide {
   animation: progress-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Top-up success sheet (2026-10-06): the check pops in, a ring pulses out
+   once, and a few confetti dots fall. All of it is skipped under
+   prefers-reduced-motion. */
+@keyframes success-pop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes success-ring {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  to {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-8px) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(92px) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+.animate-success-pop {
+  animation: success-pop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.animate-success-ring {
+  animation: success-ring 900ms ease-out 250ms both;
+}
+
+.animate-confetti {
+  animation: confetti-fall 1.6s ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-success-pop,
+  .animate-success-ring,
+  .animate-confetti {
+    animation: none;
+  }
+  .animate-success-ring,
+  .animate-confetti {
+    display: none;
+  }
 }

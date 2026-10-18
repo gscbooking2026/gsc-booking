@@ -44,6 +44,7 @@ import { InternalNoteField } from "../../_components/internal-note-field";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToShortDate } from "@/lib/time";
+import { formatCurrency } from "@/lib/format";
 
 type CreditPackage = {
   id: string;
@@ -184,7 +185,7 @@ export function CreditPackagesClient() {
                   <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                   <TableCell className="font-medium">{p.name}</TableCell>
                   <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
-                  <TableCell className="text-[#6B685F]">${p.price}</TableCell>
+                  <TableCell className="text-[#6B685F]">{formatCurrency(p.price)}</TableCell>
                   <TableCell className="text-[#6B685F]">{p.badge ?? "—"}</TableCell>
                   <ActorCell name={p.createdByName} at={p.createdAt} />
                   <ActorCell name={p.updatedByName} at={p.updatedAt} />
@@ -312,7 +313,7 @@ function creditPackageFields(p: CreditPackage): ViewField[] {
     { label: "Name", value: p.name },
     { label: "Badge", value: p.badge },
     { label: "Credits", value: p.credits, section: "Pricing" },
-    { label: "Price", value: `$${p.price}`, section: "Pricing" },
+    { label: "Price", value: formatCurrency(p.price), section: "Pricing" },
     { label: "Internal Note", value: p.internalNote, wide: true },
     { label: "Created by", value: `${p.createdByName ?? "—"} · ${dateToShortDate(p.createdAt)}`, meta: true },
     { label: "Updated by", value: `${p.updatedByName ?? "—"} · ${dateToShortDate(p.updatedAt)}`, meta: true },

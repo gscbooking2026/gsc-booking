@@ -30,7 +30,7 @@ const SETTINGS_GROUPS = [
     items: [
       { href: "/admin/settings/branches", label: "Branches", description: "Locations, addresses, operating hours", icon: MapPin, permission: "settings.manage", countFn: countBranches },
       { href: "/admin/settings/court-types", label: "Court Types", description: "Sizes, pricing tiers, slot times", icon: Ruler, permission: "settings.manage", countFn: countCourtTypes },
-      { href: "/admin/settings/games", label: "Games", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countGames },
+      { href: "/admin/settings/sports", label: "Sports", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countGames },
       { href: "/admin/settings/courts", label: "Courts", description: "Physical courts, branch, type, capacity", icon: Grid3x3, permission: "settings.manage", countFn: countCourts },
     ],
   },

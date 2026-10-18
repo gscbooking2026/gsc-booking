@@ -2,6 +2,10 @@ import { map, filter, flatMap, sumBy, sortBy } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { dateToHHMM } from "@/lib/time";
 import { defaultRateTierForDate, rateForTier, type RateTier } from "@/lib/core/court-slots";
+import { expireStaleBookingHolds } from "@/lib/core/payments";
+
+/** The reservation unit — every board cell is 1 or 2 of these. */
+const HALF_HOUR_MINUTES = 30;
 
 export type LiveCourtsFilters = {
   branchId?: bigint;
@@ -21,6 +25,25 @@ export async function getLiveCourtsSnapshot(
   rateTierOverride?: RateTier,
 ) {
   const { branchId, courtTypeId, gameId } = filters;
+
+  // I2: opportunistic sweep. Both the admin Live Courts board and the Mini
+  // App's own availability read (/api/customer/availability, which calls
+  // this function) previously never called expireStaleBookingHolds at all —
+  // only POST /api/customer/bookings did. A lapsed hold's BookingSlot rows
+  // stayed present until some unrelated customer happened to create a
+  // booking, so a stale hold kept showing an hour as unavailable to
+  // customers AND blocked a staff walk-in with "That slot was just taken" —
+  // at a quiet venue, potentially until the next morning. Every read through
+  // this shared function now sweeps first. A failure here must never block
+  // the read: the unique index on booking_slots is still the real guard
+  // against double-booking, and the sweep runs again on the next read either
+  // way.
+  try {
+    await expireStaleBookingHolds();
+  } catch (e) {
+    console.error("[live-courts] expireStaleBookingHolds failed opportunistically", e);
+  }
+
   // Holiday is a manual per-booking staff choice, not derivable from the calendar —
   // callers that need holiday pricing (the walk-in drawer) pass it explicitly;
   // otherwise the board shows the weekday/weekend rate for this date.
@@ -66,33 +89,58 @@ export async function getLiveCourtsSnapshot(
     slotsByType.get(key)!.push(slot);
   }
 
-  const bookingByCourtHour = new Map<string, (typeof bookingSlots)[number]>();
+  // Bookings/blocks are keyed by their exact half-hour mark — both tables already
+  // carry arbitrary "HH:MM" values (no schema change needed for half-hour rows), so
+  // this lookup works unchanged whether a row lands on the hour or the half hour.
+  const bookingByCourtHalfHour = new Map<string, (typeof bookingSlots)[number]>();
   for (const bs of bookingSlots) {
     if (bs.booking.status === "cancelled") continue;
-    bookingByCourtHour.set(`${bs.courtId}:${dateToHHMM(bs.hour)}`, bs);
+    bookingByCourtHalfHour.set(`${bs.courtId}:${dateToHHMM(bs.hour)}`, bs);
   }
 
-  const blockByCourtHour = new Map<string, (typeof slotBlocks)[number]>();
+  const blockByCourtHalfHour = new Map<string, (typeof slotBlocks)[number]>();
   for (const block of slotBlocks) {
-    blockByCourtHour.set(`${block.courtId}:${dateToHHMM(block.hour)}`, block);
+    blockByCourtHalfHour.set(`${block.courtId}:${dateToHHMM(block.hour)}`, block);
   }
 
   const courtSnapshots = map(courts, (court) => {
     const typeSlots = slotsByType.get(court.courtTypeId.toString()) ?? [];
+
+    // CourtSlot stays hourly (one rate row per clock hour), but every reservation
+    // unit is now 30 minutes — two half-hour bookings can split one hour between
+    // different customers, and a session can start on the half hour. This always
+    // returns the raw half-hour breakdown (up to 48/day) rather than merging
+    // same-status halves back into one 60-minute entry: a booking picker needs
+    // every valid start mark even when the whole hour happens to be open right
+    // now, so that collapsing is left to the admin board's own display layer
+    // (see `mergeAdjacentCells` in the Live Courts client), which is the only
+    // consumer that wants fewer, denser cells rather than every start option.
     const hours = sortBy(
-      map(typeSlots, (slot) => {
-        const hour = dateToHHMM(slot.hour);
-        const booked = bookingByCourtHour.get(`${court.id}:${hour}`);
-        const blocked = blockByCourtHour.get(`${court.id}:${hour}`);
-        return {
-          hour,
-          fullCourtRate: rateForTier(slot, rateTier, "full_court")?.toString() ?? null,
-          perPersonRate: rateForTier(slot, rateTier, "per_person")?.toString() ?? null,
-          booking: booked
-            ? { id: booked.booking.id.toString(), no: booked.booking.no, customerName: booked.booking.customer.name }
-            : null,
-          block: blocked ? { id: blocked.id.toString(), reason: blocked.reason } : null,
-        };
+      flatMap(typeSlots, (slot) => {
+        const baseHour = dateToHHMM(slot.hour);
+        const fullCourtRate = rateForTier(slot, rateTier, "full_court");
+        const perPersonRate = rateForTier(slot, rateTier, "per_person");
+        const halfRate = (rate: typeof fullCourtRate) => (rate == null ? null : (Number(rate) / 2).toString());
+
+        return map([`${baseHour.slice(0, 2)}:00`, `${baseHour.slice(0, 2)}:30`], (hour) => {
+          const booked = bookingByCourtHalfHour.get(`${court.id}:${hour}`);
+          const blocked = blockByCourtHalfHour.get(`${court.id}:${hour}`);
+          return {
+            hour,
+            durationMinutes: 30 as const,
+            fullCourtRate: halfRate(fullCourtRate),
+            perPersonRate: halfRate(perPersonRate),
+            booking: booked
+              ? {
+                  id: booked.booking.id.toString(),
+                  no: booked.booking.no,
+                  customerName: booked.booking.customer.name,
+                  status: booked.booking.status,
+                }
+              : null,
+            block: blocked ? { id: blocked.id.toString(), reason: blocked.reason } : null,
+          };
+        });
       }),
       "hour",
     );
@@ -110,17 +158,27 @@ export async function getLiveCourtsSnapshot(
 
   // Derived from the rendered board rather than the raw rows, so the counters can
   // never disagree with what staff are looking at: a slot is available only if the
-  // court is in service and the hour is neither booked nor blocked for maintenance.
-  const allHours = flatMap(courtSnapshots, (c) => map(c.hours, (h) => ({ ...h, courtStatus: c.status })));
-  const totalSlotsToday = allHours.length;
-  const bookedSlotsToday = filter(allHours, (h) => h.booking != null).length;
-  const blockedSlotsToday = filter(allHours, (h) => h.booking == null && h.block != null).length;
-  const availableSlotsToday = filter(
-    allHours,
-    (h) => h.courtStatus === "active" && h.booking == null && h.block == null,
-  ).length;
+  // court is in service and the half-hour is neither booked nor blocked for
+  // maintenance. Weighted by durationMinutes so a merged 60-minute cell still
+  // counts as two half-hour units — the totals reflect actual half-hour capacity
+  // regardless of how many hours happen to be split for display right now.
+  const allCells = flatMap(courtSnapshots, (c) => map(c.hours, (h) => ({ ...h, courtStatus: c.status })));
+  const weight = (h: { durationMinutes: 30 | 60 }) => h.durationMinutes / HALF_HOUR_MINUTES;
+  const totalSlotsToday = sumBy(allCells, weight);
+  const bookedSlotsToday = sumBy(
+    filter(allCells, (h) => h.booking != null),
+    weight,
+  );
+  const blockedSlotsToday = sumBy(
+    filter(allCells, (h) => h.booking == null && h.block != null),
+    weight,
+  );
+  const availableSlotsToday = sumBy(
+    filter(allCells, (h) => h.courtStatus === "active" && h.booking == null && h.block == null),
+    weight,
+  );
   const revenueToday = sumBy(
-    filter(bookingSlots, (bs) => bs.booking.status === "confirmed" || bs.booking.status === "completed"),
+    filter(bookingSlots, (bs) => bs.booking.status === "paid" || bs.booking.status === "completed"),
     (bs) => Number(bs.amount),
   );
 

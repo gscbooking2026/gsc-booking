@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { BookingError, createWalkInBooking, listBookings, walkInBookingInputSchema } from "@/lib/core/bookings";
+import {
+  BookingError,
+  WALKIN_CREDIT_METHOD_CODE,
+  WALKIN_PAY_LATER_CODE,
+  createWalkInBooking,
+  listBookings,
+  walkInBookingInputSchema,
+} from "@/lib/core/bookings";
+import { bookingListQuerySchema, listBookingsPage } from "@/lib/core/booking-list";
 import { parseIdParam } from "@/lib/params";
 
 export async function GET(req: NextRequest) {
@@ -8,6 +16,21 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const params = req.nextUrl.searchParams;
+
+  // Paged mode — the Bookings page (2026-10-13): `limit` and `offset`, plus
+  // the filters and sort that have to run here for paging to mean anything.
+  // Without `limit` this stays the unpaged list Live Courts asks for.
+  if (params.has("limit")) {
+    const parsed = bookingListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid query" },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json(await listBookingsPage(parsed.data));
+  }
+
   const branchIdParam = params.get("branchId");
   const dateFromParam = params.get("dateFrom");
   const dateToParam = params.get("dateTo");
@@ -37,7 +60,18 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const booking = await createWalkInBooking(parsed.data, BigInt(session.userId));
+    // Choosing Credit at the counter is what opts this booking into spending
+    // the customer's balance — the option is derived from the recorded method
+    // rather than accepted as a separate flag, so the two can never disagree
+    // about whether a booking marked `credits` actually debited any.
+    const booking = await createWalkInBooking(parsed.data, BigInt(session.userId), {
+      counterSplitWithCredit: parsed.data.paymentMethod === WALKIN_CREDIT_METHOD_CODE,
+      // "Pay later" — alone, or as what's left after credit — saves the
+      // booking pending until Mark as Paid (2026-09-25).
+      payLater:
+        parsed.data.paymentMethod === WALKIN_PAY_LATER_CODE ||
+        parsed.data.remainderPaymentMethod === WALKIN_PAY_LATER_CODE,
+    });
     return NextResponse.json({ booking }, { status: 201 });
   } catch (e) {
     if (e instanceof BookingError) {

@@ -49,6 +49,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
@@ -320,7 +321,7 @@ export function CouponsClient() {
                   <TableCell className="font-medium">{c.redeemCode}</TableCell>
                   <TableCell>{c.name}</TableCell>
                   <TableCell className="text-[#6B685F]">
-                    {c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`}
+                    {c.discountType === "percent" ? `${c.discountValue}%` : formatCurrency(c.discountValue)}
                   </TableCell>
                   <TableCell className="text-[#6B685F]">{toDateInputValue(c.validTo)}</TableCell>
                   <TableCell>
@@ -587,7 +588,7 @@ function couponFields(c: Coupon): ViewField[] {
     { label: "Description", value: c.description, wide: true },
     {
       label: "Discount",
-      value: c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`,
+      value: c.discountType === "percent" ? `${c.discountValue}%` : formatCurrency(c.discountValue),
       section: "Discount",
     },
     { label: "Total uses", value: c.maxUse ?? "Unlimited", section: "Discount" },

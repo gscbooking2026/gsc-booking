@@ -69,9 +69,9 @@ export async function getCustomerBookingReport() {
   const rows = map(withBookings, (c) => {
     const completed = filter(c.bookings, (b) => b.status === "completed").length;
     const cancelled = filter(c.bookings, (b) => b.status === "cancelled").length;
-    const confirmed = filter(c.bookings, (b) => b.status === "confirmed").length;
+    const confirmed = filter(c.bookings, (b) => b.status === "paid").length;
     const totalSpent = sumBy(
-      filter(c.bookings, (b) => b.status === "confirmed" || b.status === "completed"),
+      filter(c.bookings, (b) => b.status === "paid" || b.status === "completed"),
       (b) => Number(b.total),
     );
 
@@ -89,10 +89,20 @@ export async function getCustomerBookingReport() {
   return orderBy(rows, ["totalBookings"], ["desc"]);
 }
 
-/** Customer payment report — individual payment transactions, filterable. */
+/**
+ * Customer payment report — individual payment transactions, filterable.
+ *
+ * I4: scoped to `status: "confirmed"` — a `pending`, `expired` or `failed`
+ * row is money that was never actually taken (an abandoned or failed ABA
+ * checkout), and summing it into the totals here inflates every figure on
+ * this report by however many checkouts customers started and never
+ * finished. Phase 1 already had this gap (credit-package top-ups); phase 2's
+ * booking-payment checkouts multiply the volume of abandoned rows.
+ */
 export async function getCustomerPaymentReport(filters: { dateFrom?: Date; dateTo?: Date; method?: string }) {
   const payments = await prisma.payment.findMany({
     where: {
+      status: "confirmed",
       createdAt:
         filters.dateFrom || filters.dateTo
           ? { gte: filters.dateFrom, lte: filters.dateTo }
@@ -116,7 +126,7 @@ export async function getCustomerPaymentReport(filters: { dateFrom?: Date; dateT
     payments: map(payments, (p) => ({
       id: p.id.toString(),
       customerName: p.customer.name,
-      bookingNo: p.booking.no,
+      bookingNo: p.booking?.no ?? null,
       method: p.paymentMethod.name,
       amount: p.amount.toString(),
       status: p.status,

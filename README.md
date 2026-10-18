@@ -41,12 +41,12 @@ cp .env.example .env
 
 You need, in `.env`:
 
-| Variable | Where to find it |
-|---|---|
-| `DATABASE_URL`, `DIRECT_URL` | Supabase Dashboard → Settings → Database (pooled + direct connection strings) |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Dashboard → Settings → API |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase Dashboard → Settings → API |
-| `SUPABASE_SECRET_KEY` | Supabase Dashboard → Settings → API (keep this server-only — never expose it to the browser) |
+| Variable                               | Where to find it                                                                             |
+| -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`, `DIRECT_URL`           | Supabase Dashboard → Settings → Database (pooled + direct connection strings)                |
+| `NEXT_PUBLIC_SUPABASE_URL`             | Supabase Dashboard → Settings → API                                                          |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase Dashboard → Settings → API                                                          |
+| `SUPABASE_SECRET_KEY`                  | Supabase Dashboard → Settings → API (keep this server-only — never expose it to the browser) |
 
 ## Database
 
@@ -88,9 +88,9 @@ page, or **http://localhost:3000/admin** for the staff dashboard.
 Seeded by `db:seed` (Admin) and `db:seed:sample` (Staff). Sign in at
 `/admin/login`:
 
-| Role | Email | Password | Notes |
-|---|---|---|---|
-| Admin | `admin@grandsports.local` | `changeme123` | Full access — Settings, Users & Roles, everything |
+| Role  | Email                         | Password       | Notes                                                                                                                             |
+| ----- | ----------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Admin | `admin@grandsports.local`     | `changeme123`  | Full access — Settings, Users & Roles, everything                                                                                 |
 | Staff | `frontdesk@grandsports.local` | `frontdesk123` | Only from `db:seed:sample` — scoped to Bookings/Customers/Coupons, no Settings access. Useful for checking permission boundaries. |
 
 Change the Admin password before this touches anything real — it's a
@@ -135,3 +135,5 @@ who is recorded as having created the row.
 To work on the Mini App in a browser (Telegram is the only thing that can mint
 a valid `initData`), set `MINI_APP_DEV_CUSTOMER_ID` to a `customers.id` and open
 http://localhost:3000 — it's ignored outside development.
+
+# gsc-booking

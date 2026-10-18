@@ -1,48 +1,96 @@
 "use client";
 
 import { useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
 import { BookingCard } from "../_components/booking-card";
+import { CancelBookingSheet } from "../_components/cancel-booking-sheet";
+import { BookingListSkeleton } from "../_components/skeletons";
 import { customerFetcher, customerPost } from "../_lib/api";
+import { canPreviewBooking } from "../_lib/booking-detail";
+import { haptic } from "../_lib/telegram";
+import { formatCurrency } from "@/lib/format";
 import type { CustomerBooking } from "../_lib/types";
+import type { CancelReason } from "@/lib/cancel-reasons";
 
 type Filter = "upcoming" | "past";
 
-const OPEN_STATUSES = ["confirmed", "pending"];
+/** The only statuses My Bookings lists (2026-10-07): a booking the customer
+ *  has, or one they cancelled. Expired (a closed ABA popup), pending, unpaid
+ *  and failed bookings are left out. */
+const LISTED_STATUSES = ["paid", "cancelled"];
+
+type CancelResponse = {
+  refund: { amount: number; creditBalance: number };
+};
 
 export function BookingsClient() {
+  const router = useRouter();
   const [filter, setFilter] = useState<Filter>("upcoming");
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const { data, isLoading, mutate } = useSWR<{ bookings: CustomerBooking[] }>(
-    "/api/customer/bookings",
-    customerFetcher,
+  // The booking whose Cancel was tapped: CancelBookingSheet asks to confirm
+  // it (2026-10-02, replacing the confirm that unfolded inside the card).
+  const [cancelTarget, setCancelTarget] = useState<CustomerBooking | null>(
+    null,
   );
+  const [cancelling, setCancelling] = useState(false);
 
-  const isUpcoming = (booking: CustomerBooking) =>
-    OPEN_STATUSES.includes(booking.status) &&
-    (!booking.startsAt || new Date(booking.startsAt) >= new Date());
+  const { mutate } = useSWRConfig();
+  const { data, mutate: mutateBookings } = useSWR<{
+    bookings: CustomerBooking[];
+  }>("/api/customer/bookings", customerFetcher, {
+    onError: () => toast.error("Failed to load bookings."),
+  });
+  const bookings = data?.bookings ?? [];
 
-  const visible = (data?.bookings ?? []).filter((booking) =>
-    filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
-  );
-
-  async function cancel(booking: CustomerBooking) {
-    setCancellingId(booking.id);
-    setError(null);
+  async function cancelBooking(
+    booking: CustomerBooking,
+    cancel: { reason: CancelReason; note: string },
+  ) {
+    setCancelling(true);
     try {
-      await customerPost(`/api/customer/bookings/${booking.id}/cancel`);
-      mutate();
+      // Saved to the booking's cancel_reason and cancel_note (2026-10-05).
+      const { refund } = await customerPost<CancelResponse>(
+        `/api/customer/bookings/${booking.id}/cancel`,
+        cancel,
+      );
+      haptic("medium");
+      // The profile too: a refund lands in the credit Home shows
+      // (2026-10-07), and it should be there when the customer goes back.
+      await Promise.all([mutateBookings(), mutate("/api/customer/me")]);
+      toast.success(
+        refund.amount > 0
+          ? `Booking cancelled. ${formatCurrency(refund.amount)} returned to your credit.`
+          : "Booking cancelled.",
+      );
     } catch (e) {
-      // The API owns the 2-hour deadline; if it refuses, its wording is what
-      // the customer should read.
-      setError((e as Error).message);
+      // The API's own message, not a generic one — the 409 here is the 2h
+      // window having closed while this screen sat open, and it tells the
+      // customer to call the front desk.
+      toast.error(
+        e instanceof Error ? e.message : "Couldn't cancel that booking.",
+      );
+      // Refresh anyway: a booking cancelled from another device (or by staff)
+      // reads as an error here, and the list should stop offering to cancel it.
+      void mutateBookings();
     } finally {
-      setCancellingId(null);
+      // Closed either way: on success the booking has left Upcoming, and on
+      // failure the toast says why and the list has been refreshed.
+      setCancelling(false);
+      setCancelTarget(null);
     }
   }
+
+  const isUpcoming = (booking: CustomerBooking) =>
+    booking.status === "paid" &&
+    (!booking.startsAt || new Date(booking.startsAt) >= new Date());
+
+  const visible = bookings
+    .filter((booking) => LISTED_STATUSES.includes(booking.status))
+    .filter((booking) =>
+      filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
+    );
 
   return (
     <div>
@@ -55,8 +103,8 @@ export function BookingsClient() {
             onClick={() => setFilter(id)}
             className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold capitalize ${
               filter === id
-                ? "border-[#1E3FBF] bg-[#1E3FBF] text-white"
-                : "border-[#E4E1DA] bg-white text-[#16151F]"
+                ? "border-brand-blue bg-brand-blue text-white"
+                : "border-[#E1DDD3] bg-white text-[#16151F]"
             }`}
           >
             {id}
@@ -64,17 +112,14 @@ export function BookingsClient() {
         ))}
       </div>
 
-      {error ? (
-        <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
-          {error}
-        </p>
-      ) : null}
-
-      <div className="mt-4 space-y-3 px-5">
-        {isLoading ? (
-          <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+      <div className="mt-4 space-y-3 px-5 pb-4">
+        {/* Checked on `data`, not `bookings` — the empty-array fallback
+          can't tell "empty" from "still loading", and "Nothing here yet"
+          would flash before the real list arrives. */}
+        {!data ? (
+          <BookingListSkeleton />
         ) : visible.length === 0 ? (
-          <p className="rounded-2xl border border-[#E4E1DA] bg-white p-4 text-[12.5px] text-[#6B685F]">
+          <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
             Nothing here yet.
           </p>
         ) : (
@@ -82,12 +127,35 @@ export function BookingsClient() {
             <BookingCard
               key={booking.id}
               booking={booking}
-              onCancel={cancel}
-              cancelling={cancellingId === booking.id}
+              onCancel={(b) => {
+                haptic();
+                setCancelTarget(b);
+              }}
+              // Modify is hidden for now (user, 2026-10-02) — My Bookings
+              // offers Cancel only. Restore this prop to bring it back.
+              // onModify={(b) => {
+              //   haptic();
+              //   router.push(`/bookings/${b.id}/modify`);
+              // }}
+              onOpen={
+                canPreviewBooking(booking)
+                  ? (b) => {
+                      haptic();
+                      router.push(`/bookings/${b.id}`);
+                    }
+                  : undefined
+              }
             />
           ))
         )}
       </div>
+
+      <CancelBookingSheet
+        booking={cancelTarget}
+        cancelling={cancelling}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={cancelBooking}
+      />
     </div>
   );
 }

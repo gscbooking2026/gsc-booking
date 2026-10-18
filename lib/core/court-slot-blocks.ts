@@ -6,7 +6,7 @@ import { hhmmToDate } from "@/lib/time";
 export const slotBlockInputSchema = z.object({
   courtId: z.string().min(1, "Court is required"),
   slotDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
-  hour: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
+  hour: z.string().regex(/^\d{2}:(00|30)$/, "Blocks start on the hour or half hour"),
   reason: z.string().trim().max(255).optional(),
 });
 
@@ -21,7 +21,7 @@ export async function blockSlot(input: z.infer<typeof slotBlockInputSchema>, cre
   const hour = hhmmToDate(input.hour);
 
   const existingBooking = await prisma.bookingSlot.findFirst({
-    where: { courtId, slotDate, hour, booking: { status: { in: ["pending", "confirmed", "completed"] } } },
+    where: { courtId, slotDate, hour, booking: { status: { in: ["pending", "unpaid", "paid", "completed"] } } },
   });
   if (existingBooking) {
     throw new Error("This slot is already booked and can't be blocked.");

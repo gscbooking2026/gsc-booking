@@ -1,0 +1,11 @@
+-- The bank/terminal transaction id staff record against a counter payment.
+--
+-- Nullable with no backfill, for the same reason payment_method_id was
+-- (20260917140000_add_booking_payment_method): no existing booking carries a
+-- reference anywhere, and inventing one would invent financial history. Cash
+-- bookings never have one either, so null is a normal steady state here rather
+-- than only a legacy one.
+--
+-- VARCHAR(255) rather than TEXT to match every other short free-text column in
+-- this schema; a PayWay/bank reference is well under that.
+ALTER TABLE "bookings" ADD COLUMN "payment_reference" VARCHAR(255);

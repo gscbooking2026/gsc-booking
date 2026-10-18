@@ -54,6 +54,7 @@ import { SortableHead, useTableSort, type SortValue } from "../../_components/ta
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { TRAINER_STATUSES } from "@/lib/core/trainers";
 import { dateToShortDate } from "@/lib/time";
+import { formatCurrency } from "@/lib/format";
 
 type Trainer = {
   id: string;
@@ -243,7 +244,7 @@ export function TrainersClient() {
                 <SortableHead sort={sort} sortKey="name">Name</SortableHead>
                 <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
                 <SortableHead sort={sort} sortKey="contact">Contact</SortableHead>
-                <SortableHead sort={sort} sortKey="games" defaultDir="desc">Games</SortableHead>
+                <SortableHead sort={sort} sortKey="games" defaultDir="desc">Sports</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -350,12 +351,12 @@ export function TrainersClient() {
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label>Games</Label>
+              <Label>Sports</Label>
               <div className="flex flex-wrap gap-3 rounded-lg border border-[#E4E1DA] p-3">
                 {gamesLoading ? (
                   <OptionsSkeleton />
                 ) : games.length === 0 ? (
-                  <p className="text-[12px] text-[#8A8598]">Add at least one Game first.</p>
+                  <p className="text-[12px] text-[#8A8598]">Add at least one Sport first.</p>
                 ) : (
                   map(games, (g) => (
                     <label key={g.id} className="flex items-center gap-1.5 text-[13px]">
@@ -445,8 +446,8 @@ function trainerFields(t: Trainer): ViewField[] {
     { label: "Name", value: t.name },
     { label: "Contact", value: t.contact },
     { label: "Branch", value: t.branch?.name ?? "Any branch" },
-    { label: "Hourly rate", value: t.hourlyRate ? `$${t.hourlyRate}` : null },
-    { label: "Coaches", value: map(t.games, (g) => g.game.name).join(", "), wide: true, section: "Games" },
+    { label: "Hourly rate", value: t.hourlyRate ? formatCurrency(t.hourlyRate) : null },
+    { label: "Coaches", value: map(t.games, (g) => g.game.name).join(", "), wide: true, section: "Sports" },
     { label: "Internal Note", value: t.internalNote, wide: true },
     { label: "Created by", value: `${t.createdByName ?? "—"} · ${dateToShortDate(t.createdAt)}`, meta: true },
     { label: "Updated by", value: `${t.updatedByName ?? "—"} · ${dateToShortDate(t.updatedAt)}`, meta: true },

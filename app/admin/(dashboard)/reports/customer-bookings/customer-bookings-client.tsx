@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
@@ -56,7 +57,9 @@ export function CustomerBookingsReportClient() {
                 confirmed: r.confirmed,
                 completed: r.completed,
                 cancelled: r.cancelled,
-                total_spent: r.totalSpent,
+                // Bare number, no "$": the CSV is for spreadsheets, which want
+                // to sum this column.
+                total_spent: r.totalSpent.toFixed(2),
               })),
             )
           }
@@ -72,7 +75,7 @@ export function CustomerBookingsReportClient() {
             <TableRow>
               <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
               <SortableHead sort={sort} sortKey="totalBookings" defaultDir="desc">Total Bookings</SortableHead>
-              <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Confirmed</SortableHead>
+              <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Paid</SortableHead>
               <SortableHead sort={sort} sortKey="completed" defaultDir="desc">Completed</SortableHead>
               <SortableHead sort={sort} sortKey="cancelled" defaultDir="desc">Cancelled</SortableHead>
               <SortableHead sort={sort} sortKey="totalSpent" defaultDir="desc">Total Spent</SortableHead>
@@ -87,7 +90,7 @@ export function CustomerBookingsReportClient() {
                 <TableCell className="text-[#6B685F]">{r.confirmed}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.completed}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.cancelled}</TableCell>
-                <TableCell className="font-semibold">${r.totalSpent.toFixed(2)}</TableCell>
+                <TableCell className="font-semibold">{formatCurrency(r.totalSpent)}</TableCell>
               </TableRow>
             ))}
             {!isLoading && rows.length === 0 ? (

@@ -3,13 +3,36 @@ import { find } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+import { phoneDigits } from "@/lib/phone";
+import type { Prisma } from "@prisma/client";
 
 export const CUSTOMER_STATUSES = ["active", "inactive", "blocked"] as const;
 export const CUSTOMER_GENDERS = ["male", "female", "other"] as const;
 
+/** Shortest digit run treated as a phone search — fewer would match half the
+ *  customer list on any name that happens to carry a number. */
+const MIN_PHONE_SEARCH_DIGITS = 3;
+
 export async function searchCustomers(query: string) {
+  // Name OR phone (2026-10-07): on a phone call the number is the one thing
+  // staff are sure of. Phone is free text, so it is matched on digits only.
+  const digits = phoneDigits(query);
+  const phoneIds =
+    digits.length >= MIN_PHONE_SEARCH_DIGITS
+      ? await prisma.$queryRaw<{ id: bigint }[]>`
+          SELECT id FROM customers
+          WHERE regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') LIKE ${`%${digits}%`}
+          LIMIT 20`
+      : [];
   const customers = await prisma.customer.findMany({
-    where: query ? { name: { contains: query, mode: "insensitive" } } : undefined,
+    where: query
+      ? {
+          OR: [
+            { name: { contains: query, mode: "insensitive" } },
+            { id: { in: phoneIds.map((r) => r.id) } },
+          ],
+        }
+      : undefined,
     orderBy: { name: "asc" },
     take: 20,
   });
@@ -41,6 +64,7 @@ const optionalText = (max = 255) =>
 
 export const customerInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(255),
+  username: optionalText(),
   telegramId: optionalText(),
   phone: optionalText(),
   email: z.union([z.literal(""), z.email("Enter a valid email")]).optional().nullable(),
@@ -69,6 +93,7 @@ function toDateOnly(value: string | null | undefined) {
 function toData(input: CustomerInput) {
   return {
     name: input.name,
+    username: input.username ?? null,
     telegramId: input.telegramId ?? null,
     phone: input.phone ?? null,
     email: input.email || null,
@@ -94,8 +119,19 @@ export function updateCustomer(id: bigint, input: CustomerInput, updatedBy: bigi
   return prisma.customer.update({ where: { id }, data: { ...toData(input), updatedBy } });
 }
 
+/** The booking a ledger row belongs to, shown beside it (2026-10-01): the
+ *  row's own booking, else the booking behind its payment — an ABA payment
+ *  credited back (hold expired, change unavailable) is linked only through
+ *  its payment. Null for a top-up or adjustment. */
+export function ledgerBookingNo(entry: {
+  booking: { no: string } | null;
+  payment: { booking: { no: string } | null } | null;
+}): string | null {
+  return entry.booking?.no ?? entry.payment?.booking?.no ?? null;
+}
+
 export async function getCustomerLedger(customerId: bigint) {
-  const [customer, entries] = await Promise.all([
+  const [customer, rows] = await Promise.all([
     prisma.customer.findUniqueOrThrow({
       where: { id: customerId },
       include: { _count: { select: { bookings: true } } },
@@ -104,8 +140,16 @@ export async function getCustomerLedger(customerId: bigint) {
       where: { customerId },
       orderBy: { createdAt: "desc" },
       take: 100,
+      include: {
+        booking: { select: { no: true } },
+        payment: { select: { booking: { select: { no: true } } } },
+      },
     }),
   ]);
+  const entries = rows.map(({ booking, payment, ...entry }) => ({
+    ...entry,
+    bookingNo: ledgerBookingNo({ booking, payment }),
+  }));
   return { customer, entries };
 }
 
@@ -114,6 +158,134 @@ export const creditAdjustmentInputSchema = z.object({
   amount: z.coerce.number().refine((n) => n !== 0, "Amount can't be zero"),
   internalNote: z.string().trim().max(2000).nullish(),
 });
+
+/**
+ * The specific, named business outcome of `debitCustomerCreditTx`'s balance
+ * guard losing — as opposed to any other failure inside that function (a
+ * Prisma error from the re-read, a validation failure writing the ledger
+ * row, etc). A caller that only wants to catch "not enough credit" and treat
+ * everything else as a real failure needs `instanceof`, not a string match
+ * on `.message` — a future reword of the message would otherwise silently
+ * make that match stop firing, in money code, with nothing failing to say
+ * so. The message text itself is unchanged from before this class existed
+ * (`lib/core/bookings.ts` still matches on it verbatim), so this is purely
+ * additive.
+ */
+export class InsufficientCreditError extends Error {
+  constructor() {
+    super("Insufficient credit balance.");
+    this.name = "InsufficientCreditError";
+  }
+}
+
+/**
+ * Debits credit inside a caller-owned transaction — the conditional-update
+ * guard `adjustCustomerCredit` uses for a manual deduction, factored out so a
+ * booking's payment debit can run in the same transaction as the booking
+ * insert itself (both commit or both roll back; a race can't leave a
+ * negative balance either way). Throws `InsufficientCreditError` on
+ * insufficient balance — callers map it to whatever status code fits their
+ * surface, or catch it specifically to distinguish it from any other failure.
+ */
+export async function debitCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; bookingId?: bigint; internalNote?: string | null },
+) {
+  const debited = await tx.customer.updateMany({
+    where: { id: customerId, creditBalance: { gte: amount } },
+    data: { creditBalance: { decrement: amount } },
+  });
+  if (debited.count === 0) {
+    throw new InsufficientCreditError();
+  }
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      bookingId: info.bookingId,
+      amount: -amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
+
+/**
+ * Credits an amount back inside a caller-owned transaction — the mirror of
+ * `debitCustomerCreditTx`, so a cancellation's refund commits or rolls back
+ * with the cancellation itself rather than as a second, separately-failable
+ * write.
+ *
+ * No balance guard here, unlike the debit: a credit can never drive the
+ * balance negative, so there is no race to lose. The ledger row stays the
+ * source of truth and `creditBalance` the cache kept in step with it.
+ */
+export async function refundCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; bookingId?: bigint; internalNote?: string | null },
+) {
+  await tx.customer.update({
+    where: { id: customerId },
+    data: { creditBalance: { increment: amount } },
+  });
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      bookingId: info.bookingId,
+      amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
+
+/**
+ * Credits a purchased top-up inside a caller-owned transaction — the third
+ * sibling of `debitCustomerCreditTx` and `refundCustomerCreditTx`.
+ *
+ * Mechanically identical to the refund, and deliberately not merged with it:
+ * `credit_history_logs` is append-only and is what the customer-credit report
+ * reads, so a purchase recorded under a refund's action would misstate the
+ * business permanently. The distinction is the ledger's whole job.
+ *
+ * Like the refund and unlike the debit there is no balance guard — adding
+ * credit can never drive a balance negative, so there is no race to lose.
+ */
+export async function topUpCustomerCreditTx(
+  tx: Prisma.TransactionClient,
+  customerId: bigint,
+  amount: number,
+  info: { action: string; paymentId?: bigint; internalNote?: string | null },
+) {
+  await tx.customer.update({
+    where: { id: customerId },
+    data: { creditBalance: { increment: amount } },
+  });
+
+  const updated = await tx.customer.findUniqueOrThrow({ where: { id: customerId } });
+
+  return tx.creditHistoryLog.create({
+    data: {
+      customerId,
+      paymentId: info.paymentId,
+      amount,
+      balanceAfter: updated.creditBalance,
+      action: info.action,
+      internalNote: info.internalNote ?? null,
+    },
+  });
+}
 
 /**
  * Manual admin adjustment — the append-only ledger is the source of truth
