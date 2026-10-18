@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Anton, Fraunces, Inter, Kantumruy_Pro } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+
 import "./globals.css";
 
 const inter = Inter({
