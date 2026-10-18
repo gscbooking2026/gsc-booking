@@ -72,7 +72,7 @@ describe("getLiveCourtsSnapshot — revenueToday", () => {
   beforeEach(resetMocks);
 
   const slot = (bookingId: number, hour: string, amount: string, booking: Record<string, unknown>) => ({
-    courtId: 1n,
+    courtId: BigInt(1),
     slotDate: new Date("2026-09-15T00:00:00.000Z"),
     hour: new Date(`1970-01-01T${hour}:00.000Z`),
     amount,
