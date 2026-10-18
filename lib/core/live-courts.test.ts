@@ -67,3 +67,42 @@ describe("getLiveCourtsSnapshot — opportunistic sweep (I2)", () => {
     ).resolves.toMatchObject({ courts: [] });
   });
 });
+
+describe("getLiveCourtsSnapshot — revenueToday", () => {
+  beforeEach(resetMocks);
+
+  const slot = (bookingId: number, hour: string, amount: string, booking: Record<string, unknown>) => ({
+    courtId: 1n,
+    slotDate: new Date("2026-09-15T00:00:00.000Z"),
+    hour: new Date(`1970-01-01T${hour}:00.000Z`),
+    amount,
+    booking: { id: BigInt(bookingId), no: `B${bookingId}`, customer: { name: "C" }, ...booking },
+  });
+
+  it("counts what the customer paid after discount, not the slots' list price", async () => {
+    bookingSlotDb.findMany.mockResolvedValue([
+      // $20 + $20 booking with a $10 coupon → $30 revenue
+      slot(1, "08:00", "20.00", { status: "paid", subTotal: "40.00", total: "30.00" }),
+      slot(1, "08:30", "20.00", { status: "paid", subTotal: "40.00", total: "30.00" }),
+      // undiscounted completed booking → full $15
+      slot(2, "09:00", "15.00", { status: "completed", subTotal: "15.00", total: "15.00" }),
+      // unpaid / cancelled bookings never count
+      slot(3, "10:00", "20.00", { status: "pending", subTotal: "20.00", total: "20.00" }),
+      slot(4, "11:00", "20.00", { status: "cancelled", subTotal: "20.00", total: "20.00" }),
+    ]);
+
+    const snapshot = await getLiveCourtsSnapshot(new Date("2026-09-15T00:00:00.000Z"));
+
+    expect(snapshot.summary.revenueToday).toBe(45);
+  });
+
+  it("counts a fully discounted booking as zero revenue", async () => {
+    bookingSlotDb.findMany.mockResolvedValue([
+      slot(1, "08:00", "20.00", { status: "paid", subTotal: "20.00", total: "0.00" }),
+    ]);
+
+    const snapshot = await getLiveCourtsSnapshot(new Date("2026-09-15T00:00:00.000Z"));
+
+    expect(snapshot.summary.revenueToday).toBe(0);
+  });
+});

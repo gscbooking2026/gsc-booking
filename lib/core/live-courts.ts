@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { dateToHHMM } from "@/lib/time";
 import { defaultRateTierForDate, rateForTier, type RateTier } from "@/lib/core/court-slots";
 import { expireStaleBookingHolds } from "@/lib/core/payments";
+import { roundToCents } from "@/lib/core/money";
 
 /** The reservation unit — every board cell is 1 or 2 of these. */
 const HALF_HOUR_MINUTES = 30;
@@ -177,9 +178,19 @@ export async function getLiveCourtsSnapshot(
     filter(allCells, (h) => h.courtStatus === "active" && h.booking == null && h.block == null),
     weight,
   );
-  const revenueToday = sumBy(
-    filter(bookingSlots, (bs) => bs.booking.status === "paid" || bs.booking.status === "completed"),
-    (bs) => Number(bs.amount),
+  // Revenue is what the customer actually pays — after any coupon discount — not
+  // the slot's list price. A booking's subTotal is the sum of its slot amounts,
+  // so each slot carries its proportional share of booking.total; summed over a
+  // booking's slots that is exactly booking.total, and it stays correct when a
+  // filter shows only part of the board.
+  const revenueToday = roundToCents(
+    sumBy(
+      filter(bookingSlots, (bs) => bs.booking.status === "paid" || bs.booking.status === "completed"),
+      (bs) => {
+        const subTotal = Number(bs.booking.subTotal);
+        return subTotal > 0 ? (Number(bs.amount) * Number(bs.booking.total)) / subTotal : 0;
+      },
+    ),
   );
 
   return {
