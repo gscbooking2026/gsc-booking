@@ -42,6 +42,8 @@ type BookingDetail = {
   /** From the customer — so far only a Mini App cancel reason. */
   cancelReason: string | null;
   cancelNote: string | null;
+  /** The booking a customer change created in its place (same number). */
+  replacedBy: { id: string; no: string } | null;
   createdAt: string;
   createdByName: string | null;
   updatedByName: string | null;
@@ -277,6 +279,11 @@ export function BookingDetailDialog({
                       {booking.cancelNote}
                     </p>
                   ) : null}
+                  {/* Cancelled by a customer change (2026-10-16): a new
+                      booking with the same number holds the session now. */}
+                  {booking.replacedBy ? (
+                    <p className="mt-1 text-muted-foreground">Replaced by change</p>
+                  ) : null}
                 </div>
               </Section>
             ) : null}
@@ -310,7 +317,7 @@ export function BookingDetailDialog({
                   Cancel Booking
                 </Button>
               ) : null}
-              {onEdit && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
+              {onEdit && !booking.replacedBy && includes(EDITABLE_BOOKING_STATUSES, booking.status) ? (
                 <Button
                   variant="outline"
                   size="sm"

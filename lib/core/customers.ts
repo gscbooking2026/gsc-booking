@@ -46,7 +46,7 @@ export async function searchCustomers(query: string) {
 export async function listCustomers() {
   const customers = await prisma.customer.findMany({
     orderBy: { updatedAt: "desc" },
-    include: { _count: { select: { bookings: true } } },
+    include: { _count: { select: { bookings: { where: { modifiedTo: { is: null } } } } } },
   });
   return withActorNames(customers);
 }
@@ -134,7 +134,7 @@ export async function getCustomerLedger(customerId: bigint) {
   const [customer, rows] = await Promise.all([
     prisma.customer.findUniqueOrThrow({
       where: { id: customerId },
-      include: { _count: { select: { bookings: true } } },
+      include: { _count: { select: { bookings: { where: { modifiedTo: { is: null } } } } } },
     }),
     prisma.creditHistoryLog.findMany({
       where: { customerId },

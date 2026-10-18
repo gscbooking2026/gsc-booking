@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
   const tx = {
-    booking: { findUnique: vi.fn(), updateMany: vi.fn() },
+    booking: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     bookingModification: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
     bookingSlot: { findFirst: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
-    couponRedemption: { updateMany: vi.fn() },
+    bookingPaymentAllocation: { create: vi.fn() },
+    couponRedemption: { findFirst: vi.fn(), update: vi.fn(), create: vi.fn() },
     court: { findUnique: vi.fn() },
     courtSlotBlock: { findFirst: vi.fn() },
+    payment: { update: vi.fn() },
+    paymentMethod: { findUniqueOrThrow: vi.fn() },
   };
   return {
     tx,
@@ -55,6 +58,16 @@ const slotDate = new Date("2026-09-28T00:00:00.000Z");
 function booking(over: Record<string, unknown> = {}) {
   return {
     id: BigInt(101),
+    no: "GSC-0042",
+    branchId: BigInt(2),
+    trainerId: null,
+    couponId: null,
+    paymentMethodId: BigInt(901),
+    rateTier: "weekday",
+    billedPeople: 1,
+    source: "mini_app",
+    internalNote: null,
+    createdAt: new Date("2026-09-20T05:00:00.000Z"),
     customerId: BigInt(7),
     status: "paid",
     createdBy: null,
@@ -110,79 +123,163 @@ function resetTx() {
   mocks.tx.bookingSlot.findFirst.mockResolvedValue(null);
   mocks.tx.bookingSlot.deleteMany.mockResolvedValue({ count: 2 });
   mocks.tx.bookingSlot.createMany.mockResolvedValue({ count: 2 });
-  mocks.tx.couponRedemption.updateMany.mockResolvedValue({ count: 0 });
+  mocks.tx.booking.create.mockResolvedValue({ id: BigInt(202) });
+  mocks.tx.bookingPaymentAllocation.create.mockResolvedValue({});
+  mocks.tx.couponRedemption.findFirst.mockResolvedValue(null);
+  mocks.tx.payment.update.mockResolvedValue({});
+  mocks.tx.paymentMethod.findUniqueOrThrow.mockImplementation(({ where }: { where: { code: string } }) =>
+    Promise.resolve({
+      id: ({ carried: BigInt(903), credits: BigInt(900), khqr: BigInt(901) } as Record<string, bigint>)[where.code],
+    }),
+  );
   mocks.tx.court.findUnique.mockResolvedValue({ id: BigInt(5), branchId: BigInt(2), status: "active" });
   mocks.tx.courtSlotBlock.findFirst.mockResolvedValue(null);
 }
 
-/* Applying a change (2026-09-26): one transaction swaps the slots, updates
- * the prices, counts the change, and settles the difference in credit. */
+/* Applying a change (2026-10-16): one transaction cancels the booking, creates
+ * its replacement with the same number, and settles the difference. */
 describe("applyModificationTx", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetTx();
   });
 
-  const apply = (mod = modification(), opts = { debitCredit: true }) =>
-    applyModificationTx(mocks.tx as never, mod as never, { ...opts, now });
+  const apply = (mod = modification()) =>
+    applyModificationTx(mocks.tx as never, mod as never, { now });
 
-  it("swaps the slots, updates the booking and counts the change", async () => {
-    await expect(apply()).resolves.toEqual({ ok: true });
+  it("cancels the old booking and creates its replacement with the same number", async () => {
+    await expect(apply()).resolves.toEqual({ ok: true, newBookingId: BigInt(202) });
 
     expect(mocks.tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(101), status: "paid", modificationCount: 0 },
+      data: { status: "cancelled", cancelReason: "Modified by customer" },
+    });
+    expect(mocks.tx.bookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(101) } });
+    expect(mocks.tx.booking.create).toHaveBeenCalledWith({
       data: {
-        courtId: BigInt(5),
+        no: "GSC-0042",
         branchId: BigInt(2),
+        customerId: BigInt(7),
+        courtId: BigInt(5),
+        trainerId: null,
+        couponId: null,
+        paymentMethodId: BigInt(901),
+        pricingMode: "full_court",
+        rateTier: "weekday",
+        peopleCount: 1,
+        billedPeople: 1,
+        source: "mini_app",
+        internalNote: null,
         subTotal: 16,
         discountTotal: 0,
         total: 16,
-        rateTier: "weekday",
-        modificationCount: { increment: 1 },
+        status: "paid",
+        modifiedFromId: BigInt(101),
+        modificationCount: 1,
+        createdAt: new Date("2026-09-20T05:00:00.000Z"),
       },
     });
-    expect(mocks.tx.bookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(101) } });
     expect(mocks.tx.bookingSlot.createMany).toHaveBeenCalledWith({
       data: [
-        { bookingId: BigInt(101), courtSlotId: BigInt(31), courtId: BigInt(5), slotDate, hour: new Date("1970-01-01T18:00:00.000Z"), rate: 8, amount: 8 },
-        { bookingId: BigInt(101), courtSlotId: BigInt(31), courtId: BigInt(5), slotDate, hour: new Date("1970-01-01T18:30:00.000Z"), rate: 8, amount: 8 },
+        { bookingId: BigInt(202), courtSlotId: BigInt(31), courtId: BigInt(5), slotDate, hour: new Date("1970-01-01T18:00:00.000Z"), rate: 8, amount: 8 },
+        { bookingId: BigInt(202), courtSlotId: BigInt(31), courtId: BigInt(5), slotDate, hour: new Date("1970-01-01T18:30:00.000Z"), rate: 8, amount: 8 },
       ],
     });
     expect(mocks.tx.bookingModification.update).toHaveBeenCalledWith({
       where: { id: BigInt(900) },
-      data: { status: "applied", appliedAt: now },
+      data: { status: "applied", appliedAt: now, newBookingId: BigInt(202) },
     });
   });
 
-  it("refunds a cheaper change to credit", async () => {
+  it("carries the new total over and refunds the rest of a cheaper change to credit", async () => {
     await apply();
 
+    expect(mocks.tx.bookingPaymentAllocation.create).toHaveBeenCalledTimes(1);
+    expect(mocks.tx.bookingPaymentAllocation.create).toHaveBeenCalledWith({
+      data: { bookingId: BigInt(202), paymentMethodId: BigInt(903), couponId: null, amount: 16, status: "confirmed", isActive: true },
+    });
     expect(mocks.refundMock).toHaveBeenCalledWith(mocks.tx, BigInt(7), 8, {
       action: "Booking modification refund",
-      bookingId: BigInt(101),
+      bookingId: BigInt(202),
     });
     expect(mocks.debitMock).not.toHaveBeenCalled();
   });
 
-  it("debits the credit part of a pricier change", async () => {
-    await apply(modification({ newSubTotal: 36, newTotal: 36, difference: 12, creditApplied: 5, bankDue: 7 }));
+  // The user's example: $20 - $5 = $15 paid; $25 - $5 = $20 -> $5 more.
+  it("carries the old total and debits the extra when paid with Credit", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ subTotal: 20, discountTotal: 5, total: 15 }));
 
+    await apply(modification({ oldTotal: 15, newSubTotal: 25, newDiscountTotal: 5, newTotal: 20, difference: 5, creditApplied: 5, bankDue: 0 }));
+
+    const amounts = mocks.tx.bookingPaymentAllocation.create.mock.calls.map(
+      ([a]: { data: { paymentMethodId: bigint; amount: number } }[]) => [a.data.paymentMethodId, a.data.amount],
+    );
+    expect(amounts).toEqual([[BigInt(903), 15], [BigInt(900), 5]]);
     expect(mocks.debitMock).toHaveBeenCalledWith(mocks.tx, BigInt(7), 5, {
       action: "Booking modification",
-      bookingId: BigInt(101),
+      bookingId: BigInt(202),
     });
-    expect(mocks.refundMock).not.toHaveBeenCalled();
+    expect(mocks.tx.payment.update).not.toHaveBeenCalled();
   });
 
-  it("makes the coupon redemption follow the kept discount", async () => {
-    mocks.tx.booking.findUnique.mockResolvedValue(booking({ subTotal: 24, discountTotal: 10, total: 14 }));
+  it("carries the old total and moves the KHQR payment to the replacement", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ subTotal: 20, discountTotal: 5, total: 15 }));
 
-    await apply(modification({ newDiscountTotal: 8, newTotal: 0, difference: -14, oldTotal: 14 }));
+    await apply(
+      modification({ oldTotal: 15, newSubTotal: 25, newDiscountTotal: 5, newTotal: 20, difference: 5, creditApplied: 0, bankDue: 5, paymentId: BigInt(77) }),
+    );
 
-    expect(mocks.tx.couponRedemption.updateMany).toHaveBeenCalledWith({
-      where: { bookingId: BigInt(101), isActive: true },
-      data: { discountAmount: 8 },
+    const amounts = mocks.tx.bookingPaymentAllocation.create.mock.calls.map(
+      ([a]: { data: { paymentMethodId: bigint; amount: number } }[]) => [a.data.paymentMethodId, a.data.amount],
+    );
+    expect(amounts).toEqual([[BigInt(903), 15], [BigInt(901), 5]]);
+    expect(mocks.tx.payment.update).toHaveBeenCalledWith({
+      where: { id: BigInt(77) },
+      data: { bookingId: BigInt(202) },
     });
+    expect(mocks.debitMock).not.toHaveBeenCalled();
+  });
+
+  // A fully-discounted booking has nothing to carry.
+  it("writes no zero-amount carried allocation when the old total was $0", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ subTotal: 24, discountTotal: 24, total: 0 }));
+
+    await apply(modification({ oldTotal: 0, newSubTotal: 16, newDiscountTotal: 16, newTotal: 0, difference: 0 }));
+
+    expect(mocks.tx.bookingPaymentAllocation.create).not.toHaveBeenCalled();
+  });
+
+  it("moves the coupon redemption to the replacement", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ couponId: BigInt(4), subTotal: 24, discountTotal: 10, total: 14 }));
+    mocks.tx.couponRedemption.findFirst.mockResolvedValue({ id: BigInt(55), couponId: BigInt(4), customerId: BigInt(7) });
+
+    await apply(modification({ newDiscountTotal: 8, newTotal: 8, difference: -6, oldTotal: 14 }));
+
+    expect(mocks.tx.couponRedemption.update).toHaveBeenCalledWith({
+      where: { id: BigInt(55) },
+      data: { isActive: false },
+    });
+    expect(mocks.tx.couponRedemption.create).toHaveBeenCalledWith({
+      data: { couponId: BigInt(4), bookingId: BigInt(202), customerId: BigInt(7), discountAmount: 8, isActive: true },
+    });
+  });
+
+  // The replacement carries the count, so the cap spans the chain.
+  it("makes a second change from the replacement with count 2", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ id: BigInt(202), modificationCount: 1 }));
+
+    await apply(modification({ bookingId: BigInt(202) }));
+
+    expect(mocks.tx.booking.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ no: "GSC-0042", modifiedFromId: BigInt(202), modificationCount: 2 }),
+    });
+  });
+
+  it("refuses a booking that is already cancelled (e.g. replaced)", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ status: "cancelled" }));
+
+    expect((await apply()).ok).toBe(false);
+    expect(mocks.tx.booking.create).not.toHaveBeenCalled();
   });
 
   it("refuses without writing when the new time was taken", async () => {
@@ -190,6 +287,7 @@ describe("applyModificationTx", () => {
 
     await expect(apply()).resolves.toEqual({ ok: false, reason: "That time isn't available any more." });
     expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
+    expect(mocks.tx.booking.create).not.toHaveBeenCalled();
     expect(mocks.tx.bookingSlot.deleteMany).not.toHaveBeenCalled();
     expect(mocks.debitMock).not.toHaveBeenCalled();
   });
@@ -256,15 +354,11 @@ describe("applyModificationTx", () => {
     mocks.tx.booking.updateMany.mockResolvedValue({ count: 0 });
 
     expect((await apply()).ok).toBe(false);
+    expect(mocks.tx.booking.create).not.toHaveBeenCalled();
     expect(mocks.tx.bookingSlot.deleteMany).not.toHaveBeenCalled();
     expect(mocks.debitMock).not.toHaveBeenCalled();
   });
 
-  it("skips the debit when told to (the settlement credits instead)", async () => {
-    await apply(modification({ difference: 12, creditApplied: 5 }), { debitCredit: false });
-
-    expect(mocks.debitMock).not.toHaveBeenCalled();
-  });
 });
 
 /* Requesting a change: ≤ 0 or credit covers → applied at once; otherwise a
@@ -301,7 +395,7 @@ describe("requestModification", () => {
   it("applies a cheaper change at once and reports the refund", async () => {
     const r = await requestModification(BigInt(101), BigInt(7), INPUT, now);
 
-    expect(r).toMatchObject({ status: "applied", difference: -8, refunded: 8, creditApplied: 0 });
+    expect(r).toMatchObject({ status: "applied", newBookingId: BigInt(202), difference: -8, refunded: 8, creditApplied: 0 });
     expect(mocks.tx.bookingModification.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         bookingId: BigInt(101),
@@ -325,37 +419,60 @@ describe("requestModification", () => {
     expect(mocks.paymentMock).not.toHaveBeenCalled();
   });
 
-  it("applies at once when credit covers the extra", async () => {
+  it("applies at once with Credit when the balance covers the whole extra", async () => {
     mocks.priceMock.mockResolvedValue({ ...priced, subTotal: 30 });
     mocks.customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
 
-    const r = await requestModification(BigInt(101), BigInt(7), INPUT, now);
+    const r = await requestModification(BigInt(101), BigInt(7), { ...INPUT, payWith: "credits" }, now);
 
     expect(r).toMatchObject({ status: "applied", difference: 6, creditApplied: 6, refunded: 0 });
     expect(mocks.debitMock).toHaveBeenCalledWith(mocks.tx, BigInt(7), 6, expect.anything());
     expect(mocks.paymentMock).not.toHaveBeenCalled();
   });
 
-  it("opens an ABA checkout for what credit doesn't cover, changing nothing yet", async () => {
+  it("refuses Credit on a short balance, writing nothing (no split)", async () => {
     mocks.priceMock.mockResolvedValue({ ...priced, subTotal: 36 });
     mocks.customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 5 });
+
+    await expect(
+      requestModification(BigInt(101), BigInt(7), { ...INPUT, payWith: "credits" }, now),
+    ).rejects.toMatchObject({ status: 422, message: "Not enough credits balance" });
+    expect(mocks.transactionMock).not.toHaveBeenCalled();
+    expect(mocks.paymentMock).not.toHaveBeenCalled();
+  });
+
+  it("bills the whole extra by KHQR and never touches credit, even with a balance", async () => {
+    mocks.priceMock.mockResolvedValue({ ...priced, subTotal: 36 });
+    mocks.customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 50 });
     const expiresAt = new Date("2026-09-26T02:10:00.000Z");
     mocks.paymentMock.mockImplementation(async (args: { record: (id: bigint) => Promise<unknown> }) => {
       await args.record(BigInt(555));
-      return { tranId: "GSC-X", amount: 7, expiresAt, qrString: "qr" };
+      return { tranId: "GSC-X", amount: 12, expiresAt, qrString: "qr" };
     });
 
-    const r = await requestModification(BigInt(101), BigInt(7), { ...INPUT, paymentOption: "abapay_khqr" }, now);
-
-    expect(r).toMatchObject({ status: "pending", payment: { tranId: "GSC-X", amount: 7, expiresAt } });
-    expect(mocks.paymentMock).toHaveBeenCalledWith(
-      expect.objectContaining({ bookingId: BigInt(101), customerId: BigInt(7), amount: 7, paymentOption: "abapay_khqr" }),
+    const r = await requestModification(
+      BigInt(101),
+      BigInt(7),
+      { ...INPUT, payWith: "khqr", paymentOption: "abapay_khqr" },
+      now,
     );
+
+    expect(r).toMatchObject({ status: "pending", payment: { tranId: "GSC-X", amount: 12, expiresAt } });
+    expect(mocks.paymentMock).toHaveBeenCalledWith(expect.objectContaining({ amount: 12 }));
     expect(mocks.modificationDb.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ paymentId: BigInt(555), creditApplied: 5, bankDue: 7, status: "pending" }),
+      data: expect.objectContaining({ paymentId: BigInt(555), creditApplied: 0, bankDue: 12, status: "pending" }),
     });
     expect(mocks.tx.booking.updateMany).not.toHaveBeenCalled();
     expect(mocks.debitMock).not.toHaveBeenCalled();
+  });
+
+  it("asks how to pay when the change costs more and no pick was sent", async () => {
+    mocks.priceMock.mockResolvedValue({ ...priced, subTotal: 36 });
+
+    await expect(requestModification(BigInt(101), BigInt(7), INPUT, now)).rejects.toMatchObject({
+      status: 422,
+      message: "Choose how to pay.",
+    });
   });
 
   it("409s when the time is taken between the check and the write", async () => {
@@ -378,7 +495,7 @@ describe("requestModification", () => {
     mocks.customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 10 });
     mocks.debitMock.mockRejectedValue(new InsufficientCreditError());
 
-    await expect(requestModification(BigInt(101), BigInt(7), INPUT, now)).rejects.toMatchObject({
+    await expect(requestModification(BigInt(101), BigInt(7), { ...INPUT, payWith: "credits" }, now)).rejects.toMatchObject({
       status: 409,
       message: "Your credit balance changed. Please try again.",
     });

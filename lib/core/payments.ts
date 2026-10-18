@@ -754,7 +754,7 @@ export async function settlePayment(tranId: string) {
         if (!mod || mod.status !== "pending") {
           return creditModification(tx, "This change was no longer waiting for payment.");
         }
-        const applied = await applyModificationTx(tx, mod, { debitCredit: true, now: new Date() });
+        const applied = await applyModificationTx(tx, mod, { now: new Date() });
         if (!applied.ok) return creditModification(tx, applied.reason);
         return {
           settled: true,

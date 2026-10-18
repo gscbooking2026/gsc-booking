@@ -85,7 +85,7 @@ describe("settlePayment — booking modification", () => {
 
     expect(r).toMatchObject({ settled: true, settledAs: "modification" });
     expect(mocks.tx.bookingModification.findUnique).toHaveBeenCalledWith({ where: { paymentId: BigInt(55) } });
-    expect(mocks.applyMock).toHaveBeenCalledWith(mocks.tx, mod, { debitCredit: true, now: expect.any(Date) });
+    expect(mocks.applyMock).toHaveBeenCalledWith(mocks.tx, mod, { now: expect.any(Date) });
     expect(mocks.topUpMock).not.toHaveBeenCalled();
     expect(mocks.notifyModifiedMock).toHaveBeenCalledWith({ paymentId: BigInt(55) });
   });

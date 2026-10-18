@@ -1,5 +1,6 @@
 import { isEqual } from "lodash-es";
 import { formatCurrency } from "@/lib/format";
+import type { PayWith } from "@/lib/core/payment-split";
 import { halfHoursFromStart } from "@/lib/time";
 
 /** Pure pieces of the Mini App's Modify booking screen (2026-09-26). */
@@ -19,6 +20,31 @@ export type ModifyQuote = {
   creditApplied: number;
   bankDue: number;
 };
+
+/** The change's split from the customer's pick (2026-10-16): Credit or KHQR
+ *  pays the whole extra, as on a new booking. Nothing to split otherwise. */
+export function modifySplit(difference: number, payWith: PayWith | null): ModifyQuote {
+  const due = difference > 0 ? difference : 0;
+  return {
+    difference,
+    creditApplied: payWith === "credits" ? due : 0,
+    bankDue: payWith === "khqr" ? due : 0,
+  };
+}
+
+/** Where an old id on the modify route should go (review fix, 2026-10-16):
+ *  a booking replaced by a change opens its replacement's modify screen, so
+ *  quotes and changes never post against the cancelled row. `busy` (an
+ *  outcome, a checkout or a submit on screen) keeps the customer where they
+ *  are — this very change is what replaced the id. */
+export function modifyRedirectId(
+  id: string,
+  replaced: Record<string, string> | undefined,
+  busy: boolean,
+): string | null {
+  if (busy) return null;
+  return replaced?.[id] ?? null;
+}
 
 export function modifyButtonLabel(modificationCount: number): string {
   return `Modify (${modificationCount}/${MAX_MODIFICATIONS})`;
@@ -45,35 +71,25 @@ export function modifySummaryLine(quote: ModifyQuote): string {
 
 type PriceRow = { label: string; value: string; struck?: boolean; hint?: string };
 
-/** The summary card's price lines below "New total", styled like the booking
- *  payment card: the credits spent (struck, with what's left of the balance)
- *  only when credit pays part of it, then one bold line that matches the
- *  button. A cheaper change has no bold line — "New total" says it all
- *  (user, 2026-10-01). */
-export function modifyPriceRows(
-  quote: ModifyQuote,
-  creditBalance?: number,
-): { rows: PriceRow[]; total: PriceRow | null } {
+/** The summary card's price line below "New total": the extra as one bold
+ *  "Total" (2026-10-16 — how it's paid is the Payment Method card's job). A
+ *  cheaper change has no bold line — "New total" says it all (2026-10-01). */
+export function modifyPriceRows(quote: ModifyQuote): { rows: PriceRow[]; total: PriceRow | null } {
   if (quote.difference < 0) return { rows: [], total: null };
   if (quote.difference === 0) return { rows: [], total: { label: "No price change", value: "" } };
-  const rows: PriceRow[] =
-    quote.creditApplied > 0
-      ? [
-          { label: "Extra to pay", value: formatCurrency(quote.difference) },
-          {
-            label: "Credits",
-            value: formatCurrency(quote.creditApplied),
-            struck: true,
-            ...(creditBalance != null
-              ? { hint: `${formatCurrency(Math.max(0, creditBalance - quote.creditApplied))} credits left` }
-              : {}),
-          },
-        ]
-      : [];
-  return {
-    rows,
-    total: { label: "Total", value: formatCurrency(quote.bankDue) },
-  };
+  return { rows: [], total: { label: "Total", value: formatCurrency(quote.difference) } };
+}
+
+/** Payment codes for the change ticket's "Paid by …" footer (2026-10-17):
+ *  a pricier change names how the extra was paid (credit or KHQR, the
+ *  customer's pick); a cheaper or same-price change took no money, so it
+ *  shows how the booking itself was paid. */
+export function changePaidWith(quote: ModifyQuote, bookingPaidWith: string[]): string[] {
+  if (quote.difference <= 0) return bookingPaidWith;
+  return [
+    ...(quote.creditApplied > 0 ? ["credits"] : []),
+    ...(quote.bankDue > 0 ? ["khqr"] : []),
+  ];
 }
 
 /** The confirm sheet's one question, naming what the change costs or gives back. */

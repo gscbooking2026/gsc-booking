@@ -258,7 +258,7 @@ describe("notifyBookingModified", () => {
       difference: -8,
       creditApplied: 0,
       bankDue: 0,
-      booking: { ...data(), createdBy: null, modificationCount: 1 },
+      newBooking: { ...data(), createdBy: null, modificationCount: 1 },
       ...over,
     };
   }
@@ -286,8 +286,16 @@ describe("notifyBookingModified", () => {
     const m = applied();
     modificationDb.findUnique.mockResolvedValue({
       ...m,
-      booking: { ...m.booking, customer: { ...m.booking.customer, telegramId: null } },
+      newBooking: { ...m.newBooking, customer: { ...m.newBooking.customer, telegramId: null } },
     });
+
+    await notifyBookingModified({ id: BigInt(900) });
+
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("skips when the change has no replacement booking", async () => {
+    modificationDb.findUnique.mockResolvedValue(applied({ newBooking: null }));
 
     await notifyBookingModified({ id: BigInt(900) });
 

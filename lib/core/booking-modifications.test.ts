@@ -150,16 +150,18 @@ describe("quoteModification", () => {
 
     const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
 
-    expect(q).toMatchObject({ oldTotal: 24, newTotal: 16, difference: -8, creditApplied: 0, bankDue: 0, modificationsLeft: 2 });
+    expect(q).toMatchObject({ oldTotal: 24, newTotal: 16, difference: -8, modificationsLeft: 2 });
   });
 
-  it("takes credit first and bills the rest when it costs more", async () => {
+  it("quotes the amount due and the balance, no split", async () => {
     mocks.priceMock.mockResolvedValue({ subTotal: 36, slots: [] });
     mocks.customerDb.findUniqueOrThrow.mockResolvedValue({ creditBalance: 5 });
 
     const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
 
-    expect(q).toMatchObject({ newTotal: 36, difference: 12, creditApplied: 5, bankDue: 7 });
+    expect(q).toMatchObject({ newTotal: 36, difference: 12, creditBalance: 5 });
+    expect(q).not.toHaveProperty("creditApplied");
+    expect(q).not.toHaveProperty("bankDue");
   });
 
   it("takes a fixed promo off the new price too", async () => {
@@ -178,7 +180,7 @@ describe("quoteModification", () => {
 
     const q = await quoteModification(BigInt(101), BigInt(7), INPUT, now);
 
-    expect(q).toMatchObject({ newDiscountTotal: 5, newTotal: 19, difference: 6, bankDue: 6 });
+    expect(q).toMatchObject({ newDiscountTotal: 5, newTotal: 19, difference: 6 });
   });
 
   it("re-works a percent promo on the new price", async () => {

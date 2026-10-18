@@ -36,3 +36,21 @@ describe("Payment's ABA hand-off columns", () => {
     },
   );
 });
+
+/**
+ * Modify = cancel + new booking (2026-10-16): a change keeps the booking
+ * number, so the old row and its replacement share `no`. They differ in
+ * `modificationCount` (0, 1, 2), which is what makes the pair unique.
+ */
+describe("Booking number uniqueness", () => {
+  it("is unique together with modificationCount, not alone", () => {
+    expect(fieldLine("Booking", "no")).not.toContain("@unique");
+    const body = schema.split("model Booking {")[1]?.split("\n}")[0] ?? "";
+    expect(body).toContain("@@unique([no, modificationCount])");
+  });
+
+  it("links a replacement to the booking it replaced, at most once", () => {
+    expect(fieldLine("Booking", "modifiedFromId")).toContain("@unique");
+    expect(fieldLine("BookingModification", "newBookingId")).toContain("@unique");
+  });
+});

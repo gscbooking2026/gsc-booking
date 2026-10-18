@@ -553,6 +553,7 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
       total: 24,
       peopleCount: 1,
       createdBy: null,
+      modifiedFromId: null,
       modificationCount: 1,
       courtId: BigInt(5),
       court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, games: [] },
@@ -609,6 +610,53 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
     expect(body.bookings[0]).toMatchObject({
       canModify: false,
       modifyReason: "This booking has already been changed twice.",
+    });
+  });
+
+  // Ticket money over the chain (2026-10-16).
+  describe("a changed booking", () => {
+    // A: $15 paid by KHQR, replaced. B: $20 = $15 carried + $5 Credit.
+    const old = () =>
+      listed({
+        id: BigInt(101),
+        status: "cancelled",
+        modificationCount: 0,
+        total: 15,
+        paymentMethod: { code: "khqr" },
+        paymentAllocations: [],
+        creditHistoryLogs: [],
+      });
+    const current = () =>
+      listed({
+        id: BigInt(202),
+        modifiedFromId: BigInt(101),
+        modificationCount: 1,
+        total: 20,
+        paymentAllocations: [
+          { paymentMethod: { code: "carried" } },
+          { paymentMethod: { code: "credits" } },
+        ],
+        creditHistoryLogs: [{ amount: -5, action: "Booking modification" }],
+      });
+    const realCancel = () => listed({ id: BigInt(300), status: "cancelled", modifiedFromId: null });
+
+    it("lists the current booking, keeps real cancellations, and maps the old id", async () => {
+      listMock.mockResolvedValue([current(), realCancel(), old()]);
+
+      const body = await (await GET()).json();
+
+      expect(body.bookings.map((b: { id: string }) => b.id)).toEqual(["202", "300"]);
+      expect(body.replaced).toEqual({ "101": "202" });
+    });
+
+    it("combines how the chain was paid, without 'carried'", async () => {
+      listMock.mockResolvedValue([current(), old()]);
+
+      const [b] = (await (await GET()).json()).bookings;
+
+      expect(b.paidWith).toEqual(["khqr", "credits"]);
+      expect(b.creditApplied).toBe(5);
+      expect(b.no).toBe(old().no);
     });
   });
 });

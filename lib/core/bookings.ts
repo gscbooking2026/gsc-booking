@@ -103,6 +103,14 @@ export type WalkInPaymentMethodCode =
  *  mid-booking. The two lists are composed where a surface needs both. */
 export const WALKIN_CREDIT_METHOD_CODE = "credits" as const;
 
+/** Allocation method for the amount a changed booking carries over to its
+ *  replacement (2026-10-16). */
+export const CARRIED_METHOD_CODE = "carried" as const;
+
+/** `cancel_reason` on a booking a customer change replaced (2026-10-16) —
+ *  stored as text like the Mini App's own cancel reasons. */
+export const MODIFIED_CANCEL_REASON = "Modified by customer";
+
 /** Everything the walk-in drawer may record as *the* method on a booking. */
 export const WALKIN_SETTLEMENT_METHOD_CODES = [
   ...WALKIN_PAYMENT_METHOD_CODES,
@@ -914,7 +922,9 @@ export function listCustomerBookings(customerId: bigint) {
  *  through restores and manual inserts. */
 async function nextBookingNo() {
   const latest = await prisma.booking.findFirst({
-    where: { no: { startsWith: `${BOOKING_NO_PREFIX}-` } },
+    // Replacements (customer changes, 2026-10-16) reuse an older number and
+    // can be the newest row — reading one would hand out a taken number.
+    where: { no: { startsWith: `${BOOKING_NO_PREFIX}-` }, modifiedFromId: null },
     // Numbers are handed out in insertion order, so the newest row holds the
     // highest one. The padding makes a string sort agree with a numeric one, but
     // only until the series outgrows it, so order by insertion instead.
@@ -990,6 +1000,26 @@ export function listBookings(filters: {
   });
 }
 
+/** Every booking in `id`'s change chain, oldest first (2026-10-16). A chain
+ *  is at most 3 rows (the 2-change cap), so a few point reads is fine. */
+export async function bookingChainIds(id: bigint): Promise<bigint[]> {
+  const ids = [id];
+  let back = await prisma.booking.findUnique({ where: { id }, select: { modifiedFromId: true } });
+  while (back?.modifiedFromId) {
+    ids.unshift(back.modifiedFromId);
+    back = await prisma.booking.findUnique({
+      where: { id: back.modifiedFromId },
+      select: { modifiedFromId: true },
+    });
+  }
+  let next = await prisma.booking.findUnique({ where: { modifiedFromId: id }, select: { id: true } });
+  while (next) {
+    ids.push(next.id);
+    next = await prisma.booking.findUnique({ where: { modifiedFromId: next.id }, select: { id: true } });
+  }
+  return ids;
+}
+
 export async function getBooking(id: bigint) {
   const booking = await prisma.booking.findUnique({
     where: { id },
@@ -1016,14 +1046,21 @@ export async function getBooking(id: bigint) {
         include: { paymentMethod: true },
         orderBy: { createdAt: "asc" },
       },
-      // Mini App changes (2026-09-26), newest first — the drawer's history.
-      modifications: { orderBy: { createdAt: "desc" } },
+      // The booking that replaced this one after a customer change.
+      modifiedTo: { select: { id: true, no: true } },
     },
   });
   if (!booking) return null;
 
+  // A change creates a new booking (2026-10-16), so the history (2026-09-26,
+  // newest first) is every request made on any booking of the chain.
+  const chainModifications = await prisma.bookingModification.findMany({
+    where: { bookingId: { in: await bookingChainIds(id) } },
+    orderBy: { createdAt: "desc" },
+  });
+
   // A modification row keeps only the court id it moved to, no relation.
-  const modCourtIds = [...new Set(map(booking.modifications, (m) => m.courtId))];
+  const modCourtIds = [...new Set(map(chainModifications, (m) => m.courtId))];
   const modCourts = modCourtIds.length
     ? await prisma.court.findMany({
         where: { id: { in: modCourtIds } },
@@ -1054,7 +1091,8 @@ export async function getBooking(id: bigint) {
     ...booking,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
-    modifications: map(booking.modifications, (m) => ({
+    replacedBy: booking.modifiedTo,
+    modifications: map(chainModifications, (m) => ({
       ...m,
       courtLabel: courtLabel(m.courtId),
     })),
@@ -1095,6 +1133,17 @@ export async function updateBooking(
 ) {
   const existing = await prisma.booking.findUnique({ where: { id } });
   if (!existing) throw new BookingError("Booking not found.", 404);
+
+  // Replaced by a customer change (2026-10-16): it is cancelled, but its
+  // replacement holds the session and the money, so reopening it (saving a
+  // cancelled booking does) would double-book.
+  const replacement = await prisma.booking.findUnique({
+    where: { modifiedFromId: id },
+    select: { id: true },
+  });
+  if (replacement) {
+    throw new BookingError("This booking was replaced by a change.", 409);
+  }
 
   // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
   // as confirmed rather than staying in a status that claims it holds none. Staff can
@@ -1762,9 +1811,22 @@ async function cancelRefundAmountTx(
       modification: { status: "applied" },
     },
   });
+  // A replacement booking (modify = cancel + new booking, 2026-10-16) was
+  // paid partly with the old booking's money, which stays on the OLD id; its
+  // only proof here is the `carried` allocation. `credits`/`khqr` ones are
+  // not counted — the ledger debit and the change Payment above prove them.
+  const carriedAllocations = await tx.bookingPaymentAllocation.findMany({
+    where: {
+      bookingId: id,
+      status: "confirmed",
+      isActive: true,
+      paymentMethod: { code: CARRIED_METHOD_CODE },
+    },
+  });
   const abaPaid =
     (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
-    changePayments.reduce((sum, p) => sum + Number(p.amount), 0);
+    changePayments.reduce((sum, p) => sum + Number(p.amount), 0) +
+    carriedAllocations.reduce((sum, a) => sum + Number(a.amount), 0);
 
   // Staff counter payments (2026-10-06): cash or KHQR taken at the desk
   // writes no Payment or ledger row — the booking's method is the record.

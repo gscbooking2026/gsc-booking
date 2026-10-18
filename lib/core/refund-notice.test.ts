@@ -19,8 +19,8 @@ function mod(over: Record<string, unknown> = {}) {
   return {
     status: "applied",
     difference: "-6.00",
-    bookingId: BigInt(342),
-    booking: {
+    newBookingId: BigInt(202),
+    newBooking: {
       no: "GSC-0342",
       customer: { name: "Daemen Tang", username: "daemen", telegramId: "28120972" },
     },
@@ -80,7 +80,7 @@ describe("notifyModificationRefund", () => {
 
     expect(creditLogDb.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { bookingId: BigInt(342), action: "Booking modification refund" },
+        where: { bookingId: BigInt(202), action: "Booking modification refund" },
       }),
     );
     expect(sendMock).toHaveBeenCalledWith("28120972", expect.stringContaining("💵 Refunded: $6.00"));
@@ -97,8 +97,14 @@ describe("notifyModificationRefund", () => {
 
   it("skips a customer with no Telegram account", async () => {
     modificationDb.findUnique.mockResolvedValue(
-      mod({ booking: { no: "GSC-1", customer: { name: "X", username: null, telegramId: null } } }),
+      mod({ newBooking: { no: "GSC-1", customer: { name: "X", username: null, telegramId: null } } }),
     );
+    await notifyModificationRefund(BigInt(900));
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("skips when the change has no replacement booking", async () => {
+    modificationDb.findUnique.mockResolvedValue(mod({ newBooking: null }));
     await notifyModificationRefund(BigInt(900));
     expect(sendMock).not.toHaveBeenCalled();
   });

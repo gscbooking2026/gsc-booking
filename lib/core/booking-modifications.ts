@@ -5,7 +5,10 @@ import { prisma } from "@/lib/prisma";
 import {
   BOOKING_TRANSACTION_OPTIONS,
   BookingError,
+  CARRIED_METHOD_CODE,
   CUSTOMER_CANCELLATION_WINDOW_HOURS,
+  MODIFIED_CANCEL_REASON,
+  WALKIN_CREDIT_METHOD_CODE,
   bookingSlotStartsAt,
   priceBooking,
 } from "@/lib/core/bookings";
@@ -24,6 +27,8 @@ import { dateToHHMM, hhmmToDate, hhmmToMinutes } from "@/lib/time";
  * up to 2 hours before it starts, at most twice. Cheaper → refunded to credit;
  * pricier → credit first, the rest by ABA KHQR, applied once paid.
  * Spec: docs/superpowers/specs/2026-09-26-customer-booking-modification-design.md
+ * Applying a change cancels the booking and creates a replacement with the same
+ * number (2026-10-16, docs/superpowers/specs/2026-10-16-modify-as-new-booking-design.md).
  */
 
 export const MAX_BOOKING_MODIFICATIONS = 2;
@@ -37,6 +42,10 @@ export const modifyBookingInputSchema = z.object({
     .array(z.string().regex(/^([01]\d|2[0-3]):(00|30)$/, "Sessions start on the hour or half hour"))
     .min(1, "Pick a time"),
   paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
+  // How the customer pays a pricier change (2026-10-16), as on a new booking:
+  // Credit only if it covers the whole amount, else KHQR. Ignored when the
+  // change costs the same or less.
+  payWith: z.enum(["credits", "khqr"]).optional(),
 });
 export type ModifyBookingInput = z.infer<typeof modifyBookingInputSchema>;
 
@@ -93,7 +102,7 @@ function isContinuous(hours: string[]): boolean {
 export async function prepareModification(
   bookingId: bigint,
   customerId: bigint,
-  input: Pick<ModifyBookingInput, "courtId" | "date" | "hours">,
+  input: Pick<ModifyBookingInput, "courtId" | "date" | "hours" | "payWith">,
   now: Date,
 ) {
   const booking = await prisma.booking.findFirst({
@@ -185,12 +194,12 @@ export async function prepareModification(
   const newTotal = roundToCents(newSubTotal - newDiscountTotal);
   const difference = roundToCents(newTotal - oldTotal);
 
+  // The customer's pick decides the whole amount (2026-10-16) — no
+  // credit-first split. Unpicked (the quote) leaves both at 0.
   const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
-  const creditApplied =
-    difference > 0
-      ? roundToCents(Math.min(Math.max(Number(customer.creditBalance), 0), difference))
-      : 0;
-  const bankDue = difference > 0 ? roundToCents(difference - creditApplied) : 0;
+  const creditBalance = roundToCents(Math.max(Number(customer.creditBalance), 0));
+  const creditApplied = difference > 0 && input.payWith === "credits" ? difference : 0;
+  const bankDue = difference > 0 && input.payWith === "khqr" ? difference : 0;
 
   return {
     booking,
@@ -205,6 +214,7 @@ export async function prepareModification(
     difference,
     creditApplied,
     bankDue,
+    creditBalance,
     modificationsLeft: eligibility.modificationsLeft,
   };
 }
@@ -213,7 +223,7 @@ export async function prepareModification(
 export async function quoteModification(
   bookingId: bigint,
   customerId: bigint,
-  input: Pick<ModifyBookingInput, "courtId" | "date" | "hours">,
+  input: Pick<ModifyBookingInput, "courtId" | "date" | "hours" | "payWith">,
   now: Date = new Date(),
 ) {
   const p = await prepareModification(bookingId, customerId, input, now);
@@ -223,8 +233,7 @@ export async function quoteModification(
     newDiscountTotal: p.newDiscountTotal,
     newTotal: p.newTotal,
     difference: p.difference,
-    creditApplied: p.creditApplied,
-    bankDue: p.bankDue,
+    creditBalance: p.creditBalance,
     modificationsLeft: p.modificationsLeft,
   };
 }
@@ -243,7 +252,9 @@ export const MODIFICATION_DEBIT_ACTION = "Booking modification";
 export const MODIFICATION_REFUND_ACTION = "Booking modification refund";
 
 /**
- * Applies a recorded modification inside the caller's transaction.
+ * Applies a recorded modification inside the caller's transaction, by
+ * replacing the booking: the old row is cancelled as it was paid, a new row
+ * with the same number takes the session and the money.
  *
  * Every check runs before the first write, so a refusal (`ok: false`) leaves
  * nothing to roll back — the settlement uses that to credit the customer
@@ -256,8 +267,8 @@ export const MODIFICATION_REFUND_ACTION = "Booking modification refund";
 export async function applyModificationTx(
   tx: Prisma.TransactionClient,
   mod: BookingModification,
-  options: { debitCredit: boolean; now: Date },
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+  options: { now: Date },
+): Promise<{ ok: true; newBookingId: bigint } | { ok: false; reason: string }> {
   const booking = await tx.booking.findUnique({
     where: { id: mod.bookingId },
     include: { bookingSlots: true },
@@ -303,37 +314,52 @@ export async function applyModificationTx(
   });
   if (blocked) return { ok: false, reason: "That time is blocked for maintenance." };
 
+  // Claimed on `modificationCount` (it acts as a version), so two applies
+  // racing for one booking can't both win. The old row keeps everything it
+  // was paid with — only its status and why.
   const claimed = await tx.booking.updateMany({
     where: { id: mod.bookingId, status: "paid", modificationCount: booking.modificationCount },
-    data: {
-      courtId: mod.courtId,
-      // The booking keeps its own copy of the court's branch (admin filters
-      // on it). Always the same branch today (prepareModification refuses a
-      // move), but written from the court so the copy can't drift.
-      branchId: court.branchId,
-      subTotal: Number(mod.newSubTotal),
-      discountTotal: Number(mod.newDiscountTotal),
-      total: Number(mod.newTotal),
-      rateTier: session.rateTier,
-      modificationCount: { increment: 1 },
-    },
+    data: { status: "cancelled", cancelReason: MODIFIED_CANCEL_REASON },
   });
   if (claimed.count === 0) {
     return { ok: false, reason: "This booking was changed again in the meantime." };
   }
-
-  const creditApplied = roundToCents(Number(mod.creditApplied));
-  if (options.debitCredit && creditApplied > 0) {
-    await debitCustomerCreditTx(tx, mod.customerId, creditApplied, {
-      action: MODIFICATION_DEBIT_ACTION,
-      bookingId: mod.bookingId,
-    });
-  }
-
+  // Released before the replacement's slots go in, so moving within the
+  // booking's own hours doesn't collide with itself.
   await tx.bookingSlot.deleteMany({ where: { bookingId: mod.bookingId } });
+
+  const replacement = await tx.booking.create({
+    data: {
+      no: booking.no,
+      // Written from the court so the copy can't drift (always the same
+      // branch today — prepareModification refuses a move).
+      branchId: court.branchId,
+      customerId: booking.customerId,
+      courtId: mod.courtId,
+      trainerId: booking.trainerId,
+      couponId: booking.couponId,
+      paymentMethodId: booking.paymentMethodId,
+      pricingMode: booking.pricingMode,
+      rateTier: session.rateTier,
+      peopleCount: booking.peopleCount,
+      billedPeople: booking.billedPeople,
+      source: booking.source,
+      internalNote: booking.internalNote,
+      subTotal: Number(mod.newSubTotal),
+      discountTotal: Number(mod.newDiscountTotal),
+      total: Number(mod.newTotal),
+      status: "paid",
+      modifiedFromId: booking.id,
+      modificationCount: booking.modificationCount + 1,
+      // Keep the original created time (user, 2026-10-16) so the change keeps
+      // its place in My Bookings and isn't a "just now" row in the admin feed.
+      createdAt: booking.createdAt,
+    },
+  });
+
   await tx.bookingSlot.createMany({
     data: session.slots.map((s, i) => ({
-      bookingId: mod.bookingId,
+      bookingId: replacement.id,
       courtSlotId: BigInt(s.courtSlotId),
       courtId: mod.courtId,
       slotDate: mod.slotDate,
@@ -343,26 +369,76 @@ export async function applyModificationTx(
     })),
   });
 
-  // The kept discount can change with the new price; the coupon redemption
-  // records what the coupon actually took off.
-  await tx.couponRedemption.updateMany({
-    where: { bookingId: mod.bookingId, isActive: true },
-    data: { discountAmount: Number(mod.newDiscountTotal) },
-  });
+  // What paid for the replacement: the old booking's money carried over (up
+  // to the new total), then this change's Credit or KHQR part.
+  const oldTotal = roundToCents(Number(mod.oldTotal));
+  const newTotal = roundToCents(Number(mod.newTotal));
+  const creditApplied = roundToCents(Number(mod.creditApplied));
+  const bankDue = roundToCents(Number(mod.bankDue));
+  const parts: [string, number][] = [
+    [CARRIED_METHOD_CODE, roundToCents(Math.min(oldTotal, newTotal))],
+    [WALKIN_CREDIT_METHOD_CODE, creditApplied],
+    ["khqr", bankDue],
+  ];
+  for (const [code, amount] of parts) {
+    if (amount <= 0) continue;
+    const method = await tx.paymentMethod.findUniqueOrThrow({ where: { code } });
+    await tx.bookingPaymentAllocation.create({
+      data: {
+        bookingId: replacement.id,
+        paymentMethodId: method.id,
+        couponId: null,
+        amount,
+        status: "confirmed",
+        isActive: true,
+      },
+    });
+  }
 
+  if (creditApplied > 0) {
+    await debitCustomerCreditTx(tx, mod.customerId, creditApplied, {
+      action: MODIFICATION_DEBIT_ACTION,
+      bookingId: replacement.id,
+    });
+  }
   const difference = roundToCents(Number(mod.difference));
   if (difference < 0) {
     await refundCustomerCreditTx(tx, mod.customerId, -difference, {
       action: MODIFICATION_REFUND_ACTION,
-      bookingId: mod.bookingId,
+      bookingId: replacement.id,
     });
+  }
+  // The difference paid through ABA belongs to the replacement's receipt;
+  // the old booking's own payment stays where it is, still paid.
+  if (mod.paymentId) {
+    await tx.payment.update({ where: { id: mod.paymentId }, data: { bookingId: replacement.id } });
+  }
+
+  // One active redemption per chain, so coupon usage counts don't grow; the
+  // replacement's records what the coupon takes off the new price.
+  if (booking.couponId) {
+    const redemption = await tx.couponRedemption.findFirst({
+      where: { bookingId: booking.id, isActive: true },
+    });
+    if (redemption) {
+      await tx.couponRedemption.update({ where: { id: redemption.id }, data: { isActive: false } });
+      await tx.couponRedemption.create({
+        data: {
+          couponId: redemption.couponId,
+          bookingId: replacement.id,
+          customerId: redemption.customerId,
+          discountAmount: Number(mod.newDiscountTotal),
+          isActive: true,
+        },
+      });
+    }
   }
 
   await tx.bookingModification.update({
     where: { id: mod.id },
-    data: { status: "applied", appliedAt: options.now },
+    data: { status: "applied", appliedAt: options.now, newBookingId: replacement.id },
   });
-  return { ok: true };
+  return { ok: true, newBookingId: replacement.id };
 }
 
 function isUniqueConstraintError(e: unknown) {
@@ -370,9 +446,9 @@ function isUniqueConstraintError(e: unknown) {
 }
 
 /**
- * Confirms a change. Cheaper, equal, or covered by credit → applied now in
- * one transaction. Otherwise a pending modification plus an ABA checkout for
- * `bankDue`; the booking is untouched until settlePayment applies it.
+ * Confirms a change. Cheaper, equal, or paid with Credit → applied now in one
+ * transaction. Paid with KHQR → a pending modification plus an ABA checkout
+ * for the whole extra; the booking is untouched until settlePayment applies it.
  */
 export async function requestModification(
   bookingId: bigint,
@@ -381,6 +457,14 @@ export async function requestModification(
   now: Date = new Date(),
 ) {
   const p = await prepareModification(bookingId, customerId, input, now);
+
+  if (p.difference > 0 && !input.payWith) {
+    throw new BookingError("Choose how to pay.", 422);
+  }
+  // Same words the Mini App shows under the Credit row on a new booking.
+  if (p.creditApplied > 0 && p.creditBalance < p.creditApplied) {
+    throw new BookingError("Not enough credits balance", 422);
+  }
 
   const session: ModificationSession = {
     rateTier: p.priced.rateTier,
@@ -428,15 +512,16 @@ export async function requestModification(
   }
 
   try {
-    const modification = await prisma.$transaction(async (tx) => {
+    const { modification, newBookingId } = await prisma.$transaction(async (tx) => {
       const mod = await tx.bookingModification.create({ data: record });
-      const applied = await applyModificationTx(tx, mod, { debitCredit: true, now });
+      const applied = await applyModificationTx(tx, mod, { now });
       if (!applied.ok) throw new BookingError(applied.reason, 409);
-      return mod;
+      return { modification: mod, newBookingId: applied.newBookingId };
     }, BOOKING_TRANSACTION_OPTIONS);
     return {
       status: "applied" as const,
       modificationId: modification.id,
+      newBookingId,
       difference: p.difference,
       creditApplied: p.creditApplied,
       refunded: p.difference < 0 ? -p.difference : 0,

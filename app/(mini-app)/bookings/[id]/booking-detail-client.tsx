@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import useSWR from "swr";
 import { useParams, useRouter } from "next/navigation";
 import { ScreenHeader } from "../../_components/screen-header";
@@ -26,12 +27,18 @@ import type { CustomerBooking } from "../../_lib/types";
 export function BookingDetailClient() {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
-  const { data } = useSWR<{ bookings: CustomerBooking[] }>(
+  const { data } = useSWR<{ bookings: CustomerBooking[]; replaced?: Record<string, string> }>(
     "/api/customer/bookings",
     customerFetcher,
   );
+  // A replaced booking id (a Telegram link, an old bookmark) opens the
+  // booking that replaced it (2026-10-16).
+  const replacedBy = data?.replaced?.[id];
+  useEffect(() => {
+    if (replacedBy) router.replace(`/bookings/${replacedBy}`);
+  }, [replacedBy, router]);
 
-  if (!data) return <LoadingSpinner />;
+  if (!data || replacedBy) return <LoadingSpinner />;
   const booking = data.bookings.find((b) => b.id === id) ?? null;
   const back = () => router.push("/bookings");
 

@@ -4,10 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import { Check, Coins, Landmark, Wallet } from "lucide-react";
+import { Check, Coins } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
+import { PaymentMethodCard } from "../_components/payment-method-card";
 import {
   BookingTicket,
   TicketRow,
@@ -211,7 +212,8 @@ export function creditedScreenCopy(reason: CreditedReason): {
 }
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow),
- *  reused by both court and payment-method selection. */
+ *  used by court selection (payment-method selection has its own copy in
+ *  PaymentMethodCard, 2026-10-16). */
 function RadioDot({ selected }: { selected: boolean }) {
   return (
     <span
@@ -1568,90 +1570,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             ) : null}
           </section>
 
-          {/* Payment Method (2026-10-05, after the client's reference): one
-           *  white card, a full-width row per method. No amount on the rows
-           *  (2026-10-07) — the summary below carries it. Never disabled: a
-           *  short balance can still be picked, and Pay shows why under the
-           *  Credit row (confirmBooking) — no shortfall line on the row (2026-10-07). */}
-          <section className="mt-5 px-5">
-            <div className="card-shadow rounded-3xl border border-[#E1DDD3] bg-white p-4">
-              <h2 className="mb-3 text-[16px] font-bold text-[#16151F]">
-                Payment Method
-              </h2>
-              <div
-                className="space-y-2.5"
-                role="radiogroup"
-                aria-label="Payment Method"
-              >
-                {(
-                  [
-                    {
-                      id: "credits",
-                      Icon: Wallet,
-                      label: "Credit",
-                      hint: `Balance ${formatCurrency(creditBalance)}`,
-                    },
-                    {
-                      id: "khqr",
-                      Icon: Landmark,
-                      label: "ABA KHQR",
-                      hint: "ABA or any bank app",
-                    },
-                  ] as const
-                ).map(({ id, Icon, label, hint }) => {
-                  const isActive = payWith === id;
-                  const showShort =
-                    id === "credits" &&
-                    isActive &&
-                    creditShortShown &&
-                    !creditCovers;
-                  return (
-                    <div key={id}>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={isActive}
-                        aria-describedby={
-                          showShort ? "credit-short" : undefined
-                        }
-                        onClick={() => pickPayWith(id)}
-                        className={`flex w-full transform-gpu items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors duration-150 active:scale-[0.99] ${
-                          showShort
-                            ? "border-danger-text bg-danger-bg"
-                            : isActive
-                              ? "border-brand-blue bg-[#F3F5FF]"
-                              : "border-[#E1DDD3] bg-white"
-                        }`}
-                      >
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC] text-brand-blue">
-                          <Icon className="h-5 w-5" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[14px] font-bold whitespace-nowrap text-[#16151F]">
-                            {label}
-                          </span>
-                          <span className="block text-[12px] text-[#6B685F]">
-                            {hint}
-                          </span>
-                        </span>
-                        <RadioDot selected={isActive} />
-                      </button>
-                      {showShort ? (
-                        <p
-                          id="credit-short"
-                          ref={creditShortRef}
-                          role="alert"
-                          className="mt-1.5 px-1 text-[12px] font-bold text-danger-text"
-                        >
-                          Not enough credits balance
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
+          <PaymentMethodCard
+            payWith={payWith}
+            onPick={pickPayWith}
+            creditBalance={creditBalance}
+            showShort={creditShortShown && !creditCovers}
+            shortRef={creditShortRef}
+          />
 
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">

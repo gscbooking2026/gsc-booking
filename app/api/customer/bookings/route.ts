@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { map } from "lodash-es";
+import { filter, flatMap, groupBy, map, uniq } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
   BookingError,
+  CARRIED_METHOD_CODE,
   CUSTOMER_CANCELLATION_WINDOW_HOURS,
   bookingSlotStartsAt,
   createCustomerBooking,
@@ -19,6 +20,7 @@ import {
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
 import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
+import { chainLinks } from "@/lib/core/booking-chain";
 import { modificationEligibility } from "@/lib/core/booking-modifications";
 import { dateToHHMM } from "@/lib/time";
 
@@ -46,7 +48,9 @@ function paidWithCodes(booking: {
     : booking.paymentMethod
       ? [booking.paymentMethod.code]
       : [];
-  return [...new Set(codes)];
+  // "carried" is bookkeeping for money moved from the replaced booking, not
+  // a method the customer paid with.
+  return uniq(codes.filter((c) => c !== CARRIED_METHOD_CODE));
 }
 
 /** Ledger rows for a bank payment that went to credit INSTEAD of the
@@ -79,10 +83,23 @@ export async function GET() {
 
   const bookings = await listCustomerBookings(BigInt(session.customerId));
 
+  // A change replaces the booking (2026-10-16): only the current booking of
+  // each chain is listed; a replaced id maps to it so links to it still open.
+  const { currentOf, isReplaced } = chainLinks(bookings);
+  const chains = groupBy(bookings, (b) => currentOf(b.id.toString()));
+  const replaced = Object.fromEntries(
+    map(
+      filter(bookings, (b) => isReplaced(b.id.toString())),
+      (b) => [b.id.toString(), currentOf(b.id.toString())],
+    ),
+  );
+
   const now = Date.now();
 
   return NextResponse.json({
-    bookings: map(bookings, (booking) => {
+    bookings: map(filter(bookings, (b) => !isReplaced(b.id.toString())), (booking) => {
+      // The chain's money, oldest first — the ticket reads as one booking.
+      const chain = [...(chains[booking.id.toString()] ?? [booking])].reverse();
       const startsAt = booking.bookingSlots[0]
         ? bookingSlotStartsAt(
             booking.bookingSlots[0].slotDate,
@@ -127,10 +144,14 @@ export async function GET() {
         promoCode: booking.coupon?.redeemCode ?? null,
         // Every method that paid a part, so a split reads "Credits + ABA"
         // without summing allocations (a modify can add more of them).
-        paidWith: paidWithCodes(booking),
-        creditApplied: creditSpent(booking),
+        paidWith: uniq(flatMap(chain, paidWithCodes)),
+        creditApplied: creditSpent({
+          total: booking.total,
+          creditHistoryLogs: flatMap(chain, (c) => c.creditHistoryLogs),
+        }),
       };
     }),
+    replaced,
   });
 }
 

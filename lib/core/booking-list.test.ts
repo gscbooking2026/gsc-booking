@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const { db } = vi.hoisted(() => ({
+  db: {
+    booking: {
+      count: vi.fn(),
+      groupBy: vi.fn(),
+      findMany: vi.fn(),
+    },
+    branch: { findMany: vi.fn() },
+    game: { findMany: vi.fn() },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
 const {
   bookingChipWhere,
   bookingListBaseWhere,
   bookingListOrderBy,
   bookingListQuerySchema,
+  listBookingsPage,
 } = await import("./booking-list");
 const { venueTodayISO } = await import("@/lib/time");
 
@@ -98,5 +110,23 @@ describe("bookingListOrderBy", () => {
       { id: "desc" },
     ]);
     expect(bookingListOrderBy("id", "asc")).toEqual([{ id: "asc" }]);
+  });
+});
+
+describe("listBookingsPage — replaced rows are marked (2026-10-16)", () => {
+  it("includes modifiedTo so the page can tell a replaced booking from a cancelled one", async () => {
+    db.booking.count.mockResolvedValue(0);
+    db.booking.groupBy.mockResolvedValue([]);
+    db.booking.findMany.mockResolvedValue([]);
+    db.branch.findMany.mockResolvedValue([]);
+    db.game.findMany.mockResolvedValue([]);
+
+    await listBookingsPage(bookingListQuerySchema.parse({ limit: "25" }));
+
+    expect(db.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({ modifiedTo: { select: { id: true } } }),
+      }),
+    );
   });
 });
