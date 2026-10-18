@@ -29,11 +29,7 @@ import {
 import { useClientToday } from "../_lib/use-client-today";
 import { paidWithLabel } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
-import {
-  CustomerFetchError,
-  customerFetcher,
-  customerPost,
-} from "../_lib/api";
+import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
 import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
@@ -60,12 +56,7 @@ import type {
   VenueSummary,
 } from "../_lib/types";
 
-type Step =
-  | "court"
-  | "duration-courts"
-  | "payment"
-  | "booked"
-  | "credited";
+type Step = "court" | "duration-courts" | "payment" | "booked" | "credited";
 
 /** Said when the checkout runs out with the ABA popup still open
  *  (2026-10-12; was the "Couldn't confirm" screen). Not a failure: a payment

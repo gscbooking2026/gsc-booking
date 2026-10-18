@@ -8,7 +8,10 @@ import { getInitData } from "./telegram";
  *  all" (a plain thrown `Error`/`TypeError` from `fetch` itself, which never
  *  carries a status). */
 export class CustomerFetchError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
     super(message);
     this.name = "CustomerFetchError";
   }

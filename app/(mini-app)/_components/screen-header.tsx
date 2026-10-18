@@ -42,7 +42,9 @@ export function ScreenHeader({
             </button>
           ) : null}
           {step ? (
-            <p className="text-[11px] font-bold uppercase tracking-wide text-[#8A8598]">{step}</p>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#8A8598]">
+              {step}
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -53,10 +55,14 @@ export function ScreenHeader({
           style={{ fontFamily: "var(--font-display)" }}
         >
           {title}
-          {accent ? <span className="brand-gradient-text"> {accent}</span> : null}
+          {accent ? (
+            <span className="brand-gradient-text"> {accent}</span>
+          ) : null}
         </h1>
       ) : null}
-      {eyebrow ? <p className="mt-1 text-[13px] text-[#6B685F]">{eyebrow}</p> : null}
+      {eyebrow ? (
+        <p className="mt-1 text-[13px] text-[#6B685F]">{eyebrow}</p>
+      ) : null}
     </header>
   );
 }
