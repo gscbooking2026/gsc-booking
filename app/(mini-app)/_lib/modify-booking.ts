@@ -69,15 +69,13 @@ export function modifySummaryLine(quote: ModifyQuote): string {
   return `Pay ${formatCurrency(quote.difference)} (${detail})`;
 }
 
-type PriceRow = { label: string; value: string; struck?: boolean; hint?: string };
-
-/** The summary card's price line below "New total": the extra as one bold
- *  "Total" (2026-10-16 — how it's paid is the Payment Method card's job). A
- *  cheaper change has no bold line — "New total" says it all (2026-10-01). */
-export function modifyPriceRows(quote: ModifyQuote): { rows: PriceRow[]; total: PriceRow | null } {
-  if (quote.difference < 0) return { rows: [], total: null };
-  if (quote.difference === 0) return { rows: [], total: { label: "No price change", value: "" } };
-  return { rows: [], total: { label: "Total", value: formatCurrency(quote.difference) } };
+/** The summary card's bold last line, under "New total − Already paid"
+ *  (2026-10-19): the extra as "Total" (how it's paid is the Payment Method
+ *  card's job), $0.00 for the same price, and what a cheaper change gives
+ *  back as "Back to credit" — so the card always ends in an answer. */
+export function modifyTotalRow(quote: ModifyQuote): { label: string; value: string } {
+  if (quote.difference < 0) return { label: "Back to credit", value: formatCurrency(-quote.difference) };
+  return { label: "Total", value: formatCurrency(quote.difference) };
 }
 
 /** Payment codes for the change ticket's "Paid by …" footer (2026-10-17):

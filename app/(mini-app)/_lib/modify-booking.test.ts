@@ -8,7 +8,7 @@ import {
   isSameSession,
   modifyButtonLabel,
   modifyDays,
-  modifyPriceRows,
+  modifyTotalRow,
   modifyRedirectId,
   modifySplit,
   modifySummaryLine,
@@ -43,18 +43,18 @@ describe("modifySummaryLine", () => {
   });
 });
 
-describe("modifyPriceRows", () => {
-  it("shows no total line for a cheaper change", () => {
-    expect(modifyPriceRows({ difference: -8, creditApplied: 0, bankDue: 0 })).toEqual({
-      rows: [],
-      total: null,
+describe("modifyTotalRow", () => {
+  it("ends a cheaper change with what goes back to credit", () => {
+    expect(modifyTotalRow({ difference: -8, creditApplied: 0, bankDue: 0 })).toEqual({
+      label: "Back to credit",
+      value: "$8.00",
     });
   });
 
-  it("says when the price doesn't change", () => {
-    expect(modifyPriceRows({ difference: 0, creditApplied: 0, bankDue: 0 })).toEqual({
-      rows: [],
-      total: { label: "No price change", value: "" },
+  it("shows a Total of $0.00 when the price doesn't change", () => {
+    expect(modifyTotalRow({ difference: 0, creditApplied: 0, bankDue: 0 })).toEqual({
+      label: "Total",
+      value: "$0.00",
     });
   });
 });
@@ -74,11 +74,11 @@ describe("modifySplit — the customer's pick pays the whole extra", () => {
   });
 });
 
-describe("modifyPriceRows — one bold line for the extra", () => {
+describe("modifyTotalRow — one bold line for the extra", () => {
   it("shows the extra as Total, whichever way it is paid", () => {
-    expect(modifyPriceRows({ difference: 5, creditApplied: 5, bankDue: 0 })).toEqual({
-      rows: [],
-      total: { label: "Total", value: "$5.00" },
+    expect(modifyTotalRow({ difference: 5, creditApplied: 5, bankDue: 0 })).toEqual({
+      label: "Total",
+      value: "$5.00",
     });
   });
 });

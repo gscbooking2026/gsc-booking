@@ -1644,8 +1644,20 @@ describe("abandonCheckout", () => {
     expect(txBooking.updateMany).not.toHaveBeenCalled();
   });
 
-  it("refuses a booking-change payment", async () => {
-    paymentDb.findUnique.mockResolvedValue(basePayment({ purpose: "modification" }));
-    await expect(abandonCheckout("TP-1", BigInt(7))).rejects.toMatchObject({ status: 404 });
+  it("ends an unpaid booking-change payment: expired, the booking left alone", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "modification", bookingId: BigInt(55), creditsGranted: null }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 2, total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "pending", isApproved: false });
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+
+    expect(await abandonCheckout("TP-1", BigInt(7))).toEqual({ outcome: "released" });
+    expect(txPayment.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(1), status: { in: ["pending", "expired"] } },
+      data: { status: "expired" },
+    });
+    expect(txBooking.updateMany).not.toHaveBeenCalled();
+    expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
   });
 });

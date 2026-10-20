@@ -7,9 +7,10 @@ import type { PayWith } from "@/lib/core/payment-split";
 
 /** Payment Method (2026-10-05, after the client's reference): one white card,
  *  a full-width row per method, nothing preselected. No amount on the rows
- *  (2026-10-07) — the summary carries it. Never disabled: a short balance can
- *  still be picked, and the caller shows "Not enough credits balance" under
- *  Credit on Pay (`showShort`) — no shortfall line on the row (2026-10-07).
+ *  (2026-10-07) — the summary carries it. Not disabled by a short balance: it
+ *  can still be picked, and the caller shows "Not enough credits balance"
+ *  under Credit on Pay (`showShort`) — no shortfall line on the row
+ *  (2026-10-07). `disabled` is for a change with nothing to pay (2026-10-20).
  *  Shared by the booking payment step and the modify summary (2026-10-16). */
 export function PaymentMethodCard({
   payWith,
@@ -18,6 +19,7 @@ export function PaymentMethodCard({
   showShort,
   shortRef,
   atTop = false,
+  disabled = false,
 }: {
   payWith: PayWith | null;
   onPick: (method: PayWith) => void;
@@ -27,10 +29,16 @@ export function PaymentMethodCard({
   /** First thing under the screen header (modify summary, 2026-10-16) — no
    *  top gap, as the card it replaces there had none. */
   atTop?: boolean;
+  /** Shown but greyed out and unpickable — a cheaper modify, refunded to
+   *  credit, has nothing to pay (user, 2026-10-20). */
+  disabled?: boolean;
 }) {
   return (
     <section className={atTop ? "px-5" : "mt-5 px-5"}>
-      <div className="card-shadow rounded-3xl border border-[#E1DDD3] bg-white p-4">
+      <div
+        className={`card-shadow rounded-3xl border border-[#E1DDD3] bg-white p-4 ${disabled ? "opacity-50" : ""}`}
+        aria-disabled={disabled || undefined}
+      >
         <h2 className="mb-3 text-[16px] font-bold text-[#16151F]">
           Payment Method
         </h2>
@@ -67,7 +75,8 @@ export function PaymentMethodCard({
                     showShortRow ? "credit-short" : undefined
                   }
                   onClick={() => onPick(id)}
-                  className={`flex w-full transform-gpu items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors duration-150 active:scale-[0.99] ${
+                  disabled={disabled}
+                  className={`flex w-full transform-gpu items-center gap-3 rounded-2xl border p-3.5 text-left transition-colors duration-150 enabled:active:scale-[0.99] ${
                     showShortRow
                       ? "border-danger-text bg-danger-bg"
                       : isActive

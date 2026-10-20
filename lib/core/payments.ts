@@ -1159,11 +1159,13 @@ async function expireBookingHoldTx(
 }
 
 /**
- * The customer backed out of a checkout (2026-10-06) — a booking's
- * "Confirming your payment" back button, or a top-up's popup ✕ / the ✕ on
- * its confirming overlay. They're not paying it, so it ends now instead of
- * at its expiry: a booking's court is released so they can book again, and
- * either way the wait stops coming back.
+ * The customer backed out of a checkout (2026-10-06) — the ABA popup's ✕ on
+ * a booking, a booking change (2026-10-19) or a top-up, or the ✕ on a
+ * top-up's confirming overlay. They're not paying it, so it ends now instead
+ * of at its expiry: a booking's court is released so they can book again, a
+ * change's open payment stops blocking another change (the booking itself
+ * was never touched — a change applies only once paid), and either way the
+ * wait stops coming back.
  *
  * ABA is asked once first — a customer can pay and close before the
  * push-back lands, and that is a payment, not an abandon. If ABA can't be
@@ -1179,7 +1181,9 @@ export async function abandonCheckout(tranId: string, customerId: bigint) {
   if (
     !payment ||
     payment.customerId !== customerId ||
-    (payment.purpose !== "booking" && payment.purpose !== "topup")
+    (payment.purpose !== "booking" &&
+      payment.purpose !== "topup" &&
+      payment.purpose !== "modification")
   ) {
     throw new PaymentError("Payment not found.", 404);
   }
