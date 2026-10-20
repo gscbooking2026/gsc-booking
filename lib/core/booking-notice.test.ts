@@ -254,7 +254,7 @@ describe("notifyBookingModified", () => {
 
   function applied(over: Record<string, unknown> = {}) {
     return {
-      status: "applied",
+      status: "refunded",
       difference: -8,
       creditApplied: 0,
       bankDue: 0,

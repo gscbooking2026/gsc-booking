@@ -723,7 +723,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       ? { title: "MODIFY", accent: "BOOKING", step: "STEP 1 OF 3" }
       : step === "duration-courts"
         ? { title: "DURATION &", accent: "COURTS", step: "STEP 2 OF 3" }
-        : { title: "CHANGE", accent: "SUMMARY", step: "STEP 3 OF 3" };
+        : { title: "MODIFY BOOKING", accent: "SUMMARY", step: "STEP 3 OF 3" };
 
   return (
     <div>
@@ -1006,10 +1006,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {step === "summary" ? (
         <>
           {/* How to pay goes first (user, 2026-10-16), above the
-              summary; pickable only for a change that costs more. A
-              cheaper one, refunded to credit, shows it disabled (user,
-              2026-10-20); the same price shows none. */}
-          {quote && quote.difference < 0 ? (
+              summary; pickable only for a change that costs more. With
+              no extra to pay — refunded to credit, or the same price — it
+              shows disabled (user, 2026-10-20). */}
+          {quote && !needsPick ? (
             <PaymentMethodCard
               atTop
               disabled
@@ -1036,7 +1036,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           ) : null}
 
           <section
-            className={`card-shadow mx-5 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4 ${(quote && quote.difference !== 0) || quoteLoading ? "mt-5" : ""}`}
+            className={`card-shadow mx-5 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4 ${quote || quoteLoading ? "mt-5" : ""}`}
           >
             {/* Laid out as a new booking's summary (user, 2026-10-19), and
                 read as one sum top to bottom: court price − promo = new
@@ -1069,19 +1069,16 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 {/* As a new booking's Credit row, and like it right under
                     Promo code (2026-10-20): just the amount paid by credit,
                     "—" until a covering Credit pick — a short balance stays
-                    "—", as there. Shown with the Payment Method card: a
-                    pricier change, and a cheaper one (always "—", nothing
-                    is paid — user, 2026-10-20); not the same price. */}
-                {quote.difference !== 0 ? (
-                  <SummaryRow
-                    label="Credit"
-                    value={
-                      needsPick && payWith === "credits" && creditCovers
-                        ? formatCurrency(quote.difference)
-                        : "—"
-                    }
-                  />
-                ) : null}
+                    "—", as there. Always shown, like the Payment Method
+                    card; "—" with no extra to pay (user, 2026-10-20). */}
+                <SummaryRow
+                  label="Credit"
+                  value={
+                    needsPick && payWith === "credits" && creditCovers
+                      ? formatCurrency(quote.difference)
+                      : "—"
+                  }
+                />
                 <div className="border-t border-[#E1DDD3] pt-2.5" />
                 <SummaryRow
                   label="New total"
@@ -1231,7 +1228,7 @@ function ConfirmSheet({
           className="mt-4 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
           style={{ fontFamily: "var(--font-display)" }}
         >
-          Confirm <span className="brand-gradient-text">change</span>
+          Confirm <span className="brand-gradient-text">modify</span>
         </h2>
         <p className="mt-3 text-[14px] text-[#16151F]">{question}</p>
         <button
@@ -1298,7 +1295,9 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
         // The court's new price before the promo, as on a booking's ticket.
         value: (
           <span className="font-bold text-[#16151F]">
-            {formatCurrency(Math.round((newTotal + details.discount) * 100) / 100)}
+            {formatCurrency(
+              Math.round((newTotal + details.discount) * 100) / 100,
+            )}
           </span>
         ),
       }}
@@ -1341,12 +1340,7 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
           divided
         />
       ) : (
-        <TicketRow
-          label="No price change"
-          value=""
-          total
-          divided
-        />
+        <TicketRow label="No price change" value="" total divided />
       )}
     </BookingTicket>
   );

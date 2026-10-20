@@ -727,7 +727,10 @@ model BookingModification {
   bankDue          Decimal   @map("bank_due") @db.Decimal(8, 2)
   paymentId        BigInt?   @unique @map("payment_id")
   payment          Payment?  @relation(fields: [paymentId], references: [id])
-  /// pending | applied | credited | failed
+  /// pending | paid | refunded | modified | credited | failed — went
+  /// through as paid (cost more), refunded (cost less) or modified (same
+  /// price); all three were `applied` until 2026-10-20. See
+  /// lib/core/modification-status.ts.
   status           String    @db.VarChar(255)
   reason           String?   @db.VarChar(255)
   createdAt        DateTime  @default(now()) @map("created_at")

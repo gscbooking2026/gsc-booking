@@ -19,6 +19,7 @@ import {
   PaywayError,
 } from "@/lib/payments/payway";
 import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
+import { isDoneModification } from "@/lib/core/modification-status";
 
 /** How long a top-up checkout stays payable. No court is being held, so this
  *  is only about not leaving pending rows around forever. */
@@ -563,7 +564,7 @@ async function resolveSettledAs(
   if (payment.purpose === "topup") return { settledAs: "topup", creditedReason: null };
   if (payment.purpose === "modification") {
     const mod = await db.bookingModification.findUnique({ where: { paymentId: payment.id } });
-    return mod?.status === "applied"
+    return mod && isDoneModification(mod.status)
       ? { settledAs: "modification", creditedReason: null }
       : { settledAs: "credit", creditedReason: "change-unavailable" };
   }

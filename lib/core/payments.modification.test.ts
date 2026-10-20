@@ -128,7 +128,7 @@ describe("settlePayment — booking modification", () => {
   });
 
   it("credits a payment whose modification is missing or no longer pending", async () => {
-    mocks.tx.bookingModification.findUnique.mockResolvedValue({ ...mod, status: "applied" });
+    mocks.tx.bookingModification.findUnique.mockResolvedValue({ ...mod, status: "paid" });
 
     const r = await settlePayment("GSC-X");
 
@@ -139,7 +139,7 @@ describe("settlePayment — booking modification", () => {
   it("the claim loser applies nothing and reports what the winner did", async () => {
     mocks.tx.payment.updateMany.mockResolvedValue({ count: 0 });
     mocks.tx.payment.findUniqueOrThrow.mockResolvedValue({ ...payment, status: "confirmed" });
-    mocks.tx.bookingModification.findUnique.mockResolvedValue({ ...mod, status: "applied" });
+    mocks.tx.bookingModification.findUnique.mockResolvedValue({ ...mod, status: "paid" });
 
     const r = await settlePayment("GSC-X");
 

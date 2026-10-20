@@ -86,24 +86,24 @@ describe("modifyTotalRow — one bold line for the extra", () => {
 describe("confirmChangeQuestion", () => {
   it("names the KHQR amount when there is one", () => {
     expect(confirmChangeQuestion({ difference: 18, creditApplied: 15, bankDue: 3 })).toBe(
-      "Change this booking and pay $3.00?",
+      "Modify this booking and pay $3.00?",
     );
   });
 
   it("names the credit when it covers the whole difference", () => {
     expect(confirmChangeQuestion({ difference: 5, creditApplied: 5, bankDue: 0 })).toBe(
-      "Change this booking using $5.00 credit?",
+      "Modify this booking using $5.00 credit?",
     );
   });
 
   it("names the refund on a cheaper change", () => {
     expect(confirmChangeQuestion({ difference: -8, creditApplied: 0, bankDue: 0 })).toBe(
-      "Change this booking and get $8.00 back as credit?",
+      "Modify this booking and get $8.00 back as credit?",
     );
   });
 
   it("just asks when the price doesn't change", () => {
-    expect(confirmChangeQuestion({ difference: 0, creditApplied: 0, bankDue: 0 })).toBe("Change this booking?");
+    expect(confirmChangeQuestion({ difference: 0, creditApplied: 0, bankDue: 0 })).toBe("Modify this booking?");
   });
 });
 

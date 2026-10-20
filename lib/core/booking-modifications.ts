@@ -18,6 +18,10 @@ import {
   refundCustomerCreditTx,
 } from "@/lib/core/customers";
 import { roundToCents } from "@/lib/core/money";
+import {
+  DONE_MODIFICATION_STATUSES,
+  doneModificationStatus,
+} from "@/lib/core/modification-status";
 import { createModificationPayment } from "@/lib/core/payments";
 import { dateToHHMM, hhmmToDate, hhmmToMinutes } from "@/lib/time";
 
@@ -286,7 +290,7 @@ export async function applyModificationTx(
     where: {
       bookingId: mod.bookingId,
       id: { not: mod.id },
-      status: "applied",
+      status: { in: [...DONE_MODIFICATION_STATUSES] },
       appliedAt: { gt: mod.createdAt },
     },
   });
@@ -436,7 +440,11 @@ export async function applyModificationTx(
 
   await tx.bookingModification.update({
     where: { id: mod.id },
-    data: { status: "applied", appliedAt: options.now, newBookingId: replacement.id },
+    data: {
+      status: doneModificationStatus(Number(mod.difference)),
+      appliedAt: options.now,
+      newBookingId: replacement.id,
+    },
   });
   return { ok: true, newBookingId: replacement.id };
 }

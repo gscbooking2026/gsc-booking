@@ -11,7 +11,7 @@ describe("modificationSummary", () => {
     oldTotal: "18",
     newTotal: "36",
     difference: "18",
-    status: "applied",
+    status: "paid",
     createdAt: "2026-09-29T02:50:00.000Z",
     appliedAt: "2026-09-29T02:50:01.000Z",
   };

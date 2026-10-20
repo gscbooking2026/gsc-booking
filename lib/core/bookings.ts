@@ -1034,7 +1034,6 @@ export async function getBooking(id: bigint) {
         include: { paymentMethod: true },
         orderBy: { createdAt: "desc" },
       },
-      creditHistoryLogs: { orderBy: { createdAt: "desc" } },
       // How a split booking's total was divided between credit and the bank
       // or desk. A counter split's desk half (cash/KHQR taken alongside credit)
       // has no Payment row — its confirmed allocation is the only record it
@@ -1054,8 +1053,20 @@ export async function getBooking(id: bigint) {
 
   // A change creates a new booking (2026-10-16), so the history (2026-09-26,
   // newest first) is every request made on any booking of the chain.
+  const chainIds = await bookingChainIds(id);
   const chainModifications = await prisma.bookingModification.findMany({
-    where: { bookingId: { in: await bookingChainIds(id) } },
+    where: { bookingId: { in: chainIds } },
+    orderBy: { createdAt: "desc" },
+  });
+
+  // The credit ledger of this booking AND the ones it replaced (2026-10-20):
+  // a change carries the old booking's money over, but its "paid with
+  // credit" entry stays on the old id — so a replacement alone read "Credit -"
+  // while Pay With said Credit. Summed back through the chain it nets to the
+  // credit in this booking (−13 paid; −13 +6 refunded = 7 after a cheaper
+  // change). Not the later ones: an old, replaced row shows only its own.
+  const creditHistoryLogs = await prisma.creditHistoryLog.findMany({
+    where: { bookingId: { in: chainIds.slice(0, chainIds.indexOf(id) + 1) } },
     orderBy: { createdAt: "desc" },
   });
 
@@ -1092,6 +1103,7 @@ export async function getBooking(id: bigint) {
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
     replacedBy: booking.modifiedTo,
+    creditHistoryLogs,
     modifications: map(chainModifications, (m) => ({
       ...m,
       courtLabel: courtLabel(m.courtId),
@@ -1808,7 +1820,7 @@ async function cancelRefundAmountTx(
       bookingId: id,
       purpose: "modification",
       status: "confirmed",
-      modification: { status: "applied" },
+      modification: { status: "paid" },
     },
   });
   // A replacement booking (modify = cancel + new booking, 2026-10-16) was

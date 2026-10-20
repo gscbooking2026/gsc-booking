@@ -72,7 +72,7 @@ export async function notifyModificationRefund(modificationId: bigint): Promise<
     });
     if (
       !mod ||
-      mod.status !== "applied" ||
+      mod.status !== "refunded" ||
       Number(mod.difference) >= 0 ||
       !mod.newBookingId ||
       !mod.newBooking?.customer.telegramId

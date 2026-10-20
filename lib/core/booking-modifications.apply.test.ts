@@ -187,7 +187,7 @@ describe("applyModificationTx", () => {
     });
     expect(mocks.tx.bookingModification.update).toHaveBeenCalledWith({
       where: { id: BigInt(900) },
-      data: { status: "applied", appliedAt: now, newBookingId: BigInt(202) },
+      data: { status: "refunded", appliedAt: now, newBookingId: BigInt(202) },
     });
   });
 
@@ -338,7 +338,7 @@ describe("applyModificationTx", () => {
       where: {
         bookingId: BigInt(101),
         id: { not: BigInt(900) },
-        status: "applied",
+        status: { in: ["paid", "refunded", "modified"] },
         appliedAt: { gt: modification().createdAt },
       },
     });

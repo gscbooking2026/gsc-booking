@@ -92,10 +92,10 @@ export function changePaidWith(quote: ModifyQuote, bookingPaidWith: string[]): s
 
 /** The confirm sheet's one question, naming what the change costs or gives back. */
 export function confirmChangeQuestion(quote: ModifyQuote): string {
-  if (quote.bankDue > 0) return `Change this booking and pay ${formatCurrency(quote.bankDue)}?`;
-  if (quote.difference < 0) return `Change this booking and get ${formatCurrency(-quote.difference)} back as credit?`;
-  if (quote.difference > 0) return `Change this booking using ${formatCurrency(quote.creditApplied)} credit?`;
-  return "Change this booking?";
+  if (quote.bankDue > 0) return `Modify this booking and pay ${formatCurrency(quote.bankDue)}?`;
+  if (quote.difference < 0) return `Modify this booking and get ${formatCurrency(-quote.difference)} back as credit?`;
+  if (quote.difference > 0) return `Modify this booking using ${formatCurrency(quote.creditApplied)} credit?`;
+  return "Modify this booking?";
 }
 
 export function confirmChangeLabel(quote: ModifyQuote | null): string {

@@ -17,7 +17,7 @@ const REFUND = { amount: "6.00", balanceAfter: "6.00", createdAt: new Date("2026
 
 function mod(over: Record<string, unknown> = {}) {
   return {
-    status: "applied",
+    status: "refunded",
     difference: "-6.00",
     newBookingId: BigInt(202),
     newBooking: {

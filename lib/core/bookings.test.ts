@@ -787,7 +787,7 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
         bookingId: BigInt(101),
         purpose: "modification",
         status: "confirmed",
-        modification: { status: "applied" },
+        modification: { status: "paid" },
       },
     });
   });

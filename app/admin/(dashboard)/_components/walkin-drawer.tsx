@@ -75,6 +75,7 @@ import {
   type WalkInSettlementMethodCode,
 } from "@/lib/core/bookings";
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
+import { isDoneModification } from "@/lib/core/modification-status";
 import { roundToCents } from "@/lib/core/money";
 import { creditAllOrNothing } from "@/lib/core/payment-split";
 import {
@@ -932,7 +933,12 @@ export function WalkInDrawer({
   const settledPayments = editBooking?.payments ?? [];
   const creditLogs = editBooking?.creditHistoryLogs ?? [];
   const allocations = editBooking?.paymentAllocations ?? [];
-  const modifications = editBooking?.modifications ?? [];
+  // Only the changes that went through (paid / refunded / modified,
+  // 2026-10-20) — the History button's count and its dialog list the same
+  // rows.
+  const modifications = filter(editBooking?.modifications ?? [], (m) =>
+    isDoneModification(m.status),
+  );
   const hasSettlementHistory =
     !!editBookingId &&
     (settledPayments.length > 0 ||
