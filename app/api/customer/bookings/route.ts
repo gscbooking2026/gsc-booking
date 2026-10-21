@@ -9,6 +9,7 @@ import {
   createCustomerBooking,
   customerBookingInputSchema,
   listCustomerBookings,
+  listCustomerBookingsInScope,
 } from "@/lib/core/bookings";
 import {
   CREDITED_ACTION_BALANCE_SPENT,
@@ -73,64 +74,99 @@ function creditSpent(booking: {
   return Math.min(Math.max(cents, 0), Number(booking.total));
 }
 
-export async function GET() {
+type CustomerBookingRow = Awaited<
+  ReturnType<typeof listCustomerBookings>
+>[number];
+
+/** One booking as the Mini App's list, card and ticket read it. */
+function toCustomerBooking(booking: CustomerBookingRow, now: number) {
+  const startsAt = booking.bookingSlots[0]
+    ? bookingSlotStartsAt(
+        booking.bookingSlots[0].slotDate,
+        booking.bookingSlots[0].hour,
+      )
+    : null;
+  // Same rule cancelCustomerBooking enforces — computed here too so the
+  // list view can grey out Modify/Cancel before a customer taps and gets
+  // refused, rather than only finding out from the error.
+  const locked = startsAt
+    ? startsAt.getTime() - now <
+      CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
+    : false;
+  // Whether "Modify (n/2)" is live, and the words shown when it isn't —
+  // the same rules requestModification enforces.
+  const eligibility = modificationEligibility(booking, new Date(now));
+
+  return {
+    id: booking.id.toString(),
+    no: booking.no,
+    status: booking.status,
+    total: Number(booking.total),
+    peopleCount: booking.peopleCount,
+    courtCode: booking.court.code,
+    courtType: booking.court.courtType.name,
+    branchName: booking.court.branch.name,
+    hours: map(booking.bookingSlots, (slot) => dateToHHMM(slot.hour)),
+    startsAt: startsAt ? startsAt.toISOString() : null,
+    locked,
+    courtId: booking.courtId.toString(),
+    branchId: booking.court.branchId.toString(),
+    courtTypeId: booking.court.courtTypeId.toString(),
+    date: booking.bookingSlots[0]
+      ? booking.bookingSlots[0].slotDate.toISOString().slice(0, 10)
+      : null,
+    modificationCount: booking.modificationCount,
+    canModify: eligibility.ok,
+    modifyReason: eligibility.ok ? null : eligibility.reason,
+    game: booking.court.games[0]?.game.name ?? null,
+    subTotal: Number(booking.subTotal),
+    discount: Number(booking.discountTotal),
+    promoCode: booking.coupon?.redeemCode ?? null,
+    // Every method that paid a part, so a split reads "Credits + ABA"
+    // without summing allocations (a modify can add more of them).
+    paidWith: paidWithCodes(booking),
+    creditApplied: creditSpent(booking),
+  };
+}
+
+/** My Bookings' Past tab is paged (2026-10-21); 20 is its page size. */
+const scopeQuerySchema = z.object({
+  scope: z.enum(["upcoming", "past"]),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export async function GET(req: NextRequest) {
   const { error, session } = await requireCustomer();
   if (error) return error;
 
-  const bookings = await listCustomerBookings(BigInt(session.customerId));
-
   const now = Date.now();
+  const customerId = BigInt(session.customerId);
 
+  // `?scope=upcoming` (every upcoming booking) or `?scope=past&offset&limit`
+  // (one page): My Bookings' two tabs. Without `scope`, the full list —
+  // Home, the ticket and the modify flow still read that.
+  const params = req.nextUrl.searchParams;
+  if (params.has("scope")) {
+    const parsed = scopeQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid query" }, { status: 400 });
+    }
+    const { scope, offset, limit } = parsed.data;
+    const { bookings, total } = await listCustomerBookingsInScope(
+      customerId,
+      scope,
+      scope === "past" ? { skip: offset, take: limit } : undefined,
+    );
+    return NextResponse.json({
+      bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
+      total,
+    });
+  }
+
+  const bookings = await listCustomerBookings(customerId);
   return NextResponse.json({
-    bookings: map(bookings, (booking) => {
-      const startsAt = booking.bookingSlots[0]
-        ? bookingSlotStartsAt(
-            booking.bookingSlots[0].slotDate,
-            booking.bookingSlots[0].hour,
-          )
-        : null;
-      // Same rule cancelCustomerBooking enforces — computed here too so the
-      // list view can grey out Modify/Cancel before a customer taps and gets
-      // refused, rather than only finding out from the error.
-      const locked = startsAt
-        ? startsAt.getTime() - now <
-          CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
-        : false;
-      // Whether "Modify (n/2)" is live, and the words shown when it isn't —
-      // the same rules requestModification enforces.
-      const eligibility = modificationEligibility(booking, new Date(now));
-
-      return {
-        id: booking.id.toString(),
-        no: booking.no,
-        status: booking.status,
-        total: Number(booking.total),
-        peopleCount: booking.peopleCount,
-        courtCode: booking.court.code,
-        courtType: booking.court.courtType.name,
-        branchName: booking.court.branch.name,
-        hours: map(booking.bookingSlots, (slot) => dateToHHMM(slot.hour)),
-        startsAt: startsAt ? startsAt.toISOString() : null,
-        locked,
-        courtId: booking.courtId.toString(),
-        branchId: booking.court.branchId.toString(),
-        courtTypeId: booking.court.courtTypeId.toString(),
-        date: booking.bookingSlots[0]
-          ? booking.bookingSlots[0].slotDate.toISOString().slice(0, 10)
-          : null,
-        modificationCount: booking.modificationCount,
-        canModify: eligibility.ok,
-        modifyReason: eligibility.ok ? null : eligibility.reason,
-        game: booking.court.games[0]?.game.name ?? null,
-        subTotal: Number(booking.subTotal),
-        discount: Number(booking.discountTotal),
-        promoCode: booking.coupon?.redeemCode ?? null,
-        // Every method that paid a part, so a split reads "Credits + ABA"
-        // without summing allocations (a modify can add more of them).
-        paidWith: paidWithCodes(booking),
-        creditApplied: creditSpent(booking),
-      };
-    }),
+    bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
   });
 }
 

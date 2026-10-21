@@ -40,7 +40,6 @@ import {
 import { formatCurrency } from "@/lib/format";
 import { splitForPayWith, type PayWith } from "@/lib/core/payment-split";
 import {
-  CUSTOMER_MAX_SESSION_MINUTES,
   SESSION_DURATIONS_MINUTES,
   floorToHour,
   formatDurationMinutes,
@@ -67,7 +66,7 @@ const CHECKOUT_TIMED_OUT =
   "Payment time ran out and the court was released. If you already paid, it will arrive as credit.";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
-const MAX_DURATION_MINUTES = CUSTOMER_MAX_SESSION_MINUTES;
+const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
 // The poll pace and the expired-payment grace window live in
 // _lib/payment-poll.ts, shared with the modify flow and the top-up confirming

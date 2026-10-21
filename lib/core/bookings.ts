@@ -879,33 +879,93 @@ export function quoteWalkInBooking(input: WalkInBookingInput) {
   return quoteBooking(input, BigInt(input.customerId));
 }
 
+/** Everything the Mini App's booking list, card and ticket read. */
+const CUSTOMER_BOOKING_INCLUDE = {
+  court: {
+    include: {
+      branch: true,
+      courtType: true,
+      games: { where: { isActive: true }, include: { game: true } },
+    },
+  },
+  bookingSlots: { orderBy: { hour: "asc" } },
+  // For the booking's ticket (Mini App /bookings/[id]): the promo it
+  // used and how it was paid.
+  coupon: { select: { redeemCode: true } },
+  paymentMethod: { select: { code: true } },
+  paymentAllocations: {
+    where: { isActive: true },
+    select: { paymentMethod: { select: { code: true } } },
+  },
+  // Net credit spent on the booking, summed by the route.
+  creditHistoryLogs: { select: { amount: true, action: true } },
+} satisfies Prisma.BookingInclude;
+
 /** A customer sees their own bookings and nothing else — the id comes from the
  *  session, so there is no filter here a caller could widen. */
 export function listCustomerBookings(customerId: bigint) {
   return prisma.booking.findMany({
     where: { customerId },
     orderBy: { createdAt: "desc" },
-    include: {
-      court: {
-        include: {
-          branch: true,
-          courtType: true,
-          games: { where: { isActive: true }, include: { game: true } },
-        },
+    include: CUSTOMER_BOOKING_INCLUDE,
+  });
+}
+
+export type CustomerBookingScope = "upcoming" | "past";
+
+/**
+ * My Bookings' tabs (2026-10-21), so a customer with 100+ bookings isn't sent
+ * them all at once. Only paid bookings are listed — cancelled ones left both
+ * tabs the same day, and expired, pending, unpaid and failed ones never
+ * showed. Upcoming is one that hasn't started (or has no slots); Past is one
+ * that has.
+ *
+ * Whether a booking has started is a venue-time question, so it is answered
+ * the way the list route answers it (`bookingSlotStartsAt`) over a light scan
+ * of ids and first slots, and only the requested page is read in full.
+ * Newest-booked first, the list's existing order.
+ */
+export async function listCustomerBookingsInScope(
+  customerId: bigint,
+  scope: CustomerBookingScope,
+  page?: { skip: number; take: number },
+) {
+  const rows = await prisma.booking.findMany({
+    where: { customerId, status: "paid" },
+    // id breaks ties: a modification's replacement shares its createdAt,
+    // and offset pages need one fixed order or a booking can repeat or vanish.
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      bookingSlots: {
+        orderBy: { hour: "asc" },
+        take: 1,
+        select: { slotDate: true, hour: true },
       },
-      bookingSlots: { orderBy: { hour: "asc" } },
-      // For the booking's ticket (Mini App /bookings/[id]): the promo it
-      // used and how it was paid.
-      coupon: { select: { redeemCode: true } },
-      paymentMethod: { select: { code: true } },
-      paymentAllocations: {
-        where: { isActive: true },
-        select: { paymentMethod: { select: { code: true } } },
-      },
-      // Net credit spent on the booking, summed by the route.
-      creditHistoryLogs: { select: { amount: true, action: true } },
     },
   });
+
+  const now = Date.now();
+  const ids = rows
+    .filter((row) => {
+      const first = row.bookingSlots[0];
+      const upcoming =
+        !first ||
+        bookingSlotStartsAt(first.slotDate, first.hour).getTime() >= now;
+      return upcoming === (scope === "upcoming");
+    })
+    .map((row) => row.id);
+
+  const pageIds = page ? ids.slice(page.skip, page.skip + page.take) : ids;
+  const bookings = pageIds.length
+    ? await prisma.booking.findMany({
+        where: { id: { in: pageIds } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: CUSTOMER_BOOKING_INCLUDE,
+      })
+    : [];
+
+  return { bookings, total: ids.length };
 }
 
 /** Bookings are identified to staff and customers as GSC-00000001, GSC-00000002, …

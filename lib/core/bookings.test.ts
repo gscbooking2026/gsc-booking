@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { hhmmToDate } from "@/lib/time";
 
 // Mocked-boundary style, matching lib/core/payments.test.ts and
 // lib/core/customers.test.ts: createWalkInBooking's two I/O boundaries here
@@ -12,6 +13,7 @@ const {
   courtSlotDb,
   courtSlotBlockDb,
   bookingFindFirstMock,
+  bookingFindManyMock,
   bookingFindUniqueMock,
   customerDb,
   paymentMethodDb,
@@ -31,6 +33,8 @@ const {
   const courtSlotDb = { findFirst: vi.fn() };
   const courtSlotBlockDb = { findFirst: vi.fn() };
   const bookingFindFirstMock = vi.fn();
+  // listCustomerBookingsInScope's two reads: the light scan, then the page.
+  const bookingFindManyMock = vi.fn();
   // updateBooking reads the booking it is about to rebuild before opening its
   // transaction — the existing discount and status come from here.
   const bookingFindUniqueMock = vi.fn();
@@ -75,6 +79,7 @@ const {
     courtSlotDb,
     courtSlotBlockDb,
     bookingFindFirstMock,
+    bookingFindManyMock,
     bookingFindUniqueMock,
     customerDb,
     paymentMethodDb,
@@ -97,7 +102,11 @@ vi.mock("@/lib/prisma", () => ({
     court: courtDb,
     courtSlot: courtSlotDb,
     courtSlotBlock: courtSlotBlockDb,
-    booking: { findFirst: bookingFindFirstMock, findUnique: bookingFindUniqueMock },
+    booking: {
+      findFirst: bookingFindFirstMock,
+      findMany: bookingFindManyMock,
+      findUnique: bookingFindUniqueMock,
+    },
     customer: customerDb,
     paymentMethod: paymentMethodDb,
     $transaction: transactionMock,
@@ -141,6 +150,7 @@ const {
   isUnpaidBooking,
   confirmPendingBooking,
   getCancelRefundPreview,
+  listCustomerBookingsInScope,
 } = await import("./bookings");
 const { InsufficientCreditError } = await import("./customers");
 const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
@@ -2131,5 +2141,66 @@ describe("cancel refund — ledger names the staff member", () => {
       action: "Cancel booking refund by Customer (Mini App)",
       bookingId: BigInt(101),
     });
+  });
+});
+
+describe("listCustomerBookingsInScope — My Bookings' Upcoming / Past tabs", () => {
+  beforeEach(resetMocks);
+
+  // Newest first, as the scan returns them. Dates far from "now" so the
+  // test never depends on the hour it runs.
+  const slot = (date: string, hhmm: string) => [
+    { slotDate: new Date(`${date}T00:00:00.000Z`), hour: hhmmToDate(hhmm) },
+  ];
+  const ROWS = [
+    { id: BigInt(6), status: "paid", bookingSlots: slot("2099-01-01", "18:00") }, // upcoming
+    { id: BigInt(4), status: "paid", bookingSlots: slot("2020-01-01", "18:00") }, // past: played
+    { id: BigInt(3), status: "paid", bookingSlots: [] }, // upcoming: no slots, as the screen treats it
+    { id: BigInt(2), status: "paid", bookingSlots: slot("2020-01-02", "09:00") }, // past
+  ];
+
+  function idsAskedFor() {
+    const where = bookingFindManyMock.mock.calls[1][0].where;
+    return where.id.in.map(String);
+  }
+
+  it("pages Past — paid and already started — keeping the newest-first order", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS).mockResolvedValueOnce([]);
+
+    const { total } = await listCustomerBookingsInScope(BigInt(7), "past", {
+      skip: 1,
+      take: 1,
+    });
+
+    expect(total).toBe(2);
+    expect(idsAskedFor()).toEqual(["2"]);
+    // Only the customer's own paid bookings are ever scanned (2026-10-21:
+    // cancelled ones are no longer listed in either tab).
+    expect(bookingFindManyMock.mock.calls[0][0].where).toEqual({
+      customerId: BigInt(7),
+      status: "paid",
+    });
+  });
+
+  it("returns every Upcoming booking when no page is asked for", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS).mockResolvedValueOnce([]);
+
+    const { total } = await listCustomerBookingsInScope(BigInt(7), "upcoming");
+
+    expect(total).toBe(2);
+    expect(idsAskedFor()).toEqual(["6", "3"]);
+  });
+
+  it("skips the detail read for a page past the end", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS);
+
+    const { bookings, total } = await listCustomerBookingsInScope(BigInt(7), "past", {
+      skip: 40,
+      take: 20,
+    });
+
+    expect(bookings).toEqual([]);
+    expect(total).toBe(2);
+    expect(bookingFindManyMock).toHaveBeenCalledTimes(1);
   });
 });

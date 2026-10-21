@@ -136,6 +136,9 @@ export function isClosedBooking(status: string | undefined): boolean {
  *  (client, 2026-10-02); the code is kept so it can be switched back on. */
 const SHOW_PAYMENT_RECORDS = false;
 
+/** The Duration buttons shown before "More" — the lengths staff book most. */
+const COMMON_SESSION_DURATIONS_MINUTES = [60, 90, 120, 180] as const;
+
 /**
  * What a NEW booking sends for payment (2026-09-29). Payment Method is
  * required again, unless staff switch on "Book Now, Pay on Arrival": the
@@ -679,6 +682,7 @@ export function WalkInDrawer({
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [allDurationsOpen, setAllDurationsOpen] = useState(false);
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -726,6 +730,7 @@ export function WalkInDrawer({
       setCreditError(false);
       setEditing(false);
       setHistoryOpen(false);
+      setAllDurationsOpen(false);
     }
   }
 
@@ -1130,6 +1135,18 @@ export function WalkInDrawer({
   // one place a session's time lives.
   const sessionStart = form.hours[0] ?? null;
   const sessionDuration = form.hours.length * 30;
+  // Duration buttons (2026-10-21): the common lengths up front, "More" for the
+  // full 1h–8h list. Opened on its own when the session is already a length
+  // the short list lacks (editing a 4h booking), so the pick stays visible.
+  const durationsExpanded =
+    allDurationsOpen ||
+    (sessionDuration > 0 &&
+      !(COMMON_SESSION_DURATIONS_MINUTES as readonly number[]).includes(
+        sessionDuration,
+      ));
+  const durationOptions = durationsExpanded
+    ? SESSION_DURATIONS_MINUTES
+    : COMMON_SESSION_DURATIONS_MINUTES;
 
   /** Whether every half-hour block a start+duration combination would occupy is
    *  actually open, priced for the current pricing mode, and not already taken —
@@ -1949,7 +1966,7 @@ export function WalkInDrawer({
                   <div className="space-y-1.5 sm:col-span-3">
                     <Label required>Duration</Label>
                     <div className="flex flex-wrap gap-1.5">
-                      {map(SESSION_DURATIONS_MINUTES, (duration) => {
+                      {map(durationOptions, (duration) => {
                         const fits =
                           !!sessionStart && sessionFits(sessionStart, duration);
                         const selected = sessionDuration === duration;
@@ -1981,6 +1998,17 @@ export function WalkInDrawer({
                           </button>
                         );
                       })}
+                      {!durationsExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => setAllDurationsOpen(true)}
+                          aria-label="Show all durations, up to 8 hours"
+                          className="flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-dashed border-[#E4E1DA] px-2.5 text-[12px] font-semibold text-[#1E3FBF] enabled:hover:bg-[#F5F6F8] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          More
+                          <ChevronDown className="size-3.5" />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 

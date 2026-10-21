@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
+import useSWRInfinite from "swr/infinite";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ScreenHeader } from "../_components/screen-header";
@@ -17,10 +18,10 @@ import type { CancelReason } from "@/lib/cancel-reasons";
 
 type Filter = "upcoming" | "past";
 
-/** The only statuses My Bookings lists (2026-10-07): a booking the customer
- *  has, or one they cancelled. Expired (a closed ABA popup), pending, unpaid
- *  and failed bookings are left out. */
-const LISTED_STATUSES = ["paid", "cancelled"];
+/** Past is sent a page at a time (2026-10-21) — a regular can have 100+. */
+const PAST_PAGE_SIZE = 20;
+
+type BookingsPage = { bookings: CustomerBooking[]; total: number };
 
 type CancelResponse = {
   refund: { amount: number; creditBalance: number };
@@ -37,12 +38,30 @@ export function BookingsClient() {
   const [cancelling, setCancelling] = useState(false);
 
   const { mutate } = useSWRConfig();
-  const { data, mutate: mutateBookings } = useSWR<{
-    bookings: CustomerBooking[];
-  }>("/api/customer/bookings", customerFetcher, {
-    onError: () => toast.error("Failed to load bookings."),
-  });
-  const bookings = data?.bookings ?? [];
+  // Each tab asks the server for its own bookings (2026-10-21): only paid
+  // ones are listed (cancelled ones no longer show), upcoming vs past is
+  // whether the session has started, and the order is decided there too.
+  const { data: upcomingData, mutate: mutateUpcoming } = useSWR<BookingsPage>(
+    "/api/customer/bookings?scope=upcoming",
+    customerFetcher,
+    { onError: () => toast.error("Failed to load bookings.") },
+  );
+  // Past only loads once its tab is opened.
+  const {
+    data: pastPages,
+    size: pastPageCount,
+    setSize: setPastPageCount,
+    isValidating: pastValidating,
+    mutate: mutatePast,
+  } = useSWRInfinite<BookingsPage>(
+    (index) =>
+      filter === "past"
+        ? `/api/customer/bookings?scope=past&offset=${index * PAST_PAGE_SIZE}&limit=${PAST_PAGE_SIZE}`
+        : null,
+    customerFetcher,
+    { onError: () => toast.error("Failed to load bookings.") },
+  );
+  const mutateBookings = () => Promise.all([mutateUpcoming(), mutatePast()]);
 
   async function cancelBooking(
     booking: CustomerBooking,
@@ -82,15 +101,21 @@ export function BookingsClient() {
     }
   }
 
-  const isUpcoming = (booking: CustomerBooking) =>
-    booking.status === "paid" &&
-    (!booking.startsAt || new Date(booking.startsAt) >= new Date());
-
-  const visible = bookings
-    .filter((booking) => LISTED_STATUSES.includes(booking.status))
-    .filter((booking) =>
-      filter === "upcoming" ? isUpcoming(booking) : !isUpcoming(booking),
+  // Offset pages can overlap when a booking crosses into Past between two
+  // loads, so a booking already shown is not shown twice.
+  const pastBookings = (pastPages ?? [])
+    .flatMap((page) => page.bookings)
+    .filter(
+      (booking, index, all) =>
+        all.findIndex((b) => b.id === booking.id) === index,
     );
+  const pastTotal = pastPages?.[pastPages.length - 1]?.total ?? 0;
+  const loadingMorePast =
+    pastValidating && pastPages !== undefined && pastPages.length < pastPageCount;
+
+  const data = filter === "upcoming" ? upcomingData : pastPages;
+  const visible =
+    filter === "upcoming" ? (upcomingData?.bookings ?? []) : pastBookings;
 
   return (
     <div>
@@ -148,6 +173,26 @@ export function BookingsClient() {
             />
           ))
         )}
+
+        {filter === "past" && pastBookings.length > 0 ? (
+          <div className="pt-1 text-center">
+            {pastBookings.length < pastTotal ? (
+              <button
+                onClick={() => {
+                  haptic();
+                  void setPastPageCount(pastPageCount + 1);
+                }}
+                disabled={loadingMorePast}
+                className="card-shadow min-h-11 w-full rounded-2xl border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-brand-blue disabled:opacity-60"
+              >
+                {loadingMorePast ? "Loading…" : "Show more"}
+              </button>
+            ) : null}
+            <p className="mt-2 text-[11px] text-[#6B685F]">
+              Showing {pastBookings.length} of {pastTotal}
+            </p>
+          </div>
+        ) : null}
       </div>
 
       <CancelBookingSheet

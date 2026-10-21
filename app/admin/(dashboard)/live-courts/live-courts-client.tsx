@@ -11,7 +11,6 @@ import {
   without,
 } from "lodash-es";
 import {
-  SESSION_DURATIONS_MINUTES,
   dateToHHMM,
   formatDurationMinutes,
   formatHourRanges,
@@ -74,6 +73,10 @@ import {
 /** How often the board re-fetches on its own. Named so the poll and the hint that
  *  tells staff about it can't drift apart. */
 const REFRESH_INTERVAL_MS = 30_000;
+
+/** The maintenance-block lengths offered. Kept at 1h–3h when booking lengths
+ *  went to 8h (2026-10-21): that change was for bookings, not blocks. */
+const BLOCK_DURATIONS_MINUTES = [60, 90, 120, 150, 180] as const;
 
 /** Remembers whether staff left Today's Revenue uncovered, so the choice survives a
  *  reload instead of re-hiding on every visit. Per-browser by design: it's a display
@@ -980,7 +983,7 @@ export function LiveCourtsClient() {
           <div className="grid gap-2">
             <Label>Duration</Label>
             <div className="flex flex-wrap gap-1.5">
-              {SESSION_DURATIONS_MINUTES.map((d) => (
+              {BLOCK_DURATIONS_MINUTES.map((d) => (
                 <button
                   key={d}
                   type="button"
