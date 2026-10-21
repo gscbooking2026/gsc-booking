@@ -941,44 +941,59 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </div>
             {!availability ? (
               <CourtListSkeleton />
-            ) : eligibleCourts.length === 0 ? (
-              <p className="mt-2 text-[12.5px] text-[#6B685F]">
-                No courts fit that duration — try a shorter block.
-              </p>
             ) : (
-              <div className="mt-2 space-y-2">
-                {eligibleCourts.map((court) => {
-                  const isSelected = selectedCourt?.id === court.id;
-                  return (
-                    <button
-                      key={court.id}
-                      onClick={() => pick({ courtId: court.id })}
-                      className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left ${
-                        isSelected
-                          ? "border-brand-blue bg-[#F3F5FF]"
-                          : "border-[#E1DDD3]"
-                      }`}
-                    >
-                      <div>
-                        <p className="text-[13.5px] font-bold text-[#16151F]">
-                          {court.code}
-                        </p>
-                        <p className="text-[11.5px] text-[#6B685F]">
-                          {court.id === booking.courtId
-                            ? "Your current court"
-                            : court.courtType.name}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-[13px] font-bold text-[#16151F] tabular-nums">
-                          {formatCurrency(courtPrice(court))}
-                        </span>
-                        <RadioDot selected={isSelected} />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                {eligibleCourts.length === 0 ? (
+                  <p className="mt-2 text-[12.5px] text-[#6B685F]">
+                    No courts fit that duration — try a shorter block.
+                  </p>
+                ) : null}
+                <div className="mt-2 space-y-2">
+                  {/* Every court of the sport, in a fixed order (2026-10-21,
+                      as on Book): one the chosen time and length don't fit is
+                      greyed out rather than dropped, so the list doesn't
+                      reshuffle on each +/− tap. */}
+                  {courts.map((court) => {
+                    const fits = eligibleCourts.includes(court);
+                    const isSelected = fits && selectedCourt?.id === court.id;
+                    return (
+                      <button
+                        key={court.id}
+                        disabled={!fits}
+                        onClick={() => pick({ courtId: court.id })}
+                        className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left disabled:opacity-45 ${
+                          isSelected
+                            ? "border-brand-blue bg-[#F3F5FF]"
+                            : "border-[#E1DDD3]"
+                        }`}
+                      >
+                        <div>
+                          <p className="text-[13.5px] font-bold text-[#16151F]">
+                            {court.code}
+                          </p>
+                          <p className="text-[11.5px] text-[#6B685F]">
+                            {court.id === booking.courtId
+                              ? "Your current court"
+                              : court.courtType.name}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {fits ? (
+                            <span className="text-[13px] font-bold text-[#16151F] tabular-nums">
+                              {formatCurrency(courtPrice(court))}
+                            </span>
+                          ) : (
+                            <span className="text-[11.5px] font-bold text-[#6B685F]">
+                              Not available
+                            </span>
+                          )}
+                          <RadioDot selected={isSelected} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
             {same && selectedCourt ? (
               <p className="mt-3 text-[11.5px] text-[#6B685F]">
