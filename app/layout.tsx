@@ -16,9 +16,14 @@ const anton = Anton({
   subsets: ["latin"],
 });
 
+// Neither --font-khmer nor --font-editorial is referenced by any style yet, so
+// both skip next/font's preload: on a phone those font files otherwise compete
+// with the page's own JS and images for bandwidth on every open, then go
+// unused. The browser still fetches them on demand once a style uses them.
 const kantumruyPro = Kantumruy_Pro({
   variable: "--font-khmer",
   subsets: ["khmer", "latin"],
+  preload: false,
 });
 
 // Editorial/promo register only — News and promotional banners, never
@@ -27,6 +32,7 @@ const fraunces = Fraunces({
   variable: "--font-editorial",
   style: ["italic"],
   subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {

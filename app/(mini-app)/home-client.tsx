@@ -67,7 +67,11 @@ export function HomeClient() {
   return (
     <div>
       <div className="relative">
-        <HomeHeader branch={venue.branch} name={name} />
+        <HomeHeader
+          branch={venue.branch}
+          name={name}
+          photoUrl={telegramUser?.photo_url}
+        />
 
         <section className="relative -mt-8 px-5">
           <BalanceCard name={name} balance={me?.customer.creditBalance} />

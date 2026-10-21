@@ -40,6 +40,7 @@ import {
 import { formatCurrency } from "@/lib/format";
 import { splitForPayWith, type PayWith } from "@/lib/core/payment-split";
 import {
+  CUSTOMER_MAX_SESSION_MINUTES,
   SESSION_DURATIONS_MINUTES,
   floorToHour,
   formatDurationMinutes,
@@ -66,7 +67,7 @@ const CHECKOUT_TIMED_OUT =
   "Payment time ran out and the court was released. If you already paid, it will arrive as credit.";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
-const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
+const MAX_DURATION_MINUTES = CUSTOMER_MAX_SESSION_MINUTES;
 
 // The poll pace and the expired-payment grace window live in
 // _lib/payment-poll.ts, shared with the modify flow and the top-up confirming
@@ -753,7 +754,14 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   function pickDuration(minutes: number) {
     haptic();
     setDuration(minutes);
-    setCourtId(null);
+    // Keep the chosen court while it is still free for the new length
+    // (2026-10-21) — re-picking it after every +/− tap was a chore. Only a
+    // court the new length no longer fits is let go; left set, it would
+    // trip `courtGone` below.
+    const current = courts.find((c) => c.id === courtId);
+    if (!current || !startTime || !courtFits(current, startTime, minutes)) {
+      setCourtId(null);
+    }
   }
 
   function stepDuration(deltaMinutes: number) {
@@ -1459,42 +1467,57 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               "no courts fit" rather than "still loading". */}
             {!availability ? (
               <CourtListSkeleton />
-            ) : eligibleCourts.length === 0 ? (
-              <p className="mt-2 text-[12.5px] text-[#6B685F]">
-                No courts fit that duration — try a shorter block.
-              </p>
             ) : (
-              <div className="mt-2 space-y-2">
-                {eligibleCourts.map((court) => {
-                  const isSelected = courtId === court.id;
-                  return (
-                    <button
-                      key={court.id}
-                      onClick={() => selectCourt(court.id)}
-                      className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left ${
-                        isSelected
-                          ? "border-brand-blue bg-[#F3F5FF]"
-                          : "border-[#E1DDD3]"
-                      }`}
-                    >
-                      <div>
-                        <p className="text-[13.5px] font-bold text-[#16151F]">
-                          {court.code}
-                        </p>
-                        <p className="text-[11.5px] text-[#6B685F]">
-                          {court.descriptor ?? court.courtType.name}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-[13px] font-bold text-[#16151F]">
-                          {formatCurrency(courtTotal(court))}
-                        </span>
-                        <RadioDot selected={isSelected} />
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                {eligibleCourts.length === 0 ? (
+                  <p className="mt-2 text-[12.5px] text-[#6B685F]">
+                    No courts fit that duration — try a shorter block.
+                  </p>
+                ) : null}
+                <div className="mt-2 space-y-2">
+                  {/* Every court of the sport, in a fixed order (2026-10-21):
+                      one the chosen length doesn't fit is greyed out rather
+                      than dropped, so the list doesn't reshuffle on each
+                      +/− tap and the customer can see why a court is gone. */}
+                  {courts.map((court) => {
+                    const fits = eligibleCourts.includes(court);
+                    const isSelected = fits && courtId === court.id;
+                    return (
+                      <button
+                        key={court.id}
+                        disabled={!fits}
+                        onClick={() => selectCourt(court.id)}
+                        className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left disabled:opacity-45 ${
+                          isSelected
+                            ? "border-brand-blue bg-[#F3F5FF]"
+                            : "border-[#E1DDD3]"
+                        }`}
+                      >
+                        <div>
+                          <p className="text-[13.5px] font-bold text-[#16151F]">
+                            {court.code}
+                          </p>
+                          <p className="text-[11.5px] text-[#6B685F]">
+                            {court.descriptor ?? court.courtType.name}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3">
+                          {fits ? (
+                            <span className="text-[13px] font-bold text-[#16151F]">
+                              {formatCurrency(courtTotal(court))}
+                            </span>
+                          ) : (
+                            <span className="text-[11.5px] font-bold text-[#6B685F]">
+                              Not available
+                            </span>
+                          )}
+                          <RadioDot selected={isSelected} />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </section>
 

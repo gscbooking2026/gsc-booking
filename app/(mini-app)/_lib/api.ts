@@ -1,6 +1,6 @@
 "use client";
 
-import { getInitData } from "./telegram";
+import { getInitData, whenTelegramReady } from "./telegram";
 
 /** Thrown by `customerFetcher` for a non-2xx response — `status` is what
  *  lets a caller (topup-sheet.tsx's poll, notably) tell "the server answered
@@ -23,6 +23,7 @@ export class CustomerFetchError extends Error {
  * the screens use this one and not the shared fetcher.
  */
 export async function customerFetcher<T>(url: string): Promise<T> {
+  await whenTelegramReady();
   const initData = getInitData();
   const res = await fetch(url, {
     headers: {
@@ -43,6 +44,7 @@ export async function customerFetcher<T>(url: string): Promise<T> {
 /** POST twin of `customerFetcher`, for booking and cancellation. Throws
  *  `CustomerFetchError` the same way. */
 export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
+  await whenTelegramReady();
   const initData = getInitData();
   const res = await fetch(url, {
     method: "POST",

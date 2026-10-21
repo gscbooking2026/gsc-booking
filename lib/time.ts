@@ -81,6 +81,11 @@ export function formatDurationMinutes(totalMinutes: number): string {
 export const SESSION_DURATIONS_MINUTES = [60, 90, 120, 150, 180] as const;
 export type SessionDurationMinutes = (typeof SESSION_DURATIONS_MINUTES)[number];
 
+/** Longest session the Mini App's −/+ duration stepper (Book and Modify)
+ *  allows — 8h (2026-10-21; was 3h, the top of SESSION_DURATIONS_MINUTES).
+ *  The admin chip pickers still offer only SESSION_DURATIONS_MINUTES. */
+export const CUSTOMER_MAX_SESSION_MINUTES = 480;
+
 /** Expands a start time + duration into the half-hour marks it occupies — e.g.
  *  ("18:30", 90) → ["18:30", "19:00", "19:30"]. This is how a chosen session becomes
  *  the `hours` array both booking surfaces submit; each mark is one `BookingSlot` row. */

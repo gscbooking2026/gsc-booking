@@ -42,6 +42,7 @@ import {
 } from "../../../_components/booking-ticket";
 import { formatCurrency } from "@/lib/format";
 import {
+  CUSTOMER_MAX_SESSION_MINUTES,
   SESSION_DURATIONS_MINUTES,
   floorToHour,
   formatDurationMinutes,
@@ -58,7 +59,7 @@ import type {
 } from "../../../_lib/types";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
-const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
+const MAX_DURATION_MINUTES = CUSTOMER_MAX_SESSION_MINUTES;
 
 type Quote = ModifyQuote & {
   oldTotal: number;

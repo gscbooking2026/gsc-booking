@@ -63,7 +63,7 @@ Use the client's actual venue photos (`refferences/GSC/`) — real blue/green in
 ## Layout & Components
 
 - **Bottom navigation:** 3 items — Home / **Book** (elevated, dominant, primary-action treatment) / My Bookings.
-- **Header pattern:** flat page background (no hero band/photo), brand logo badge + icon buttons at top, Anton headline with gradient-text accent word directly below — confirmed across Home and Book-a-Court.
+- **Header pattern:** flat page background (no hero band/photo), brand logo badge + icon buttons at top, Anton headline with gradient-text accent word directly below — confirmed across Home and Book-a-Court. *2026-10-21: the Mini App Home header drops the logo badge — only the language pill and the customer's avatar (their Telegram profile photo, person icon when none) sit top-right.*
 - **Booking flow density (from Padel Pro):** court-type segmented chips, horizontal date strip with a bold active state, horizontal time-slot pill row, and an **order-summary panel** (line items + gradient-text total) directly above the CTA — this whole pattern is the confirmed booking-screen structure.
 - **Cards:**
   - *Brand card* — the credit-balance card (anchors My Bookings, not Home — see Customer Design System below), solid `brand-gradient` fill, white text, Anton number.

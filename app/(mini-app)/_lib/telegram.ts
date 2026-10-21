@@ -7,6 +7,8 @@
  * lib/auth/customer-auth.ts verifies against the bot token. Everything else
  * here is chrome (viewport, haptics).
  */
+export const TELEGRAM_SDK_URL = "https://telegram.org/js/telegram-web-app.js";
+
 export interface TelegramUser {
   id: number;
   first_name?: string;
@@ -71,6 +73,44 @@ export const telegramScriptState: {
   status: "pending" | "loaded" | "error";
   error?: string;
 } = { status: "pending" };
+
+/** How long a request waits for the SDK before going out without initData —
+ *  the session cookie may still carry it, and a stalled telegram.org must
+ *  not leave the app on its skeleton forever. */
+const SDK_WAIT_LIMIT_MS = 4000;
+
+let resolveSdkSettled: () => void = () => {};
+const sdkSettled = new Promise<void>((resolve) => {
+  resolveSdkSettled = resolve;
+});
+
+/** Called from the <Script> tag's onLoad/onError in TelegramProvider. */
+export function settleTelegramScript(
+  status: "loaded" | "error",
+  error?: string,
+): void {
+  telegramScriptState.status = status;
+  telegramScriptState.error = error;
+  resolveSdkSettled();
+}
+
+/**
+ * Resolves once the SDK has loaded (or failed). Every /api/customer/* request
+ * awaits this first: SWR fires its fetches during hydration, before the
+ * afterInteractive SDK has run, so without the wait a customer with no
+ * session cookie (first open, or the 24h cookie lapsed) sent no initData,
+ * got a 401 on every call, and sat on the skeleton through SWR's 5–10s
+ * error-retry backoff.
+ */
+export function whenTelegramReady(): Promise<void> {
+  if (typeof window === "undefined" || getWebApp()?.initData) {
+    return Promise.resolve();
+  }
+  return Promise.race([
+    sdkSettled,
+    new Promise<void>((resolve) => setTimeout(resolve, SDK_WAIT_LIMIT_MS)),
+  ]);
+}
 
 /**
  * Opens an external URL from inside the Mini App.

@@ -1,6 +1,7 @@
 "use client";
 
 import Script from "next/script";
+import { preload } from "react-dom";
 import {
   createContext,
   useContext,
@@ -10,7 +11,8 @@ import {
 } from "react";
 import {
   getWebApp,
-  telegramScriptState,
+  settleTelegramScript,
+  TELEGRAM_SDK_URL,
   type TelegramUser,
   type TelegramWebApp,
 } from "../_lib/telegram";
@@ -49,6 +51,14 @@ function readWebApp(): TelegramWebApp | null {
  * so the user showed up only when timing happened to line up.
  */
 export function TelegramProvider({ children }: { children: ReactNode }) {
+  // The <Script> below only starts its download after hydration. Preloading
+  // it during render puts a <link rel="preload"> in the server HTML's <head>,
+  // so the SDK downloads alongside the app's own JS and is cached by the time
+  // the Script tag asks for it — the API calls waiting on it
+  // (whenTelegramReady) and Telegram's loading placeholder (cleared by
+  // webApp.ready()) both get out of the way sooner.
+  preload(TELEGRAM_SDK_URL, { as: "script" });
+
   // Lazy initializer (not an effect) covers the case where the script had
   // already loaded before this component's first client render — the async
   // case is covered by the Script tag's onLoad below, which calls setWebApp
@@ -74,15 +84,14 @@ export function TelegramProvider({ children }: { children: ReactNode }) {
   return (
     <TelegramContext.Provider value={value}>
       <Script
-        src="https://telegram.org/js/telegram-web-app.js"
+        src={TELEGRAM_SDK_URL}
         strategy="afterInteractive"
         onLoad={() => {
-          telegramScriptState.status = "loaded";
+          settleTelegramScript("loaded");
           setWebApp(readWebApp());
         }}
         onError={(error) => {
-          telegramScriptState.status = "error";
-          telegramScriptState.error = String(error);
+          settleTelegramScript("error", String(error));
         }}
       />
       {children}

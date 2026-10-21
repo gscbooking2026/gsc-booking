@@ -21,6 +21,7 @@ const LANGUAGE_CODES = ["EN", "KH"] as const;
 export function HomeHeader({
   branch,
   name,
+  photoUrl,
 }: {
   branch: VenueSummary["branch"];
   name: string;
@@ -45,16 +46,7 @@ export function HomeHeader({
       <div className="absolute inset-0 bg-linear-to-b from-black/55 via-black/45 to-black/85" />
 
       <div className="relative flex h-full flex-col px-5 pt-5 pb-10">
-        <div className="flex items-center justify-between">
-          <div className="h-9 w-9 overflow-hidden rounded-xl">
-            <Image
-              src="/brand/logo-mark.png"
-              alt="Grand Sports Center"
-              width={36}
-              height={36}
-              className="h-full w-full object-cover"
-            />
-          </div>
+        <div className="flex items-center justify-end">
           <div className="flex items-center gap-2">
             <div className="relative">
               <button
@@ -101,7 +93,7 @@ export function HomeHeader({
               ) : null}
             </div>
             <Link href="/me" onClick={() => haptic()} aria-label="My profile">
-              <UserAvatar name={name} />
+              <UserAvatar name={name} photoUrl={photoUrl} />
             </Link>
           </div>
         </div>
