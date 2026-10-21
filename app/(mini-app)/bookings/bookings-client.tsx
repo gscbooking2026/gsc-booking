@@ -119,25 +119,30 @@ export function BookingsClient() {
 
   return (
     <div>
-      <ScreenHeader title="MY" accent="BOOKINGS" />
+      {/* Sticky (2026-10-21): the title and the tabs stay pinned together
+          while scrolling a long Past list. The page-colour fill hides cards
+          passing beneath; pb-2 gives the list the gap it had before. */}
+      <div className="sticky top-0 z-10 bg-[#F1EFEA] pb-2">
+        <ScreenHeader title="MY" accent="BOOKINGS" />
 
-      <div className="flex gap-2 px-5">
-        {(["upcoming", "past"] as Filter[]).map((id) => (
-          <button
-            key={id}
-            onClick={() => setFilter(id)}
-            className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold capitalize ${
-              filter === id
-                ? "border-brand-blue bg-brand-blue text-white"
-                : "border-[#E1DDD3] bg-white text-[#16151F]"
-            }`}
-          >
-            {id}
-          </button>
-        ))}
+        <div className="flex gap-2 px-5">
+          {(["upcoming", "past"] as Filter[]).map((id) => (
+            <button
+              key={id}
+              onClick={() => setFilter(id)}
+              className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold capitalize ${
+                filter === id
+                  ? "border-brand-blue bg-brand-blue text-white"
+                  : "border-[#E1DDD3] bg-white text-[#16151F]"
+              }`}
+            >
+              {id}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="mt-4 space-y-3 px-5 pb-4">
+      <div className="mt-2 space-y-3 px-5 pb-4">
         {/* Checked on `data`, not `bookings` — the empty-array fallback
           can't tell "empty" from "still loading", and "Nothing here yet"
           would flash before the real list arrives. */}
