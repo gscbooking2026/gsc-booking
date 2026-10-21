@@ -19,6 +19,7 @@ import {
   PaywayError,
 } from "@/lib/payments/payway";
 import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
+import { isDoneModification } from "@/lib/core/modification-status";
 
 /** How long a top-up checkout stays payable. No court is being held, so this
  *  is only about not leaving pending rows around forever. */
@@ -563,7 +564,7 @@ async function resolveSettledAs(
   if (payment.purpose === "topup") return { settledAs: "topup", creditedReason: null };
   if (payment.purpose === "modification") {
     const mod = await db.bookingModification.findUnique({ where: { paymentId: payment.id } });
-    return mod?.status === "applied"
+    return mod && isDoneModification(mod.status)
       ? { settledAs: "modification", creditedReason: null }
       : { settledAs: "credit", creditedReason: "change-unavailable" };
   }
@@ -754,7 +755,7 @@ export async function settlePayment(tranId: string) {
         if (!mod || mod.status !== "pending") {
           return creditModification(tx, "This change was no longer waiting for payment.");
         }
-        const applied = await applyModificationTx(tx, mod, { debitCredit: true, now: new Date() });
+        const applied = await applyModificationTx(tx, mod, { now: new Date() });
         if (!applied.ok) return creditModification(tx, applied.reason);
         return {
           settled: true,
@@ -1159,11 +1160,13 @@ async function expireBookingHoldTx(
 }
 
 /**
- * The customer backed out of a checkout (2026-10-06) — a booking's
- * "Confirming your payment" back button, or a top-up's popup ✕ / the ✕ on
- * its confirming overlay. They're not paying it, so it ends now instead of
- * at its expiry: a booking's court is released so they can book again, and
- * either way the wait stops coming back.
+ * The customer backed out of a checkout (2026-10-06) — the ABA popup's ✕ on
+ * a booking, a booking change (2026-10-19) or a top-up, or the ✕ on a
+ * top-up's confirming overlay. They're not paying it, so it ends now instead
+ * of at its expiry: a booking's court is released so they can book again, a
+ * change's open payment stops blocking another change (the booking itself
+ * was never touched — a change applies only once paid), and either way the
+ * wait stops coming back.
  *
  * ABA is asked once first — a customer can pay and close before the
  * push-back lands, and that is a payment, not an abandon. If ABA can't be
@@ -1179,7 +1182,9 @@ export async function abandonCheckout(tranId: string, customerId: bigint) {
   if (
     !payment ||
     payment.customerId !== customerId ||
-    (payment.purpose !== "booking" && payment.purpose !== "topup")
+    (payment.purpose !== "booking" &&
+      payment.purpose !== "topup" &&
+      payment.purpose !== "modification")
   ) {
     throw new PaymentError("Payment not found.", 404);
   }

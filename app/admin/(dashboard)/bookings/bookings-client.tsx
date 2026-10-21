@@ -47,6 +47,7 @@ type Booking = {
   court: { code: string; branch: { name: string } };
   bookingSlots: { slotDate: string; hour: string }[];
   createdAt: string;
+  modifiedTo: { id: string } | null;
 };
 
 const STATUS_CHIPS = [
@@ -133,7 +134,7 @@ export function BookingsClient() {
   /** Row click and the eye both land here: the edit drawer, or the read-only
    *  detail dialog if the status can't be edited. */
   const openBooking = (b: Booking) => {
-    if (isEditable(b.status)) setEditId(b.id);
+    if (isEditable(b)) setEditId(b.id);
     else setDetailId(b.id);
   };
 
@@ -392,8 +393,8 @@ export function BookingsClient() {
   );
 }
 
-/** Mirrors the server rule in `updateBooking`. Every status is editable today; the
- *  indirection stays so the list and the detail dialog can't disagree if it narrows. */
-function isEditable(status: string) {
-  return includes(EDITABLE_BOOKING_STATUSES, status);
+/** Mirrors the server rule in `updateBooking`: every status, except a
+ *  booking a customer change replaced (2026-10-16). */
+function isEditable(b: { status: string; modifiedTo: { id: string } | null }) {
+  return !b.modifiedTo && includes(EDITABLE_BOOKING_STATUSES, b.status);
 }

@@ -1,25 +1,32 @@
-import { formatDurationMinutes, hhmmTo12Hour, hhmmToMinutes, minutesToHHMM } from "@/lib/time";
+import {
+  formatDurationMinutes,
+  hhmmTo12Hour,
+  hhmmToMinutes,
+  minutesToHHMM,
+} from "@/lib/time";
 import type { CustomerBooking } from "./types";
 
 /** Only a paid booking has a ticket worth showing (user, 2026-09-30) —
  *  pending/cancelled/expired/failed cards stay untappable. */
-export function canPreviewBooking(booking: Pick<CustomerBooking, "status">): boolean {
+export function canPreviewBooking(
+  booking: Pick<CustomerBooking, "status">,
+): boolean {
   return booking.status === "paid" || booking.status === "completed";
 }
 
 const METHOD_NAMES: Record<string, string> = {
-  credits: "credit",
+  credits: "Credit",
   khqr: "KHQR",
-  cash: "cash",
+  cash: "Cash",
 };
 
 /** The ticket footer, in place of a Credit row (2026-10-14): "Paid by
- *  credit", "Paid by KHQR", or "Paid by credit + KHQR" for an older split.
+ *  credit", "Paid by KHQR", or "Paid by credit & KHQR" for an older split.
  *  Null when nothing recorded how it was paid, so the footer is left off
  *  rather than guessed. */
 export function paidWithLabel(codes: string[]): string | null {
   if (codes.length === 0) return null;
-  return `Paid by ${codes.map((c) => METHOD_NAMES[c] ?? c).join(" + ")}`;
+  return `Paid by ${codes.map((c) => METHOD_NAMES[c] ?? c).join(" & ")}`;
 }
 
 /** "06:00 PM - 07:30 PM" from the booking's half-hour marks; "—" if slotless. */

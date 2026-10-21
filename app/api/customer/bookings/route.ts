@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { map } from "lodash-es";
+import { filter, flatMap, groupBy, map, uniq } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
   BookingError,
+  CARRIED_METHOD_CODE,
   CUSTOMER_CANCELLATION_WINDOW_HOURS,
   bookingSlotStartsAt,
   createCustomerBooking,
@@ -20,6 +21,7 @@ import {
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
 import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
+import { chainLinks } from "@/lib/core/booking-chain";
 import { modificationEligibility } from "@/lib/core/booking-modifications";
 import { dateToHHMM } from "@/lib/time";
 
@@ -47,7 +49,9 @@ function paidWithCodes(booking: {
     : booking.paymentMethod
       ? [booking.paymentMethod.code]
       : [];
-  return [...new Set(codes)];
+  // "carried" is bookkeeping for money moved from the replaced booking, not
+  // a method the customer paid with.
+  return uniq(codes.filter((c) => c !== CARRIED_METHOD_CODE));
 }
 
 /** Ledger rows for a bank payment that went to credit INSTEAD of the
@@ -78,8 +82,14 @@ type CustomerBookingRow = Awaited<
   ReturnType<typeof listCustomerBookings>
 >[number];
 
-/** One booking as the Mini App's list, card and ticket read it. */
-function toCustomerBooking(booking: CustomerBookingRow, now: number) {
+/** One booking as the Mini App's list, card and ticket read it. `chain` is
+ *  the booking with the ones it replaced, oldest first (2026-10-16) — the
+ *  ticket reads as one booking, so its money is the whole chain's. */
+function toCustomerBooking(
+  booking: CustomerBookingRow,
+  now: number,
+  chain: CustomerBookingRow[] = [booking],
+) {
   const startsAt = booking.bookingSlots[0]
     ? bookingSlotStartsAt(
         booking.bookingSlots[0].slotDate,
@@ -124,8 +134,11 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number) {
     promoCode: booking.coupon?.redeemCode ?? null,
     // Every method that paid a part, so a split reads "Credits + ABA"
     // without summing allocations (a modify can add more of them).
-    paidWith: paidWithCodes(booking),
-    creditApplied: creditSpent(booking),
+    paidWith: uniq(flatMap(chain, paidWithCodes)),
+    creditApplied: creditSpent({
+      total: booking.total,
+      creditHistoryLogs: flatMap(chain, (c) => c.creditHistoryLogs),
+    }),
   };
 }
 
@@ -153,20 +166,43 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Invalid query" }, { status: 400 });
     }
     const { scope, offset, limit } = parsed.data;
-    const { bookings, total } = await listCustomerBookingsInScope(
+    // Paid bookings only, so a replaced (cancelled) row is never listed.
+    const { bookings, total, chains } = await listCustomerBookingsInScope(
       customerId,
       scope,
       scope === "past" ? { skip: offset, take: limit } : undefined,
     );
     return NextResponse.json({
-      bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
+      bookings: map(bookings, (booking) =>
+        toCustomerBooking(booking, now, chains[booking.id.toString()]),
+      ),
       total,
     });
   }
 
   const bookings = await listCustomerBookings(customerId);
+
+  // A change replaces the booking (2026-10-16): only the current booking of
+  // each chain is listed; a replaced id maps to it so links to it still open.
+  const { currentOf, isReplaced } = chainLinks(bookings);
+  const chains = groupBy(bookings, (b) => currentOf(b.id.toString()));
+  const replaced = Object.fromEntries(
+    map(
+      filter(bookings, (b) => isReplaced(b.id.toString())),
+      (b) => [b.id.toString(), currentOf(b.id.toString())],
+    ),
+  );
+
   return NextResponse.json({
-    bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
+    bookings: map(
+      filter(bookings, (b) => !isReplaced(b.id.toString())),
+      // The chain oldest first (the list is newest first).
+      (booking) =>
+        toCustomerBooking(booking, now, [
+          ...(chains[booking.id.toString()] ?? [booking]),
+        ].reverse()),
+    ),
+    replaced,
   });
 }
 

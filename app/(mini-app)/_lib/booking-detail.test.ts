@@ -13,9 +13,9 @@ describe("canPreviewBooking", () => {
 
 describe("paidWithLabel", () => {
   it("names each method, joining a split", () => {
-    expect(paidWithLabel(["credits"])).toBe("Paid by credit");
+    expect(paidWithLabel(["credits"])).toBe("Paid by Credit");
     expect(paidWithLabel(["khqr"])).toBe("Paid by KHQR");
-    expect(paidWithLabel(["credits", "khqr"])).toBe("Paid by credit + KHQR");
+    expect(paidWithLabel(["credits", "khqr"])).toBe("Paid by Credit & KHQR");
   });
   it("is null when nothing recorded the payment", () => {
     expect(paidWithLabel([])).toBeNull();

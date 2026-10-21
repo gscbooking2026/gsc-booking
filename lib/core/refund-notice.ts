@@ -61,8 +61,8 @@ export async function notifyModificationRefund(modificationId: bigint): Promise<
       select: {
         status: true,
         difference: true,
-        bookingId: true,
-        booking: {
+        newBookingId: true,
+        newBooking: {
           select: {
             no: true,
             customer: { select: { name: true, username: true, telegramId: true } },
@@ -72,33 +72,34 @@ export async function notifyModificationRefund(modificationId: bigint): Promise<
     });
     if (
       !mod ||
-      mod.status !== "applied" ||
+      mod.status !== "refunded" ||
       Number(mod.difference) >= 0 ||
-      !mod.booking.customer.telegramId
+      !mod.newBookingId ||
+      !mod.newBooking?.customer.telegramId
     ) {
       return;
     }
 
-    // The latest refund on this booking is this change's: it was written in
-    // the same transaction that marked the change applied.
+    // The refund is logged on the replacement booking, in the same
+    // transaction that marked the change applied (2026-10-16).
     const refund = await prisma.creditHistoryLog.findFirst({
-      where: { bookingId: mod.bookingId, action: MODIFICATION_REFUND_ACTION },
+      where: { bookingId: mod.newBookingId, action: MODIFICATION_REFUND_ACTION },
       orderBy: { id: "desc" },
       select: { amount: true, balanceAfter: true, createdAt: true },
     });
     if (!refund) return;
 
     const result = await sendTelegramMessage(
-      mod.booking.customer.telegramId,
+      mod.newBooking.customer.telegramId,
       formatModificationRefund({
-        bookingNo: mod.booking.no,
-        customer: mod.booking.customer,
+        bookingNo: mod.newBooking.no,
+        customer: mod.newBooking.customer,
         ...refund,
       }),
     );
     if (!result.ok) {
       console.error("[telegram] refund notice not sent", {
-        bookingNo: mod.booking.no,
+        bookingNo: mod.newBooking.no,
         error: result.error,
       });
     }

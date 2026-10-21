@@ -3,13 +3,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
-import { Check, ChevronLeft, Coins } from "lucide-react";
+import { Check, Coins } from "lucide-react";
 import { toast } from "sonner";
 import { ScreenHeader } from "../../../_components/screen-header";
 import { SummaryRow } from "../../../_components/summary-row";
-import { TimeLeft, useTimeLeft } from "../../../_components/time-left";
-import { LoadingSpinner } from "../../../_components/loading-spinner";
+import { useTimeLeft } from "../../../_components/time-left";
+import {
+  CourtListSkeleton,
+  DateStripSkeleton,
+  DurationPriceSkeleton,
+  TimeGridSkeleton,
+} from "../../../book/book-skeletons";
+import {
+  ChangePriceSkeleton,
+  ModifyTimeStepSkeleton,
+  PaymentMethodCardSkeleton,
+} from "./modify-skeletons";
 import { ABA_PAYMENT_OPTION } from "../../../_components/aba-checkout";
+import { PaymentMethodCard } from "../../../_components/payment-method-card";
 import {
   useAbaPopupCheckout,
   type AbaPopupCheckout,
@@ -19,28 +30,34 @@ import { haptic } from "../../../_lib/telegram";
 import { customerFetcher, customerPost } from "../../../_lib/api";
 import {
   POLL_INTERVAL_MS,
+  abandonRetryDelayMs,
   isCheckoutClosed,
   isDefinitivePollFailure,
+  shouldRetryAbandon,
 } from "../../../_lib/payment-poll";
+import { paidWithLabel } from "../../../_lib/booking-detail";
 import {
+  changePaidWith,
   checkoutFromReturnUrl,
   confirmChangeLabel,
   confirmChangeQuestion,
   initialModifySelection,
   isSameSession,
   modifyDays,
-  modifyPriceRows,
+  modifyTotalRow,
+  modifyRedirectId,
+  modifySplit,
   modifySummaryLine,
   type ModifyQuote,
   type ModifySelection,
 } from "../../../_lib/modify-booking";
-import { formatBookingWhen } from "../../../_components/booking-card";
 import {
   BookingTicket,
   TicketRow,
   ticketDate,
 } from "../../../_components/booking-ticket";
 import { formatCurrency } from "@/lib/format";
+import type { PayWith } from "@/lib/core/payment-split";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
@@ -54,18 +71,21 @@ import type {
   AvailabilityResponse,
   AvailableCourt,
   CustomerBooking,
-  CustomerProfile,
 } from "../../../_lib/types";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
-type Quote = ModifyQuote & {
+/** The server's quote (2026-10-16): the difference and the balance only —
+ *  how a pricier change is paid is the customer's pick (`modifySplit`). */
+type Quote = {
   oldTotal: number;
   /** New session price before the promo; `newTotal` is after it. */
   newSubTotal: number;
   newDiscountTotal: number;
   newTotal: number;
+  difference: number;
+  creditBalance: number;
 };
 
 /** What the result screen lists about the new session — captured at confirm
@@ -80,19 +100,28 @@ type ChangeDetails = {
   time: string;
   duration: string;
   previousTotal: number;
-  /** How the change was settled: `difference` > 0 was paid (credits first,
-   *  then `bankDue` by ABA), < 0 went back to credit, 0 cost nothing. */
+  /** How the booking was paid before the change — the ticket footer for a
+   *  change that took no money (2026-10-17). */
+  paidWith: string[];
+  /** The booking's promo, carried to the new session (2026-10-17): its code
+   *  and what it takes off the new price — 0 when the booking had none. */
+  promoCode: string | null;
+  discount: number;
+  /** How the change was settled: `difference` > 0 was paid (wholly by
+   *  credit or wholly by KHQR, the customer's pick — 2026-10-16), < 0 went
+   *  back to credit, 0 cost nothing. */
   payment: ModifyQuote;
 };
 
-/** The ABA payment for a pricier change, while it is being confirmed. */
+/** The ABA payment for a pricier change, while ABA's popup is open over the
+ *  summary (no confirming screen of its own since 2026-10-19, as on a new
+ *  booking). */
 type ChangeCheckout = {
   tranId: string;
   amount: number;
   details?: ChangeDetails;
-  /** When the checkout closes — carried so `dismissConfirming` can rebuild
-   *  the resume offer with an expiry (as book-client). Null when unknown
-   *  (back from ABA's return URL). */
+  /** When the checkout closes — the poll's cut-off. Null when unknown (back
+   *  from ABA's return URL). */
   expiresAtMs?: number | null;
 };
 
@@ -118,6 +147,38 @@ type Outcome =
 const CHANGE_TIMED_OUT =
   "Payment time ran out, so your booking wasn't changed. If you already paid, it will arrive as credit.";
 
+/** Most /abandon attempts for one closed checkout (as book-client) — past
+ *  that, the payment's own expiry ends it anyway. */
+const MAX_ABANDON_ATTEMPTS = 30;
+
+/**
+ * Ends a change payment whose ABA popup the customer closed (2026-10-19, as
+ * book-client's `expireClosedCheckout`), in the background: the summary is
+ * theirs again at once. `/abandon` asks ABA once and, unless it was paid
+ * after all, marks the payment `expired` so it no longer blocks another
+ * change. Retried through a dropped connection or a server blip, never a
+ * 4xx. Resolves to the settlement when it turns out paid, else null.
+ */
+async function expireClosedChange(
+  tranId: string,
+): Promise<{ settledAs: string | null } | null> {
+  for (let attempt = 0; attempt < MAX_ABANDON_ATTEMPTS; attempt++) {
+    try {
+      const res = await customerPost<{
+        outcome: "paid" | "released" | "unchanged";
+        settledAs?: string | null;
+      }>(`/api/customer/payments/${tranId}/abandon`);
+      return res.outcome === "paid"
+        ? { settledAs: res.settledAs ?? null }
+        : null;
+    } catch (e) {
+      if (!shouldRetryAbandon(e)) return null;
+      await new Promise((r) => setTimeout(r, abandonRetryDelayMs(attempt)));
+    }
+  }
+  return null;
+}
+
 /** Wall-clock "now" in the viewer's timezone, as "HH:MM" (as book-client). */
 function nowHHMM(): string {
   const now = new Date();
@@ -135,8 +196,8 @@ function shortDate(day: string): string {
 /**
  * Change a Mini App booking (2026-09-26): date, start, duration or court —
  * same sport, same branch (moving branch isn't allowed, 2026-09-30). The server quotes the difference; a pricier change
- * takes credit first and the rest through ABA's KHQR sheet, and is applied
- * once paid.
+ * is paid by Credit or ABA KHQR, the customer's pick as on a new booking
+ * (2026-10-16), and is applied once paid.
  */
 export function ModifyClient() {
   const abaPopup = useAbaPopupCheckout();
@@ -154,11 +215,14 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const searchParams = useSearchParams();
   const today = useClientToday();
 
-  const { data } = useSWR<{ bookings: CustomerBooking[] }>(
-    "/api/customer/bookings",
-    customerFetcher,
-  );
-  const booking = data?.bookings.find((b) => b.id === id) ?? null;
+  const { data } = useSWR<{
+    bookings: CustomerBooking[];
+    replaced?: Record<string, string>;
+  }>("/api/customer/bookings", customerFetcher);
+  // Once a change is applied this id is the replaced booking; the list maps
+  // it to the new one (2026-10-16), so a revalidate never shows "can't be found".
+  const booking =
+    data?.bookings.find((b) => b.id === (data.replaced?.[id] ?? id)) ?? null;
   const current =
     booking && booking.date
       ? { date: booking.date, hours: booking.hours, courtId: booking.courtId }
@@ -183,6 +247,12 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [step, setStep] = useState<Step>("time");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // How the customer pays a pricier change (2026-10-16), as on a new
+  // booking: nothing preselected; Credit on a short balance stays picked and
+  // Confirm shows "Not enough credits balance" under it.
+  const [payWith, setPayWith] = useState<PayWith | null>(null);
+  const [creditShortShown, setCreditShortShown] = useState(false);
+  const creditShortRef = useRef<HTMLParagraphElement>(null);
   // A change stays at the booking's own branch — moving branch isn't
   // allowed (user, 2026-09-30; the server refuses it too).
   const branchId = booking?.branchId ?? null;
@@ -299,13 +369,12 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     { revalidateOnFocus: false, shouldRetryOnError: false },
   );
   const quote = body ? (quoteData?.quote ?? null) : null;
-  const { data: me } = useSWR<{ customer: CustomerProfile }>(
-    "/api/customer/me",
-    customerFetcher,
-  );
-  const priceRows = quote
-    ? modifyPriceRows(quote, me?.customer.creditBalance)
-    : null;
+  const split = quote ? modifySplit(quote.difference, payWith) : null;
+  const totalRow = split ? modifyTotalRow(split) : null;
+  const needsPick = !!quote && quote.difference > 0;
+  // Priced on the summary step; its skeletons show until the quote is in.
+  const quoteLoading = !!body && !quote && !quoteError;
+  const creditCovers = !!quote && quote.creditBalance >= quote.difference;
 
   const whenLine =
     selection && startTime
@@ -324,6 +393,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       time: `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`,
       duration: formatDurationMinutes(duration),
       previousTotal: Number(booking.total),
+      paidWith: booking.paidWith,
+      promoCode: booking.promoCode,
+      discount: quote?.newDiscountTotal ?? 0,
       payment,
     };
   }
@@ -351,36 +423,27 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       >(`/api/customer/bookings/${id}/modify`, {
         ...body,
         paymentOption: ABA_PAYMENT_OPTION,
+        ...(needsPick && payWith ? { payWith } : {}),
       });
 
       if (res.status === "pending") {
         setCheckout({
           tranId: res.payment.tranId,
           amount: res.bankDue,
-          // The pending response only carries the bank half; the rest of the
-          // split is the quote the customer just confirmed against.
-          details: changeDetails({
-            difference: quote?.difference ?? res.bankDue,
-            creditApplied: quote?.creditApplied ?? 0,
-            bankDue: res.bankDue,
-          }),
+          // Pending means KHQR was picked: the split the customer just
+          // confirmed against (2026-10-16).
+          details: changeDetails(split ?? modifySplit(res.bankDue, "khqr")),
           expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
         abaPopup.open(res.payment.tranId);
         return;
       }
+      // Applied now: cheaper, the same, or paid wholly by Credit.
+      const applied = modifySplit(res.difference, payWith);
       setOutcome({
         kind: "updated",
-        line: modifySummaryLine({
-          difference: res.difference,
-          creditApplied: res.creditApplied,
-          bankDue: 0,
-        }),
-        details: changeDetails({
-          difference: res.difference,
-          creditApplied: res.creditApplied,
-          bankDue: 0,
-        }),
+        line: modifySummaryLine(applied),
+        details: changeDetails(applied),
       });
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
@@ -525,9 +588,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     );
     return () => clearTimeout(timer);
   }, [resumablePayment?.expiresAtMs]);
-  // The offer's countdown (2026-09-29) — same clock as the confirming screen.
+  // The offer's countdown (2026-09-29).
   const offerTimeLeft = useTimeLeft(resumablePayment?.expiresAtMs);
 
+  /** "Continue" on the offer: ABA's popup again, from this tap. */
   function resumeChangePayment() {
     if (!resumablePayment) return;
     haptic();
@@ -537,92 +601,83 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       expiresAtMs: resumablePayment.expiresAtMs,
     });
     setResumablePayment(null);
+    abaPopup.open(resumablePayment.tranId);
   }
 
-  /** The confirming screen's exit — back to the wizard without cancelling
-   *  the payment, keeping the "Continue" offer (as book-client). Clearing
-   *  `checkout` also stops the poll. */
-  function dismissConfirming() {
+  /** The customer closed ABA's popup (2026-10-19, as book-client's
+   *  `leaveCheckout`): they are not paying this change. The summary is
+   *  theirs again at once — picks kept, Confirm ready — and the payment is
+   *  ended in the background. If it was paid just before closing, the
+   *  result shows after all. */
+  function leaveCheckout() {
     if (!checkout) return;
     haptic();
-    setResumablePayment({
-      tranId: checkout.tranId,
-      amount: checkout.amount,
-      expiresAtMs: checkout.expiresAtMs ?? null,
-    });
+    const closed = checkout;
+    // Clearing it stops the poll and frees Confirm straight away.
     setCheckout(null);
+    void expireClosedChange(closed.tranId).then((paid) => {
+      if (paid) {
+        setOutcome(
+          paid.settledAs === "credit"
+            ? { kind: "credited", amount: closed.amount }
+            : {
+                kind: "updated",
+                line: `Paid ${formatCurrency(closed.amount)} by KHQR`,
+                details: closed.details,
+              },
+        );
+      }
+      globalMutate("/api/customer/bookings");
+      globalMutate("/api/customer/me");
+    });
   }
+
+  // ABA's ✕ (or its own close message) on this change's checkout ends it.
+  // `close()` from our side — the poll settling — never fires this.
+  const onPopupClosed = abaPopup.onClosed;
+  useEffect(
+    () =>
+      onPopupClosed((tranId) => {
+        if (tranId === checkout?.tranId) leaveCheckout();
+      }),
+    // leaveCheckout is redefined each render; re-subscribing is cheap and
+    // keeps the listener on the current checkout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onPopupClosed, checkout],
+  );
 
   const closeAbaPopup = abaPopup.close;
   useEffect(() => {
     if (!checkout) closeAbaPopup();
   }, [checkout, closeAbaPopup]);
 
+  // An old id here (Back after a change, an old link) opens the replacing
+  // booking's modify screen (review fix, 2026-10-16) — the quote and change
+  // POSTs use the URL id, and the old row is cancelled. Never while this
+  // screen shows the change's outcome, its checkout (ABA popup and payment
+  // poll) or a submit in flight, or the "Payment in progress" resume offer: that change is what replaced the id, and
+  // the lookup above still finds the new booking for them.
+  const redirectTo = modifyRedirectId(
+    id,
+    data?.replaced,
+    !!outcome || !!checkout || submitting || !!resumablePayment,
+  );
+  useEffect(() => {
+    if (redirectTo) router.replace(`/bookings/${redirectTo}/modify`);
+  }, [redirectTo, router]);
+
   // Each step is a full-page view, as in the booking wizard.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [outcome, checkout, step]);
+  }, [outcome, step]);
 
   if (outcome) {
-    return (
-      <OutcomeScreen outcome={outcome} onHome={() => router.push("/")} />
-    );
+    return <OutcomeScreen outcome={outcome} onHome={() => router.push("/")} />;
   }
 
-  if (checkout) {
-    return (
-      <div className="relative flex min-h-[70vh] flex-col items-center justify-center px-5 text-center">
-        <button
-          onClick={dismissConfirming}
-          aria-label="Back to change"
-          className="card-shadow absolute left-5 top-5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
-        >
-          <ChevronLeft className="h-4 w-4 text-[#16151F]" />
-        </button>
-        <svg
-          viewBox="0 0 100 100"
-          className="h-16 w-16 animate-spin"
-          style={{ animationDuration: "0.9s" }}
-        >
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#E4E1F5"
-            strokeWidth="8"
-          />
-          <circle
-            cx="50"
-            cy="50"
-            r="42"
-            fill="none"
-            stroke="#1E3FBF"
-            strokeWidth="8"
-            strokeLinecap="round"
-            strokeDasharray="66 264"
-          />
-        </svg>
-        <h1
-          className="mt-6 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          CONFIRMING YOUR <span className="brand-gradient-text">PAYMENT</span>
-        </h1>
-        <p className="mt-2 text-[13px] text-[#6B685F]">
-          {abaPopup.inApp && !abaPopup.phone
-            ? "Scan the QR code with ABA Mobile or any KHQR banking app — your booking changes once ABA confirms."
-            : "Finish paying in the ABA checkout — your booking changes once ABA confirms."}
-        </p>
-        <TimeLeft expiresAtMs={checkout.expiresAtMs} />
-        <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
-          Ref: {checkout.tranId}
-        </p>
-      </div>
-    );
+  if (!data || redirectTo) {
+    return <ModifyTimeStepSkeleton onBack={() => router.push("/bookings")} />;
   }
-
-  if (!data) return <LoadingSpinner />;
 
   if (!booking || !current || !selection) {
     return (
@@ -668,7 +723,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       ? { title: "MODIFY", accent: "BOOKING", step: "STEP 1 OF 3" }
       : step === "duration-courts"
         ? { title: "DURATION &", accent: "COURTS", step: "STEP 2 OF 3" }
-        : { title: "CHANGE", accent: "SUMMARY", step: "STEP 3 OF 3" };
+        : { title: "MODIFY BOOKING", accent: "SUMMARY", step: "STEP 3 OF 3" };
 
   return (
     <div>
@@ -717,6 +772,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </p>
             {/* Each card on its own layer (2026-10-05): iOS WebKit left the old
               blue paint on part of a card after the selection moved off it. */}
+            {days.length === 0 ? <DateStripSkeleton /> : null}
             <div className="flex gap-2 overflow-x-auto pb-1">
               {days.map((day) => {
                 const parsed = new Date(`${day}T00:00:00`);
@@ -751,7 +807,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               Choose a time
             </p>
             {!availability ? (
-              <p className="text-[12.5px] text-[#6B685F]">Loading…</p>
+              <TimeGridSkeleton />
             ) : allHourBlocks.length === 0 ? (
               <p className="text-[12.5px] text-[#6B685F]">
                 No {booking.courtType} courts at this branch.
@@ -849,6 +905,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   <span className="block text-[11px] text-[#6B685F]">
                     {formatCurrency(durationPrice)}
                   </span>
+                ) : !availability ? (
+                  <DurationPriceSkeleton />
                 ) : null}
               </div>
               <button
@@ -881,7 +939,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 {selectedCourt ? selectedCourt.code : "None selected"}
               </p>
             </div>
-            {eligibleCourts.length === 0 ? (
+            {!availability ? (
+              <CourtListSkeleton />
+            ) : eligibleCourts.length === 0 ? (
               <p className="mt-2 text-[12.5px] text-[#6B685F]">
                 No courts fit that duration — try a shorter block.
               </p>
@@ -945,95 +1005,115 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
       {step === "summary" ? (
         <>
-          <section className="card-shadow mx-5 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-            <SummaryRow label="Booking ID" value={booking.no} />
+          {/* How to pay goes first (user, 2026-10-16), above the
+              summary; pickable only for a change that costs more. With
+              no extra to pay — refunded to credit, or the same price — it
+              shows disabled (user, 2026-10-20). */}
+          {quote && !needsPick ? (
+            <PaymentMethodCard
+              atTop
+              disabled
+              payWith={null}
+              onPick={() => {}}
+              creditBalance={quote.creditBalance}
+              showShort={false}
+            />
+          ) : needsPick && quote ? (
+            <PaymentMethodCard
+              atTop
+              payWith={payWith}
+              onPick={(m) => {
+                haptic();
+                setPayWith(m);
+                setCreditShortShown(false);
+              }}
+              creditBalance={quote.creditBalance}
+              showShort={creditShortShown && !creditCovers}
+              shortRef={creditShortRef}
+            />
+          ) : quoteLoading ? (
+            <PaymentMethodCardSkeleton />
+          ) : null}
+
+          <section
+            className={`card-shadow mx-5 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4 ${quote || quoteLoading ? "mt-5" : ""}`}
+          >
+            {/* Laid out as a new booking's summary (user, 2026-10-19), and
+                read as one sum top to bottom: court price − promo = new
+                total, − what the booking already cost = the bold line. */}
             <SummaryRow label="Branch" value={branchName} />
-            <SummaryRow label="Court" value={selectedCourt?.code ?? "—"} />
-            <SummaryRow label="Date & Time" value={whenLine} />
-            <SummaryRow
-              label="Duration"
-              value={formatDurationMinutes(duration)}
-            />
-            <div className="border-t border-[#E1DDD3] pt-2.5" />
-            <SummaryRow
-              label="Current total"
-              value={formatCurrency(booking.total)}
-            />
-            {/* The credit the booking already used, broken out as the admin's
-                pricing panel does ("Booking Amount" = total − credit). The
-                change is still priced against the full current total — that
-                credit stays spent on this booking. */}
-            {booking.creditApplied > 0 ? (
-              <>
-                <SummaryRow
-                  label="Credit applied"
-                  value={`−${formatCurrency(booking.creditApplied)}`}
-                />
-                <SummaryRow
-                  label="Paid Amount"
-                  value={formatCurrency(
-                    Math.round((booking.total - booking.creditApplied) * 100) /
-                      100,
-                  )}
-                />
-                <div className="border-t border-[#E1DDD3] pt-2.5" />
-              </>
+            {selectedCourt ? (
+              <SummaryRow
+                label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
+                value={quote ? formatCurrency(quote.newSubTotal) : "—"}
+              />
             ) : null}
+            <SummaryRow label="Date & Time" value={whenLine} />
             {quote ? (
               <>
-                {/* The booking's promo applies to the new session too — shown
-                    the way the booking detail ticket shows it. */}
-                {quote.newDiscountTotal > 0 ? (
-                  <>
-                    <SummaryRow
-                      label="New price"
-                      value={formatCurrency(quote.newSubTotal)}
-                    />
-                    <SummaryRow
-                      label={
-                        booking.promoCode
-                          ? `Promo · ${booking.promoCode}`
-                          : "Promo"
-                      }
-                      value={`−${formatCurrency(quote.newDiscountTotal)}`}
-                    />
-                  </>
-                ) : null}
+                {/* The booking's promo applies to the new session too, off
+                    the court row's price. Always shown, "—" without one, as
+                    on a new booking. */}
+                <SummaryRow
+                  label={
+                    booking.promoCode
+                      ? `Promo code (${booking.promoCode})`
+                      : "Promo code"
+                  }
+                  value={
+                    quote.newDiscountTotal > 0
+                      ? `−${formatCurrency(quote.newDiscountTotal)}`
+                      : "—"
+                  }
+                />
+                {/* As a new booking's Credit row, and like it right under
+                    Promo code (2026-10-20): just the amount paid by credit,
+                    "—" until a covering Credit pick — a short balance stays
+                    "—", as there. Always shown, like the Payment Method
+                    card; "—" with no extra to pay (user, 2026-10-20). */}
+                <SummaryRow
+                  label="Credit"
+                  value={
+                    needsPick && payWith === "credits" && creditCovers
+                      ? formatCurrency(quote.difference)
+                      : "—"
+                  }
+                />
+                <div className="border-t border-[#E1DDD3] pt-2.5" />
                 <SummaryRow
                   label="New total"
                   value={formatCurrency(quote.newTotal)}
                 />
-                {priceRows?.rows.map((row) => (
-                  <SummaryRow
-                    key={row.label}
-                    label={row.label}
-                    value={row.value}
-                    struck={row.struck}
-                    hint={row.hint}
-                  />
-                ))}
-                {priceRows?.total ? (
+                {/* What the booking already cost after its promo, however it
+                    was paid (credit or KHQR) — the server prices the change
+                    against exactly this. Replaces the Original Price /
+                    Credit / Paid Amount rows (2026-10-19). */}
+                <SummaryRow
+                  label="Already paid"
+                  value={`−${formatCurrency(quote.oldTotal)}`}
+                />
+                {totalRow ? (
                   <div className="flex items-baseline justify-between gap-3 border-t border-[#E1DDD3] pt-2.5">
                     <span className="text-[13px] font-bold text-[#16151F]">
-                      {priceRows.total.label}
+                      {totalRow.label}
                     </span>
                     <span
                       className="text-[22px] text-brand-blue tabular-nums"
                       style={{ fontFamily: "var(--font-display)" }}
                     >
-                      {priceRows.total.value}
+                      {totalRow.value}
                     </span>
                   </div>
                 ) : null}
               </>
-            ) : (
+            ) : quoteError ? (
               <p className="text-[12px] text-[#6B685F]">
-                {quoteError
-                  ? quoteError instanceof Error
-                    ? quoteError.message
-                    : "Couldn't price that change."
-                  : "Working out the price…"}
+                {quoteError instanceof Error
+                  ? quoteError.message
+                  : "Couldn't price that change."}
               </p>
+            ) : (
+              <ChangePriceSkeleton />
             )}
           </section>
 
@@ -1047,24 +1127,45 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <button
               onClick={() => {
                 haptic();
+                // Same rule as a new booking: Credit only if it covers it all.
+                // The line under Credit renders on this update, so scroll on
+                // the next frame (as book-client's confirmBooking).
+                if (needsPick && payWith === "credits" && !creditCovers) {
+                  setCreditShortShown(true);
+                  requestAnimationFrame(() =>
+                    creditShortRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "center",
+                    }),
+                  );
+                  return;
+                }
                 setConfirmOpen(true);
               }}
-              // Also while a change payment is still open (back from the
-              // spinner): a second change is refused until it closes, so
-              // "Continue" on the banner above is the way on (2026-09-29).
-              disabled={!quote || submitting || !!resumablePayment}
+              // Also while ABA's popup is open over this summary, or a
+              // change payment is still open: a second change is refused
+              // until it closes, so "Continue" on the banner above is the
+              // way on (2026-09-29). A pricier change waits for a payment
+              // pick (2026-10-16).
+              disabled={
+                !quote ||
+                submitting ||
+                !!checkout ||
+                !!resumablePayment ||
+                (needsPick && !payWith)
+              }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
               {/* Plain "Confirm" here (2026-09-29); the amount is on the
                   summary above and on the sheet's own button. */}
-              {submitting ? "Changing…" : "Confirm"}
+              {submitting ? "Changing…" : checkout ? "Processing…" : "Confirm"}
             </button>
           </BottomBar>
 
-          {confirmOpen && quote ? (
+          {confirmOpen && quote && split ? (
             <ConfirmSheet
-              question={confirmChangeQuestion(quote)}
-              confirmLabel={confirmChangeLabel(quote)}
+              question={confirmChangeQuestion(split)}
+              confirmLabel={confirmChangeLabel(split)}
               onConfirm={() => {
                 setConfirmOpen(false);
                 confirmChange();
@@ -1127,7 +1228,7 @@ function ConfirmSheet({
           className="mt-4 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
           style={{ fontFamily: "var(--font-display)" }}
         >
-          Confirm <span className="brand-gradient-text">change</span>
+          Confirm <span className="brand-gradient-text">modify</span>
         </h2>
         <p className="mt-3 text-[14px] text-[#16151F]">{question}</p>
         <button
@@ -1175,9 +1276,10 @@ function RadioDot({ selected }: { selected: boolean }) {
   );
 }
 
-/** The "Booking updated" receipt — the same ticket as a new booking's, with
- *  the money section telling the change's own story: what it cost before,
- *  what it costs now, and how the difference was settled. */
+/** The "Booking updated" receipt — the same ticket as a new booking's
+ *  (2026-10-19: no "Change" heading, no Previous/New total rows), read as
+ *  one sum like the change summary: the new court price, its promo, less
+ *  what the booking already cost, and how that difference was settled. */
 function ChangeTicket({ details }: { details: ChangeDetails }) {
   const { difference, creditApplied, bankDue } = details.payment;
   const newTotal = Math.round((details.previousTotal + difference) * 100) / 100;
@@ -1188,25 +1290,35 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
       tag={details.tag}
       date={details.date}
       time={details.time}
-      section="Change"
       lineItem={{
         label: `1x Court · ${details.duration}`,
+        // The court's new price before the promo, as on a booking's ticket.
         value: (
           <span className="font-bold text-[#16151F]">
-            {formatCurrency(newTotal)}
+            {formatCurrency(
+              Math.round((newTotal + details.discount) * 100) / 100,
+            )}
           </span>
         ),
       }}
       bookingNo={details.bookingNo}
+      footer={paidWithLabel(changePaidWith(details.payment, details.paidWith))}
       roomy
     >
+      {details.discount > 0 ? (
+        <TicketRow
+          label={details.promoCode ? `Promo · ${details.promoCode}` : "Promo"}
+          value={`−${formatCurrency(details.discount)}`}
+        />
+      ) : null}
+      {/* The booking's total before the change, however it was paid — the
+          same "Already paid" line as the change summary (2026-10-19). */}
       <TicketRow
-        label="Previous total"
-        value={formatCurrency(details.previousTotal)}
+        label="Already paid"
+        value={`−${formatCurrency(details.previousTotal)}`}
       />
-      <TicketRow label="New total" value={formatCurrency(newTotal)} />
       {/* Only for a split: paid wholly by credits, a Credits row above
-          "Extra Paid" would read as paying twice. */}
+          "Total" would read as paying twice. */}
       {difference > 0 && creditApplied > 0 && bankDue > 0 ? (
         <TicketRow
           label="Credits"
@@ -1215,18 +1327,20 @@ function ChangeTicket({ details }: { details: ChangeDetails }) {
       ) : null}
       {difference > 0 ? (
         <TicketRow
-          label="Extra Paid"
+          label="Total"
           value={formatCurrency(bankDue > 0 ? bankDue : difference)}
           total
+          divided
         />
       ) : difference < 0 ? (
         <TicketRow
           label="Refunded to credit"
           value={formatCurrency(-difference)}
           total
+          divided
         />
       ) : (
-        <TicketRow label="No price change" value="" total />
+        <TicketRow label="No price change" value="" total divided />
       )}
     </BookingTicket>
   );

@@ -492,7 +492,7 @@ model CouponBranch {
 model Booking {
   id               BigInt         @id @default(autoincrement())
   uuid             String         @unique @default(uuid()) @db.Uuid
-  no               String         @unique @db.VarChar(255)
+  no               String         @db.VarChar(255)
   branchId         BigInt         @map("branch_id")
   branch           Branch         @relation(fields: [branchId], references: [id])
   customerId       BigInt         @map("customer_id")
@@ -544,11 +544,20 @@ model Booking {
   // Customer modifications (Mini App, 2026-09-26): how many were applied —
   // capped at 2 — and the request history behind them.
   modificationCount  Int                        @default(0) @map("modification_count") @db.SmallInt
-  modifications      BookingModification[]
+  modifications      BookingModification[]      @relation("ModificationRequests")
+  // Modify = cancel + new booking (2026-10-16): a change cancels this row and
+  // inserts a replacement with the same `no` pointing back here. One
+  // replacement at most, so a chain is a straight line.
+  modifiedFromId     BigInt?                    @unique @map("modified_from_id")
+  modifiedFrom       Booking?                   @relation("BookingChain", fields: [modifiedFromId], references: [id])
+  modifiedTo         Booking?                   @relation("BookingChain")
+  modificationResult BookingModification?       @relation("ModificationResult")
   paymentAllocations BookingPaymentAllocation[]
   couponRedemptions  CouponRedemption[]
   creditHistoryLogs  CreditHistoryLog[]
 
+  // The rows of one chain share `no` and differ in count (0, 1, 2).
+  @@unique([no, modificationCount])
   @@map("bookings")
 }
 
@@ -701,7 +710,7 @@ model CreditHistoryLog {
 model BookingModification {
   id               BigInt    @id @default(autoincrement())
   bookingId        BigInt    @map("booking_id")
-  booking          Booking   @relation(fields: [bookingId], references: [id])
+  booking          Booking   @relation("ModificationRequests", fields: [bookingId], references: [id])
   customerId       BigInt    @map("customer_id")
   /// The requested session.
   courtId          BigInt    @map("court_id")
@@ -718,11 +727,17 @@ model BookingModification {
   bankDue          Decimal   @map("bank_due") @db.Decimal(8, 2)
   paymentId        BigInt?   @unique @map("payment_id")
   payment          Payment?  @relation(fields: [paymentId], references: [id])
-  /// pending | applied | credited | failed
+  /// pending | paid | refunded | modified | credited | failed — went
+  /// through as paid (cost more), refunded (cost less) or modified (same
+  /// price); all three were `applied` until 2026-10-20. See
+  /// lib/core/modification-status.ts.
   status           String    @db.VarChar(255)
   reason           String?   @db.VarChar(255)
   createdAt        DateTime  @default(now()) @map("created_at")
   appliedAt        DateTime? @map("applied_at")
+  /// The booking this change produced (2026-10-16); null until applied.
+  newBookingId     BigInt?   @unique @map("new_booking_id")
+  newBooking       Booking?  @relation("ModificationResult", fields: [newBookingId], references: [id])
 
   @@index([bookingId])
   @@map("booking_modifications")

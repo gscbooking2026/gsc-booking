@@ -3,6 +3,7 @@ import { formatCurrency } from "@/lib/format";
 import { dateToHHMM, hhmmTo12Hour } from "@/lib/time";
 import { sendTelegramMessage } from "@/lib/telegram/bot";
 import { MAX_BOOKING_MODIFICATIONS } from "@/lib/core/booking-modifications";
+import { isDoneModification } from "@/lib/core/modification-status";
 
 /** What the confirmation message needs from a booking. */
 export type BookingNoticeData = {
@@ -245,7 +246,7 @@ export async function notifyBookingModified(
         difference: true,
         creditApplied: true,
         bankDue: true,
-        booking: {
+        newBooking: {
           select: {
             no: true,
             status: true,
@@ -265,16 +266,17 @@ export async function notifyBookingModified(
         },
       },
     });
-    if (!mod || mod.status !== "applied" || !mod.booking.customer.telegramId)
-      return;
+    // The replacement booking the change produced (2026-10-16).
+    const booking = mod?.newBooking;
+    if (!mod || !isDoneModification(mod.status) || !booking?.customer.telegramId) return;
 
     const result = await sendTelegramMessage(
-      mod.booking.customer.telegramId,
-      formatBookingUpdated(mod.booking, mod),
+      booking.customer.telegramId,
+      formatBookingUpdated(booking, mod),
     );
     if (!result.ok) {
       console.error("[telegram] booking update not sent", {
-        bookingNo: mod.booking.no,
+        bookingNo: booking.no,
         error: result.error,
       });
     }

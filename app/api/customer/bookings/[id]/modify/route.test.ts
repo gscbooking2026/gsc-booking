@@ -140,6 +140,18 @@ describe("POST /api/customer/bookings/[id]/modify", () => {
     );
   });
 
+  it("passes the customer's payWith pick through", async () => {
+    mocks.requestMock.mockResolvedValue({ status: "applied", modificationId: BigInt(902), difference: 5, creditApplied: 5, refunded: 0 });
+
+    await call(modify, { ...BODY, payWith: "khqr" });
+
+    expect(mocks.requestMock).toHaveBeenCalledWith(
+      BigInt(101),
+      BigInt(42),
+      expect.objectContaining({ payWith: "khqr" }),
+    );
+  });
+
   it("maps a PaymentError to its status", async () => {
     mocks.requestMock.mockRejectedValue(new PaymentError("Could not reach the payment gateway.", 502));
 

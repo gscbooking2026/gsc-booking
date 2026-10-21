@@ -160,6 +160,9 @@ async function main() {
     // gateway — it is the customer's own balance — but an allocation needs a
     // method to point at, and reports group by it.
     { name: "Credits", code: "credits", channel: "system" },
+    // The paid amount a changed booking carries over to its replacement
+    // (2026-10-16) — not new money, so reports must not count it as such.
+    { name: "Carried from earlier booking", code: "carried", channel: "system" },
   ];
   for (const pm of PAYMENT_METHODS) {
     await prisma.paymentMethod.upsert({

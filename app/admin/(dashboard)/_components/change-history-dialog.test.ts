@@ -11,13 +11,14 @@ describe("modificationSummary", () => {
     oldTotal: "18",
     newTotal: "36",
     difference: "18",
-    status: "applied",
+    status: "paid",
     createdAt: "2026-09-29T02:50:00.000Z",
     appliedAt: "2026-09-29T02:50:01.000Z",
   };
 
   it("fills each column, in venue time", () => {
     expect(modificationSummary(row)).toEqual({
+      id: "22",
       changedAt: "Sep 29, 9:50 AM",
       court: "Badminton Court 1",
       date: "Tue, Sep 29",
