@@ -332,6 +332,19 @@ export async function applyModificationTx(
   // booking's own hours doesn't collide with itself.
   await tx.bookingSlot.deleteMany({ where: { bookingId: mod.bookingId } });
 
+  const oldTotal = roundToCents(Number(mod.oldTotal));
+  const newTotal = roundToCents(Number(mod.newTotal));
+  const creditApplied = roundToCents(Number(mod.creditApplied));
+  const bankDue = roundToCents(Number(mod.bankDue));
+
+  // The replacement's method is how this change was paid (2026-10-22): a
+  // Credit booking changed with KHQR reads KHQR. Nothing extra paid (cheaper
+  // or same price) keeps the old booking's method.
+  const changeMethodCode = bankDue > 0 ? "khqr" : creditApplied > 0 ? WALKIN_CREDIT_METHOD_CODE : null;
+  const paymentMethodId = changeMethodCode
+    ? (await tx.paymentMethod.findUniqueOrThrow({ where: { code: changeMethodCode } })).id
+    : booking.paymentMethodId;
+
   const replacement = await tx.booking.create({
     data: {
       no: booking.no,
@@ -342,7 +355,7 @@ export async function applyModificationTx(
       courtId: mod.courtId,
       trainerId: booking.trainerId,
       couponId: booking.couponId,
-      paymentMethodId: booking.paymentMethodId,
+      paymentMethodId,
       pricingMode: booking.pricingMode,
       rateTier: session.rateTier,
       peopleCount: booking.peopleCount,
@@ -375,10 +388,6 @@ export async function applyModificationTx(
 
   // What paid for the replacement: the old booking's money carried over (up
   // to the new total), then this change's Credit or KHQR part.
-  const oldTotal = roundToCents(Number(mod.oldTotal));
-  const newTotal = roundToCents(Number(mod.newTotal));
-  const creditApplied = roundToCents(Number(mod.creditApplied));
-  const bankDue = roundToCents(Number(mod.bankDue));
   const parts: [string, number][] = [
     [CARRIED_METHOD_CODE, roundToCents(Math.min(oldTotal, newTotal))],
     [WALKIN_CREDIT_METHOD_CODE, creditApplied],
@@ -444,6 +453,10 @@ export async function applyModificationTx(
       status: doneModificationStatus(Number(mod.difference)),
       appliedAt: options.now,
       newBookingId: replacement.id,
+      // The session moved from — the old slots were released above, so this
+      // is the only record left of when the booking was.
+      fromSlotDate: booking.bookingSlots[0]?.slotDate ?? null,
+      fromHours: sortBy(map(booking.bookingSlots, (s) => dateToHHMM(s.hour))),
     },
   });
   return { ok: true, newBookingId: replacement.id };

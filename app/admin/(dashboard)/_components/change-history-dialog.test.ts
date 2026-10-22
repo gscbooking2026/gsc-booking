@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modificationSummary } from "./change-history-dialog";
+import { modificationSummary, originalSummary } from "./change-history-dialog";
 
 describe("modificationSummary", () => {
   // Shaped like booking 323's first change in the real DB.
@@ -61,5 +61,45 @@ describe("modificationSummary", () => {
     expect(modificationSummary({ ...row, slotDate: "2026-10-01T00:00:00.000Z" }).date).toBe(
       "Thu, Oct 1",
     );
+  });
+});
+
+describe("originalSummary", () => {
+  // Shaped like GSC-0667's first booking (id 793) in the real DB.
+  const original = {
+    id: "793",
+    createdAt: "2026-10-21T12:05:00.000Z",
+    courtLabel: "Badminton Court 2",
+    total: "7",
+    status: "cancelled",
+    paymentMethod: { code: "credits", name: "Credits" },
+    slotDate: "2026-10-22T00:00:00.000Z",
+    hours: ["18:00", "18:30"],
+  };
+
+  it("fills the Original row from the first booking", () => {
+    expect(originalSummary(original)).toEqual({
+      id: "Original",
+      changedAt: "Oct 21, 7:05 PM",
+      court: "Badminton Court 2",
+      date: "Thu, Oct 22",
+      time: "6:00 PM – 7:00 PM",
+      oldTotal: "—",
+      newTotal: "$7.00",
+      difference: "—",
+      paymentMethod: "Credit",
+    });
+  });
+
+  it("dashes the date and time it lost before they were kept", () => {
+    const row = originalSummary({ ...original, slotDate: null, hours: null });
+    expect([row.date, row.time]).toEqual(["—", "—"]);
+  });
+
+  it("names the method, and a dash when none was recorded", () => {
+    expect(
+      originalSummary({ ...original, paymentMethod: { code: "khqr", name: "KHQR" } }).paymentMethod,
+    ).toBe("KHQR");
+    expect(originalSummary({ ...original, paymentMethod: null }).paymentMethod).toBe("—");
   });
 });

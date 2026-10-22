@@ -187,7 +187,14 @@ describe("applyModificationTx", () => {
     });
     expect(mocks.tx.bookingModification.update).toHaveBeenCalledWith({
       where: { id: BigInt(900) },
-      data: { status: "refunded", appliedAt: now, newBookingId: BigInt(202) },
+      data: {
+        status: "refunded",
+        appliedAt: now,
+        newBookingId: BigInt(202),
+        // The session moved from, kept before its slots are released.
+        fromSlotDate: new Date("2026-09-27T00:00:00.000Z"),
+        fromHours: ["18:00", "18:30"],
+      },
     });
   });
 
@@ -238,6 +245,32 @@ describe("applyModificationTx", () => {
       data: { bookingId: BigInt(202) },
     });
     expect(mocks.debitMock).not.toHaveBeenCalled();
+  });
+
+  // The replacement's method is how this change was paid (2026-10-22): a
+  // booking paid by Credit and changed with KHQR now reads KHQR.
+  it("records KHQR on the replacement when the extra was paid by KHQR", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ paymentMethodId: BigInt(900), total: 15 }));
+
+    await apply(modification({ oldTotal: 15, newTotal: 20, difference: 5, creditApplied: 0, bankDue: 5, paymentId: BigInt(77) }));
+
+    expect(mocks.tx.booking.create.mock.calls[0][0].data.paymentMethodId).toBe(BigInt(901));
+  });
+
+  it("records Credit on the replacement when the extra was paid by Credit", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ paymentMethodId: BigInt(901), total: 15 }));
+
+    await apply(modification({ oldTotal: 15, newTotal: 20, difference: 5, creditApplied: 5, bankDue: 0 }));
+
+    expect(mocks.tx.booking.create.mock.calls[0][0].data.paymentMethodId).toBe(BigInt(900));
+  });
+
+  it("keeps the old booking's method when nothing extra was paid", async () => {
+    mocks.tx.booking.findUnique.mockResolvedValue(booking({ paymentMethodId: BigInt(900) }));
+
+    await apply();
+
+    expect(mocks.tx.booking.create.mock.calls[0][0].data.paymentMethodId).toBe(BigInt(900));
   });
 
   // A fully-discounted booking has nothing to carry.

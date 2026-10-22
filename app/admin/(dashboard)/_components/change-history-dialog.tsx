@@ -1,6 +1,6 @@
 "use client";
 
-import { map } from "lodash-es";
+import { map, sortBy } from "lodash-es";
 import {
   Dialog,
   DialogContent,
@@ -83,6 +83,41 @@ function paymentMethodLabel(m: BookingModificationRow) {
   return methods.length ? methods.join(" + ") : "—";
 }
 
+/** The chain's first booking, as getBooking returns it (2026-10-22). Its date
+ *  and time come from the change that replaced it — null when that change
+ *  applied before they were kept. */
+export type OriginalBookingRow = {
+  id: string;
+  createdAt: string;
+  courtLabel: string | null;
+  total: string;
+  status: string;
+  paymentMethod: { code: string; name: string } | null;
+  slotDate: string | null;
+  hours: string[] | null;
+};
+
+/** The "Original" row, in the same columns as a change: when it was booked,
+ *  its price as the New Total, and how it was paid. */
+export function originalSummary(o: OriginalBookingRow) {
+  return {
+    id: "Original",
+    changedAt: CHANGED_AT.format(new Date(o.createdAt)),
+    court: o.courtLabel ?? "Unknown court",
+    date: o.slotDate ? SLOT_DATE.format(new Date(o.slotDate)) : "—",
+    time: o.hours?.length ? formatHourRanges(o.hours) : "—",
+    oldTotal: "—",
+    newTotal: formatCurrency(o.total),
+    difference: "—",
+    // "Credit", matching the change rows, not the method's "Credits" name.
+    paymentMethod: !o.paymentMethod
+      ? "—"
+      : o.paymentMethod.code === "credits"
+        ? "Credit"
+        : o.paymentMethod.name,
+  };
+}
+
 /**
  * The booking's Mini App changes as a table, opened from the Edit Booking
  * header. Read-only. Only the changes that went through — paid, refunded or
@@ -93,20 +128,35 @@ function paymentMethodLabel(m: BookingModificationRow) {
 export function ChangeHistoryDialog({
   bookingNo,
   modifications,
+  original,
   open,
   onOpenChange,
 }: {
   bookingNo: string;
   modifications: BookingModificationRow[];
+  original: OriginalBookingRow | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  // Oldest first, under the Original row (2026-10-22), so the table reads as
+  // the booking's story top to bottom.
+  const rows = [
+    ...(original
+      ? [{ key: "original", row: originalSummary(original), status: original.status }]
+      : []),
+    ...map(sortBy(modifications, (m) => m.createdAt), (m) => ({
+      key: m.id,
+      row: modificationSummary(m),
+      status: m.status,
+    })),
+  ];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent nested className="sm:max-w-[min(860px,calc(100%-2rem))]">
         <DialogHeader className="gap-1 pr-8">
           <DialogTitle className="text-[15px]">
-            Modify booking history · {bookingNo}
+            Modify booking history · {bookingNo} · {modifications.length}{" "}
+            {modifications.length === 1 ? "change" : "changes"}
           </DialogTitle>
         </DialogHeader>
 
@@ -127,10 +177,19 @@ export function ChangeHistoryDialog({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {map(modifications, (m) => {
-                const row = modificationSummary(m);
+              {/* The title counts changes, as the History badge does; the
+                  Original row is shaded so it doesn't read as a third one
+                  (user, 2026-10-22). */}
+              {map(rows, ({ key, row, status }) => {
                 return (
-                  <TableRow key={m.id} className="tabular-nums">
+                  <TableRow
+                    key={key}
+                    className={
+                      key === "original"
+                        ? "bg-[#F5F6F8] tabular-nums hover:bg-[#F5F6F8]"
+                        : "tabular-nums"
+                    }
+                  >
                     <TableCell className="text-[#6B685F]">{row.id}</TableCell>
                     <TableCell className="text-[#6B685F]">
                       {row.changedAt}
@@ -153,7 +212,7 @@ export function ChangeHistoryDialog({
                     {/* Always shown (user, 2026-10-20) — the bookings' own
                         badge, so `paid` reads the same green as there. */}
                     <TableCell>
-                      <BookingStatusBadge status={m.status} />
+                      <BookingStatusBadge status={status} />
                     </TableCell>
                   </TableRow>
                 );

@@ -738,6 +738,12 @@ model BookingModification {
   /// The booking this change produced (2026-10-16); null until applied.
   newBookingId     BigInt?   @unique @map("new_booking_id")
   newBooking       Booking?  @relation("ModificationResult", fields: [newBookingId], references: [id])
+  /// The session moved from (2026-10-22), kept when the change applies —
+  /// the old booking's slots are released then, so it's the only record of
+  /// when the booking was. Null for changes applied before this column.
+  fromSlotDate     DateTime? @map("from_slot_date") @db.Date
+  /// Sorted "HH:MM" half-hour marks of that session.
+  fromHours        Json?     @map("from_hours")
 
   @@index([bookingId])
   @@map("booking_modifications")

@@ -61,6 +61,7 @@ import { BookingStatusBadge } from "./booking-status-badge";
 import {
   ChangeHistoryDialog,
   type BookingModificationRow,
+  type OriginalBookingRow,
 } from "./change-history-dialog";
 import { fetcher } from "@/lib/fetcher";
 import {
@@ -353,6 +354,9 @@ type EditableBooking = {
   bookingSlots: { slotDate: string; hour: string }[];
   /** Mini App changes, newest first (getBooking). */
   modifications: BookingModificationRow[];
+  /** The chain's first booking, Change history's "Original" row; null when
+   *  the booking was never changed. */
+  originalBooking: OriginalBookingRow | null;
 };
 type RateTier = "weekday" | "weekend" | "holiday";
 /** "" is "not recorded" — only reachable in edit mode, for a booking made
@@ -1594,6 +1598,7 @@ export function WalkInDrawer({
           <ChangeHistoryDialog
             bookingNo={editBooking.no}
             modifications={modifications}
+            original={editBooking.originalBooking}
             open={historyOpen}
             onOpenChange={setHistoryOpen}
           />

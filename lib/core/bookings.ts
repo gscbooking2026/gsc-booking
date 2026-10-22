@@ -1158,8 +1158,29 @@ export async function getBooking(id: bigint) {
     orderBy: { createdAt: "desc" },
   });
 
+  // The chain's first booking, as Change history's "Original" row
+  // (2026-10-22). Only when there's a chain to head.
+  const original =
+    chainIds.length > 1
+      ? await prisma.booking.findUnique({
+          where: { id: chainIds[0] },
+          select: {
+            id: true,
+            createdAt: true,
+            courtId: true,
+            total: true,
+            status: true,
+            paymentMethod: { select: { code: true, name: true } },
+          },
+        })
+      : null;
+  // Its slots were released by the change that replaced it, which kept them.
+  const firstChange = find(chainModifications, (m) => m.newBookingId === chainIds[1]);
+
   // A modification row keeps only the court id it moved to, no relation.
-  const modCourtIds = [...new Set(map(chainModifications, (m) => m.courtId))];
+  const modCourtIds = [
+    ...new Set([...map(chainModifications, (m) => m.courtId), ...(original ? [original.courtId] : [])]),
+  ];
   const modCourts = modCourtIds.length
     ? await prisma.court.findMany({
         where: { id: { in: modCourtIds } },
@@ -1196,6 +1217,18 @@ export async function getBooking(id: bigint) {
       ...m,
       courtLabel: courtLabel(m.courtId),
     })),
+    originalBooking: original
+      ? {
+          id: original.id,
+          createdAt: original.createdAt,
+          courtLabel: courtLabel(original.courtId),
+          total: original.total,
+          status: original.status,
+          paymentMethod: original.paymentMethod,
+          slotDate: firstChange?.fromSlotDate ?? null,
+          hours: (firstChange?.fromHours as string[] | null | undefined) ?? null,
+        }
+      : null,
   };
 }
 
