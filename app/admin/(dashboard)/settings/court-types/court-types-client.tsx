@@ -182,7 +182,8 @@ export function CourtTypesClient() {
                 <SortableHead sort={sort} sortKey="openHours" defaultDir="desc">Open Hours</SortableHead>
                 <SortableHead sort={sort} sortKey="weekdayRates" defaultDir="desc">Weekday Rates</SortableHead>
                 <SortableHead sort={sort} sortKey="weekendRates" defaultDir="desc">Weekend Rates</SortableHead>
-                <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead>
+                {/* Holiday tier hidden for now (2026-10-22).
+                <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead> */}
                 <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -190,7 +191,7 @@ export function CourtTypesClient() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading ? <TableSkeletonRows columns={11} /> : null}
+              {isLoading ? <TableSkeletonRows columns={10} /> : null}
               {map(pagination.rows, (ct) => (
                 <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
@@ -211,9 +212,10 @@ export function CourtTypesClient() {
                   <TableCell className="text-[#6B685F]">
                     <RateCell rates={ct.weekendRates} />
                   </TableCell>
+                  {/* Holiday tier hidden for now (2026-10-22).
                   <TableCell className="text-[#6B685F]">
                     <RateCell rates={ct.holidayRates} />
-                  </TableCell>
+                  </TableCell> */}
                   <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
                   <ActorCell name={ct.createdByName} at={ct.createdAt} />
                   <ActorCell name={ct.updatedByName} at={ct.updatedAt} />
@@ -251,7 +253,7 @@ export function CourtTypesClient() {
               ))}
               {!isLoading && courtTypes.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
                     No court types yet — add the first one.
                   </TableCell>
                 </TableRow>
@@ -400,8 +402,9 @@ function courtTypeFields(ct: CourtType): ViewField[] {
     { label: "Weekday per person", value: formatRange(ct.weekdayRates.perPerson), section: "Hours & Rates" },
     { label: "Weekend full court", value: tierValue(ct.weekendRates, "fullCourt"), section: "Hours & Rates" },
     { label: "Weekend per person", value: tierValue(ct.weekendRates, "perPerson"), section: "Hours & Rates" },
-    { label: "Holiday full court", value: tierValue(ct.holidayRates, "fullCourt"), section: "Hours & Rates" },
-    { label: "Holiday per person", value: tierValue(ct.holidayRates, "perPerson"), section: "Hours & Rates" },
+    // Holiday tier hidden for now (2026-10-22).
+    // { label: "Holiday full court", value: tierValue(ct.holidayRates, "fullCourt"), section: "Hours & Rates" },
+    // { label: "Holiday per person", value: tierValue(ct.holidayRates, "perPerson"), section: "Hours & Rates" },
     { label: "Internal Note", value: ct.internalNote, wide: true },
     { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
     { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
@@ -427,8 +430,9 @@ function courtTypeSortValue(ct: CourtType, key: string): SortValue {
       return rateFloor(ct.weekdayRates);
     case "weekendRates":
       return rateFloor(ct.weekendRates);
-    case "holidayRates":
-      return rateFloor(ct.holidayRates);
+    // Holiday tier hidden for now (2026-10-22).
+    // case "holidayRates":
+    //   return rateFloor(ct.holidayRates);
     case "courts":
       return ct._count.courts;
     case "createdAt":

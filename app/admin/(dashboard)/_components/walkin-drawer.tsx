@@ -1874,7 +1874,8 @@ export function WalkInDrawer({
                       options={[
                         { value: "weekday" as const, label: "Weekday" },
                         { value: "weekend" as const, label: "Weekend" },
-                        { value: "holiday" as const, label: "Holiday" },
+                        // Holiday tier hidden for now (2026-10-22).
+                        // { value: "holiday" as const, label: "Holiday" },
                       ]}
                     />
                   </div>
