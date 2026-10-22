@@ -11,6 +11,8 @@ describe("modificationSummary", () => {
     oldTotal: "18",
     newTotal: "36",
     difference: "18",
+    creditApplied: "0",
+    bankDue: "18",
     status: "paid",
     createdAt: "2026-09-29T02:50:00.000Z",
     appliedAt: "2026-09-29T02:50:01.000Z",
@@ -26,7 +28,22 @@ describe("modificationSummary", () => {
       oldTotal: "$18.00",
       newTotal: "$36.00",
       difference: "+$18.00",
+      paymentMethod: "KHQR",
     });
+  });
+
+  it("names what paid the extra, and a dash when nothing was paid", () => {
+    expect(
+      modificationSummary({ ...row, creditApplied: "18", bankDue: "0" }).paymentMethod,
+    ).toBe("Credit");
+    expect(
+      modificationSummary({ ...row, difference: "-9", status: "refunded", bankDue: "0" })
+        .paymentMethod,
+    ).toBe("—");
+    expect(
+      modificationSummary({ ...row, difference: "0", status: "modified", bankDue: "0" })
+        .paymentMethod,
+    ).toBe("—");
   });
 
   it("shows a refund as negative and no change as a dash", () => {

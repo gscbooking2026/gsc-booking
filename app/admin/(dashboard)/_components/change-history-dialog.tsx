@@ -31,6 +31,10 @@ export type BookingModificationRow = {
   oldTotal: string;
   newTotal: string;
   difference: string;
+  /** What paid the extra: one of these is the whole difference (the
+   *  customer's Credit/KHQR pick), both 0 when it cost the same or less. */
+  creditApplied: string;
+  bankDue: string;
   status: string;
   createdAt: string;
   appliedAt: string | null;
@@ -64,7 +68,19 @@ export function modificationSummary(m: BookingModificationRow) {
     // Zero reads as "—": the price didn't move.
     difference:
       Number(m.difference) === 0 ? "—" : formatSignedCurrency(m.difference),
+    paymentMethod: paymentMethodLabel(m),
   };
+}
+
+/** "Credit" or "KHQR" — what the customer paid the extra with. "—" when
+ *  nothing was paid: same price, or cheaper (that went back to credit, which
+ *  the `refunded` status already says). */
+function paymentMethodLabel(m: BookingModificationRow) {
+  const methods = [
+    ...(Number(m.creditApplied) > 0 ? ["Credit"] : []),
+    ...(Number(m.bankDue) > 0 ? ["KHQR"] : []),
+  ];
+  return methods.length ? methods.join(" + ") : "—";
 }
 
 /**
@@ -106,6 +122,7 @@ export function ChangeHistoryDialog({
                 <TableHead className="text-right">Old Total</TableHead>
                 <TableHead className="text-right">New Total</TableHead>
                 <TableHead className="text-right">Difference</TableHead>
+                <TableHead>Payment Method</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -132,6 +149,7 @@ export function ChangeHistoryDialog({
                     <TableCell className="text-right">
                       {row.difference}
                     </TableCell>
+                    <TableCell>{row.paymentMethod}</TableCell>
                     {/* Always shown (user, 2026-10-20) — the bookings' own
                         badge, so `paid` reads the same green as there. */}
                     <TableCell>
