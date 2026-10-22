@@ -9,6 +9,7 @@ import {
   walkInBookingInputSchema,
 } from "@/lib/core/bookings";
 import { bookingListQuerySchema, listBookingsPage } from "@/lib/core/booking-list";
+import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
 import { parseIdParam } from "@/lib/params";
 
 export async function GET(req: NextRequest) {
@@ -72,6 +73,9 @@ export async function POST(req: NextRequest) {
         parsed.data.paymentMethod === WALKIN_PAY_LATER_CODE ||
         parsed.data.remainderPaymentMethod === WALKIN_PAY_LATER_CODE,
     });
+    // NEW BOOKING to the branch's Telegram group (2026-10-22), Pay later
+    // included. Never throws, so the response is unaffected.
+    await notifyBookingConfirmed(booking.id);
     return NextResponse.json({ booking }, { status: 201 });
   } catch (e) {
     if (e instanceof BookingError) {

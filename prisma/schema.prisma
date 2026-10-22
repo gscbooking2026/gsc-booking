@@ -21,6 +21,9 @@ model Branch {
   closeHour    DateTime  @map("close_hour") @db.Time
   isActive     Boolean   @map("is_active")
   internalNote String?   @map("internal_note") // staff-only, never shown to the customer
+  // Telegram chat (group/channel id like -100…, or @username) that gets this
+  // branch's booking updates. Staff-only, never shown to the customer.
+  bookingUpdateChatId String? @map("booking_update_chat_id") @db.VarChar(64)
   createdBy    BigInt?   @map("created_by")
   updatedBy    BigInt?   @map("updated_by")
   createdAt    DateTime? @default(now()) @map("created_at")

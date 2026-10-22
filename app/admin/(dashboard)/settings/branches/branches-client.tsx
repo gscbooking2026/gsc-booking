@@ -4,8 +4,12 @@ import { useState } from "react";
 import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Eye, Plus, Pencil } from "lucide-react";
-import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
+import { Eye, Plus, Pencil, Send } from "lucide-react";
+import {
+  RecordViewDialog,
+  type ViewField,
+  type ViewStatus,
+} from "../../_components/record-view-dialog";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { DeletedItemsPanel } from "../../_components/deleted-items-panel";
 import { ManageFilterBar } from "../../_components/manage-filter-bar";
@@ -39,11 +43,21 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
-import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
+import {
+  TableSkeletonRows,
+  ListCountSkeleton,
+} from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import {
+  SortableHead,
+  useTableSort,
+  type SortValue,
+} from "../../_components/table-sort";
+import {
+  TablePagination,
+  useTablePagination,
+} from "../../_components/table-pagination";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 
 type Branch = {
@@ -54,6 +68,7 @@ type Branch = {
   closeHour: string;
   isActive: boolean;
   internalNote: string | null;
+  bookingUpdateChatId: string | null;
   deletedAt: string | null;
   createdByName: string | null;
   updatedByName: string | null;
@@ -62,7 +77,14 @@ type Branch = {
   _count: { courts: number };
 };
 
-const EMPTY_FORM = { name: "", address: "", openHour: "06:00", closeHour: "23:00", internalNote: "" };
+const EMPTY_FORM = {
+  name: "",
+  address: "",
+  openHour: "06:00",
+  closeHour: "23:00",
+  bookingUpdateChatId: "",
+  internalNote: "",
+};
 
 export function BranchesClient() {
   const { data, isLoading, mutate } = useSWR<{ branches: Branch[] }>(
@@ -97,13 +119,16 @@ export function BranchesClient() {
       address: branch.address ?? "",
       openHour: dateToHHMM(branch.openHour),
       closeHour: dateToHHMM(branch.closeHour),
+      bookingUpdateChatId: branch.bookingUpdateChatId ?? "",
     });
     setDrawerOpen(true);
   }
 
   async function handleSave() {
     setSaving(true);
-    const url = editing ? `/api/admin/branches/${editing.id}` : "/api/admin/branches";
+    const url = editing
+      ? `/api/admin/branches/${editing.id}`
+      : "/api/admin/branches";
     const method = editing ? "PATCH" : "POST";
     const res = await fetch(url, {
       method,
@@ -125,7 +150,9 @@ export function BranchesClient() {
 
   async function handleDelete() {
     if (!deleteTarget) return;
-    const res = await fetch(`/api/admin/branches/${deleteTarget.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/branches/${deleteTarget.id}`, {
+      method: "DELETE",
+    });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       toast.error(body.error ?? "Failed to delete.");
@@ -142,11 +169,20 @@ export function BranchesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${branches.length} branch${branches.length === 1 ? "" : "es"}`}
+            {isLoading ? (
+              <ListCountSkeleton />
+            ) : (
+              `${branches.length} branch${branches.length === 1 ? "" : "es"}`
+            )}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
+          <Button
+            onClick={openCreate}
+            size="lg"
+            variant="gradient"
+            className="px-5"
+          >
             <Plus className="h-4 w-4" />
             Add Branch
           </Button>
@@ -154,7 +190,12 @@ export function BranchesClient() {
       </div>
 
       {/* No status enum on this list — the bar carries the All/Deleted pair. */}
-      <ManageFilterBar chips={[]} status={statusFilter} onStatusChange={setStatusFilter} showDeleted />
+      <ManageFilterBar
+        chips={[]}
+        status={statusFilter}
+        onStatusChange={setStatusFilter}
+        showDeleted
+      />
 
       {statusFilter === "deleted" ? (
         <DeletedItemsPanel
@@ -169,27 +210,56 @@ export function BranchesClient() {
           <Table>
             <TableHeader>
               <TableRow>
-                <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-                <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-                <SortableHead sort={sort} sortKey="address">Address</SortableHead>
-                <SortableHead sort={sort} sortKey="openHour">Hours</SortableHead>
-                <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
-                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
-                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
+                <SortableHead
+                  sort={sort}
+                  sortKey="id"
+                  defaultDir="desc"
+                  className="w-[70px]"
+                >
+                  ID
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="name">
+                  Name
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="address">
+                  Address
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="openHour">
+                  Hours
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="courts" defaultDir="desc">
+                  Courts
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">
+                  Created By
+                </SortableHead>
+                <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">
+                  Updated By
+                </SortableHead>
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? <TableSkeletonRows columns={8} /> : null}
               {map(pagination.rows, (b) => (
-                <TableRow key={b.id} className="cursor-pointer" onClick={() => setViewTarget(b)}>
-                  <TableCell className="text-[#6B685F] tabular-nums">{b.id}</TableCell>
+                <TableRow
+                  key={b.id}
+                  className="cursor-pointer"
+                  onClick={() => setViewTarget(b)}
+                >
+                  <TableCell className="text-[#6B685F] tabular-nums">
+                    {b.id}
+                  </TableCell>
                   <TableCell className="font-medium">{b.name}</TableCell>
-                  <TableCell className="text-[#6B685F]">{b.address ?? "—"}</TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    {b.address ?? "—"}
+                  </TableCell>
                   <TableCell className="text-[#6B685F]">
                     {dateToHHMM(b.openHour)} – {dateToHHMM(b.closeHour)}
                   </TableCell>
-                  <TableCell className="text-[#6B685F]">{b._count.courts}</TableCell>
+                  <TableCell className="text-[#6B685F]">
+                    {b._count.courts}
+                  </TableCell>
                   <ActorCell name={b.createdByName} at={b.createdAt} />
                   <ActorCell name={b.updatedByName} at={b.updatedAt} />
                   <TableCell className="text-right">
@@ -204,10 +274,15 @@ export function BranchesClient() {
                     >
                       <Eye className="h-4 w-4" />
                     </Button>
-                    <Button variant="ghost" size="icon" onClick={(e) => {
-     e.stopPropagation();
-     openEdit(b);
-   }} aria-label={`Edit ${b.name}`}>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEdit(b);
+                      }}
+                      aria-label={`Edit ${b.name}`}
+                    >
                       <Pencil className="h-4 w-4" />
                     </Button>
                   </TableCell>
@@ -215,7 +290,10 @@ export function BranchesClient() {
               ))}
               {!isLoading && branches.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  <TableCell
+                    colSpan={9}
+                    className="py-10 text-center text-[13px] text-[#8A8598]"
+                  >
                     No branches yet — add the first one.
                   </TableCell>
                 </TableRow>
@@ -233,8 +311,14 @@ export function BranchesClient() {
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="branch-name" required>Name</Label>
-              <Input id="branch-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <Label htmlFor="branch-name" required>
+                Name
+              </Label>
+              <Input
+                id="branch-name"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="branch-address">Address</Label>
@@ -247,23 +331,44 @@ export function BranchesClient() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="branch-open" required>Opens</Label>
+                <Label htmlFor="branch-open" required>
+                  Opens
+                </Label>
                 <Input
                   id="branch-open"
                   type="time"
                   value={form.openHour}
-                  onChange={(e) => setForm({ ...form, openHour: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, openHour: e.target.value })
+                  }
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="branch-close" required>Closes</Label>
+                <Label htmlFor="branch-close" required>
+                  Closes
+                </Label>
                 <Input
                   id="branch-close"
                   type="time"
                   value={form.closeHour}
-                  onChange={(e) => setForm({ ...form, closeHour: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, closeHour: e.target.value })
+                  }
                 />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="branch-chat-id">
+                Booking Update Telegram Chat ID
+              </Label>
+              <Input
+                id="branch-chat-id"
+                value={form.bookingUpdateChatId}
+                onChange={(e) =>
+                  setForm({ ...form, bookingUpdateChatId: e.target.value })
+                }
+                placeholder="-100123456789"
+              />
             </div>
             <InternalNoteField
               id="branch-internal-note"
@@ -272,7 +377,13 @@ export function BranchesClient() {
             />
           </div>
           <SheetFooter>
-            <Button onClick={handleSave} disabled={saving || !form.name.trim() || !form.openHour || !form.closeHour} variant="gradient">
+            <Button
+              onClick={handleSave}
+              disabled={
+                saving || !form.name.trim() || !form.openHour || !form.closeHour
+              }
+              variant="gradient"
+            >
               {saving ? "Saving…" : "Save"}
             </Button>
           </SheetFooter>
@@ -280,10 +391,15 @@ export function BranchesClient() {
         </SheetContent>
       </Sheet>
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+      <AlertDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete &ldquo;{deleteTarget?.name}&rdquo;?</AlertDialogTitle>
+            <AlertDialogTitle>
+              Delete &ldquo;{deleteTarget?.name}&rdquo;?
+            </AlertDialogTitle>
             <AlertDialogDescription>
               {deleteTarget && deleteTarget._count.courts > 0
                 ? `This branch has ${deleteTarget._count.courts} court(s) and can't be deleted until they're reassigned.`
@@ -292,7 +408,10 @@ export function BranchesClient() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} disabled={!!deleteTarget && deleteTarget._count.courts > 0}>
+            <AlertDialogAction
+              onClick={handleDelete}
+              disabled={!!deleteTarget && deleteTarget._count.courts > 0}
+            >
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -319,17 +438,76 @@ function branchFields(b: Branch): ViewField[] {
   return [
     { label: "Name", value: b.name },
     { label: "Courts", value: b._count.courts },
-    { label: "Opens", value: hhmmTo12Hour(dateToHHMM(b.openHour)), section: "Opening Hours" },
-    { label: "Closes", value: hhmmTo12Hour(dateToHHMM(b.closeHour)), section: "Opening Hours" },
+    {
+      label: "Opens",
+      value: hhmmTo12Hour(dateToHHMM(b.openHour)),
+      section: "Opening Hours",
+    },
+    {
+      label: "Closes",
+      value: hhmmTo12Hour(dateToHHMM(b.closeHour)),
+      section: "Opening Hours",
+    },
     { label: "Address", value: b.address, wide: true, section: "Location" },
+    {
+      label: "Booking Update Chat ID",
+      value: b.bookingUpdateChatId ? <ChatIdWithTest branch={b} /> : null,
+      wide: true,
+      section: "Telegram",
+    },
     { label: "Internal Note", value: b.internalNote, wide: true },
-    { label: "Created by", value: `${b.createdByName ?? "—"} · ${dateToShortDate(b.createdAt)}`, meta: true },
-    { label: "Updated by", value: `${b.updatedByName ?? "—"} · ${dateToShortDate(b.updatedAt)}`, meta: true },
+    {
+      label: "Created by",
+      value: `${b.createdByName ?? "—"} · ${dateToShortDate(b.createdAt)}`,
+      meta: true,
+    },
+    {
+      label: "Updated by",
+      value: `${b.updatedByName ?? "—"} · ${dateToShortDate(b.updatedAt)}`,
+      meta: true,
+    },
   ];
 }
 
+/** The saved chat id with "Send test" (2026-10-22): posts a test message
+ *  there so staff can see the bot reaches the group before a real booking. */
+function ChatIdWithTest({ branch }: { branch: Branch }) {
+  const [sending, setSending] = useState(false);
+
+  async function sendTest() {
+    setSending(true);
+    try {
+      const res = await fetch(`/api/admin/branches/${branch.id}/test-notice`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error ?? "Failed to send the test message.");
+        return;
+      }
+      toast.success("Test message sent — check the Telegram group.");
+    } catch {
+      toast.error("Failed to send the test message.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="tabular-nums">{branch.bookingUpdateChatId}</span>
+      <Button variant="outline" size="sm" onClick={sendTest} disabled={sending}>
+        <Send className="h-4 w-4" />
+        {sending ? "Sending…" : "Send test"}
+      </Button>
+    </div>
+  );
+}
+
 function branchStatus(b: Branch): ViewStatus {
-  return b.isActive ? { label: "Active", tone: "positive" } : { label: "Inactive", tone: "neutral" };
+  return b.isActive
+    ? { label: "Active", tone: "positive" }
+    : { label: "Inactive", tone: "neutral" };
 }
 
 function branchSortValue(b: Branch, key: string): SortValue {

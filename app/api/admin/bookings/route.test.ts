@@ -5,9 +5,10 @@ import { NextRequest } from "next/server";
 // one write boundary (createWalkInBooking) is stood in for, while BookingError
 // and the real walkInBookingInputSchema come through importOriginal so the
 // route's actual validation and error mapping are exercised rather than faked.
-const { requireApiPermissionMock, createWalkInBookingMock } = vi.hoisted(() => ({
+const { requireApiPermissionMock, createWalkInBookingMock, notifyMock } = vi.hoisted(() => ({
   requireApiPermissionMock: vi.fn(),
   createWalkInBookingMock: vi.fn(),
+  notifyMock: vi.fn(),
 }));
 
 // lib/core/bookings.ts pulls in the real Prisma client at module scope.
@@ -24,6 +25,8 @@ vi.mock("@/lib/core/bookings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/core/bookings")>();
   return { ...actual, createWalkInBooking: createWalkInBookingMock };
 });
+
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock }));
 
 const { POST } = await import("./route");
 
@@ -125,5 +128,27 @@ describe("POST /api/admin/bookings — how the counter settled the booking", () 
       BigInt(3),
       expect.anything(),
     );
+  });
+});
+
+describe("POST /api/admin/bookings — branch group notice", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requireApiPermissionMock.mockResolvedValue({ session: { userId: "3" } });
+    createWalkInBookingMock.mockResolvedValue({ id: "41", no: "GSC-0041" });
+  });
+
+  it("sends the new booking's notice once it is saved", async () => {
+    const res = await post(body({ paymentMethod: "cash" }));
+    expect(res.status).toBe(201);
+    expect(notifyMock).toHaveBeenCalledWith("41");
+  });
+
+  it("sends nothing when the booking is refused", async () => {
+    const { BookingError } = await import("@/lib/core/bookings");
+    createWalkInBookingMock.mockRejectedValue(new BookingError("taken", 409));
+    const res = await post(body({ paymentMethod: "cash" }));
+    expect(res.status).toBe(409);
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });

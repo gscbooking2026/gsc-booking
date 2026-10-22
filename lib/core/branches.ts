@@ -9,6 +9,15 @@ export const branchInputSchema = z.object({
   openHour: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   closeHour: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   internalNote: z.string().trim().max(1000).optional().nullable(),
+  // A numeric chat id (groups are negative, e.g. -1001234567890) or a public
+  // @channel username — the two forms the Bot API accepts as chat_id.
+  bookingUpdateChatId: z
+    .string()
+    .trim()
+    .regex(/^(-?\d{1,20}|@[A-Za-z0-9_]{5,32})$/, "Use a chat ID like -1001234567890 or @channelname")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
   isActive: z.boolean().optional(),
 });
 
@@ -21,6 +30,7 @@ function toData(input: BranchInput) {
     openHour: hhmmToDate(input.openHour),
     closeHour: hhmmToDate(input.closeHour),
     internalNote: input.internalNote || null,
+    bookingUpdateChatId: input.bookingUpdateChatId || null,
     isActive: input.isActive ?? true,
   };
 }

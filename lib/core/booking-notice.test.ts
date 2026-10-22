@@ -1,17 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { bookingDb, modificationDb, sendMock } = vi.hoisted(() => ({
+const { bookingDb, branchDb, modificationDb, sendMock } = vi.hoisted(() => ({
   bookingDb: { findUnique: vi.fn() },
+  branchDb: { findFirst: vi.fn() },
   modificationDb: { findUnique: vi.fn() },
   sendMock: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { booking: bookingDb, bookingModification: modificationDb },
+  prisma: { booking: bookingDb, branch: branchDb, bookingModification: modificationDb },
 }));
 vi.mock("@/lib/telegram/bot", () => ({ sendTelegramMessage: sendMock }));
 
-const { formatBookingConfirmation, formatBookingUpdated, notifyBookingConfirmed, notifyBookingModified } =
-  await import("./booking-notice");
+const {
+  formatBookingConfirmation,
+  formatBookingUpdated,
+  formatBranchBookingNotice,
+  notifyBookingConfirmed,
+  notifyBookingModified,
+  sendBranchTestNotice,
+} = await import("./booking-notice");
 
 function data(over: Record<string, unknown> = {}) {
   return {
@@ -133,8 +140,15 @@ describe("notifyBookingConfirmed", () => {
     sendMock.mockResolvedValue({ ok: true });
   });
 
-  function row(over: Record<string, unknown> = {}) {
-    return { ...data(), createdBy: null, ...over };
+  function row(over: Record<string, unknown> = {}, chatId: string | null = null) {
+    const base = data();
+    return {
+      ...base,
+      source: "mini_app",
+      createdBy: null,
+      court: { ...base.court, branch: { ...base.court.branch, bookingUpdateChatId: chatId } },
+      ...over,
+    };
   }
 
   it("sends the confirmation to the customer's Telegram chat", async () => {
@@ -188,6 +202,126 @@ describe("notifyBookingConfirmed", () => {
 
     expect(log).toHaveBeenCalledTimes(2);
     log.mockRestore();
+  });
+
+  it("also posts NEW BOOKING to the branch group", async () => {
+    bookingDb.findUnique.mockResolvedValue(row({}, "-1001234"));
+    await notifyBookingConfirmed(BigInt(9));
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(sendMock).toHaveBeenCalledWith("28120972", expect.stringContaining("NEW BOOKING CONFIRMED!"));
+    expect(sendMock).toHaveBeenCalledWith("-1001234", expect.stringContaining("🚨 <b>NEW BOOKING!</b>"));
+  });
+
+  it("posts a staff booking to the group only — never to the customer", async () => {
+    bookingDb.findUnique.mockResolvedValue(
+      row({ createdBy: BigInt(3), source: "walk_in" }, "-1001234"),
+    );
+    await notifyBookingConfirmed(BigInt(9));
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock).toHaveBeenCalledWith("-1001234", expect.stringContaining("🧾 Source: Walk-in"));
+  });
+
+  it("posts a staff Pay-later booking to the group as unpaid", async () => {
+    bookingDb.findUnique.mockResolvedValue(
+      row({ createdBy: BigInt(3), source: "phone_call", status: "unpaid", paymentMethod: null }, "-1001234"),
+    );
+    await notifyBookingConfirmed(BigInt(9));
+    expect(sendMock).toHaveBeenCalledWith("-1001234", expect.stringContaining("📊 Status: unpaid"));
+  });
+
+  it("never posts a Mini App booking still waiting on ABA", async () => {
+    bookingDb.findUnique.mockResolvedValue(row({ status: "pending" }, "-1001234"));
+    await notifyBookingConfirmed(BigInt(9));
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("still messages the customer when the group send fails", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    sendMock.mockImplementation(async (chatId: string) =>
+      chatId === "-1001234" ? { ok: false, error: "HTTP 403: bot is not a member" } : { ok: true },
+    );
+    bookingDb.findUnique.mockResolvedValue(row({}, "-1001234"));
+    await expect(notifyBookingConfirmed(BigInt(9))).resolves.toBeUndefined();
+    expect(sendMock).toHaveBeenCalledWith("28120972", expect.any(String));
+    expect(log).toHaveBeenCalledWith(
+      "[telegram] branch booking notice not sent",
+      expect.objectContaining({ bookingNo: "GSC-0228" }),
+    );
+    log.mockRestore();
+  });
+});
+
+/* Branch group notice (2026-10-22): every new booking at a branch, staff
+ * ones included, in the customer's template plus its source. */
+describe("formatBranchBookingNotice", () => {
+  function branch(over: Record<string, unknown> = {}) {
+    return { ...data(), source: "mini_app", ...over } as Parameters<typeof formatBranchBookingNotice>[0];
+  }
+
+  it("fills the template with the source and no customer footer", () => {
+    expect(formatBranchBookingNotice(branch())).toBe(
+      [
+        "🚨 <b>NEW BOOKING!</b>",
+        "",
+        "📋 <b>Booking Details:</b>",
+        "🆔 Booking ID: GSC-0228",
+        "👤 Customer: Daemen Tang",
+        "📱 Telegram: @daemen",
+        "🧾 Source: Mini App",
+        "",
+        "🥎 Sport: Pickleball",
+        "📍 Branch: Grand Sports — Phnom Penh",
+        "📅 Date: September 26, 2026",
+        "⏰ Time: 9:00 AM",
+        "🏟 Court: Pickleball Court 1",
+        "⏱️ Duration: 3 hour(s)",
+        "💰 Price: $72.00",
+        "💳 Payment: credits",
+        "📊 Status: paid",
+      ].join("\n"),
+    );
+  });
+
+  it("names the counter method of a staff booking", () => {
+    const text = formatBranchBookingNotice(
+      branch({ source: "phone_call", paymentMethod: { code: "cash" } }),
+    );
+    expect(text).toContain("🧾 Source: Phone call");
+    expect(text).toContain("💳 Payment: cash");
+  });
+
+  it("names both halves of a counter split, credit first", () => {
+    const text = formatBranchBookingNotice(
+      branch({
+        paymentMethod: { code: "credits" },
+        paymentAllocations: [
+          { status: "confirmed", paymentMethod: { code: "cash" } },
+          { status: "confirmed", paymentMethod: { code: "credits" } },
+        ],
+      }),
+    );
+    expect(text).toContain("💳 Payment: credits + cash");
+  });
+
+  it("says pay later for what a Pay-later booking still owes", () => {
+    expect(
+      formatBranchBookingNotice(branch({ status: "unpaid", paymentMethod: null })),
+    ).toContain("💳 Payment: pay later");
+    expect(
+      formatBranchBookingNotice(
+        branch({
+          status: "unpaid",
+          paymentMethod: { code: "credits" },
+          paymentAllocations: [{ status: "confirmed", paymentMethod: { code: "credits" } }],
+        }),
+      ),
+    ).toContain("💳 Payment: credits + pay later");
+  });
+
+  it("shows an unknown source as stored, escaped", () => {
+    expect(formatBranchBookingNotice(branch({ source: "Facebook <ad>" }))).toContain(
+      "🧾 Source: Facebook &lt;ad&gt;",
+    );
   });
 });
 
@@ -308,5 +442,58 @@ describe("notifyBookingModified", () => {
 
     await expect(notifyBookingModified({ id: BigInt(900) })).resolves.toBeUndefined();
     err.mockRestore();
+  });
+});
+
+/* "Send test" on a branch (2026-10-22): unlike the notices, it reports why
+ * a message didn't arrive. */
+describe("sendBranchTestNotice", () => {
+  beforeEach(() => {
+    branchDb.findFirst.mockReset();
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ ok: true });
+  });
+
+  it("posts a test message to the branch's saved chat", async () => {
+    branchDb.findFirst.mockResolvedValue({ name: "Tom & Co", bookingUpdateChatId: "-1001234" });
+
+    await expect(sendBranchTestNotice(BigInt(1))).resolves.toEqual({ ok: true });
+    expect(branchDb.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: BigInt(1), deletedAt: null } }),
+    );
+    expect(sendMock).toHaveBeenCalledWith("-1001234", expect.stringContaining("<b>Tom &amp; Co</b>"));
+  });
+
+  it("refuses a branch with no chat id, or no branch", async () => {
+    branchDb.findFirst.mockResolvedValue({ name: "A", bookingUpdateChatId: null });
+    await expect(sendBranchTestNotice(BigInt(1))).resolves.toMatchObject({ ok: false, status: 400 });
+
+    branchDb.findFirst.mockResolvedValue(null);
+    await expect(sendBranchTestNotice(BigInt(1))).resolves.toMatchObject({ ok: false, status: 404 });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("says to add the bot when Telegram can't reach the chat", async () => {
+    branchDb.findFirst.mockResolvedValue({ name: "A", bookingUpdateChatId: "-1001234" });
+    sendMock.mockResolvedValue({
+      ok: false,
+      error: 'HTTP 400: {"ok":false,"error_code":400,"description":"Bad Request: chat not found"}',
+    });
+    await expect(sendBranchTestNotice(BigInt(1))).resolves.toEqual({
+      ok: false,
+      status: 502,
+      error: "The bot can't post in this chat. Add the bot to the group, then check the chat ID.",
+    });
+  });
+
+  it("passes on any other Telegram reason", async () => {
+    branchDb.findFirst.mockResolvedValue({ name: "A", bookingUpdateChatId: "-1001234" });
+    sendMock.mockResolvedValue({
+      ok: false,
+      error: 'HTTP 429: {"ok":false,"error_code":429,"description":"Too Many Requests: retry after 5"}',
+    });
+    await expect(sendBranchTestNotice(BigInt(1))).resolves.toMatchObject({
+      error: "Telegram didn't accept the message: Too Many Requests: retry after 5",
+    });
   });
 });

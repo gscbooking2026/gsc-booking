@@ -21,6 +21,10 @@ export type BookingNoticeData = {
   paymentAllocations: { status: string; paymentMethod: { code: string } }[];
 };
 
+/** The branch group message (2026-10-22) also says where the booking came
+ *  from — staff bookings post there too. */
+export type BranchNoticeData = BookingNoticeData & { source: string };
+
 const MONTHS = [
   "January",
   "February",
@@ -89,6 +93,41 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   });
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  mini_app: "Mini App",
+  walk_in: "Walk-in",
+  phone_call: "Phone call",
+};
+
+/** How a booking was paid, for staff: every confirmed method, credit first,
+ *  and "pay later" for what a staff Pay-later booking still owes. */
+function branchPaymentLabel(booking: BranchNoticeData): string {
+  const confirmed = [
+    ...new Set(
+      booking.paymentAllocations
+        .filter((a) => a.status === "confirmed")
+        .map((a) => a.paymentMethod.code),
+    ),
+  ].sort((a, b) => Number(b === "credits") - Number(a === "credits"));
+  if (booking.status === "unpaid") return [...confirmed, "pay later"].join(" + ");
+  if (confirmed.length > 1) return confirmed.join(" + ");
+  return booking.paymentMethod?.code ?? "—";
+}
+
+/**
+ * The message a branch's Telegram group gets for every new booking at that
+ * branch (2026-10-22) — the customer's template plus the source, without the
+ * customer-facing footer. Mini App bookings once paid; staff bookings when
+ * saved, Pay later included.
+ */
+export function formatBranchBookingNotice(booking: BranchNoticeData): string {
+  return noticeLines(booking, {
+    heading: "🚨 <b>NEW BOOKING!</b>",
+    sourceLine: `🧾 Source: ${escapeHtml(SOURCE_LABELS[booking.source] ?? booking.source)}`,
+    paymentLine: `💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`,
+  });
+}
+
 /** 🏸 for badminton courts, 🥎 for everything else (pickleball). Court type
  *  names carry a size suffix ("Badminton-L"), so this matches the word
  *  anywhere in the name, any case. */
@@ -99,7 +138,7 @@ export function sportEmoji(courtTypeName: string): string {
 /** The template's shared body: who, what, when, where, how much. */
 function noticeLines(
   booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
-  parts: { heading: string; paymentLine: string; footer: string },
+  parts: { heading: string; sourceLine?: string; paymentLine: string; footer?: string },
 ): string {
   const slots = [...booking.bookingSlots].sort(
     (a, b) =>
@@ -119,6 +158,7 @@ function noticeLines(
     `🆔 Booking ID: ${escapeHtml(booking.no)}`,
     `👤 Customer: ${escapeHtml(booking.customer.name)}`,
     `📱 Telegram: ${escapeHtml(telegram)}`,
+    ...(parts.sourceLine ? [parts.sourceLine] : []),
     "",
     `${sportEmoji(booking.court.courtType.name)} Sport: ${escapeHtml(booking.court.courtType.name)}`,
     `📍 Branch: ${escapeHtml(booking.court.branch.name)}`,
@@ -129,8 +169,7 @@ function noticeLines(
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
     parts.paymentLine,
     `📊 Status: ${escapeHtml(booking.status)}`,
-    "",
-    `✅ <i>${parts.footer}</i>`,
+    ...(parts.footer ? ["", `✅ <i>${parts.footer}</i>`] : []),
   ].join("\n");
 }
 
@@ -172,12 +211,16 @@ export function formatBookingUpdated(
 }
 
 /**
- * Sends the confirmation message for a Mini App booking that has just been
- * confirmed. Best-effort and never throws: it runs after the booking/payment
- * has committed, so any failure — the lookup, or Telegram refusing (e.g. a
- * user who never started the bot) — is logged and nothing else changes.
- * Skips staff walk-ins, bookings that aren't confirmed, and customers with no
- * Telegram account.
+ * Sends the messages for a booking that has just been made: the customer's
+ * confirmation and the branch group's NEW BOOKING. Best-effort and never
+ * throws: it runs after the booking/payment has committed, so any failure —
+ * the lookup, or Telegram refusing (e.g. a user who never started the bot, or
+ * a group the bot isn't in) — is logged and nothing else changes.
+ *
+ * The customer gets theirs for a paid Mini App booking with a Telegram
+ * account; staff bookings don't message the customer. The branch group gets
+ * every paid booking, and a staff Pay-later booking as `unpaid`, when its
+ * branch has a booking-update chat set.
  */
 export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
   try {
@@ -187,13 +230,14 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         no: true,
         status: true,
         total: true,
+        source: true,
         createdBy: true,
         customer: { select: { name: true, username: true, telegramId: true } },
         court: {
           select: {
             code: true,
             courtType: { select: { name: true } },
-            branch: { select: { name: true } },
+            branch: { select: { name: true, bookingUpdateChatId: true } },
           },
         },
         bookingSlots: { select: { slotDate: true, hour: true } },
@@ -203,29 +247,51 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         },
       },
     });
-    if (
-      !booking ||
-      booking.createdBy != null ||
-      booking.status !== "paid" ||
-      !booking.customer.telegramId
-    ) {
-      return;
-    }
+    if (!booking) return;
 
-    const result = await sendTelegramMessage(
-      booking.customer.telegramId,
-      formatBookingConfirmation(booking),
-    );
-    if (!result.ok) {
-      console.error("[telegram] booking confirmation not sent", {
-        bookingNo: booking.no,
-        error: result.error,
-      });
+    const sends: Promise<void>[] = [];
+    const customerChat = booking.customer.telegramId;
+    if (booking.createdBy == null && booking.status === "paid" && customerChat) {
+      sends.push(
+        send(customerChat, formatBookingConfirmation(booking), {
+          what: "booking confirmation",
+          bookingNo: booking.no,
+        }),
+      );
     }
+    const branchChat = booking.court.branch.bookingUpdateChatId;
+    if (
+      branchChat &&
+      (booking.status === "paid" ||
+        (booking.createdBy != null && booking.status === "unpaid"))
+    ) {
+      sends.push(
+        send(branchChat, formatBranchBookingNotice(booking), {
+          what: "branch booking notice",
+          bookingNo: booking.no,
+        }),
+      );
+    }
+    await Promise.all(sends);
   } catch (e) {
     console.error("[telegram] booking confirmation failed", {
       bookingId: bookingId.toString(),
       error: e instanceof Error ? e.message : e,
+    });
+  }
+}
+
+/** One send; a refusal is logged against the booking, never thrown. */
+async function send(
+  chatId: string,
+  html: string,
+  log: { what: string; bookingNo: string },
+): Promise<void> {
+  const result = await sendTelegramMessage(chatId, html);
+  if (!result.ok) {
+    console.error(`[telegram] ${log.what} not sent`, {
+      bookingNo: log.bookingNo,
+      error: result.error,
     });
   }
 }
@@ -288,4 +354,46 @@ export async function notifyBookingModified(
       error: e instanceof Error ? e.message : e,
     });
   }
+}
+
+/** Why a branch test message didn't arrive, in words staff can act on. */
+export type BranchTestResult = { ok: true } | { ok: false; status: number; error: string };
+
+/**
+ * "Send test" on a branch (2026-10-22): posts a short message to the branch's
+ * saved booking-update chat, so staff can see the bot reaches the group
+ * before a real booking depends on it. Unlike the booking notices this one
+ * reports failure — telling staff why is the whole point of it.
+ */
+export async function sendBranchTestNotice(branchId: bigint): Promise<BranchTestResult> {
+  const branch = await prisma.branch.findFirst({
+    where: { id: branchId, deletedAt: null },
+    select: { name: true, bookingUpdateChatId: true },
+  });
+  if (!branch) return { ok: false, status: 404, error: "Branch not found." };
+  if (!branch.bookingUpdateChatId) {
+    return { ok: false, status: 400, error: "Set a Booking Update Chat ID first." };
+  }
+
+  const result = await sendTelegramMessage(
+    branch.bookingUpdateChatId,
+    [
+      "✅ <b>Test message</b>",
+      "",
+      `New bookings for <b>${escapeHtml(branch.name)}</b> will be posted in this chat.`,
+    ].join("\n"),
+  );
+  if (result.ok) return result;
+  return { ok: false, status: 502, error: telegramErrorHint(result.error) };
+}
+
+/** Telegram's refusals as the fix staff need. The bot not being in the group
+ *  answers "chat not found" (400) or "bot is not a member"/"bot was kicked"
+ *  (403); the raw reason is kept for anything else. */
+function telegramErrorHint(error: string): string {
+  if (/chat not found|not a member|bot was kicked|Forbidden/i.test(error)) {
+    return "The bot can't post in this chat. Add the bot to the group, then check the chat ID.";
+  }
+  const description = /"description":"([^"]+)"/.exec(error)?.[1];
+  return `Telegram didn't accept the message: ${description ?? error}`;
 }
