@@ -277,7 +277,7 @@ export function BookingsClient() {
               <SortableHead sort={sort} sortKey="slot" defaultDir="desc">
                 Date / Time
               </SortableHead>
-              <SortableHead sort={sort} sortKey="total" defaultDir="desc">
+              <SortableHead sort={sort} sortKey="total" defaultDir="desc" align="right">
                 Total
               </SortableHead>
               <SortableHead sort={sort} sortKey="status">
@@ -314,7 +314,7 @@ export function BookingsClient() {
                       ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
                       : "—"}
                 </TableCell>
-                <TableCell className="text-[#6B685F]">
+                <TableCell className="text-right text-[#6B685F] tabular-nums">
                   {formatCurrency(b.total)}
                 </TableCell>
                 <TableCell>

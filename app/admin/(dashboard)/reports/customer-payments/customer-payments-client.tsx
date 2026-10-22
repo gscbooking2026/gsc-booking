@@ -42,6 +42,16 @@ const STATUS_STYLES: Record<string, string> = {
   expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
 };
 
+// Venue time, not the browser's — the counter and staff abroad read the same.
+const PAID_AT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Phnom_Penh",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function CustomerPaymentsReportClient() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -124,9 +134,9 @@ export function CustomerPaymentsReportClient() {
               <SortableHead sort={sort} sortKey="customer">Customer</SortableHead>
               <SortableHead sort={sort} sortKey="booking">Booking</SortableHead>
               <SortableHead sort={sort} sortKey="method">Method</SortableHead>
-              <SortableHead sort={sort} sortKey="amount" defaultDir="desc">Amount</SortableHead>
+              <SortableHead sort={sort} sortKey="amount" defaultDir="desc" align="right">Amount</SortableHead>
               <SortableHead sort={sort} sortKey="status">Status</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Date</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Date & Time</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -136,12 +146,12 @@ export function CustomerPaymentsReportClient() {
                 <TableCell className="font-medium">{p.customerName}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.bookingNo ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.method}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(p.amount)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(p.amount)}</TableCell>
                 <TableCell>
                   <Badge className={STATUS_STYLES[p.status] ?? ""}>{formatEnum(p.status)}</Badge>
                 </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  {p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "—"}
+                <TableCell className="text-[#6B685F] tabular-nums">
+                  {p.createdAt ? PAID_AT.format(new Date(p.createdAt)) : "—"}
                 </TableCell>
               </TableRow>
             ))}

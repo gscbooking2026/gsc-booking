@@ -78,7 +78,7 @@ export function CustomerBookingsReportClient() {
               <SortableHead sort={sort} sortKey="confirmed" defaultDir="desc">Paid</SortableHead>
               <SortableHead sort={sort} sortKey="completed" defaultDir="desc">Completed</SortableHead>
               <SortableHead sort={sort} sortKey="cancelled" defaultDir="desc">Cancelled</SortableHead>
-              <SortableHead sort={sort} sortKey="totalSpent" defaultDir="desc">Total Spent</SortableHead>
+              <SortableHead sort={sort} sortKey="totalSpent" defaultDir="desc" align="right">Total Spent</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -90,7 +90,7 @@ export function CustomerBookingsReportClient() {
                 <TableCell className="text-[#6B685F]">{r.confirmed}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.completed}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.cancelled}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(r.totalSpent)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(r.totalSpent)}</TableCell>
               </TableRow>
             ))}
             {!isLoading && rows.length === 0 ? (

@@ -171,7 +171,7 @@ export function CreditPackagesClient() {
                 <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
                 <SortableHead sort={sort} sortKey="name">Name</SortableHead>
                 <SortableHead sort={sort} sortKey="credits" defaultDir="desc">Credits</SortableHead>
-                <SortableHead sort={sort} sortKey="price" defaultDir="desc">Price (USD)</SortableHead>
+                <SortableHead sort={sort} sortKey="price" defaultDir="desc" align="right">Price (USD)</SortableHead>
                 <SortableHead sort={sort} sortKey="badge">Badge</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -185,7 +185,7 @@ export function CreditPackagesClient() {
                   <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                   <TableCell className="font-medium">{p.name}</TableCell>
                   <TableCell className="text-[#6B685F]">{p.credits}</TableCell>
-                  <TableCell className="text-[#6B685F]">{formatCurrency(p.price)}</TableCell>
+                  <TableCell className="text-right text-[#6B685F] tabular-nums">{formatCurrency(p.price)}</TableCell>
                   <TableCell className="text-[#6B685F]">{p.badge ?? "—"}</TableCell>
                   <ActorCell name={p.createdByName} at={p.createdAt} />
                   <ActorCell name={p.updatedByName} at={p.updatedAt} />

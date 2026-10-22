@@ -26,12 +26,30 @@ import { fetcher } from "@/lib/fetcher";
 import { CUSTOMER_STATUSES } from "@/lib/core/customers";
 import { dateToShortDate } from "@/lib/time";
 import { formatCurrency, formatEnum } from "@/lib/format";
-import { TableSkeletonRows, ListCountSkeleton } from "../_components/table-skeleton";
+import {
+  TableSkeletonRows,
+  ListCountSkeleton,
+} from "../_components/table-skeleton";
 import { useConfirmClose } from "../_components/confirm-close";
-import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
-import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
-import { TablePagination, useTablePagination } from "../_components/table-pagination";
-import { RecordViewDialog, type ViewField, type ViewStatus } from "../_components/record-view-dialog";
+import {
+  ManageFilterBar,
+  chipCounts,
+  matchesQuery,
+} from "../_components/manage-filter-bar";
+import {
+  SortableHead,
+  useTableSort,
+  type SortValue,
+} from "../_components/table-sort";
+import {
+  TablePagination,
+  useTablePagination,
+} from "../_components/table-pagination";
+import {
+  RecordViewDialog,
+  type ViewField,
+  type ViewStatus,
+} from "../_components/record-view-dialog";
 import { LedgerDialog } from "./ledger-dialog";
 import {
   CustomerFormFields,
@@ -83,33 +101,44 @@ function formatDob(iso: string | null) {
   let age = now.getUTCFullYear() - dob.getUTCFullYear();
   const beforeBirthday =
     now.getUTCMonth() < dob.getUTCMonth() ||
-    (now.getUTCMonth() === dob.getUTCMonth() && now.getUTCDate() < dob.getUTCDate());
+    (now.getUTCMonth() === dob.getUTCMonth() &&
+      now.getUTCDate() < dob.getUTCDate());
   if (beforeBirthday) age -= 1;
   return `${dob.toISOString().slice(0, 10)} · ${age} yrs`;
 }
 
 export function CustomersClient() {
-  const { data, isLoading, mutate } = useSWR<{ customers: Customer[] }>("/api/admin/customers", fetcher, {
-    onError: () => toast.error("Failed to load customers."),
-  });
+  const { data, isLoading, mutate } = useSWR<{ customers: Customer[] }>(
+    "/api/admin/customers",
+    fetcher,
+    {
+      onError: () => toast.error("Failed to load customers."),
+    },
+  );
   const allCustomers = data?.customers ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const matchesChip = (c: Customer, chip: string) => chip === "all" || c.status === chip;
-  const searched = filter(allCustomers, (c) => matchesQuery(search, c.name, c.phone, c.email, c.telegramId));
+  const matchesChip = (c: Customer, chip: string) =>
+    chip === "all" || c.status === chip;
+  const searched = filter(allCustomers, (c) =>
+    matchesQuery(search, c.name, c.phone, c.email, c.telegramId),
+  );
   const customers = filter(searched, (c) => matchesChip(c, statusFilter));
   const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
   const filtered = statusFilter !== "all" || search.trim() !== "";
-  const sort = useTableSort({ key: "id", dir: "desc" }, {
-    id: "ID",
-    name: "customer",
-    phone: "phone",
-    telegram: "telegram",
-    credit: "credit balance",
-    bookings: "total bookings",
-    status: "status",
-  });
+  const sort = useTableSort(
+    { key: "id", dir: "desc" },
+    {
+      id: "ID",
+      name: "customer",
+      phone: "phone",
+      telegram: "telegram",
+      credit: "credit balance",
+      bookings: "total bookings",
+      status: "status",
+    },
+  );
   const sortedCustomers = sort.apply(customers, customerSortValue);
   const pagination = useTablePagination(sortedCustomers);
 
@@ -136,7 +165,9 @@ export function CustomersClient() {
 
   async function handleSave() {
     setSaving(true);
-    const url = editing ? `/api/admin/customers/${editing.id}` : "/api/admin/customers";
+    const url = editing
+      ? `/api/admin/customers/${editing.id}`
+      : "/api/admin/customers";
     const res = await fetch(url, {
       method: editing ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
@@ -167,7 +198,12 @@ export function CustomersClient() {
             `${customers.length} customer${customers.length === 1 ? "" : "s"} · Sorted by recent activity`
           )}
         </p>
-        <Button onClick={openCreate} size="lg" variant="gradient" className="px-5">
+        <Button
+          onClick={openCreate}
+          size="lg"
+          variant="gradient"
+          className="px-5"
+        >
           <Plus className="h-4 w-4" />
           Add Customer
         </Button>
@@ -188,31 +224,75 @@ export function CustomersClient() {
         <Table>
           <TableHeader>
             <TableRow>
-              <SortableHead sort={sort} sortKey="id" defaultDir="desc" className="w-[70px]">ID</SortableHead>
-              <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
-              <SortableHead sort={sort} sortKey="phone">Phone</SortableHead>
-              <SortableHead sort={sort} sortKey="telegram">Telegram</SortableHead>
-              <SortableHead sort={sort} sortKey="credit" defaultDir="desc">Credit Balance</SortableHead>
-              <SortableHead sort={sort} sortKey="bookings" defaultDir="desc">Total Bookings</SortableHead>
-              <SortableHead sort={sort} sortKey="status">Status</SortableHead>
+              <SortableHead
+                sort={sort}
+                sortKey="id"
+                defaultDir="desc"
+                className="w-[70px]"
+              >
+                ID
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="name">
+                Customer
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="phone">
+                Phone
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="telegram">
+                Telegram
+              </SortableHead>
+              <SortableHead
+                sort={sort}
+                sortKey="credit"
+                defaultDir="desc"
+                align="right"
+              >
+                Credit Balance
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="bookings" defaultDir="desc">
+                Total Bookings
+              </SortableHead>
+              <SortableHead sort={sort} sortKey="status">
+                Status
+              </SortableHead>
               <TableHead className="w-32.5" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
             {map(pagination.rows, (c) => (
-              <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
-                <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
+              <TableRow
+                key={c.id}
+                className="cursor-pointer"
+                onClick={() => setViewTarget(c)}
+              >
+                <TableCell className="text-[#6B685F] tabular-nums">
+                  {c.id}
+                </TableCell>
                 <TableCell className="font-medium">
                   <div>{c.name}</div>
-                  {c.email ? <div className="text-[11.5px] text-[#8A8598]">{c.email}</div> : null}
+                  {c.email ? (
+                    <div className="text-[11.5px] text-[#8A8598]">
+                      {c.email}
+                    </div>
+                  ) : null}
                 </TableCell>
-                <TableCell className="text-[#6B685F]">{c.phone ?? "—"}</TableCell>
-                <TableCell className="text-[#6B685F]">{c.telegramId ?? "—"}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(c.creditBalance)}</TableCell>
-                <TableCell className="text-[#6B685F]">{c._count.bookings}</TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {c.phone ?? "—"}
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {c.telegramId ?? "—"}
+                </TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">
+                  {formatCurrency(c.creditBalance)}
+                </TableCell>
+                <TableCell className="text-[#6B685F]">
+                  {c._count.bookings}
+                </TableCell>
                 <TableCell>
-                  <Badge className={STATUS_STYLES[c.status] ?? ""}>{formatEnum(c.status)}</Badge>
+                  <Badge className={STATUS_STYLES[c.status] ?? ""}>
+                    {formatEnum(c.status)}
+                  </Badge>
                 </TableCell>
                 <TableCell className="text-right">
                   <Button
@@ -253,8 +333,13 @@ export function CustomersClient() {
             ))}
             {!isLoading && customers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
-                  {filtered ? "No customers match these filters." : "No customers yet."}
+                <TableCell
+                  colSpan={8}
+                  className="py-10 text-center text-[13px] text-[#8A8598]"
+                >
+                  {filtered
+                    ? "No customers match these filters."
+                    : "No customers yet."}
                 </TableCell>
               </TableRow>
             ) : null}
@@ -266,13 +351,23 @@ export function CustomersClient() {
       <Sheet open={drawerOpen} onOpenChange={closeGuard.handleOpenChange}>
         <SheetContent>
           <SheetHeader>
-            <SheetTitle>{editing ? `Edit ${editing.name}` : "Add Customer"}</SheetTitle>
+            <SheetTitle>
+              {editing ? `Edit ${editing.name}` : "Add Customer"}
+            </SheetTitle>
           </SheetHeader>
           <div className="px-4">
-            <CustomerFormFields idPrefix="cust" value={form} onChange={setForm} />
+            <CustomerFormFields
+              idPrefix="cust"
+              value={form}
+              onChange={setForm}
+            />
           </div>
           <SheetFooter>
-            <Button onClick={handleSave} disabled={saving || !isCustomerFormValid(form)} variant="gradient">
+            <Button
+              onClick={handleSave}
+              disabled={saving || !isCustomerFormValid(form)}
+              variant="gradient"
+            >
               {saving ? "Saving…" : "Save"}
             </Button>
           </SheetFooter>
@@ -306,13 +401,42 @@ function customerFields(c: Customer): ViewField[] {
     { label: "Date of Birth", value: formatDob(c.dateOfBirth) },
     { label: "Gender", value: c.gender ? GENDER_LABELS[c.gender] : null },
     { label: "Address", value: c.address, wide: true },
-    { label: "Contact", value: c.emergencyContactName, section: "Emergency Contact" },
-    { label: "Phone", value: c.emergencyContactPhone, section: "Emergency Contact" },
-    { label: "Credit Balance", value: formatCurrency(c.creditBalance), section: "Activity" },
-    { label: "Total Bookings", value: c._count.bookings.toString(), section: "Activity" },
-    { label: "Internal Note", value: c.internalNote, wide: true, section: "Activity" },
-    { label: "Created", value: `${dateToShortDate(c.createdAt)}${c.createdByName ? ` by ${c.createdByName}` : ""}`, meta: true },
-    { label: "Updated", value: `${dateToShortDate(c.updatedAt)}${c.updatedByName ? ` by ${c.updatedByName}` : ""}`, meta: true },
+    {
+      label: "Contact",
+      value: c.emergencyContactName,
+      section: "Emergency Contact",
+    },
+    {
+      label: "Phone",
+      value: c.emergencyContactPhone,
+      section: "Emergency Contact",
+    },
+    {
+      label: "Credit Balance",
+      value: formatCurrency(c.creditBalance),
+      section: "Activity",
+    },
+    {
+      label: "Total Bookings",
+      value: c._count.bookings.toString(),
+      section: "Activity",
+    },
+    {
+      label: "Internal Note",
+      value: c.internalNote,
+      wide: true,
+      section: "Activity",
+    },
+    {
+      label: "Created",
+      value: `${dateToShortDate(c.createdAt)}${c.createdByName ? ` by ${c.createdByName}` : ""}`,
+      meta: true,
+    },
+    {
+      label: "Updated",
+      value: `${dateToShortDate(c.updatedAt)}${c.updatedByName ? ` by ${c.updatedByName}` : ""}`,
+      meta: true,
+    },
   ];
 }
 
