@@ -82,9 +82,9 @@ export type CourtSnapshot = {
   status: string;
   branch: { id: string; name: string };
   courtType: { id: string; name: string };
-  /** Null only for a court whose game link was deactivated — every court is meant
-   *  to carry exactly one game (see lib/core/courts.ts). */
-  game: { id: string; name: string } | null;
+  /** Null only for a court whose sport link was deactivated — every court is meant
+   *  to carry exactly one sport (see lib/core/courts.ts). */
+  sport: { id: string; name: string } | null;
   hours: SlotHour[];
 };
 
@@ -117,7 +117,7 @@ export type Snapshot = {
   courts: CourtSnapshot[];
   /** Taken from every active court, not just the ones on screen, so a filter can
    *  always be widened again. */
-  filterOptions: { courtTypes: FilterOption[]; games: FilterOption[] };
+  filterOptions: { courtTypes: FilterOption[]; sports: FilterOption[] };
   summary: {
     totalSlotsToday: number;
     bookedSlotsToday: number;

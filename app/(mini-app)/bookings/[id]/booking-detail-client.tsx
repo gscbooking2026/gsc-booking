@@ -62,7 +62,7 @@ export function BookingDetailClient() {
       <BookingTicket
         branch={booking.branchName}
         court={booking.courtCode}
-        tag={booking.game ?? booking.courtType}
+        tag={booking.sport ?? booking.courtType}
         date={booking.date ? ticketDate(booking.date) : "—"}
         time={bookingTimeRange(booking.hours)}
         lineItem={{

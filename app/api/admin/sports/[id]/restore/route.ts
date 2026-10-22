@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { restoreGame } from "@/lib/core/games";
+import { restoreSport } from "@/lib/core/sports";
 import { parseIdParam } from "@/lib/params";
 
-export async function POST(_req: NextRequest, { params }: RouteContext<"/api/admin/games/[id]/restore">) {
+export async function POST(_req: NextRequest, { params }: RouteContext<"/api/admin/sports/[id]/restore">) {
   const { error } = await requireApiPermission("settings.manage");
   if (error) return error;
 
@@ -11,6 +11,6 @@ export async function POST(_req: NextRequest, { params }: RouteContext<"/api/adm
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  const game = await restoreGame(id);
-  return NextResponse.json({ game });
+  const sport = await restoreSport(id);
+  return NextResponse.json({ sport });
 }

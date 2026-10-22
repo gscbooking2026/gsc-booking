@@ -388,7 +388,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       bookingNo: booking.no,
       branch: branchName,
       court: selectedCourt.code,
-      tag: selectedCourt.game?.name ?? selectedCourt.courtType.name,
+      tag: selectedCourt.sport?.name ?? selectedCourt.courtType.name,
       date: ticketDate(selection.date),
       time: `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`,
       duration: formatDurationMinutes(duration),

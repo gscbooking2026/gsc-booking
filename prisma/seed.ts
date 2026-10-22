@@ -26,7 +26,7 @@ const PERMISSIONS = [
   { code: "coupons.manage", name: "Manage Coupons", groupName: "Operations" },
   {
     code: "settings.manage",
-    name: "Manage Settings (Branches, Court Types, Courts, Trainers, Games, Credit Packages, News)",
+    name: "Manage Settings (Branches, Court Types, Courts, Trainers, Sports, Credit Packages, News)",
     groupName: "Settings",
   },
   {

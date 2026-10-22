@@ -22,12 +22,12 @@ export async function GET(req: NextRequest) {
   if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
     return NextResponse.json({ error: "Pass a date as YYYY-MM-DD." }, { status: 400 });
   }
-  const ids: Record<"branchId" | "courtTypeId" | "gameId", bigint | undefined> = {
+  const ids: Record<"branchId" | "courtTypeId" | "sportId", bigint | undefined> = {
     branchId: undefined,
     courtTypeId: undefined,
-    gameId: undefined,
+    sportId: undefined,
   };
-  for (const key of ["branchId", "courtTypeId", "gameId"] as const) {
+  for (const key of ["branchId", "courtTypeId", "sportId"] as const) {
     const raw = req.nextUrl.searchParams.get(key);
     if (!raw) continue;
     const parsed = parseIdParam(raw);
@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
       code: court.code,
       branch: court.branch,
       courtType: court.courtType,
-      game: court.game,
+      sport: court.sport,
       hours: map(court.hours, (hour) => ({
         hour: hour.hour,
         durationMinutes: hour.durationMinutes,

@@ -125,7 +125,7 @@ function subscribeRevealed(onChange: () => void) {
 
 const ALL_BRANCHES = "__all__";
 const ALL_COURT_TYPES = "__all__";
-const ALL_GAMES = "__all__";
+const ALL_SPORTS = "__all__";
 
 function shiftDate(dateStr: string, days: number) {
   const d = new Date(`${dateStr}T00:00:00.000Z`);
@@ -184,7 +184,7 @@ export function LiveCourtsClient() {
   const [date, setDate] = useState(() => localDateString());
   const [branchId, setBranchId] = useState(ALL_BRANCHES);
   const [courtTypeId, setCourtTypeId] = useState(ALL_COURT_TYPES);
-  const [gameId, setGameId] = useState(ALL_GAMES);
+  const [sportId, setSportId] = useState(ALL_SPORTS);
   // Clicking a free hour picks it out rather than acting on it: staff usually want a
   // run of them, and the bar that appears carries every action the old per-slot
   // chooser did. One click is still one selected hour, then Book.
@@ -224,7 +224,7 @@ export function LiveCourtsClient() {
     date,
     ...(branchId !== ALL_BRANCHES ? { branchId } : {}),
     ...(courtTypeId !== ALL_COURT_TYPES ? { courtTypeId } : {}),
-    ...(gameId !== ALL_GAMES ? { gameId } : {}),
+    ...(sportId !== ALL_SPORTS ? { sportId } : {}),
   });
   const snapshotKey = `/api/admin/live-courts?${query.toString()}`;
   // `keepPreviousData` leaves the previous day's board on screen while the next one
@@ -261,7 +261,7 @@ export function LiveCourtsClient() {
     { refreshInterval: REFRESH_INTERVAL_MS },
   );
   const feedBookings = useMemo(() => {
-    // Matches the board's own branch/court-type/game filters by construction:
+    // Matches the board's own branch/court-type/sport filters by construction:
     // `courts` is already the snapshot's filtered court list, so narrowing to
     // bookings on one of those courts narrows the same way the board did.
     const scopedCourtIds = new Set(map(courts, (c) => c.id));
@@ -353,16 +353,16 @@ export function LiveCourtsClient() {
   // Always the full set from the server — narrowing the board never removes the
   // option you need to widen it again.
   const courtTypeOptions = data?.filterOptions.courtTypes ?? [];
-  const gameOptions = data?.filterOptions.games ?? [];
+  const sportOptions = data?.filterOptions.sports ?? [];
   const filtersActive =
     branchId !== ALL_BRANCHES ||
     courtTypeId !== ALL_COURT_TYPES ||
-    gameId !== ALL_GAMES;
+    sportId !== ALL_SPORTS;
 
   function clearFilters() {
     setBranchId(ALL_BRANCHES);
     setCourtTypeId(ALL_COURT_TYPES);
-    setGameId(ALL_GAMES);
+    setSportId(ALL_SPORTS);
     clearSelection();
   }
 
@@ -717,12 +717,12 @@ export function LiveCourtsClient() {
                   options={courtTypeOptions}
                 />
                 <FilterSelect
-                  value={gameId}
-                  onChange={changeFilter(setGameId)}
-                  allValue={ALL_GAMES}
+                  value={sportId}
+                  onChange={changeFilter(setSportId)}
+                  allValue={ALL_SPORTS}
                   allLabel="All sports"
                   icon={Trophy}
-                  options={gameOptions}
+                  options={sportOptions}
                 />
                 {filtersActive ? (
                   <Button
@@ -775,13 +775,13 @@ export function LiveCourtsClient() {
                       >
                         <div className="mb-2.5 flex items-center justify-between">
                           {/* The branch heading above carries the venue, so the card only
-                              needs the court code — plus the game it's set up for, which
+                              needs the court code — plus the sport it's set up for, which
                               the code alone doesn't always spell out. */}
                           <div className="min-w-0 truncate text-[13px] font-bold uppercase">
                             {court.code}
-                            {court.game ? (
+                            {court.sport ? (
                               <span className="ml-1.5 text-[11px] font-medium normal-case text-muted-foreground">
-                                {court.game.name}
+                                {court.sport.name}
                               </span>
                             ) : null}
                           </div>
@@ -1102,7 +1102,7 @@ function SlotsToolbar({
   filters,
   className = "",
 }: {
-  /** The branch / court type / game choices. They sit here rather than up by the
+  /** The branch / court type / sport choices. They sit here rather than up by the
    *  date picker because they change which courts the board draws, same as the
    *  selection controls beside them. */
   filters: ReactNode;

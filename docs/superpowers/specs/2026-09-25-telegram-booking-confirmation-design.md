@@ -117,5 +117,5 @@ status changes.
 - The bot can only message users who have a chat with it. Mini App users
   launched from the bot normally do; otherwise Telegram answers 403 and it is
   logged.
-- `court.courtType.name` is the "Sport" label; a court offering several games
+- `court.courtType.name` is the "Sport" label; a court offering several sports
   still shows its type (e.g. "Badminton-L").

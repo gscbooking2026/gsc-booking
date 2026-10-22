@@ -79,7 +79,7 @@ app/
       coupons/
       profile/
       reports/                4 report pages (see §6)
-      settings/               branches, courts, court-types, games, trainers,
+      settings/               branches, courts, court-types, sports, trainers,
                               credit-packages, credit-adjustment-types,
                               maintenance, news, users (+ roles)
   api/admin/…                 Route Handlers, one folder per resource
@@ -258,11 +258,11 @@ top it up.**
 ## 6. Features built
 
 **Operations:** Live Courts (polling availability grid with branch / court-type /
-game filters), Bookings (list, detail dialog, edit, cancel), walk-in booking
+sport filters), Bookings (list, detail dialog, edit, cancel), walk-in booking
 drawer, Customers (list, form, credit ledger dialog, manual credit adjustment),
 Coupons.
 
-**Settings:** Branches, Courts, Court Types (+ per-type slot editor), Games,
+**Settings:** Branches, Courts, Court Types (+ per-type slot editor), Sports,
 Trainers, Credit Packages, Credit Adjustment Types, Maintenance, News banners,
 Users & Roles. Plus a staff Profile page.
 

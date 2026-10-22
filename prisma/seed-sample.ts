@@ -43,9 +43,9 @@ async function main() {
   });
   console.log("✓ Branch");
 
-  // ── Court Types & Games ──────────────────────────────────────────────
+  // ── Court Types & Sports ──────────────────────────────────────────────
   // Court types are size categories, independent of the sport(s) a given
-  // court supports (that's Games/CourtGame, below). The venue runs two
+  // court supports (that's Sports/CourtSport, below). The venue runs two
   // sizes: Medium for the badminton halls, Large for the pickleball courts.
   // Rates aren't set here — they live on each court type's hourly slots, seeded below.
   const [ctMedium, ctLarge] = await Promise.all([
@@ -56,16 +56,16 @@ async function main() {
       data: { name: "Large Court", internalNote: "Full-size indoor court — the pickleball courts", isActive: true },
     }),
   ]);
-  const [gameBadminton, gamePickleball] = await Promise.all([
-    prisma.game.create({ data: { name: "Badminton", code: "badminton", isActive: true } }),
-    prisma.game.create({ data: { name: "Pickleball", code: "pickleball", isActive: true } }),
+  const [sportBadminton, sportPickleball] = await Promise.all([
+    prisma.sport.create({ data: { name: "Badminton", code: "badminton", isActive: true } }),
+    prisma.sport.create({ data: { name: "Pickleball", code: "pickleball", isActive: true } }),
   ]);
-  console.log("✓ Court Types & Games");
+  console.log("✓ Court Types & Sports");
 
   // ── Courts ────────────────────────────────────────────────────────────
   // 8 badminton + 4 pickleball, all active. The code doubles as the label
   // shown on the Live Courts board, so it reads as a court name.
-  async function createCourt(code: string, courtTypeId: bigint, gameId: bigint) {
+  async function createCourt(code: string, courtTypeId: bigint, sportId: bigint) {
     return prisma.court.create({
       data: {
         branchId: branchPP.id,
@@ -73,18 +73,18 @@ async function main() {
         code,
         status: "active",
         isActive: true,
-        games: { create: [{ gameId, isActive: true }] },
+        sports: { create: [{ sportId, isActive: true }] },
       },
     });
   }
 
   const badmintonCourts = [];
   for (const n of times(BADMINTON_COURT_COUNT, (i) => i + 1)) {
-    badmintonCourts.push(await createCourt(`Badminton Court ${n}`, ctMedium.id, gameBadminton.id));
+    badmintonCourts.push(await createCourt(`Badminton Court ${n}`, ctMedium.id, sportBadminton.id));
   }
   const pickleballCourts = [];
   for (const n of times(PICKLEBALL_COURT_COUNT, (i) => i + 1)) {
-    pickleballCourts.push(await createCourt(`Pickleball Court ${n}`, ctLarge.id, gamePickleball.id));
+    pickleballCourts.push(await createCourt(`Pickleball Court ${n}`, ctLarge.id, sportPickleball.id));
   }
   console.log(`✓ Courts (${badmintonCourts.length} badminton, ${pickleballCourts.length} pickleball)`);
 
@@ -141,15 +141,15 @@ async function main() {
   await Promise.all([
     prisma.trainer.create({
       data: { name: "Sok Dara", contact: "012 345 678", branchId: branchPP.id, hourlyRate: 15, status: "available", isActive: true,
-        games: { create: [{ gameId: gameBadminton.id, isActive: true }, { gameId: gamePickleball.id, isActive: true }] } },
+        sports: { create: [{ sportId: sportBadminton.id, isActive: true }, { sportId: sportPickleball.id, isActive: true }] } },
     }),
     prisma.trainer.create({
       data: { name: "Chan Sophea", contact: "012 456 789", branchId: branchPP.id, hourlyRate: 12, status: "available", isActive: true,
-        games: { create: [{ gameId: gameBadminton.id, isActive: true }] } },
+        sports: { create: [{ sportId: sportBadminton.id, isActive: true }] } },
     }),
     prisma.trainer.create({
       data: { name: "Ly Vannak", contact: "012 567 890", branchId: null, hourlyRate: 18, status: "on_leave", isActive: true,
-        games: { create: [{ gameId: gamePickleball.id, isActive: true }] } },
+        sports: { create: [{ sportId: sportPickleball.id, isActive: true }] } },
     }),
   ]);
   console.log("✓ Trainers");

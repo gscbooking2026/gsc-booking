@@ -61,7 +61,7 @@ type Trainer = {
   name: string;
   contact: string | null;
   branch: { id: string; name: string } | null;
-  games: { game: { id: string; name: string } }[];
+  sports: { sport: { id: string; name: string } }[];
   hourlyRate: string | null;
   status: (typeof TRAINER_STATUSES)[number];
   internalNote: string | null;
@@ -86,7 +86,7 @@ const EMPTY_FORM = {
   name: "",
   contact: "",
   branchId: NO_BRANCH,
-  gameIds: [] as string[],
+  sportIds: [] as string[],
   hourlyRate: "",
   status: "available" as (typeof TRAINER_STATUSES)[number],
 };
@@ -98,10 +98,10 @@ export function TrainersClient() {
     { onError: () => toast.error("Failed to load trainers.") },
   );
   const { data: branchData } = useSWR<{ branches: Option[] }>("/api/admin/branches", fetcher);
-  const { data: gameData, isLoading: gamesLoading } = useSWR<{ games: Option[] }>("/api/admin/games", fetcher);
+  const { data: sportData, isLoading: sportsLoading } = useSWR<{ sports: Option[] }>("/api/admin/sports", fetcher);
   const allTrainers = data?.trainers ?? [];
   const branches = branchData?.branches ?? [];
-  const games = gameData?.games ?? [];
+  const sports = sportData?.sports ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -135,17 +135,17 @@ export function TrainersClient() {
       name: trainer.name,
       contact: trainer.contact ?? "",
       branchId: trainer.branch?.id ?? NO_BRANCH,
-      gameIds: map(trainer.games, (g) => g.game.id),
+      sportIds: map(trainer.sports, (g) => g.sport.id),
       hourlyRate: trainer.hourlyRate ?? "",
       status: trainer.status,
     });
     setDrawerOpen(true);
   }
 
-  function toggleGame(id: string) {
+  function toggleSport(id: string) {
     setForm((f) => ({
       ...f,
-      gameIds: includes(f.gameIds, id) ? filter(f.gameIds, (g) => g !== id) : [...f.gameIds, id],
+      sportIds: includes(f.sportIds, id) ? filter(f.sportIds, (g) => g !== id) : [...f.sportIds, id],
     }));
   }
 
@@ -161,7 +161,7 @@ export function TrainersClient() {
         name: form.name,
         contact: form.contact || null,
         branchId: form.branchId === NO_BRANCH ? null : form.branchId,
-        gameIds: form.gameIds,
+        sportIds: form.sportIds,
         hourlyRate: form.hourlyRate || null,
         status: form.status,
       }),
@@ -244,7 +244,7 @@ export function TrainersClient() {
                 <SortableHead sort={sort} sortKey="name">Name</SortableHead>
                 <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
                 <SortableHead sort={sort} sortKey="contact">Contact</SortableHead>
-                <SortableHead sort={sort} sortKey="games" defaultDir="desc">Sports</SortableHead>
+                <SortableHead sort={sort} sortKey="sports" defaultDir="desc">Sports</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -261,9 +261,9 @@ export function TrainersClient() {
                   <TableCell className="text-[#6B685F]">{t.contact ?? "—"}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      {map(t.games, (g) => (
-                        <Badge key={g.game.id} variant="secondary">
-                          {g.game.name}
+                      {map(t.sports, (g) => (
+                        <Badge key={g.sport.id} variant="secondary">
+                          {g.sport.name}
                         </Badge>
                       ))}
                     </div>
@@ -353,14 +353,14 @@ export function TrainersClient() {
             <div className="space-y-1.5">
               <Label>Sports</Label>
               <div className="flex flex-wrap gap-3 rounded-lg border border-[#E4E1DA] p-3">
-                {gamesLoading ? (
+                {sportsLoading ? (
                   <OptionsSkeleton />
-                ) : games.length === 0 ? (
+                ) : sports.length === 0 ? (
                   <p className="text-[12px] text-[#8A8598]">Add at least one Sport first.</p>
                 ) : (
-                  map(games, (g) => (
+                  map(sports, (g) => (
                     <label key={g.id} className="flex items-center gap-1.5 text-[13px]">
-                      <Checkbox checked={includes(form.gameIds, g.id)} onCheckedChange={() => toggleGame(g.id)} />
+                      <Checkbox checked={includes(form.sportIds, g.id)} onCheckedChange={() => toggleSport(g.id)} />
                       {g.name}
                     </label>
                   ))
@@ -447,7 +447,7 @@ function trainerFields(t: Trainer): ViewField[] {
     { label: "Contact", value: t.contact },
     { label: "Branch", value: t.branch?.name ?? "Any branch" },
     { label: "Hourly rate", value: t.hourlyRate ? formatCurrency(t.hourlyRate) : null },
-    { label: "Coaches", value: map(t.games, (g) => g.game.name).join(", "), wide: true, section: "Sports" },
+    { label: "Coaches", value: map(t.sports, (g) => g.sport.name).join(", "), wide: true, section: "Sports" },
     { label: "Internal Note", value: t.internalNote, wide: true },
     { label: "Created by", value: `${t.createdByName ?? "—"} · ${dateToShortDate(t.createdAt)}`, meta: true },
     { label: "Updated by", value: `${t.updatedByName ?? "—"} · ${dateToShortDate(t.updatedAt)}`, meta: true },
@@ -468,8 +468,8 @@ function trainerSortValue(t: Trainer, key: string): SortValue {
       return t.branch?.name;
     case "contact":
       return t.contact;
-    case "games":
-      return t.games.length;
+    case "sports":
+      return t.sports.length;
     case "status":
       return t.status;
     case "createdAt":

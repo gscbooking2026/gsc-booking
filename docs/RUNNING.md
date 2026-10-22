@@ -92,7 +92,7 @@ pnpm run db:seed:sample
 ```
 
 Fills the app with realistic data to click through: branches, court types,
-courts and their hourly slots with rates, games, trainers, coupons,
+courts and their hourly slots with rates, sports, trainers, coupons,
 customers, credit history, and bookings across past/present/future dates —
 plus the Staff user, for checking permission boundaries.
 

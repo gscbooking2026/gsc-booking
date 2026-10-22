@@ -8,7 +8,7 @@ const { db } = vi.hoisted(() => ({
       findMany: vi.fn(),
     },
     branch: { findMany: vi.fn() },
-    game: { findMany: vi.fn() },
+    sport: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
@@ -40,7 +40,7 @@ describe("bookingListQuerySchema", () => {
     { limit: "25", offset: "-1" },
     { limit: "25", createdFrom: "13/10/2026" },
     { limit: "25", sort: "password" },
-    { limit: "25", gameId: "badminton" },
+    { limit: "25", sportId: "badminton" },
     { limit: "25", branchId: "1; drop" },
   ])("refuses %o", (params) => {
     expect(bookingListQuerySchema.safeParse(params).success).toBe(false);
@@ -83,8 +83,8 @@ describe("bookingListBaseWhere — created range", () => {
   });
 
   it("filters by the court's sport", () => {
-    expect(bookingListBaseWhere({ q: "", gameId: "2" }).court).toEqual({
-      games: { some: { gameId: BigInt(2), isActive: true } },
+    expect(bookingListBaseWhere({ q: "", sportId: "2" }).court).toEqual({
+      sports: { some: { sportId: BigInt(2), isActive: true } },
     });
   });
 
@@ -119,7 +119,7 @@ describe("listBookingsPage — replaced rows are marked (2026-10-16)", () => {
     db.booking.groupBy.mockResolvedValue([]);
     db.booking.findMany.mockResolvedValue([]);
     db.branch.findMany.mockResolvedValue([]);
-    db.game.findMany.mockResolvedValue([]);
+    db.sport.findMany.mockResolvedValue([]);
 
     await listBookingsPage(bookingListQuerySchema.parse({ limit: "25" }));
 

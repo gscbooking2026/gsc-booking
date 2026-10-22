@@ -102,7 +102,7 @@ type BookingPage = {
   overall: number;
   /** The Branch and Sport filters' options. */
   branches: { id: string; name: string }[];
-  games: { id: string; name: string }[];
+  sports: { id: string; name: string }[];
 };
 
 /** Waits for typing to pause before the value moves on, so search asks the
@@ -157,7 +157,7 @@ export function BookingsClient() {
     status: statusFilter,
     q: query,
     ...(branch !== "all" ? { branchId: branch } : {}),
-    ...(sport !== "all" ? { gameId: sport } : {}),
+    ...(sport !== "all" ? { sportId: sport } : {}),
     ...(from ? { createdFrom: from } : {}),
     ...(to ? { createdTo: to } : {}),
     sort: sort.sort.key,
@@ -235,7 +235,7 @@ export function BookingsClient() {
               allValue="all"
               allLabel="All sports"
               icon={Trophy}
-              options={data?.games ?? []}
+              options={data?.sports ?? []}
             />
             <DateRangeFilter
               label="Created"

@@ -13,22 +13,22 @@ datasource db {
 // ─────────────────────────────────────────────────────────────
 
 model Branch {
-  id           BigInt    @id @default(autoincrement())
-  uuid         String    @unique @default(uuid()) @db.Uuid
-  name         String    @db.VarChar(255)
-  address      String?   @db.VarChar(255)
-  openHour     DateTime  @map("open_hour") @db.Time
-  closeHour    DateTime  @map("close_hour") @db.Time
-  isActive     Boolean   @map("is_active")
-  internalNote String?   @map("internal_note") // staff-only, never shown to the customer
+  id                  BigInt    @id @default(autoincrement())
+  uuid                String    @unique @default(uuid()) @db.Uuid
+  name                String    @db.VarChar(255)
+  address             String?   @db.VarChar(255)
+  openHour            DateTime  @map("open_hour") @db.Time
+  closeHour           DateTime  @map("close_hour") @db.Time
+  isActive            Boolean   @map("is_active")
+  internalNote        String?   @map("internal_note") // staff-only, never shown to the customer
   // Telegram chat (group/channel id like -100…, or @username) that gets this
   // branch's booking updates. Staff-only, never shown to the customer.
-  bookingUpdateChatId String? @map("booking_update_chat_id") @db.VarChar(64)
-  createdBy    BigInt?   @map("created_by")
-  updatedBy    BigInt?   @map("updated_by")
-  createdAt    DateTime? @default(now()) @map("created_at")
-  updatedAt    DateTime? @updatedAt @map("updated_at")
-  deletedAt    DateTime? @map("deleted_at")
+  bookingUpdateChatId String?   @map("booking_update_chat_id") @db.VarChar(64)
+  createdBy           BigInt?   @map("created_by")
+  updatedBy           BigInt?   @map("updated_by")
+  createdAt           DateTime? @default(now()) @map("created_at")
+  updatedAt           DateTime? @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
 
   newsBanners    NewsBanner[]
   userBranches   UserBranch[]
@@ -208,7 +208,7 @@ model Court {
   deletedAt    DateTime? @map("deleted_at")
 
   slotBlocks   CourtSlotBlock[]
-  games        CourtGame[]
+  sports       CourtSport[]
   bookings     Booking[]
   bookingSlots BookingSlot[]
 
@@ -267,7 +267,7 @@ model CourtSlot {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Trainers / games
+// Trainers / sports
 // ─────────────────────────────────────────────────────────────
 
 model Trainer {
@@ -289,12 +289,12 @@ model Trainer {
 
   bookings     Booking[]
   bookingSlots BookingSlot[]
-  games        TrainerGame[]
+  sports       TrainerSport[]
 
   @@map("trainers")
 }
 
-model Game {
+model Sport {
   id           BigInt    @id @default(autoincrement())
   uuid         String    @unique @default(uuid()) @db.Uuid
   name         String    @db.VarChar(255)
@@ -307,38 +307,38 @@ model Game {
   updatedAt    DateTime? @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
 
-  courts   CourtGame[]
-  trainers TrainerGame[]
+  courts   CourtSport[]
+  trainers TrainerSport[]
 
-  @@map("games")
+  @@map("sports")
 }
 
-model CourtGame {
+model CourtSport {
   id        BigInt    @id @default(autoincrement())
   courtId   BigInt    @map("court_id")
   court     Court     @relation(fields: [courtId], references: [id])
-  gameId    BigInt    @map("game_id")
-  game      Game      @relation(fields: [gameId], references: [id])
+  sportId   BigInt    @map("sport_id")
+  sport     Sport     @relation(fields: [sportId], references: [id])
   isActive  Boolean   @map("is_active")
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
 
-  @@unique([courtId, gameId], map: "court_games_pair")
-  @@map("court_games")
+  @@unique([courtId, sportId], map: "court_sports_pair")
+  @@map("court_sports")
 }
 
-model TrainerGame {
+model TrainerSport {
   id        BigInt    @id @default(autoincrement())
   trainerId BigInt    @map("trainer_id")
   trainer   Trainer   @relation(fields: [trainerId], references: [id])
-  gameId    BigInt    @map("game_id")
-  game      Game      @relation(fields: [gameId], references: [id])
+  sportId   BigInt    @map("sport_id")
+  sport     Sport     @relation(fields: [sportId], references: [id])
   isActive  Boolean   @map("is_active")
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
 
-  @@unique([trainerId, gameId], map: "trainer_games_pair")
-  @@map("trainer_games")
+  @@unique([trainerId, sportId], map: "trainer_sports_pair")
+  @@map("trainer_sports")
 }
 
 // ─────────────────────────────────────────────────────────────

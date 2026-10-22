@@ -1033,7 +1033,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       Math.round((receiptNet + receipt.discount) * 100) / 100;
     // Fall back to "—" if the wizard state is gone.
     const receiptTag =
-      selectedCourt?.game?.name ?? selectedCourt?.courtType.name ?? null;
+      selectedCourt?.sport?.name ?? selectedCourt?.courtType.name ?? null;
     const receiptDate = date ? ticketDate(date) : "—";
     const receiptTime = startTime
       ? `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`

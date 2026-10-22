@@ -13,9 +13,9 @@ export const courtInputSchema = z.object({
   internalNote: z.string().trim().max(1000).optional().nullable(),
   status: z.enum(COURT_STATUSES),
   isActive: z.boolean().optional(),
-  // A court supports exactly one game. Still stored through the CourtGame join
+  // A court supports exactly one sport. Still stored through the CourtSport join
   // table, which keeps the door open if a court ever needs several again.
-  gameId: z.string().min(1, "Game is required"),
+  sportId: z.string().min(1, "Sport is required"),
 });
 
 type CourtInput = z.infer<typeof courtInputSchema>;
@@ -37,7 +37,7 @@ export async function listCourts() {
   const courts = await prisma.court.findMany({
     where: { deletedAt: null },
     orderBy: [{ branch: { name: "asc" } }, { code: "asc" }],
-    include: { branch: true, ...openSlotsInclude, games: { include: { game: true } } },
+    include: { branch: true, ...openSlotsInclude, sports: { include: { sport: true } } },
   });
   const summarized = map(courts, ({ courtType: { slots, ...courtType }, ...court }) => ({
     ...court,
@@ -55,12 +55,12 @@ export function listDeletedCourts() {
   return prisma.court.findMany({
     where: { deletedAt: { not: null } },
     orderBy: { deletedAt: "desc" },
-    include: { branch: true, courtType: true, games: { include: { game: true } } },
+    include: { branch: true, courtType: true, sports: { include: { sport: true } } },
   });
 }
 
 export async function createCourt(input: CourtInput, createdBy: bigint) {
-  const { gameId, ...rest } = input;
+  const { sportId, ...rest } = input;
   return prisma.court.create({
     data: {
       branchId: BigInt(rest.branchId),
@@ -70,16 +70,16 @@ export async function createCourt(input: CourtInput, createdBy: bigint) {
       status: rest.status,
       isActive: rest.isActive ?? true,
       createdBy,
-      games: { create: [{ gameId: BigInt(gameId), isActive: true }] },
+      sports: { create: [{ sportId: BigInt(sportId), isActive: true }] },
     },
-    include: { branch: true, courtType: true, games: { include: { game: true } } },
+    include: { branch: true, courtType: true, sports: { include: { sport: true } } },
   });
 }
 
 export async function updateCourt(id: bigint, input: CourtInput, updatedBy: bigint) {
-  const { gameId, ...rest } = input;
+  const { sportId, ...rest } = input;
   return prisma.$transaction(async (tx) => {
-    await tx.courtGame.deleteMany({ where: { courtId: id } });
+    await tx.courtSport.deleteMany({ where: { courtId: id } });
     return tx.court.update({
       where: { id },
       data: {
@@ -90,9 +90,9 @@ export async function updateCourt(id: bigint, input: CourtInput, updatedBy: bigi
         status: rest.status,
         isActive: rest.isActive ?? true,
         updatedBy,
-        games: { create: [{ gameId: BigInt(gameId), isActive: true }] },
+        sports: { create: [{ sportId: BigInt(sportId), isActive: true }] },
       },
-      include: { branch: true, courtType: true, games: { include: { game: true } } },
+      include: { branch: true, courtType: true, sports: { include: { sport: true } } },
     });
   });
 }

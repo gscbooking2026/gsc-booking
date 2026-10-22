@@ -39,7 +39,7 @@ beforeEach(() => {
         status: "active",
         branch: { id: "2", name: "Main" },
         courtType: { id: "8", name: "Pickleball" },
-        game: null,
+        sport: null,
         hours: [hour("18:00", "101"), hour("18:30", "202"), hour("19:00", null)],
       },
     ],

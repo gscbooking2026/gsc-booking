@@ -9,7 +9,7 @@ export const trainerInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(255),
   contact: z.string().trim().max(255).optional().nullable(),
   branchId: z.string().optional().nullable(),
-  gameIds: z.array(z.string()).default([]),
+  sportIds: z.array(z.string()).default([]),
   hourlyRate: z.coerce.number().positive().optional().nullable(),
   internalNote: z.string().trim().max(1000).optional().nullable(),
   status: z.enum(TRAINER_STATUSES),
@@ -18,7 +18,7 @@ export const trainerInputSchema = z.object({
 
 type TrainerInput = z.infer<typeof trainerInputSchema>;
 
-const TRAINER_INCLUDE = { branch: true, games: { include: { game: true } } };
+const TRAINER_INCLUDE = { branch: true, sports: { include: { sport: true } } };
 
 export async function listTrainers() {
   const trainers = await prisma.trainer.findMany({
@@ -42,7 +42,7 @@ export function listDeletedTrainers() {
 }
 
 export function createTrainer(input: TrainerInput, createdBy: bigint) {
-  const { gameIds, ...rest } = input;
+  const { sportIds, ...rest } = input;
   return prisma.trainer.create({
     data: {
       name: rest.name,
@@ -53,16 +53,16 @@ export function createTrainer(input: TrainerInput, createdBy: bigint) {
       status: rest.status,
       isActive: rest.isActive ?? true,
       createdBy,
-      games: { create: map(gameIds, (gameId) => ({ gameId: BigInt(gameId), isActive: true })) },
+      sports: { create: map(sportIds, (sportId) => ({ sportId: BigInt(sportId), isActive: true })) },
     },
     include: TRAINER_INCLUDE,
   });
 }
 
 export async function updateTrainer(id: bigint, input: TrainerInput, updatedBy: bigint) {
-  const { gameIds, ...rest } = input;
+  const { sportIds, ...rest } = input;
   return prisma.$transaction(async (tx) => {
-    await tx.trainerGame.deleteMany({ where: { trainerId: id } });
+    await tx.trainerSport.deleteMany({ where: { trainerId: id } });
     return tx.trainer.update({
       where: { id },
       data: {
@@ -74,7 +74,7 @@ export async function updateTrainer(id: bigint, input: TrainerInput, updatedBy: 
         status: rest.status,
         isActive: rest.isActive ?? true,
         updatedBy,
-        games: { create: map(gameIds, (gameId) => ({ gameId: BigInt(gameId), isActive: true })) },
+        sports: { create: map(sportIds, (sportId) => ({ sportId: BigInt(sportId), isActive: true })) },
       },
       include: TRAINER_INCLUDE,
     });

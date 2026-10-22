@@ -28,7 +28,7 @@ export type AvailableCourt = {
   code: string;
   branch: { id: string; name: string };
   courtType: { id: string; name: string };
-  game: { id: string; name: string } | null;
+  sport: { id: string; name: string } | null;
   /** One-line location note ("Nearest the entrance") shown under the court
    *  name in Duration & Courts — not modeled server-side yet. */
   descriptor?: string;
@@ -84,8 +84,8 @@ export type CustomerBooking = {
   canModify: boolean;
   /** Why the booking can't be changed now; null when it can. */
   modifyReason: string | null;
-  /** The court's sport — the ticket's tag; null if its game was unlinked. */
-  game: string | null;
+  /** The court's sport — the ticket's tag; null if its sport was unlinked. */
+  sport: string | null;
   /** Price before the promo; `total` is after it. */
   subTotal: number;
   discount: number;

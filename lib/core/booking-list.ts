@@ -34,8 +34,8 @@ export const bookingListQuerySchema = z.object({
   q: z.string().trim().max(100).default(""),
   /** A branch (`branches.id`). */
   branchId: z.string().regex(/^\d{1,19}$/).optional(),
-  /** A sport (`games.id`): bookings on courts that host it. */
-  gameId: z.string().regex(/^\d{1,19}$/).optional(),
+  /** A sport (`sports.id`): bookings on courts that host it. */
+  sportId: z.string().regex(/^\d{1,19}$/).optional(),
   /** Created-date range, venue-local days, both inclusive. */
   createdFrom: z.string().regex(ISO_DATE).optional(),
   createdTo: z.string().regex(ISO_DATE).optional(),
@@ -56,18 +56,18 @@ function nextDayISO(dateISO: string): string {
 export function bookingListBaseWhere(
   query: Pick<
     BookingListQuery,
-    "q" | "branchId" | "gameId" | "createdFrom" | "createdTo"
+    "q" | "branchId" | "sportId" | "createdFrom" | "createdTo"
   >,
 ): Prisma.BookingWhereInput {
   const where: Prisma.BookingWhereInput = {};
 
   if (query.branchId) where.branchId = BigInt(query.branchId);
 
-  // Sport is the court's (court_games), not the booking's: a court can host
+  // Sport is the court's (court_sports), not the booking's: a court can host
   // more than one, and a booking is on whichever court it took.
-  if (query.gameId) {
+  if (query.sportId) {
     where.court = {
-      games: { some: { gameId: BigInt(query.gameId), isActive: true } },
+      sports: { some: { sportId: BigInt(query.sportId), isActive: true } },
     };
   }
 
@@ -158,7 +158,7 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
     AND: [base, bookingChipWhere(query.status, todayISO)],
   };
 
-  const [total, byStatus, todayCount, overall, branches, games, bookings] =
+  const [total, byStatus, todayCount, overall, branches, sports, bookings] =
     await Promise.all([
     prisma.booking.count({ where }),
     prisma.booking.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
@@ -167,14 +167,14 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
     }),
     prisma.booking.count(),
     // The Branch and Sport filters' options. Sent here rather than read from
-    // /api/admin/branches and /games, which need settings.manage — booking
+    // /api/admin/branches and /sports, which need settings.manage — booking
     // staff may not have it.
     prisma.branch.findMany({
       where: { isActive: true, deletedAt: null },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
-    prisma.game.findMany({
+    prisma.sport.findMany({
       where: { isActive: true, deletedAt: null },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
@@ -201,7 +201,7 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
     /** Every booking, unfiltered — the "12 of 340" line. */
     overall,
     branches,
-    games,
+    sports,
   };
 }
 

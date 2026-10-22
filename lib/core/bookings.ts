@@ -893,7 +893,7 @@ const CUSTOMER_BOOKING_INCLUDE = {
     include: {
       branch: true,
       courtType: true,
-      games: { where: { isActive: true }, include: { game: true } },
+      sports: { where: { isActive: true }, include: { sport: true } },
     },
   },
   bookingSlots: { orderBy: { hour: "asc" } },

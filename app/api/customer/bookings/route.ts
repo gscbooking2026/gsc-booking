@@ -128,7 +128,7 @@ function toCustomerBooking(
     modificationCount: booking.modificationCount,
     canModify: eligibility.ok,
     modifyReason: eligibility.ok ? null : eligibility.reason,
-    game: booking.court.games[0]?.game.name ?? null,
+    sport: booking.court.sports[0]?.sport.name ?? null,
     subTotal: Number(booking.subTotal),
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,

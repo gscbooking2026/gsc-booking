@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { gameInputSchema, deleteGame, updateGame } from "@/lib/core/games";
+import { sportInputSchema, deleteSport, updateSport } from "@/lib/core/sports";
 import { parseIdParam } from "@/lib/params";
 
-export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/admin/games/[id]">) {
+export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/admin/sports/[id]">) {
   const { error, session } = await requireApiPermission("settings.manage");
   if (error) return error;
 
@@ -11,23 +11,23 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  const parsed = gameInputSchema.safeParse(await req.json().catch(() => null));
+  const parsed = sportInputSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
   }
 
   try {
-    const game = await updateGame(id, parsed.data, BigInt(session.userId));
-    return NextResponse.json({ game });
+    const sport = await updateSport(id, parsed.data, BigInt(session.userId));
+    return NextResponse.json({ sport });
   } catch (e) {
     if (isUniqueConstraintError(e)) {
-      return NextResponse.json({ error: "A game with that code already exists." }, { status: 409 });
+      return NextResponse.json({ error: "A sport with that code already exists." }, { status: 409 });
     }
     throw e;
   }
 }
 
-export async function DELETE(_req: NextRequest, { params }: RouteContext<"/api/admin/games/[id]">) {
+export async function DELETE(_req: NextRequest, { params }: RouteContext<"/api/admin/sports/[id]">) {
   const { error } = await requireApiPermission("settings.manage");
   if (error) return error;
 
@@ -35,7 +35,7 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext<"/api/a
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  await deleteGame(id);
+  await deleteSport(id);
   return NextResponse.json({ ok: true });
 }
 

@@ -567,7 +567,7 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
       modifiedFromId: null,
       modificationCount: 1,
       courtId: BigInt(5),
-      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, games: [] },
+      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, sports: [] },
       subTotal: 24,
       discountTotal: 0,
       coupon: null,
