@@ -1,4 +1,7 @@
-import { formatEnum } from "@/lib/format";
+"use client";
+
+import { useI18n } from "../_i18n/provider";
+import { statusLabel } from "../_i18n/labels";
 
 /** Tinted background + matching text, never a solid-fill badge (docs/DESIGN.md). */
 const STYLES: Record<string, string> = {
@@ -12,13 +15,14 @@ const STYLES: Record<string, string> = {
 };
 
 export function StatusPill({ status }: { status: string }) {
+  const { lang } = useI18n();
   return (
     <span
       className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${
         STYLES[status] ?? "bg-[#F1EFEA] text-[#6B685F]"
       }`}
     >
-      {formatEnum(status)}
+      {statusLabel(lang, status)}
     </span>
   );
 }

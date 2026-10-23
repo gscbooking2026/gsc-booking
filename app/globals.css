@@ -3,6 +3,9 @@
 @import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Khmer-only layout fixes, e.g. `km:leading-normal`. :lang() inherits from
+   <html lang>, so it reaches sheets and toasts outside the app's root too. */
+@custom-variant km (&:lang(km));
 
 @theme inline {
   --color-background: var(--background);
@@ -140,6 +143,39 @@
   html {
     @apply font-sans;
   }
+}
+
+/* English / Khmer (2026-10-23). The Mini App's LanguageProvider sets
+   <html lang="km">; everything Khmer below is scoped to it, so English renders
+   as before. Outside any @layer on purpose: unlayered rules beat Tailwind's
+   utilities (leading-none, tracking-wide) without !important.
+
+   Translated headings: Anton in English (the face the inline
+   `fontFamily: var(--font-display)` gave them), Kantumruy Pro bold in Khmer,
+   with the line height its stacked vowels and subscripts need. Numerals
+   (prices, balances, date-strip days) keep their inline Anton style. */
+.font-headline {
+  font-family: var(--font-display);
+}
+html[lang="km"] .font-headline {
+  font-family: var(--font-khmer);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* Khmer glyphs fall through Inter (latin only) to Kantumruy Pro. Its font
+   files carry a unicode-range, so they download only once Khmer text renders
+   (it stays preload: false in app/layout.tsx). sonner sets its own font on the
+   toaster, so toasts need the stack too. */
+html[lang="km"],
+html[lang="km"] [data-sonner-toaster] {
+  font-family: var(--font-sans), var(--font-khmer), sans-serif;
+}
+
+/* Letter-spacing pulls Khmer clusters apart. */
+html[lang="km"] .tracking-wide,
+html[lang="km"] .tracking-wider {
+  letter-spacing: normal;
 }
 
 .brand-gradient-bg {

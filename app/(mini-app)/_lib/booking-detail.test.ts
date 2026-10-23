@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookingTimeRange, canPreviewBooking, paidWithLabel } from "./booking-detail";
+import { bookingDuration, bookingTimeRange, canPreviewBooking, paidWithLabel } from "./booking-detail";
 
 describe("canPreviewBooking", () => {
   it("opens only paid bookings", () => {
@@ -13,12 +13,19 @@ describe("canPreviewBooking", () => {
 
 describe("paidWithLabel", () => {
   it("names each method, joining a split", () => {
-    expect(paidWithLabel(["credits"])).toBe("Paid by Credit");
-    expect(paidWithLabel(["khqr"])).toBe("Paid by KHQR");
-    expect(paidWithLabel(["credits", "khqr"])).toBe("Paid by Credit & KHQR");
+    expect(paidWithLabel(["credits"], "en")).toBe("Paid by Credit");
+    expect(paidWithLabel(["khqr"], "en")).toBe("Paid by KHQR");
+    expect(paidWithLabel(["credits", "khqr"], "en")).toBe("Paid by Credit & KHQR");
+  });
+  it("joins Khmer methods with និង and keeps KHQR", () => {
+    const s = paidWithLabel(["credits", "khqr"], "km")!;
+    expect(s).toContain("ក្រេឌីត");
+    expect(s).toContain("និង");
+    expect(s).toContain("KHQR");
+    expect(s).not.toContain("&");
   });
   it("is null when nothing recorded the payment", () => {
-    expect(paidWithLabel([])).toBeNull();
+    expect(paidWithLabel([], "en")).toBeNull();
   });
 });
 
@@ -28,5 +35,12 @@ describe("bookingTimeRange", () => {
   });
   it("reads — for a slotless booking", () => {
     expect(bookingTimeRange([])).toBe("—");
+  });
+});
+
+describe("bookingDuration", () => {
+  it("counts 30 minutes a mark", () => {
+    expect(bookingDuration(["18:00", "18:30", "19:00"], "en")).toBe("1h 30m");
+    expect(bookingDuration(["18:00", "18:30", "19:00"], "km")).toBe("1 ម៉ោង 30 នាទី");
   });
 });

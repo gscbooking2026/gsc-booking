@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useI18n } from "../_i18n/provider";
 import { formatTimeLeft } from "../_lib/payment-poll";
 
 /** Ticks once a second while there is an expiry to count down to. `null`
@@ -34,11 +35,12 @@ export function useTimeLeft(expiresAtMs: number | null | undefined): string | nu
  * the expiry is unknown.
  */
 export function TimeLeft({ expiresAtMs }: { expiresAtMs: number | null | undefined }) {
+  const { t } = useI18n();
   const left = useTimeLeft(expiresAtMs);
   if (!left) return null;
   return (
     <p className="mt-4 text-[12.5px] font-semibold text-[#16151F] tabular-nums" aria-live="off">
-      Time left {left}
+      {t("bookings.timeLeft", { left })}
     </p>
   );
 }

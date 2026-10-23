@@ -22,6 +22,8 @@ import {
 } from "../_lib/aba-plugin";
 import { isPhonePlatform, usesInAppCheckout } from "./aba-checkout";
 import { useTelegram } from "./telegram-provider";
+import { translateNow } from "../_i18n/store";
+import type { TextKey } from "../_i18n/types";
 
 /**
  * ABA PayWay's own checkout popup, inside the Mini App — the pattern
@@ -71,8 +73,10 @@ const READY_TIMEOUT_MS = 10_000;
  *  1 s after checkout()), with margin: when PayWay's real height is put back. */
 const SHEET_HEIGHT_FIX_MS = 1_600;
 
-const OPEN_FAILED =
-  "Couldn't open the ABA checkout. Check your connection and try again.";
+/** Toasted from callbacks, intervals and the script's onError, so always
+ *  through `translateNow` — none of them can hold a current `t` without
+ *  breaking the stable identities promised below. */
+const OPEN_FAILED: TextKey = "payment.openFailed";
 
 export type AbaPopupCheckout = {
   /** True on every Telegram client: `open` shows ABA's popup here. */
@@ -123,7 +127,7 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     const aba = abaPayway();
     const form = formRef.current;
     if (typeof aba?.checkout !== "function" || !form) {
-      toast.error(OPEN_FAILED);
+      toast.error(translateNow(OPEN_FAILED));
       return;
     }
     form.action = `${window.location.origin}/pay/open`;
@@ -207,7 +211,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
       } else if (Date.now() - startedAt > READY_TIMEOUT_MS) {
         window.clearInterval(timer);
         failedRef.current = true;
-        if (deferred().giveUp() !== null) toast.error(OPEN_FAILED);
+        if (deferred().giveUp() !== null)
+          toast.error(translateNow(OPEN_FAILED));
       }
     }, READY_POLL_MS);
     return () => window.clearInterval(timer);
@@ -218,7 +223,7 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
       // Outside Telegram there is no popup, and nothing here opens a
       // browser; if the plugin is known not to be coming, say so now.
       if (!inAppRef.current || failedRef.current) {
-        toast.error(OPEN_FAILED);
+        toast.error(translateNow(OPEN_FAILED));
         return;
       }
       deferred().request(tranId);
@@ -248,7 +253,8 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
         onReady={() => setScriptReady(true)}
         onError={() => {
           failedRef.current = true;
-          if (deferred().giveUp() !== null) toast.error(OPEN_FAILED);
+          if (deferred().giveUp() !== null)
+            toast.error(translateNow(OPEN_FAILED));
         }}
       />
       {/* No children: its fields are written by fillCheckoutForm when the

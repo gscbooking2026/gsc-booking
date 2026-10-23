@@ -1,0 +1,2236 @@
+{
+ "generated": "2026-10-23",
+ "note": "Per-file inventory of customer-facing English text and i18n hazards in app/(mini-app), at the line numbers of 2026-10-23 (lines drift as tasks edit files). Read-only reference for the plan's tasks.",
+ "groups": [
+  {
+   "group": "shell",
+   "files": [
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "approxStrings": 6,
+     "kind": "component",
+     "notes": "6 messages, one of them with plural forms (7 literals): L84 'Choose a branch to book', L95 aria-label `Book a court at ${branch.name}`, L108-109 '{courtCount} court|courts' (plural), L125 'Your Upcoming', L131 'See all', L142 'No upcoming sessions. Pick a branch above to grab a court.' The name at L48-53 (Telegram first+last, else customer.name) and branch.name at L112 stay as they are. L58 compares status === 'paid' (a code). There is no error UI: SWR failures leave HomeSkeleton up, so no server text is shown. BalanceCard and BookingCard are rendered here but live in other files."
+    },
+    {
+     "path": "app/(mini-app)/page.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Server wrapper, only renders <HomeClient/>. No text."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "approxStrings": 5,
+     "kind": "component",
+     "notes": "L57 aria-label 'Choose language', L95 aria-label 'My profile', L103 '{branch.name} · Open until {hhmmTo12Hour(closeHour)}', L109 heading 'BOOK A' + accent 'COURT'. The language state is local here (L32 useState index into LANGUAGE_CODES ['EN','KH'], L12) and resets every time Home remounts. The comment at L30-31 ('no translated strings exist yet') goes stale once this ships. This is where the provider's setter gets wired in: L78-81 is the pick that must write localStorage. The pill and menu show the codes 'EN'/'KH' (L62, L88), which are not translated. The menu option buttons (L76-89) have no accessible name besides the code; consider adding 'English' and 'ខ្មែរ' (with lang='km') so each language's name appears in its own script and does not change with the UI language."
+    },
+    {
+     "path": "app/(mini-app)/_components/flag-icon.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "No text, and all alt values are empty. FLAG_ICONS (L29) is keyed 'EN' | 'KH', and the prop type is keyof typeof FLAG_ICONS (L37). The internal locale 'km' needs a mapping to the 'KH' flag and display code, or the keys need changing."
+    },
+    {
+     "path": "app/(mini-app)/_components/bottom-nav.tsx",
+     "approxStrings": 2,
+     "kind": "component",
+     "notes": "Module-level ITEMS constant (L11-14) holds labels 'Home' and 'Bookings', rendered at L38. Store a key and translate at render. The hrefs drive the active and visibility logic (L21, L27), not the labels. This bar shows on Home and Bookings from the very first paint (before data), so it is the most visible flash-of-English candidate on open."
+    },
+    {
+     "path": "app/(mini-app)/me/me-client.tsx",
+     "approxStrings": 5,
+     "kind": "component",
+     "notes": "L22 ScreenHeader title='MY' accent='PROFILE', L26 label 'Name', L29 label 'Telegram ID' ('Telegram' is a name; whether 'ID' stays code-switched goes in the glossary), L30 fallback 'Not linked'. customer.name and telegramId are shown raw. Loading is LoadingSpinner (no text), and there is no error UI."
+    },
+    {
+     "path": "app/(mini-app)/me/page.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Server wrapper, only renders <MeClient/>."
+    },
+    {
+     "path": "app/(mini-app)/_components/screen-header.tsx",
+     "approxStrings": 1,
+     "kind": "component",
+     "notes": "Own string: L38 aria-label 'Back'. title, accent, step and eyebrow come from callers as plain strings. L57-60 hard-code the order title, then a literal space plus accent inside the gradient span (L59 ' {accent}'). Khmer needs accent-first order and no space ('ការកក់របស់ខ្ញុំ'), so the component API must change, e.g. accept ordered parts or a dictionary entry with before/accent/after. Callers outside this batch: bookings-client.tsx L126 MY/BOOKINGS, booking-detail-client.tsx L41 and L53 MY/BOOKING, book-skeletons.tsx L80 step 'BOOK A COURT', book-client.tsx L1175 (dynamic)."
+    },
+    {
+     "path": "app/(mini-app)/_components/summary-row.tsx",
+     "approxStrings": 1,
+     "kind": "component",
+     "notes": "Own string: L44 screen-reader-only 'minus {value}' (shown when struck). label, value and hint come from callers (book-client, booking-detail-client, payment-method-card)."
+    },
+    {
+     "path": "app/(mini-app)/_components/skeletons.tsx",
+     "approxStrings": 1,
+     "kind": "component",
+     "notes": "L70 aria-label 'Loading' on HomeSkeleton (role=status). Everything else is aria-hidden bars. The bar sizes copy English line boxes, so Khmer lines will be taller than their placeholders."
+    },
+    {
+     "path": "app/(mini-app)/_components/loading-spinner.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "Image alt is empty. No role or label (not announced). No text."
+    },
+    {
+     "path": "app/(mini-app)/_components/court-art.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "aria-hidden poster that shows the branch and court props (names, which stay English) in Anton through an inline style, with leading-none and truncate."
+    },
+    {
+     "path": "app/(mini-app)/_components/court-type-icon.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "aria-hidden SVG. L31 picks the icon with /badminton/i.test(name) on the database court-type name, so that name must never be passed translated."
+    },
+    {
+     "path": "app/(mini-app)/_components/user-avatar.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "L23 alt={name} is the customer's name, not translated. The fallback icon has no label (the wrapping Link in home-header L95 carries 'My profile')."
+    },
+    {
+     "path": "app/(mini-app)/_components/telegram-provider.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "No text, but this is the critical timing point. L66 webApp is set by a lazy initializer (null if the SDK has not loaded yet), and L89-91 sets it on script load. L70 webApp.ready() runs in a useEffect right after webApp is set, and that drops Telegram's native loading placeholder. L80 user = initDataUnsafe.user, the only source of language_code (TelegramUser in _lib/telegram.ts L12-18 lacks language_code). The language provider must sit inside this provider to read it."
+    },
+    {
+     "path": "app/(mini-app)/_components/telegram-bootstrap.tsx",
+     "approxStrings": 0,
+     "kind": "component",
+     "notes": "Dead code: not imported anywhere. It also sets header and background to #F5F6F8, against the provider's #000000. No text, so ignore it for i18n."
+    },
+    {
+     "path": "app/(mini-app)/layout.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Mini App layout. metadata L6-7 ('Book a Court — Grand Sports Center' / 'Book and manage your court sessions') is excluded by the spec, so 0 counted. The language provider mounts here, inside TelegramProvider (L26) and wrapping both the root div (L27) and BottomNav (L29)."
+    },
+    {
+     "path": "app/(mini-app)/_lib/types.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "Types only. CustomerBooking.status (L67) and paidWith codes 'credits'/'khqr'/'cash' (L88-89) are codes, so only their display labels get translated. courtType, sport, branchName and courtCode are names from the database. NewsItem title and body (L11-16) are admin-authored content. AvailableCourt.descriptor (L32-34) is planned server text, not modeled yet."
+    },
+    {
+     "path": "app/(mini-app)/_lib/use-client-today.ts",
+     "approxStrings": 0,
+     "kind": "hook",
+     "notes": "Returns 'YYYY-MM-DD' (L6-9), never displayed directly. Its useSyncExternalStore pattern (server snapshot null, client snapshot real) is a ready-made template for reading the saved language from localStorage without a hydration mismatch."
+    },
+    {
+     "path": "app/layout.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Root layout shared with admin. metadata L38-41 belongs to admin and the root, so it is excluded. L46 lang='en' (the spec says keep the server output and set documentElement.lang on the client). L47 already puts --font-khmer on <html>. L13-17 Anton has only the latin subset at weight 400. L23-27 Kantumruy Pro has khmer+latin subsets and preload:false. L55 <Toaster/> (sonner) renders outside the Mini App root."
+    },
+    {
+     "path": "app/globals.css",
+     "approxStrings": 0,
+     "kind": "css",
+     "notes": "No text. L140-142 html uses font-sans = Inter only, so Khmer glyphs currently fall back to the system font, not Kantumruy Pro. L12 --font-heading = sans. L13 --font-display = Anton. L162-167 .brand-gradient-text uses background-clip:text with color transparent. No Khmer or :lang rules exist yet; the Khmer font and line-height rules go here."
+    },
+    {
+     "path": "lib/format.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "No literal copy. formatEnum (L6-12) builds English title-case from enum codes ('paid' gives 'Paid', null gives '—'). The Mini App uses it only in status-pill.tsx L21, and admin uses it in 8 files. The Mini App must switch to a code-keyed dictionary label, and formatEnum stays as it is for admin. formatCurrency (L32-43) is pinned to en-US ('$12.00', '—'), unchanged by decision, and pinned by lib/format.test.ts."
+    },
+    {
+     "path": "lib/time.ts",
+     "approxStrings": 2,
+     "kind": "plain-module",
+     "notes": "Counted: formatDurationMinutes (L72-78) 'h' and 'm' ('1h 30m'). The spec has no decision on these yet. Not counted: hhmmTo12Hour (L43-48) 'AM'/'PM' stay English by decision, and the Telegram bot (lib/core/booking-notice.ts) also uses it. formatHourRanges (L104-123) and dateToShortDate (L126-135, runtime locale via undefined) are admin only, so out of scope. venueWallClockToInstant, venueTodayISO and the rest are logic; do not touch them."
+    }
+   ],
+   "nonHookTextSites": [
+    {
+     "path": "app/(mini-app)/_components/bottom-nav.tsx",
+     "line": 11,
+     "symbol": "ITEMS",
+     "text": "'Home' (L12), 'Bookings' (L13)",
+     "usedBy": "BottomNav render, bottom-nav.tsx L38 {item.label}. Keep href and icon in the constant, change label to a dictionary key, translate at L38."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 12,
+     "symbol": "LANGUAGE_CODES",
+     "text": "'EN', 'KH' (display codes, not translated)",
+     "usedBy": "HomeHeader L34 and L62 (pill text), L75-88 (menu items), FlagIcon code prop (flag-icon.tsx L29 FLAG_ICONS). Must become a mapping from locale ('en'|'km') to display code and flag; the selection moves into the provider."
+    },
+    {
+     "path": "lib/format.ts",
+     "line": 6,
+     "symbol": "formatEnum",
+     "text": "Title-cased enum code, e.g. 'paid' → 'Paid', 'cancelled' → 'Cancelled', 'refunded' → 'Refunded', null → '—'",
+     "usedBy": "Mini App: app/(mini-app)/_components/status-pill.tsx L21 (status pill on the booking card, ticket and detail). Admin: booking-status-badge, customer-form, walkin-drawer, booking-detail-dialog, admin bookings-client, customers-client, customer-payments-client, news-client. Do not localize this function; give the Mini App a status-code → t() lookup instead."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 43,
+     "symbol": "hhmmTo12Hour",
+     "text": "'6:00 PM' (AM/PM suffix, L45)",
+     "usedBy": "home-header.tsx L103; booking-card.tsx L32; _lib/booking-detail.ts L37; book-client.tsx L718, L727, L1039, L1312, L1340, L1450; admin settings branches, court-types, courts; lib/core/booking-notice.ts (Telegram bot, server). Stays English in both languages by decision, so no change. Do not make it language-aware, because the bot and its tests depend on it."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 72,
+     "symbol": "formatDurationMinutes",
+     "text": "'1h 30m', '1h', '30m' (L75-77)",
+     "usedBy": "Mini App: _lib/booking-detail.ts L42, book-client.tsx L1066 ('1x Court · {dur}'), L1400, L1427, L1603. Admin: walkin-drawer, booking-detail-dialog, live-courts-client. Needs a decision (keep '1h 30m' code-switched, or Khmer ម៉ោង/នាទី). If localized, add a Mini App variant that takes the language and leave this one unchanged for admin."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 104,
+     "symbol": "formatHourRanges",
+     "text": "'6:00 PM – 7:30 PM', comma-joined ranges",
+     "usedBy": "Admin only (walkin-drawer, booking-detail-dialog, bookings-client, live-courts-client). Not used by the Mini App, so out of scope."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 126,
+     "symbol": "dateToShortDate",
+     "text": "'Oct 25, 2026, 6:00 PM' (toLocaleString(undefined, …), varies with runtime locale)",
+     "usedBy": "Admin only (13 settings, coupons, customers and profile screens and actor-cell). Not used by the Mini App, so out of scope."
+    },
+    {
+     "path": "lib/format.ts",
+     "line": 39,
+     "symbol": "formatCurrency",
+     "text": "'$12.00', '$1,000.00', '—' for null",
+     "usedBy": "All Mini App money displays (book-client, booking-detail-client, bookings-client toast L83, topup-sheet, topup-confirming, balance-card, payment-method-card, cancel-booking-sheet) and admin. Not localized, by decision. Listed so nobody wraps it; Mini App strings interpolate its output as {amount}."
+    },
+    {
+     "path": "app/(mini-app)/layout.tsx",
+     "line": 5,
+     "symbol": "metadata",
+     "text": "'Book a Court — Grand Sports Center', 'Book and manage your court sessions'",
+     "usedBy": "Next.js <head> <title>/<meta>, a server export. The spec says leave it (Telegram doesn't show it)."
+    },
+    {
+     "path": "app/layout.tsx",
+     "line": 38,
+     "symbol": "metadata",
+     "text": "'The Grand Sports Center', 'Book courts and manage operations at The Grand Sports Center'",
+     "usedBy": "Root <head>, shared with admin and overridden by the Mini App layout's metadata. Out of scope."
+    }
+   ],
+   "dateSites": [
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 103,
+     "code": "{branch.name} · Open until {hhmmTo12Hour(branch.closeHour)}",
+     "exampleOutput": "'Toul Kork · Open until 10:00 PM' (CSS uppercase shows 'TOUL KORK · OPEN UNTIL 10:00 PM'). The time stays '10:00 PM' in Khmer; only 'Open until' is translated."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 43,
+     "code": "hhmmTo12Hour(hhmm) → `${display}:${mm} ${h < 12 ? \"AM\" : \"PM\"}`",
+     "exampleOutput": "'18:00' → '6:00 PM', '00:30' → '12:30 AM'. Same output in both languages (decision)."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 72,
+     "code": "formatDurationMinutes(totalMinutes) → `${m}m` | `${h}h` | `${h}h ${m}m`",
+     "exampleOutput": "90 → '1h 30m', 60 → '1h', 30 → '30m'. Khmer form undecided (keep, or e.g. '1 ម៉ោង 30 នាទី')."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 104,
+     "code": "formatHourRanges(hours) → `${hhmmTo12Hour(start)} – ${hhmmTo12Hour(end)}` joined by ', '",
+     "exampleOutput": "['18:00','18:30','19:00'] → '6:00 PM – 7:30 PM'. Admin only, not in Mini App scope."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 128,
+     "code": "new Date(value).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })",
+     "exampleOutput": "'Oct 25, 2026, 6:00 PM' on an en-US runtime (changes with device locale). Admin only, not in Mini App scope."
+    },
+    {
+     "path": "app/(mini-app)/_lib/use-client-today.ts",
+     "line": 6,
+     "code": "todayLocal(): new Date(now - tzOffset).toISOString().slice(0, 10)",
+     "exampleOutput": "'2026-10-23'. Never displayed; it seeds book-client's date strip, which formats it elsewhere (book-client.tsx, other batch)."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 25,
+     "code": "venueTodayISO(now) → (now + 7h).toISOString().slice(0, 10)",
+     "exampleOutput": "'2026-10-23'. Logic only (server booking-list), not displayed."
+    }
+   ],
+   "serverMessageSites": [],
+   "headingSites": [
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 109,
+     "title": "BOOK A",
+     "accent": "COURT",
+     "step": "",
+     "eyebrow": "{branch.name} · Open until {hhmmTo12Hour(closeHour)} (caption ABOVE the h1, L102-104, not ScreenHeader's below-headline eyebrow)"
+    },
+    {
+     "path": "app/(mini-app)/me/me-client.tsx",
+     "line": 22,
+     "title": "MY",
+     "accent": "PROFILE",
+     "step": "",
+     "eyebrow": ""
+    }
+   ],
+   "serverValueLabels": [
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 12,
+     "description": "LANGUAGE_CODES 'EN'/'KH' are both the visible pill text (L62, L88) and the state values and FlagIcon keys (flag-icon.tsx L29). The spec's internal locale is 'km' (Telegram's language_code), so keep 'KH' as display only and map km to KH. Never persist 'KH' as the locale."
+    },
+    {
+     "path": "app/(mini-app)/_components/flag-icon.tsx",
+     "line": 29,
+     "description": "FLAG_ICONS keyed by display code 'EN' | 'KH' (prop type keyof typeof FLAG_ICONS, L37). Logic key, not translatable."
+    },
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 58,
+     "description": "booking.status === 'paid' picks the next upcoming booking. Status stays a code; only the pill's display label (status-pill.tsx via formatEnum) gets translated."
+    },
+    {
+     "path": "lib/format.ts",
+     "line": 6,
+     "description": "formatEnum turns status, payment and other codes into English display. Any Khmer status label must be keyed by the raw code ('paid', 'cancelled', 'refunded', 'failed', …), never by formatEnum's English output."
+    },
+    {
+     "path": "app/(mini-app)/_components/court-type-icon.tsx",
+     "line": 31,
+     "description": "/badminton/i.test(name) picks the icon from the database court-type name (e.g. 'Badminton-L'). Names stay English; never pass a translated or display string here."
+    },
+    {
+     "path": "app/(mini-app)/_lib/types.ts",
+     "line": 89,
+     "description": "paidWith codes 'credits' | 'khqr' | 'cash' (and status at L67) are codes the server sends. Translate only their display labels (e.g. paidWithLabel in _lib/booking-detail.ts, other batch)."
+    },
+    {
+     "path": "app/(mini-app)/_components/bottom-nav.tsx",
+     "line": 21,
+     "description": "ITEMS.href (not label) drives visibility (L21) and active state (L27). Labels are display only and safe to swap for keys; keep the hrefs."
+    }
+   ],
+   "englishAssertingTests": [
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 16,
+     "description": "(Outside this batch: tests _lib/booking-detail.ts.) paidWithLabel(['credits']) toBe 'Paid by Credit'; L17 'Paid by KHQR'; L18 'Paid by Credit & KHQR'. This copy moves to the dictionary; update the test to pass a language or assert through the en dictionary."
+    },
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 27,
+     "description": "bookingTimeRange matches /^0?6:00 PM - 0?7:30 PM$/ and L30 toBe '—'. Built on lib/time.ts hhmmTo12Hour; the time stays English by decision, so this should keep passing unchanged."
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 52,
+     "description": "(Outside this batch.) paymentTotalRow(...) toEqual { label: 'Total', amount } at L52, L56, L60, L74, plus .label toBe 'Total' at L67-68. The label is English copy returned from a plain function, which becomes a key or a t() result."
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 86,
+     "description": "(Outside this batch.) creditedScreenCopy('hold-expired').body toMatch /lapsed/; L87-90 detail toEqual { label: 'Reason', value: 'Hold expired before payment confirmed' }; L95-96 not /laps|expir/i; L101-102 /credits/i and /didn't take|weren't taken|not taken|still/i; L110 not /laps|expir|spent/i; L114 body.length > 0. All are English regexes on plain-function copy that will move to the dictionary."
+    }
+   ],
+   "pluralOrInterpolation": [
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 108,
+     "text": "{courtCount} court / {courtCount} courts (L108-109, ternary on courtCount === 1)",
+     "needsPlural": true
+    },
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 95,
+     "text": "aria-label `Book a court at ${branch.name}`",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 103,
+     "text": "{branch.name} · Open until {time}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 109,
+     "text": "BOOK A <span class=brand-gradient-text>COURT</span> (two-part JSX heading; Khmer order may differ)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/screen-header.tsx",
+     "line": 57,
+     "text": "{title}<span> {accent}</span> (L57-60: title, then a literal space, then accent; fixed order)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/summary-row.tsx",
+     "line": 44,
+     "text": "minus {value} (sr-only)",
+     "needsPlural": false
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 75,
+     "text": "`${m}m` / `${h}h` / `${h}h ${m}m` (L75-77). Abbreviated, so no English plural; spelled-out words would need one.",
+     "needsPlural": false
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 47,
+     "text": "`${display}:${mm} ${meridiem}` (stays English)",
+     "needsPlural": false
+    }
+   ],
+   "layoutRisks": [
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 106,
+     "description": "Home h1: inline-block -skew-x-3 text-[26px] leading-none uppercase. leading-none will clip or overlap Khmer stacked vowels and subscripts. Font is set by an INLINE style (L107 fontFamily var(--font-display) = Anton), so a stylesheet :lang(km) rule cannot override it without !important. Change it to a class or CSS var, or rely on per-glyph fallback (see other)."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 109,
+     "description": "Accent span uses .brand-gradient-text (background-clip:text; color:transparent). Any Khmer ink that extends beyond the span's background box (marks above or below) renders invisible. Title-then-accent order is hard-coded in the JSX."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 102,
+     "description": "Hero caption text-[11px] font-bold uppercase tracking-wide on white/75. Letter-spacing on Khmer spreads the clusters apart, and 11px Khmer is hard to read. With a long branch name it may wrap to 2 lines inside the fixed hero."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 37,
+     "description": "Hero is fixed h-60 with overflow-hidden; caption and headline are bottom-anchored (mt-auto, pb-10, with BalanceCard overlapping via -mt-8 in home-client L76). Taller Khmer line boxes push content up toward the pill and avatar row. Check that nothing is cut."
+    },
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 83,
+     "description": "Section label 'Choose a branch to book': h2 text-[11px] font-bold uppercase tracking-wide. Tracking on Khmer, and very small Khmer text."
+    },
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 124,
+     "description": "Section label 'Your Upcoming': h2 text-[11px] font-bold uppercase tracking-wide (same pattern as L83)."
+    },
+    {
+     "path": "app/(mini-app)/home-client.tsx",
+     "line": 96,
+     "description": "Branch photo card fixed h-28 overflow-hidden, text bottom-anchored: L107 court count (Khmer, text-[11px]) over L111 branch name (English, leading-tight). Low risk; clips only if the content exceeds 112px."
+    },
+    {
+     "path": "app/(mini-app)/_components/bottom-nav.tsx",
+     "line": 33,
+     "description": "Nav labels text-[10.5px] font-bold uppercase tracking-wide in a min-h-11 flex column with an icon and gap-0.5. Khmer at 10.5px with tracking is hard to read, and the taller line must still fit 44px. Likely needs a Khmer-only size or tracking reset."
+    },
+    {
+     "path": "app/(mini-app)/me/me-client.tsx",
+     "line": 41,
+     "description": "ProfileRow label text-[11px] font-bold uppercase tracking-wide ('Name', 'Telegram ID')."
+    },
+    {
+     "path": "app/(mini-app)/_components/screen-header.tsx",
+     "line": 45,
+     "description": "Step caption ('BOOK A COURT', 'STEP 2 OF 3' from callers) text-[11px] font-bold uppercase tracking-wide, inline with the back button."
+    },
+    {
+     "path": "app/(mini-app)/_components/screen-header.tsx",
+     "line": 54,
+     "description": "Shared h1 for every non-Home screen: inline-block -skew-x-3 text-[26px] leading-none uppercase, Anton via INLINE style at L55 (not overridable by a :lang rule). Khmer clipping, and no font-weight, while the spec wants Kantumruy Pro bold."
+    },
+    {
+     "path": "app/(mini-app)/_components/screen-header.tsx",
+     "line": 59,
+     "description": "Accent span .brand-gradient-text with a leading literal space ' {accent}'. Same background-clip:text risk of invisible overflowing ink. The space is wrong for Khmer (no word spaces), and so is the fixed position after the title."
+    },
+    {
+     "path": "app/(mini-app)/_components/summary-row.tsx",
+     "line": 37,
+     "description": "flex justify-between: the label span has no min-w-0 or break rules. Khmer has no inter-word spaces, so a long label depends on the engine's dictionary line-breaking and may refuse to wrap and squeeze the right-aligned amount and hint."
+    },
+    {
+     "path": "app/(mini-app)/_components/skeletons.tsx",
+     "line": 91,
+     "description": "HomeSkeleton text bars sized to English line boxes: L91 h-3 caption, L92 h-6.5 headline (26px leading-none), L99-100 balance card, L106 and L111 section labels, plus UpcomingCardSkeleton L29-32 and BookingListSkeleton L49-52. Khmer lines are taller, so the screen jumps when data arrives. Also pre-existing: the hero placeholder is h-72 (L72) while HomeHeader is h-60, and L84 still has the removed logo badge's placeholder."
+    },
+    {
+     "path": "app/(mini-app)/_components/court-art.tsx",
+     "line": 20,
+     "description": "Branch and court labels in Anton (inline style L18) with leading-none and truncate (L20, L35). Names stay English, so this is only at risk if a database name contains Khmer."
+    },
+    {
+     "path": "app/globals.css",
+     "line": 141,
+     "description": "html @apply font-sans is Inter only (latin subset). Khmer text currently falls back to the system Khmer font, not Kantumruy Pro, until a Khmer stack or :lang rule is added."
+    },
+    {
+     "path": "app/globals.css",
+     "line": 162,
+     "description": ".brand-gradient-text: background-clip:text + color:transparent. Glyph parts outside the element box are invisible. Used by both heading accents (and other screens' hero numbers)."
+    },
+    {
+     "path": "app/layout.tsx",
+     "line": 13,
+     "description": "Anton is loaded with subsets ['latin'] at weight 400 only, so it cannot draw Khmer. Any Khmer inside an Anton-styled element (15 inline fontFamily var(--font-display) sites across the Mini App) falls through the stack to whatever comes next."
+    },
+    {
+     "path": "app/layout.tsx",
+     "line": 23,
+     "description": "Kantumruy Pro preload:false. A Khmer user's first paint shows fallback-font Khmer, then swaps (FOUT), with a possible reflow on open. The spec allows a Khmer-only preload."
+    }
+   ],
+   "outsideRoot": [
+    {
+     "path": "app/layout.tsx",
+     "line": 55,
+     "description": "<Toaster/> (sonner 2.0.8, components/ui/sonner.tsx) is mounted in the root <body>, outside app/(mini-app)/layout.tsx's root div and outside any provider mounted there. Toast text is fixed when toast() is called in Mini App code (e.g. bookings-client L47, L62, L83), so it must be translated at the call site with the current language, which event handlers need a non-hook way to read. Toasts inherit body font (Inter), so the Khmer font and line-height rule must be scoped at <html lang='km'>. sonner's built-in English aria-labels: containerAriaLabel 'Notifications' and closeButtonAriaLabel 'Close toast' (the close button is not enabled). They can be overridden through Toaster props, but this Toaster is shared with admin."
+    },
+    {
+     "path": "app/layout.tsx",
+     "line": 46,
+     "description": "<html lang='en'> in server output (shared with admin). The Mini App provider must set document.documentElement.lang on the client and should restore 'en' on unmount or English. Portals and toasts pick up :lang(km) font rules only through this attribute."
+    },
+    {
+     "path": "app/(mini-app)/_components/telegram-provider.tsx",
+     "line": 70,
+     "description": "Native Telegram chrome: webApp.ready() (drops Telegram's own loading placeholder), expand(), and setHeaderColor/setBackgroundColor('#000000') at L72-74. No text, but ready() is the deadline for the language to be resolved and rendered (no-flash anti-goal). No MainButton, BackButton, showPopup or showAlert is used: TelegramWebApp in _lib/telegram.ts declares none."
+    },
+    {
+     "path": "app/(mini-app)/_components/home-header.tsx",
+     "line": 68,
+     "description": "Language menu's fixed inset-0 outside-click closer (aria-hidden, no text) plus the absolute dropdown at L74. Both are in-tree DOM (not portals), so they inherit the Mini App root font. No action needed beyond the menu items."
+    },
+    {
+     "path": "app/(mini-app)/layout.tsx",
+     "line": 5,
+     "description": "metadata <title>/<description> go to <head>. Telegram doesn't show them; excluded by the spec."
+    }
+   ],
+   "other": "1) TOTALS for this batch: about 23 customer-facing strings (home-client 6, home-header 5, me-client 5, bottom-nav 2, lib/time 2 duration units pending a decision, screen-header 1, summary-row 1, skeletons 1). The other 15 files have none. No toLocaleDateString, month or weekday names appear in these 23 files (the date sites are in book-client, booking-card, ticket and detail, in other batches).\n\n2) SERVER MESSAGES: none are displayed in these files. home-client and me-client have no SWR error UI (a failure leaves HomeSkeleton or LoadingSpinner up). Displayed server data here is names only: branch.name, customer.name, telegramId, plus status codes.\n\n3) PROVIDER PLACEMENT AND NO-FLASH: mount the language provider in app/(mini-app)/layout.tsx inside <TelegramProvider> (L26), wrapping the root div and <BottomNav/>, so it can read useTelegram().user.language_code. Add language_code to TelegramUser (_lib/telegram.ts L12-18). Timing facts:\n(a) The SSR HTML is always English. Read localStorage with the use-client-today.ts pattern (useSyncExternalStore, server snapshot 'en') so there is no hydration error.\n(b) language_code only exists once TelegramProvider's webApp state is set (lazy init L66, or Script onLoad L89-91), and webApp.ready() fires in a useEffect right after (L68-75). Derive the language during render, not in an effect, so the Khmer commit lands before ready() drops Telegram's placeholder. Consider gating ready() on 'language resolved' if ordering proves flaky on a device.\n(c) On Home the first paint is HomeSkeleton (text-free, aria-label only) and on /me it is LoadingSpinner (no text). The visible English at first paint is mainly BottomNav's 'Home'/'Bookings' (always rendered) and anything rendered before venue and name arrive.\n(d) HomeHeader's current language state (useState L32) is per-mount and must be replaced by the provider. A pick (L78-81) is the only write to storage.\n\n4) FONTS: Anton is applied by INLINE style fontFamily var(--font-display) in 15 Mini App places: home-header L107, screen-header L55, court-art L18, balance-card L89, topup-sheet L316, cancel-booking-sheet L157, topup-confirming L369/L456/L587, book-client L1049/L1137/L1278/L1425/L1645. A :lang(km) stylesheet rule cannot beat inline styles without !important. One low-touch option is a per-glyph fallback stack: Anton (latin only) then var(--font-khmer). Khmer code points fall through to Kantumruy Pro while digits and Latin stay Anton, which matches the spec's 'numerals stay Anton'. Do the same for body: Inter, then var(--font-khmer). next/font emits unicode-range per subset, so the Khmer font file downloads only when Khmer glyphs paint, at zero cost to English users (consistent with the 2026-10-21 no-preload decision). Lang-scoped rules are still needed for Khmer headings (weight 700, since Anton is weight 400 and the h1s set no weight), line-height (replace leading-none), and letter-spacing (reset tracking-wide on the many text-[11px] uppercase tracking-wide labels: home-client L83 and L124, home-header L102, screen-header L45, me-client L41, bottom-nav L33).\n\n5) HEADING API: ScreenHeader (L57-60) and HomeHeader (L109) both hard-code title, then a space, then the gradient accent. Each heading needs a per-language structure (e.g. {before, accent, after}) so Khmer can put the accent first with no space: MY/PROFILE becomes the profile word first, then របស់ខ្ញុំ. Other ScreenHeader callers (other batches): bookings-client.tsx L126 MY/BOOKINGS, booking-detail-client.tsx L41 and L53 MY/BOOKING, book-skeletons.tsx L80 step 'BOOK A COURT', book-client.tsx L1175 (dynamic title, step and eyebrow).\n\n6) SHARED HELPERS MUST NOT CHANGE OUTPUT: lib/format.ts formatEnum and formatCurrency, and lib/time.ts hhmmTo12Hour, formatDurationMinutes, formatHourRanges and dateToShortDate, are used by admin and/or the Telegram bot. lib/core/booking-notice.test.ts L64, L103, L283, L354 and L422 pin '⏰ Time: 6:00 PM' from hhmmTo12Hour in the English bot message. lib/format.test.ts L14-46 pins formatCurrency ('$0.00', '$1,000.00', '—'). Both stay English and green. Add Mini App-local, language-aware wrappers (status label by code, and duration if it gets localized) rather than editing these.\n\n7) OPEN DECISION for the glossary: formatDurationMinutes '1h 30m' / '1h' / '30m' (book-client duration chips and summary, booking-detail) is not covered by the spec. Times ('6:00 PM') and money are decided; duration units are not. Also decide whether 'ID' in 'Telegram ID' and the 'EN'/'KH' codes stay Latin (the spec says the pill keeps 'KH').\n\n8) KHMER LINE BREAKING: Khmer has no inter-word spaces. Wrapping depends on the engine's dictionary breaker (Chrome/Android WebView via ICU; iOS WebKit has its own). In flex rows (summary-row L36-37, justify-between) add min-w-0 or overflow-wrap so long labels can wrap. Consider U+200B break hints in long dictionary strings, and verify on iOS and Android.\n\n9) TESTS: no existing test covers any string in these 23 files. The English-asserting tests found (booking-detail.test.ts, book-client.test.ts) belong to other batches' files and are listed for completeness. vitest runs in a node environment with no jsdom (per the book-client.test.ts comment), so the i18n module and date helper must be testable as pure functions. Component-render tests aren't set up.\n\n10) MISC: telegram-bootstrap.tsx is unused (no imports) and needs no work. LoadingSpinner has no role or label (nothing to translate, though an aria-label could be added). The language menu options could get accessible names 'English' and 'ខ្មែរ' (lang='km'), each shown in its own language regardless of the UI language. The Mini App layout metadata and root metadata stay English per the spec."
+  },
+  {
+   "group": "book",
+   "files": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "approxStrings": 58,
+     "kind": "component",
+     "notes": "\"use client\". The whole /book wizard (court -> duration-courts -> payment -> booked | credited). 58 literal English strings (53 unique; duplicates: \"Total\" L154+L1098, \"Promo code\" L1544/L1557/L1616, \"Credit\" L1628/L1632, the court-taken text L944 toast + L1658 banner). On top of that there are 3 toLocaleDateString(\"en-US\") sites (L718, L727, L1274) and 3 calls to plain helpers in other files that return English: ticketDate (L1037, _components/booking-ticket.tsx L5-12), paidWithLabel (L1074, _lib/booking-detail.ts L27-30), and formatDurationMinutes \"1h 30m\" (L1066/L1427/L1603, lib/time.ts L72-78, shared with admin). The file has two exported pure functions that tests pin: paymentTotalRow (L150-155) and creditedScreenCopy (L177-203). It also has a module-level constant (CHECKOUT_TIMED_OUT L66-67) and a module-level async function that toasts (expireClosedCheckout L269-295). Two state slots hold finished English strings: error (L323) and promoError (L345), and each can hold either our text or a server message. Strings not counted: DB names (type.name L1242, court.code L1499, court.descriptor/courtType.name L1502, branchName), promo codes, \"—\", \"…\", \"−\"/\"+\" glyphs, times from hhmmTo12Hour, and the commented-out JSX at L1043-1056 and L1368-1411."
+    },
+    {
+     "path": "app/(mini-app)/book/page.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Server component (no \"use client\"). Renders <Suspense><BookClient/></Suspense> with no fallback, because BookClient uses useSearchParams. No text, so nothing to translate. It cannot call a client i18n hook, and doesn't need to."
+    },
+    {
+     "path": "app/(mini-app)/book/book-skeletons.tsx",
+     "approxStrings": 5,
+     "kind": "component",
+     "notes": "No \"use client\" directive, but book-client.tsx is its only importer, so it runs as client code and BookCourtStepSkeleton can call a hook. Strings: aria-label \"Loading\" L79, ScreenHeader step \"BOOK A COURT\" L80, \"Court type\" L82, \"Pick a date\" L86, \"Choose a time\" L90. The last four repeat book-client L1195/L1224/L1252/L1290, so they should share keys. It renders at book-client L979 while /me and /venue load, right after open, so the language must already be resolved by then. Section label style is a module const (L10-11): 11px bold uppercase tracking-wide. The other skeleton parts are aria-hidden boxes with no text."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "No customer strings of its own. It tests the pure exports isTerminalBookingPaymentStatus, paymentTotalRow, creditedScreenCopy and hasExhaustedExpiredGrace (re-exported from _lib/payment-poll). The paymentTotalRow and creditedScreenCopy tests assert English copy: exact strings and regexes for lapsed/expir/credits/didn't take. Those tests break once these functions return keys or take a language. Vitest runs in node with no jsdom, so components aren't unit-tested here."
+    }
+   ],
+   "nonHookTextSites": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 66,
+     "symbol": "CHECKOUT_TIMED_OUT",
+     "text": "Payment time ran out and the court was released. If you already paid, it will arrive as credit.",
+     "usedBy": "resolveTimedOut (L416-432) inside the poll useEffect's setInterval: toast.error(CHECKOUT_TIMED_OUT) at L420 and setError(CHECKOUT_TIMED_OUT) at L421, which stores the finished string in `error` state, rendered at L1664."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 154,
+     "symbol": "paymentTotalRow",
+     "text": "Total",
+     "usedBy": "Exported pure function returning {label, amount}. Called at L1008 (totalRow) and rendered at L1641. Pinned by book-client.test.ts L52-74. Make it return a key or drop the label; the figure logic is what's tested."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 183,
+     "symbol": "creditedScreenCopy (hold-expired body)",
+     "text": "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
+     "usedBy": "Exported pure function. Called at L1128 and rendered at L1142. Pinned by book-client.test.ts L84-118."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 185,
+     "symbol": "creditedScreenCopy (hold-expired detail)",
+     "text": "Reason / Hold expired before payment confirmed",
+     "usedBy": "label L185 and value L186 are rendered via SummaryRow at L1152-1153. Test L87-90 asserts the exact English."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 192,
+     "symbol": "creditedScreenCopy (balance-spent body)",
+     "text": "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
+     "usedBy": "Rendered at L1142. Test L94-102 checks it with regexes (/didn't take|.../, /credits/i, not /laps|expir/)."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 194,
+     "symbol": "creditedScreenCopy (balance-spent detail)",
+     "text": "Your credits / Not taken — still in your balance",
+     "usedBy": "label L194 and value L195 are rendered via SummaryRow at L1152-1153. Test L95-101."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 200,
+     "symbol": "creditedScreenCopy (null body)",
+     "text": "We couldn't put this payment towards that booking, so we credited your account instead. This court wasn't booked.",
+     "usedBy": "Rendered at L1142. Test L109-111."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 279,
+     "symbol": "expireClosedCheckout",
+     "text": "Payment received — booking ${checkout.bookingNo} is confirmed.",
+     "usedBy": "A module-level async function (not a hook) called from leaveCheckout (L841) as fire-and-forget. It retries for about 5 minutes (MAX_ABANDON_ATTEMPTS 30), then calls toast.success. By then the wizard may have unmounted or the customer may have switched language, so the text has to come from a non-hook lookup of the current language at fire time."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 420,
+     "symbol": "resolveTimedOut toast",
+     "text": "(CHECKOUT_TIMED_OUT)",
+     "usedBy": "toast.error inside the setInterval callback of the poll useEffect, which has deps [bookingCheckout]. A `t` captured in this closure goes stale if the language changes mid-checkout. Read the current language through a ref or module getter."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 471,
+     "symbol": "setError (payment failed)",
+     "text": "That payment didn't go through. Try again?",
+     "usedBy": "Set in the poll interval callback, stored in `error` state as a finished string, rendered at L1664. Store a key instead, so a later language switch re-renders it."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 817,
+     "symbol": "setPromoError fallback",
+     "text": "Couldn't apply that code.",
+     "usedBy": "applyPromo catch block. Stores e.message (server) or this fallback in `promoError` state, rendered at L1581. The state needs a discriminated shape: {key} or {serverMessage}."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 944,
+     "symbol": "confirmBooking 409 toast",
+     "text": "That court was just taken — go back and pick another.",
+     "usedBy": "toast.error in the async confirmBooking handler, after an await. A `t` from the component closure works here. The same text is in the banner at L1658, so share one key."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 957,
+     "symbol": "setError fallback (create failed)",
+     "text": "Failed to create booking.",
+     "usedBy": "confirmBooking catch block. Stores e.message (server) or this fallback in `error` state, rendered at L1664."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 5,
+     "symbol": "ticketDate",
+     "text": "Sat, Oct 24, 2026 (weekday short, month short, day 2-digit, year)",
+     "usedBy": "Plain exported function called at book-client.tsx L1037 (receiptDate), which is passed to BookingTicket date. Also used by other screens. Needs a language parameter."
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 27,
+     "symbol": "paidWithLabel / METHOD_NAMES",
+     "text": "Paid by Credit & KHQR (METHOD_NAMES at L17-21: credits→Credit, khqr→KHQR, cash→Cash)",
+     "usedBy": "Plain function called at book-client.tsx L1074 for the BookingTicket footer. booking-detail.test.ts L16-18 asserts the English."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 72,
+     "symbol": "formatDurationMinutes",
+     "text": "1h / 30m / 1h 30m",
+     "usedBy": "Shared with admin. Called at book-client.tsx L1066 (ticket line item), L1427 (stepper value, set in Anton), L1603 (summary row label). If Khmer units are wanted, add a Mini App display wrapper and leave lib/time.ts alone."
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 43,
+     "symbol": "hhmmTo12Hour",
+     "text": "6:00 PM",
+     "usedBy": "book-client L718, L727, L1039, L1312, L1340, L1450. Stays English per the design (times stay \"6:00 PM\"). Listed so the leftover-English guard allowlists it."
+    }
+   ],
+   "dateSites": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 718,
+     "code": "`${new Date(`${date}T00:00:00`).toLocaleDateString(\"en-US\", { weekday: \"short\", month: \"short\", day: \"numeric\" })} · ${hhmmTo12Hour(startTime)} · ${branchName}` (contextLine → ScreenHeader eyebrow on step 2, L1204)",
+     "exampleOutput": "Sat, Oct 24 · 6:00 PM · <branch name>  (Khmer target: Sat, 24 តុលា · 6:00 PM · <branch name>)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 727,
+     "code": "`${new Date(`${date}T00:00:00`).toLocaleDateString(\"en-US\", { weekday: \"short\", month: \"short\", day: \"numeric\" })} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}` (whenLine → SummaryRow \"Date & time\" L1608)",
+     "exampleOutput": "Sat, Oct 24 · 6:00 PM–7:30 PM  (Khmer target: Sat, 24 តុលា · 6:00 PM–7:30 PM)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1037,
+     "code": "const receiptDate = date ? ticketDate(date) : \"—\";  (ticketDate in _components/booking-ticket.tsx L5-12: weekday short, month short, day \"2-digit\", year numeric)",
+     "exampleOutput": "Sat, Oct 24, 2026 / Thu, Nov 05, 2026 (day is zero-padded)  (Khmer target: Sat, 24 តុលា 2026; decide whether to keep the 2-digit \"05\")"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1039,
+     "code": "`${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}` (receiptTime → BookingTicket time)",
+     "exampleOutput": "6:00 PM - 7:30 PM (stays as-is in both languages)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1274,
+     "code": "parsed.toLocaleDateString(\"en-US\", { weekday: \"short\" })  (date strip weekday chip; CSS uppercase)",
+     "exampleOutput": "Sat → shown as SAT (stays English in both languages per decision 2; allowlist it in the guard)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1280,
+     "code": "{parsed.getDate()} in Anton (L1278)",
+     "exampleOutput": "24 (digits; unchanged)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1312,
+     "code": "{hhmmTo12Hour(block)}  (hour-block grid)",
+     "exampleOutput": "6:00 PM (unchanged)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1340,
+     "code": "{hhmmTo12Hour(mark)}  (half-hour start time picker)",
+     "exampleOutput": "6:30 PM (unchanged)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1449,
+     "code": "Ends at{\" \"}{hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}{\" \"}— courts below show availability for the full block.",
+     "exampleOutput": "Ends at 7:30 PM — courts below show availability for the full block."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1427,
+     "code": "{formatDurationMinutes(duration)} in Anton (L1425); also L1066 `1x Court · ${formatDurationMinutes(duration)}` and L1603 summary label",
+     "exampleOutput": "1h 30m / 2h (English unit letters; the design doesn't say whether Khmer translates them)"
+    }
+   ],
+   "serverMessageSites": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 490,
+     "description": "Payment poll (GET /api/customer/payments/{tranId}) catch block: if isDefinitivePollFailure(e) (a CustomerFetchError with status 500), setError(e.message). Rendered in the red error box at L1664. The message is the server's `error`, or, when the body has none, api.ts's frontend-built fallback `Request to ${url} failed (500)` (api.ts L36)."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 817,
+     "description": "applyPromo catch block (POST /api/customer/coupons/apply): setPromoError(e instanceof Error ? e.message : \"Couldn't apply that code.\"). Rendered at L1581. Shows the server's coupon rejection text, or a fetch TypeError from the WebView (\"Failed to fetch\" / \"Load failed\") when offline, or the api.ts `Request to … failed (…)` fallback."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 957,
+     "description": "confirmBooking catch block (POST /api/customer/bookings), for errors other than 409: setError(e instanceof Error ? e.message : \"Failed to create booking.\"). Rendered at L1664. Covers server text such as \"Insufficient credit balance.\", promo rejections, and network TypeErrors."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1664,
+     "description": "The rendering site for `error` state. It shows a mix of our strings (CHECKOUT_TIMED_OUT, \"That payment didn't go through. Try again?\", \"Failed to create booking.\") and raw server or network messages. The state needs to tell a translatable key apart from a pass-through server message."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1581,
+     "description": "The rendering site for `promoError`: the server's coupon message or the frontend fallback."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 940,
+     "description": "409 from POST /api/customer/bookings: the server message is NOT shown. The toast (L944) and banner (L1658) use frontend text. The /abandon errors in expireClosedCheckout (L290-292) are swallowed and nothing is shown."
+    }
+   ],
+   "headingSites": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1195,
+     "title": "",
+     "accent": "",
+     "step": "BOOK A COURT",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1178,
+     "title": "DURATION &",
+     "accent": "COURTS",
+     "step": "STEP 2 OF 3",
+     "eyebrow": "{contextLine} e.g. \"Sat, Oct 24 · 6:00 PM · <branch>\" (L716-719, passed at L1204)"
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1180,
+     "title": "BOOKING",
+     "accent": "SUMMARY",
+     "step": "STEP 3 OF 3",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1139,
+     "title": "YOU'VE BEEN",
+     "accent": "CREDITED",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/book/book-skeletons.tsx",
+     "line": 80,
+     "title": "",
+     "accent": "",
+     "step": "BOOK A COURT",
+     "eyebrow": ""
+    }
+   ],
+   "serverValueLabels": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1241,
+     "description": "<CourtTypeIcon name={type.name} /> picks the icon with /badminton/i on the DB court-type name (court-type-icon.tsx). The chip label at L1242 shows the same type.name. It is a name and stays English. If anyone ever localises that display, the icon must still get the raw DB name."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 895,
+     "description": "payWith / activePayWith codes \"credits\" | \"khqr\" are POSTed as `payWith`. The display labels (\"Credit\", \"ABA KHQR\") live in PaymentMethodCard (payment-method-card.tsx). Translate only the labels; the codes stay."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1074,
+     "description": "paidWithLabel([\"credits\"] | [\"credits\",\"khqr\"] | [\"khqr\"]) maps method codes to the display \"Paid by Credit & KHQR\" through METHOD_NAMES (booking-detail.ts L17-21). The codes must stay; translate only the mapped words and the \"Paid by … & …\" frame."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 159,
+     "description": "CreditedReason codes \"hold-expired\" | \"balance-spent\" | null come from the server (creditedReason, L438/L450) and are compared at L181/L190 to choose copy. They are codes, never displayed. Translate only the copy."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 374,
+     "description": "receipt.paidVia \"credits\" | \"aba\" (set at L460/L925) is compared at L1027/L1075 to choose rows and the footer. It is an internal code, never displayed."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 442,
+     "description": "Poll response res.status (\"confirmed\" | \"failed\" | \"expired\" | \"pending\") and res.settledAs \"credit\" are compared in logic and never displayed."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1549,
+     "description": "The promo input is uppercased (toUpperCase) and sent as redeemCode (L805, L893). The code is echoed verbatim in \"Promo · {code}\" (L1088) and \"Promo code ({code})\" (L1615). It is a customer value, never translated."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1037,
+     "description": "\"—\" is the fallback for receiptDate/receiptTime (L1037, L1040) and the SummaryRow empty values (L1618, L1632). BookingTicket also tests court === \"—\" to show \"Your court\" (booking-ticket.tsx). Keep \"—\" as a literal sentinel and never route it through t()."
+    }
+   ],
+   "englishAssertingTests": [
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 52,
+     "description": "expect(paymentTotalRow(9, 24)).toEqual({ label: \"Total\", amount: 9 })"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 56,
+     "description": "expect(paymentTotalRow(0, 24)).toEqual({ label: \"Total\", amount: 24 })"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 60,
+     "description": "expect(paymentTotalRow(0, 0)).toEqual({ label: \"Total\", amount: 0 })"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 67,
+     "description": "expect(paymentTotalRow(9, 24).label).toBe(\"Total\") and L68 expect(paymentTotalRow(0, 24).label).toBe(\"Total\")"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 74,
+     "description": "expect(paymentTotalRow(0.01, 24)).toEqual({ label: \"Total\", amount: 0.01 })"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 86,
+     "description": "creditedScreenCopy(\"hold-expired\").body toMatch(/lapsed/)"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 87,
+     "description": "creditedScreenCopy(\"hold-expired\").detail toEqual({ label: \"Reason\", value: \"Hold expired before payment confirmed\" }) (L87-90)"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 95,
+     "description": "creditedScreenCopy(\"balance-spent\").body not.toMatch(/laps|expir/i), and L96 detail.value not.toMatch(/laps|expir/i)"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 101,
+     "description": "`${body} ${detail.label} ${detail.value}` toMatch(/credits/i) for balance-spent"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 102,
+     "description": "balance-spent body toMatch(/didn't take|weren't taken|not taken|still/i)"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 110,
+     "description": "creditedScreenCopy(null).body not.toMatch(/laps|expir|spent/i); L111 detail toBeNull (language-independent)"
+    },
+    {
+     "testPath": "app/(mini-app)/book/book-client.test.ts",
+     "line": 116,
+     "description": "Every reason's body.length > 0. Language-independent, but it breaks if the function returns a key object instead of {body: string}."
+    }
+   ],
+   "pluralOrInterpolation": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 279,
+     "text": "Payment received — booking {bookingNo} is confirmed.",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 718,
+     "text": "{date} · {time} · {branch}  (contextLine eyebrow)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 727,
+     "text": "{date} · {start}–{end}  (whenLine)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1039,
+     "text": "{start} - {end}  (receiptTime)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1066,
+     "text": "1x Court · {duration}  (the \"1x\" is hard-coded; one court per booking)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1088,
+     "text": "Promo · {code}  (else \"Promo\")",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1197,
+     "text": "STEP 2 OF 3 / STEP 3 OF 3 (literals; could become STEP {n} OF {total})",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1417,
+     "text": "Decrease duration by 30 minutes (aria-label; fixed 30, no variable). Same for L1441 Increase…",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1449,
+     "text": "Ends at {time} — courts below show availability for the full block.  (split across three JSX pieces L1449-1453; Khmer word order needs one key with {time})",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1603,
+     "text": "{courtTypeName} {courtCode} · {duration}  (names plus duration; no translatable words except duration units)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1615,
+     "text": "Promo code ({code})  (else \"Promo code\")",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 29,
+     "text": "Paid by {method}[ & {method}]  (called from book-client L1074; list join with \" & \")",
+     "needsPlural": false
+    },
+    {
+     "path": "lib/time.ts",
+     "line": 72,
+     "text": "{h}h {m}m  (formatDurationMinutes; abbreviations, so English needs no plural today. Words like \"1 hour\"/\"2 hours\" would need _one/_other.)",
+     "needsPlural": false
+    }
+   ],
+   "layoutRisks": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1136,
+     "description": "Credited screen h1: inline-block -skew-x-3 text-[26px] leading-none uppercase, Anton via style fontFamily var(--font-display) (L1137). Bespoke, not ScreenHeader, so it needs its own Khmer font and line-height fix. Title and accent order is hard-coded here (\"YOU'VE BEEN \" + span)."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1175,
+     "description": "ScreenHeader usage. Its h1 (_components/screen-header.tsx) is text-[26px] leading-none uppercase -skew-x-3 in Anton, rendering title then <span> {accent}</span> with a hard-coded leading space and fixed order. Khmer needs Kantumruy Pro, more line-height, and per-language order (accent first)."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1193,
+     "description": "ScreenHeader `step` caption (\"BOOK A COURT\", \"STEP 2 OF 3\"): text-[11px] font-bold uppercase tracking-wide in screen-header.tsx. At 11px, Khmer stacked glyphs get small, and letter-spacing spreads clusters apart."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1223,
+     "description": "Section labels: text-[11px] font-bold uppercase tracking-wide (\"Court type\" L1224; the same class on \"Pick a date\" L1251, \"Choose a time\" L1289, \"Start time\" L1322, \"Select duration\" L1365, \"Choose a court\" L1460, \"Promo code\" L1543). 11px is tiny for Khmer, and tracking-wide hurts Khmer."
+    },
+    {
+     "path": "app/(mini-app)/book/book-skeletons.tsx",
+     "line": 10,
+     "description": "sectionLabel const: mb-2 text-[11px] font-bold uppercase tracking-wide. Same Khmer risk as the real labels (L82, L86, L90)."
+    },
+    {
+     "path": "app/(mini-app)/book/book-skeletons.tsx",
+     "line": 17,
+     "description": "Skeleton boxes use fixed heights (h-11 chips L17-18, h-[54px] w-14 date cards L28, h-11 time cells L39, h-3 w-12 price L47) to match the real controls, which use min-h-11. If Khmer makes a real control taller, the swap from skeleton to data will jump. These boxes hold no text."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1267,
+     "description": "Date strip cards: fixed w-14 shrink-0. The weekday chip L1273 is text-[10.5px] uppercase and the day number is Anton (L1278). Low risk only because both stay English or digits; translating the weekday would overflow w-14."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1110,
+     "description": "Fixed bottom-bar buttons with text-[12.5px] font-bold uppercase tracking-wide on one line in min-h-11: \"Home\" L1112, \"Continue\" L1356 (L1354), \"Continue to payment\" L1535 (L1532), \"Pay\"/\"Processing…\" L1704 (L1699, also tabular-nums). Check tracking and line-height on Khmer."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1161,
+     "description": "\"Book again\" button: min-h-11 rounded-full text-[12.5px] font-bold uppercase."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1572,
+     "description": "Promo Apply/Remove button: shrink-0 px-5 text-[12.5px] uppercase tracking-wide beside a flex-1 input. A longer Khmer label squeezes the input. The input itself (L1561) uses tracking-wide and font-bold for the code, with a normal-weight placeholder \"Enter code (optional)\". Check that the Khmer placeholder fits min-h-11 without clipping."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1423,
+     "description": "Duration stepper value: formatDurationMinutes(duration) at 17px in Anton (L1425), inside min-w-24 (L1422). Anton can't draw Khmer. If the h/m units are translated, this needs Kantumruy for the units, or keep \"1h 30m\"."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1459,
+     "description": "\"Choose a court\" (11px uppercase) and \"None selected\" (L1463-1464, 11.5px bold) share one flex items-baseline justify-between row with no gap or wrap control. Longer Khmer on both sides could collide."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1511,
+     "description": "\"Not available\" text-[11.5px] font-bold sits in the right cluster (gap-3, next to RadioDot) of a justify-between court row. Small Khmer text; check wrapping against the court code and descriptor."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1608,
+     "description": "SummaryRow \"Date & time\" (summary-row.tsx: flex items-baseline justify-between gap-3, 13px, value text-right tabular-nums) holds a long value \"Sat, 24 តុលា · 6:00 PM–7:30 PM\". A Khmer label plus a Khmer month will wrap. The same applies to the court row label at L1603 and \"Credited to your balance\" at L1147."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1058,
+     "description": "BookingTicket (booking-ticket.tsx) has text-[17px] leading-tight truncate on the court title, truncate on the branch and court dd, dt labels \"Branch:\"/\"Court:\"/\"Date:\"/\"Time:\", and a \"Booking ID\" label at 11px uppercase tracking-wide. receiptDate (Khmer month) goes in an unbounded dd. The strings are in booking-ticket.tsx, but this receipt is where they show."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1640,
+     "description": "Total row: label text-[13px] font-bold, amount text-[22px] Anton (L1645). The amount is digits, so OK. Only the label (\"Total\") becomes Khmer."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1448,
+     "description": "\"Ends at … — courts below show availability for the full block.\" at text-[11.5px], and the credited body at L1142 is text-[13px]. Normal leading, so it wraps safely, but 11.5px is small for Khmer legibility."
+    }
+   ],
+   "outsideRoot": [
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 278,
+     "description": "sonner toast.success(\"Payment received — booking {no} is confirmed.\") from the module-level expireClosedCheckout. The Toaster is mounted in the root app/layout.tsx (L55, shared with admin), outside the Mini App layout's div. It portals to body, so the Khmer font and line-height rule must sit on html[lang=km], not on the Mini App root. It can fire after /book unmounts."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 420,
+     "description": "sonner toast.error(CHECKOUT_TIMED_OUT) from the poll interval (resolveTimedOut). Same root Toaster."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 944,
+     "description": "sonner toast.error(\"That court was just taken — go back and pick another.\") on a 409 from Pay. Same root Toaster."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 251,
+     "description": "abaPopup.element (useAbaPopupCheckout, aba-popup-checkout.tsx L241-262): a next/script plus a hidden form. ABA's plugin then draws its own checkout modal or bottom sheet (third-party, ABA's own text, not translatable by us) over the page. Its own failure toast OPEN_FAILED lives in aba-popup-checkout.tsx, not here."
+    },
+    {
+     "path": "app/(mini-app)/book/book-client.tsx",
+     "line": 1107,
+     "description": "Fixed bottom action bars (fixed inset-x-0 bottom-0 z-20) at L1107, L1350, L1528 and L1674. They are position-fixed but still DOM descendants of the Mini App root (not portals), so they inherit a lang or font rule set on an ancestor. This file uses no Telegram native MainButton, BackButton or showPopup text, only haptic()."
+    }
+   ],
+   "other": "1. Errors in state. `error` (L323) and `promoError` (L345) store finished strings. `error` can hold any of four things: CHECKOUT_TIMED_OUT, the payment-failed text (L471), a server or network e.message (L490, L957), or the fallback \"Failed to create booking.\" (L957). `promoError` holds a server message or \"Couldn't apply that code.\" (L817). Change both to a discriminated value, e.g. {key} | {raw: serverMessage}, so a language switch re-renders our text and server text passes through untouched. The design's builder note asks for this.\n\n2. Exported pure copy functions. `paymentTotalRow` (L150-155) and `creditedScreenCopy` (L177-203) return English and are pinned by book-client.test.ts (L47-119). Options: (a) return message keys, with tests asserting keys plus en-dictionary lookups; or (b) take a translate function or dictionary as a parameter, with tests passing `en`. Either way the regex tests (lapsed/expir/credits/didn't take) should move to checking the en dictionary strings, and ideally get Khmer equivalents for the \"never claims the hold expired\" rule. The 2026-09-17 split-payment comment block (L126-149) explains why \"Total\" is one constant word; keep that rule in Khmer too.\n\n3. Non-hook toast. `expireClosedCheckout` (L269-295) is module-level and can toast up to about 5 minutes later, after unmount. The i18n module needs a non-React accessor for the current language (a module store or getter that the provider keeps in sync). The same applies to the poll-interval toast at L420, whose closure is stale because the effect deps are [bookingCheckout].\n\n4. Headings. ScreenHeader (screen-header.tsx) renders title then \" {accent}\" in a fixed order with a hard-coded leading space. The pairs here are \"DURATION &\"+\"COURTS\", \"BOOKING\"+\"SUMMARY\", and the bespoke h1 \"YOU'VE BEEN\"+\"CREDITED\" (L1135-1141, which doesn't use ScreenHeader). Khmer may need the accent first and no space, so ScreenHeader needs an order-aware API, and the credited h1 should probably switch to it or copy the pattern. Stale comment: L1183-1185 says \"Payment carries no gradient accent\", but the ternary at L1186-1192 gives the payment step accent \"SUMMARY\".\n\n5. Dead code a source-scanning leftover-English guard would trip on: the commented-out JSX at L1043-1056 (\"YOU'RE BOOKED!\", \"A confirmation has been successfully sent. See you on the court.\") and the commented chip picker at L1368-1411. Delete them or make the guard ignore comments.\n\n6. Formats the design hasn't decided:\n   - formatDurationMinutes (\"1h 30m\", lib/time.ts L72, shared with admin) shows at L1066, L1427 (in Anton) and L1603. The design says digits and times stay English but says nothing on the h/m units. Any Khmer form needs a Mini App wrapper; don't edit lib/time.ts.\n   - ticketDate uses a 2-digit day (\"Oct 05\"). Decide whether the Khmer form keeps \"05\".\n   - The weekday chip (L1274) and hhmmTo12Hour (AM/PM) stay English by decision, so allowlist them.\n\n7. Helpers in other files that feed this screen with English: ticketDate (booking-ticket.tsx L5); paidWithLabel and METHOD_NAMES (booking-detail.ts L17-30), asserted by booking-detail.test.ts L16-18 (\"Paid by Credit\", \"Paid by KHQR\", \"Paid by Credit & KHQR\"); BookingTicket's internal labels (\"Your court\", \"Branch:\", \"Court:\", \"Date:\", \"Time:\", \"Booking ID\"); SummaryRow's sr-only \"minus {value}\" (not used with `struck` here); ScreenHeader's aria-label \"Back\"; PaymentMethodCard (\"Payment Method\", \"Credit\", \"ABA KHQR\", the short-balance message). None are counted in this file, but all show on /book.\n\n8. api.ts (CustomerFetchError, L36/L62) builds a frontend English fallback, `Request to ${url} failed (${status})`, which reaches the UI through e.message at L490, L817 and L957 when the server sends no `error`. Network failures surface the WebView's own English TypeError text (\"Failed to fetch\" / \"Load failed\"). The design says server text stays English. These two aren't server text, so decide whether to map them to a translated generic message.\n\n9. Repeated strings to share as single keys: \"That court was just taken — go back and pick another.\" (toast L944 and banner L1658); \"Promo code\" (label L1544, aria-label L1557, summary L1616); \"Credit\" (L1628, L1632; also PaymentMethodCard); \"Total\" (L154, L1098); the \"BOOK A COURT\", \"Court type\", \"Pick a date\" and \"Choose a time\" labels between book-client and book-skeletons.\n\n10. Glossary candidates (code-switching): \"Promo code\" / \"Promo\"; \"Credit\" (ក្រេឌីត per decision 6, with \"Credited to your balance\" and \"Your credits\" on the credited screen); \"KHQR\" stays; \"1x Court\"; \"Booking ID\".\n\n11. Keep as-is, outside t(): \"—\", \"…\", the \"−\"/\"+\" stepper glyphs, the \"−$X\" money prefix, and formatCurrency output.\n\n12. page.tsx is a server component (it can't use the hook and needs nothing). Everything else is client code: book-skeletons runs as client because book-client is its only importer.\n\n13. BookCourtStepSkeleton renders on first mount (L978-979) before /me and /venue resolve. This is the first paint of /book after a deep link, so the resolved language must already be in place. It comes from synchronous localStorage, so this should hold; verify there's no English flash.\n\n14. A 409 never shows the server message; the text is ours. /abandon errors are silent.\n\n15. Nothing in these files sends a translated label to the server. All server-bound values are codes: payWith, paymentOption ABA_PAYMENT_OPTION, pricingMode \"full_court\", redeemCode, courtId, hours. Every translation here is display-only."
+  },
+  {
+   "group": "payment",
+   "files": [
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "approxStrings": 1,
+     "kind": "hook",
+     "notes": "Exports the hook useAbaPopupCheckout() (plus an `element` ReactNode: <Script> and a hidden, childless <form id=\"aba_merchant_request\">, lines 241-264, with no text). The only customer-facing string is the module constant OPEN_FAILED (lines 74-75): \"Couldn't open the ABA checkout. Check your connection and try again.\" ('ABA' stays English). It is shown by sonner toast.error at 4 sites: line 126 (inside showCheckout, a useCallback with [] deps that is captured once by createDeferredCheckout via deferredRef at line 191, so any `t` it closes over goes stale), line 210 (inside a setInterval in a useEffect with deps [scriptReady, deferred]), line 221 (inside `open`, which the type doc at lines 83-86 promises is a 'Stable identity', so adding `t` to its deps would break callers' effects), and line 251 (inline Script onError created in render, so it is fresh). One dictionary key, 4 call sites. All 4 run outside render, so the toast text has to be resolved at call time in the current language: a ref to the latest t, or a non-hook translate() that reads a module-level current locale. ABA's popup UI (line 156 aba.checkout()) belongs to ABA and can't be translated."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-checkout.tsx",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "Pure helpers only: ABA_PAYMENT_OPTION = \"abapay_khqr\" (line 24, a code sent to the server by topup-sheet.tsx:251 and book-client.tsx:894, keep as is), the platform sets, usesInAppCheckout, isPhonePlatform, checkoutBridgeUrl. No customer-facing text. The comments mention the 'Scan the QR code…' copy (desktop only), which lives in topup-confirming.tsx:388, not here. checkoutBridgeUrl has no non-test callers."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-checkout.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "Asserts URLs, platform booleans and the 'abapay_khqr' constant only. No customer-facing English, so it is unaffected by i18n."
+    },
+    {
+     "path": "app/(mini-app)/_lib/aba-plugin.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "DOM and plugin glue for ABA's third-party script: installQuietClose, watchSheetHidden, quietClose, interceptOpenApp, createDeferredCheckout, fillCheckoutForm. Element ids ('payway_cancel_url', '#aba_checkout_sheet') and hidden field names/values ('tranId', 'embed'='1') are code. No customer-facing text. 'Missing payment reference' appears only in a comment (lines 238-241). That string comes from the server route app/pay/open/route.ts:114."
+    },
+    {
+     "path": "app/(mini-app)/_lib/aba-plugin.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "No assertions on customer-facing text. Line 56 throws a fake TypeError('Cannot read properties of null'), which is test plumbing. 'Missing payment reference' and 'Processing…' appear only in comments (lines 253, 307)."
+    },
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "Pure poll helpers. formatTimeLeft (lines 84-90) returns a display string but it is digits only ('m:ss', e.g. '2:41'). Under the 'Western digits, times unchanged' decision it needs no translation. Its words ('Time left {left}', the 'Payment in progress' offer) are added in _components/time-left.tsx and its callers, outside this file. isDefinitivePollFailure (line 24) decides when a server 500 message is surfaced: book-client.tsx:490 does setError(e.message). Comments mention removed copy ('couldn't confirm', 'no need to do anything'). No live strings."
+    },
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "Uses English server-style strings only as CustomerFetchError constructor inputs (line 24 'contact support', line 33 'Temporarily unable to check this payment. Please try again shortly.', the server's 503 text, which stays English), plus 'x', 'Failed to fetch' and 'network error'. formatTimeLeft assertions are digits ('3:00', '2:41', '0:09', '0:01', lines 59-65) and stay valid in both languages. No assertion would move into a dictionary."
+    },
+    {
+     "path": "app/(mini-app)/_components/payment-method-card.tsx",
+     "approxStrings": 6,
+     "kind": "component",
+     "notes": "Rendered by book-client.tsx:1586 (booking payment step). Strings (6 occurrences, 5 unique keys): line 31 h2 'Payment Method'; line 36 aria-label 'Payment Method' (same key as line 31); line 43 label 'Credit' (glossary: ក្រេឌីត); line 44 hint template `Balance ${formatCurrency(creditBalance)}` (amount stays $12.00 format); line 50 hint 'ABA or any bank app' (keep 'ABA' inside the Khmer); line 94 inline alert 'Not enough credits balance' (role=alert; the English itself is ungrammatical, 'credits balance', so the copy owner may want to fix it while adding the key). Not counted: line 49 label 'ABA KHQR', a name that stays English. The options array (lines 38-52) is built inside render, so it can call t() directly; it must keep `id: 'credits' | 'khqr'` (the PayWith codes sent to the server) separate from the translated `label`. aria-describedby id 'credit-short' (lines 63, 89) is an id; leave it alone. It has no hooks today, so it needs a useT()/useI18n() call or a translated prop."
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "approxStrings": 1,
+     "kind": "plain-module",
+     "notes": "customerFetcher (line 25) and customerPost (line 46) wrap the server's English `error` into CustomerFetchError.message (lines 37, 64); that message stays English per the design. When the server sends no `error` body (proxy/ngrok 502 HTML, a framework 500, a non-JSON response), the frontend-authored fallback `Request to ${url} failed (${res.status})` (2 occurrences, 1 unique) becomes the message, and Mini App screens show it to customers: book-client.tsx:490 and :957, :817, bookings-client.tsx:91, topup-sheet.tsx:278. That is a developer string produced in a plain async function (no hook possible), and its UI text comes from the URL and status. The implementer must choose between leaving it English (technical, like server text) and replacing it at the display sites with a translated generic message (e.g. flag the error as 'no server message' so callers fall back to their own translated text). The design doesn't cover this case."
+    },
+    {
+     "path": "app/(mini-app)/_lib/telegram.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "No customer-facing text. TelegramUser (lines 12-18) needs the optional `language_code?: string` field for the design's first-open detection; initDataUnsafe is typed at line 22 and getTelegramUser() is at line 56 (getTelegramUser has no non-test callers; TelegramProvider reads webApp.initDataUnsafe.user itself). The SDK loads with strategy=\"afterInteractive\" (telegram-provider.tsx:88), only preloaded, so at the first client render window.Telegram.WebApp may not exist yet. Detection of 'km' can therefore only be reliable after the SDK settles (whenTelegramReady/settleTelegramScript, lines 88-113). The saved localStorage choice is synchronous and isn't affected. No native Telegram popups or buttons with text (no MainButton/BackButton/showPopup/showAlert/showConfirm anywhere in app/(mini-app)). openExternal (line 128) has no non-test callers."
+    },
+    {
+     "path": "lib/core/payment-split.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "Shared server and client money logic (creditAllOrNothing, splitForPayWith, type PayWith = 'credits' | 'khqr'). No customer-facing text. PayWith values are server codes; leave them alone. 'Voucher + Credit' / 'Voucher + Pay' (lines 9-10) appear only in comments. The comment at line 49 ('the Mini App blocks the pick with a toast') is out of date: the Mini App now shows the inline 'Not enough credits balance' in payment-method-card.tsx:94. Do not touch it during i18n; it is used by lib/core/bookings.ts and the admin walkin-drawer."
+    }
+   ],
+   "nonHookTextSites": [
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 74,
+     "symbol": "OPEN_FAILED",
+     "text": "Couldn't open the ABA checkout. Check your connection and try again.",
+     "usedBy": "toast.error at lines 126 (showCheckout: a useCallback with [] deps, captured once by createDeferredCheckout through deferredRef at line 191, so a closed-over t goes stale), 210 (setInterval in a useEffect), 221 (`open`, which must keep a stable identity, so `t` can't go into its deps) and 251 (Script onError, inline in render). Needs a module-level constant turned into a key, resolved at toast time through a latest-t ref or a non-hook translate() that reads the current locale."
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 37,
+     "symbol": "customerFetcher (CustomerFetchError message fallback)",
+     "text": "Request to ${url} failed (${res.status})",
+     "usedBy": "Becomes CustomerFetchError.message when a GET's response has no `error` body; Mini App screens that render e.message can show it (e.g. SWR error states, book-client.tsx poll path at :490). Produced in a plain async module function, so it can't call a hook."
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 64,
+     "symbol": "customerPost (CustomerFetchError message fallback)",
+     "text": "Request to ${url} failed (${res.status})",
+     "usedBy": "Becomes CustomerFetchError.message when a POST's response has no `error` body; shown by book-client.tsx:817 (promo error) and :957 (create booking setError), bookings-client.tsx:91 (cancel toast), topup-sheet.tsx:278 (top-up start error). Plain async function, no hook."
+    },
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.ts",
+     "line": 84,
+     "symbol": "formatTimeLeft",
+     "text": "`${minutes}:${String(left % 60).padStart(2, \"0\")}` e.g. \"2:41\"",
+     "usedBy": "_components/time-left.tsx useTimeLeft/TimeLeft ('Time left {left}' on the confirming screen; the 'Payment in progress' offer). Digits only: no translation needed under the Western-digits decision. Listed only so the implementer knows it is safe to leave as is."
+    }
+   ],
+   "dateSites": [
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.ts",
+     "line": 89,
+     "code": "return `${minutes}:${String(left % 60).padStart(2, \"0\")}`;",
+     "exampleOutput": "2:41 (countdown, not a calendar date; no month/weekday; stays identical in Khmer; the surrounding 'Time left' label lives in time-left.tsx)"
+    }
+   ],
+   "serverMessageSites": [
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 37,
+     "description": "customerFetcher: the server's `body.error` (English) becomes CustomerFetchError.message, which every Mini App screen that renders e.message displays as is. Falls back to the frontend string 'Request to {url} failed ({status})' when no error body exists."
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 64,
+     "description": "customerPost: the server's `payload.error` (e.g. 'Insufficient credit balance.', 'Pick a reason for cancelling.', the 2-hour cancel rule) becomes CustomerFetchError.message; displayed by book-client.tsx:817/:957, bookings-client.tsx:91, topup-sheet.tsx:278. Same English fallback when the body is missing."
+    },
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.ts",
+     "line": 24,
+     "description": "isDefinitivePollFailure gates showing a server PaymentError message: book-client.tsx:484-490 does setError(e.message) for a 500. topup-confirming.tsx:215 now only sets failure kind 'error' and no longer shows e.message, despite its comment at line 221."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 129,
+     "description": "The popup's form targets /pay/open (embed=1), which renders server-authored English HTML inside ABA's sheet/modal iframe on error paths: app/pay/open/route.ts:114 'Missing payment reference.', :122 'We couldn't find this payment.', :139 'This payment is already finished.', :149 'This payment can't be opened. Go back to the app and start the payment again.', plus the iPhone page at :177-182 ('Opening the ABA app…', 'Open ABA app', 'If nothing happens, tap the button above.'). <html lang=\"en\"> at :92. Server-side, so it stays English this phase."
+    }
+   ],
+   "headingSites": [],
+   "serverValueLabels": [],
+   "englishAssertingTests": [],
+   "pluralOrInterpolation": [
+    {
+     "path": "app/(mini-app)/_components/payment-method-card.tsx",
+     "line": 44,
+     "text": "Balance ${formatCurrency(creditBalance)} -> 'Balance {amount}'",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 37,
+     "text": "Request to ${url} failed (${res.status})",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/api.ts",
+     "line": 64,
+     "text": "Request to ${url} failed (${res.status})",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/payment-poll.ts",
+     "line": 89,
+     "text": "${minutes}:${ss} (digits only, not translated)",
+     "needsPlural": false
+    }
+   ],
+   "layoutRisks": [
+    {
+     "path": "app/(mini-app)/_components/payment-method-card.tsx",
+     "line": 78,
+     "description": "Method label span uses `whitespace-nowrap` (text-[14px] font-bold) inside a `min-w-0 flex-1` column. Khmer 'ក្រេឌីត' is short, but a longer Khmer label would overflow instead of wrapping. Check at 360px."
+    },
+    {
+     "path": "app/(mini-app)/_components/payment-method-card.tsx",
+     "line": 30,
+     "description": "Low risk: h2 'Payment Method' is text-[16px] font-bold with no leading override (it inherits the body line-height), so Khmer stacked glyphs should fit. Confirm Kantumruy Pro bold renders there and isn't left on the Inter fallback."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 126,
+     "description": "The OPEN_FAILED toast renders in sonner's Toaster (components/ui/sonner.tsx, mounted at app/layout.tsx:55), outside the Mini App root div, so a Khmer font or line-height class on the Mini App root won't reach it. The Khmer font rule must sit on <html lang=\"km\"> or :lang(km), or the toast falls back to Inter with no Khmer glyph coverage."
+    }
+   ],
+   "outsideRoot": [
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 126,
+     "description": "sonner toast.error(OPEN_FAILED), also at lines 210, 221 and 251. Toaster is mounted in the root app/layout.tsx:55 inside <body>, outside TelegramProvider and outside the Mini App's root div (app/(mini-app)/layout.tsx). A language provider in the Mini App layout doesn't wrap it, so the message string must be resolved before toast() is called, and the Khmer font must come from an html-level lang rule."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 156,
+     "description": "aba.checkout() makes ABA's third-party plugin append its own modal (desktop/web) or bottom sheet (#aba_checkout_sheet, phones) with iframe name=\"aba_webservice\" to the document: position fixed, z-index 99999, over the whole Mini App. All chrome and text in it are ABA/PayWay's, in ABA's language. We can't translate it, and it is out of scope."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 129,
+     "description": "The popup iframe loads our /pay/open (app/pay/open/route.ts), a server route that renders its own English HTML pages (lang=\"en\") inside ABA's sheet on error paths. It is outside app/(mini-app) and server-side, so it stays English this phase."
+    },
+    {
+     "path": "app/(mini-app)/_components/aba-popup-checkout.tsx",
+     "line": 256,
+     "description": "Hidden <form id=\"aba_merchant_request\"> rendered by the hook's `element` (fields written by fillCheckoutForm). No text; nothing to translate. Listed because the plugin reads it from outside React."
+    },
+    {
+     "path": "app/(mini-app)/_lib/telegram.ts",
+     "line": 128,
+     "description": "openExternal() leaves the Mini App through Telegram openLink to an external browser (would land on /pay/open's English server page). No non-test callers today. No native Telegram popups or MainButton/BackButton text exist in these files or anywhere in app/(mini-app)."
+    }
+   ],
+   "other": "1) Of these 11 files, only two carry translatable UI text: payment-method-card.tsx (5 unique keys: Payment Method [h2 + aria-label], Credit, Balance {amount}, ABA or any bank app, Not enough credits balance; 'ABA KHQR' stays English) and aba-popup-checkout.tsx (1 key: OPEN_FAILED). api.ts adds the frontend fallback 'Request to {url} failed ({status})', which can reach customers through e.message; it needs an explicit decision (keep English as technical text, or have display sites substitute their own translated message when the error carries no server text). The rest is logic and has no strings. 2) Stale-closure trap in useAbaPopupCheckout: showCheckout ([] deps) is captured once inside createDeferredCheckout (deferredRef ??=, line 191), and `open`/`close`/`onClosed` are documented as stable-identity (callers list them in effect deps). Don't thread a hook `t` through their deps. Read the current translation through a ref updated each render, or a module-level non-hook translate() backed by the provider's current locale, the same mechanism other non-render sites (toasts in callbacks) will need. 3) Toaster lives in the root layout (app/layout.tsx:55), outside TelegramProvider and the Mini App root, so toasts get neither a Mini App context nor a root-scoped font class. Put the Khmer font rule on html[lang=km] (the design already plans to set document.documentElement.lang). 4) No label in these files doubles as a server value. payment-method-card already keeps `id` ('credits'/'khqr' = PayWith codes, lib/core/payment-split.ts:40, sent to the server) separate from `label`; keep it that way when translating. ABA_PAYMENT_OPTION 'abapay_khqr' is a server value, not text. 5) No ScreenHeader/HomeHeader in these files; PaymentMethodCard's h2 is a plain section heading (no accent/step). 6) No date formatting in these files; the only time display is formatTimeLeft's digits-only countdown, which stays as is. 7) No tests in this set assert customer-facing English. vitest runs in a node environment with no jsdom, so i18n tests (dictionary completeness, interpolation, detection) must be pure-function tests. 8) telegram.ts: add `language_code?: string` to TelegramUser (lines 12-18). The SDK is afterInteractive (telegram-provider.tsx:88), so Telegram-language detection may not be readable on the first client render. Resolve the saved localStorage choice synchronously and treat 'km' detection as possibly arriving after SDK load. That only affects first-ever opens with no saved choice, and detection must not write storage. 9) ABA's own popup and sheet text and PayWay's hosted KHQR page are third-party and stay in ABA's language. The /pay/open fallback and error pages (app/pay/open/route.ts) are English server HTML, out of scope this phase. 10) The English copy 'Not enough credits balance' is ungrammatical; flag it to the user when building the side-by-side list rather than silently rewording. The comment in lib/core/payment-split.ts:49 about a toast is outdated (the UI is now the inline alert)."
+  },
+  {
+   "group": "topup",
+   "files": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "approxStrings": 20,
+     "kind": "component",
+     "notes": "20 text sites (23 if each heading's title and accent are counted separately). Four components in one file: TopUpConfirming (fixed blur overlay, L337-405), TopUpFailedSheet (L418-479), TopUpSuccessSheet (L520-626), plus the useCountUp hook (no text). Strings: toast L289 'Top-up cancelled.'; aria-label L341 'Confirming payment' (same as the h2 at L371, so they can share one key); aria-label L348 'Cancel top-up'; h2 L371 'Confirming' + accent 'payment'; four mutually exclusive paragraph variants L380-381 (stillConfirming), L385-386 (isResumed), L390-392 (desktop/in-app, interpolates amount), L396-397 (phone, interpolates amount); 'Ref: {tranId}' L403 and again at L613; module constant FAILURE_COPY L411/L412/L413; h2 L458 'Top-up' + accent 'failed' (red text-danger-text, not gradient); buttons L468 'Try again', L474 'Close', L621 'Done'; h2 L589 'Thank' + accent 'you!'; L593-595 '+{amount} in credits added to your balance.' (amount is in a bold span); rows L600 'Paid', L606 'New balance'. L608 '…' is a loading placeholder, not English. All hooks run before the early returns at L317-332, so a useT() call must go above L317. Names that stay English inside the copy: ABA, ABA Mobile, KHQR."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "approxStrings": 10,
+     "kind": "component",
+     "notes": "10 text sites (11 if the heading's title and accent are counted separately). PackageRow (L62-144): composite aria-label template L83; 'Get {credits} credits' L124; 'save {bonus}' L132. TopUpSheet: toast.error fallback 'Could not start the payment' L278 (otherwise it shows e.message from the server); h2 L318 'Top up' + accent 'credits'; aria-label 'Close' L323; empty state L336 'No top-up packages are available right now.'; radiogroup aria-label L341 'Top-up package'; Pay button L370 'Processing…' / 'Pay'. IMPORTANT: TopUpSheet returns early at L241 (`if (!open) return null`) after its hooks, so any i18n hook must be called above L241. startCheckout (L243) is a plain function in the component body declared after that return, and it can close over t. Not translated: pkg.name (L105) and pkg.badge (L115) come from the DB and are entered by admins. formatBonus (L40-44) hand-builds '$1' money text; money stays unlocalized per the design."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "approxStrings": 4,
+     "kind": "component",
+     "notes": "'Welcome back' L56 (small uppercase eyebrow above the customer's name); aria-label L74 'Top up credit' and L75 'Top up credit, balance {amount}' (a conditional on balance === undefined, in render); 'Credit' L82 (tiny leading-none label inside the wallet button). The name at L59 is a prop from home-client.tsx L49-53 (Telegram first/last name or me.customer.name) and stays as is. It can already be in Khmer script. The balance at L88-91 uses the Anton display font, but it is digits only, which matches the design. Also renders abaPopup.element (L104), the ABA PayWay plugin's script and form, whose UI is ABA's own. All text is produced inside render, so a hook works."
+    },
+    {
+     "path": "app/(mini-app)/_lib/resume-topup.ts",
+     "approxStrings": 0,
+     "kind": "plain-module",
+     "notes": "Only the TopUpCheckout type and the shouldAttemptResume predicate. No customer-facing text and no change needed for i18n."
+    },
+    {
+     "path": "app/(mini-app)/_lib/resume-topup.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "It asserts booleans only. The tranIds 'GSC-1'/'GSC-2' are fixture data. No English UI text is asserted, so no change is needed for i18n."
+    }
+   ],
+   "nonHookTextSites": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 410,
+     "symbol": "FAILURE_COPY",
+     "text": "failed: \"Your payment didn't go through.\" (L411) / expired: \"The QR code has expired.\" (L412) / error: \"Something went wrong. Please try again.\" (L413)",
+     "usedBy": "TopUpFailedSheet L461 renders FAILURE_COPY[failure.kind]. This is a module-level Record built outside any render. Turn it into a map of kind → dictionary key and call t() at L461. The `failure` state (L101) already stores only the kind code ('failed'|'expired'|'error'), never the sentence, so it already follows the design's 'keep message keys in state' rule, and a language switch while the sheet is open will update it."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 289,
+     "symbol": "leave (useCallback, L276-295)",
+     "text": "toast(\"Top-up cancelled.\")",
+     "usedBy": "Fired from an async callback after the /abandon POST, not from render. It can close over t from a hook called at the top of TopUpConfirming, but t must be added to leave's deps [active, leaving, onDismiss]. leave is a dep of the onPopupClosed effect (L298-304), which will then re-subscribe on a language change. That is harmless. The text goes to sonner's Toaster, which is outside the Mini App root."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 278,
+     "symbol": "startCheckout (plain async function in the TopUpSheet body, L243-283)",
+     "text": "toast.error(e instanceof Error ? e.message : \"Could not start the payment\")",
+     "usedBy": "Event handler for the Pay button (L364). It is declared after the early return at L241, so it cannot call a hook itself. It must use t captured from a hook called above L241. The fallback is the only frontend string here. The e.message branch shows server or raw error text."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 42,
+     "symbol": "formatBonus",
+     "text": "`$${n}` (e.g. \"$1\"), else formatCurrency(n)",
+     "usedBy": "PackageRow L83 (aria-label) and L132 ('save {bonus}'). Plain module function returning money text. Not translated (the design keeps money unlocalized). Listed only so the implementer knows it is deliberately left alone."
+    }
+   ],
+   "dateSites": [],
+   "serverMessageSites": [
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 277,
+     "description": "toast.error(e.message) when POST /api/customer/topup fails. e is a CustomerFetchError carrying payload.error from the server (stays English per the design). It can also be the client-built fallback `Request to /api/customer/topup failed (NNN)` from _lib/api.ts L64, or a raw browser fetch TypeError message ('Failed to fetch' / 'Load failed') on a dropped connection, which stays English too. Only the non-Error fallback 'Could not start the payment' (L278) is frontend text to translate."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 214,
+     "description": "NOT a display site, despite the comment: the comment at L216-223 says the definitive-poll-failure branch should 'surface e.message', but the code sets failure {kind:'error'} (L226), and the sheet shows the frontend FAILURE_COPY.error ('Something went wrong. Please try again.'). No server message reaches the screen in this file. The comment is out of date. Do not wire e.message in."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 115,
+     "description": "Not an error message, but server-sent display text: pkg.badge (admin-entered, e.g. 'Popular', 'Best value') is shown verbatim in the chip and in the aria-label at L83. pkg.name (L105, L83) also comes from the DB. Both stay as entered under the frontend-only decision, so a Khmer customer will see an English 'Popular' chip unless the admin types Khmer (see serverValueLabels for why that breaks the featured pick)."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 403,
+     "description": "'Ref: {tranId}' shows a server-issued transaction id (also at L613). The value stays as is; only the 'Ref:' label is translated."
+    }
+   ],
+   "headingSites": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 371,
+     "title": "Confirming",
+     "accent": "payment",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 458,
+     "title": "Top-up",
+     "accent": "failed",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 589,
+     "title": "Thank",
+     "accent": "you!",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 318,
+     "title": "Top up",
+     "accent": "credits",
+     "step": "",
+     "eyebrow": ""
+    }
+   ],
+   "serverValueLabels": [
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 51,
+     "description": "featuredIdOf tests the admin-entered badge text with /popular/i to choose the pre-selected package. The badge is server data, and its English wording drives logic. Do not translate or rewrite it on the client. If an admin ever types the badge in Khmer, the featured pick silently falls back to the first row (L289-293). Translating the badge's display would need a display-only mapping that leaves this regex test on the raw value, and the design currently keeps DB text English."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 168,
+     "description": "Payment status codes 'confirmed' / 'failed' / 'expired' (L168, L176, L186) and the abandon outcome 'paid' (L283) are server codes compared in logic. They are never displayed. failure.kind ('failed'|'expired'|'error') is an internal code used as the FAILURE_COPY key. Keep all of these as codes, and translate only the FAILURE_COPY sentences."
+    }
+   ],
+   "englishAssertingTests": [],
+   "pluralOrInterpolation": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 390,
+     "text": "Scan the QR code to pay {amount} with ABA Mobile or any KHQR banking app — this updates by itself once ABA confirms. (L390-392; amount = formatCurrency(active.amount), e.g. $14.00)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 396,
+     "text": "Finish paying {amount} in the ABA checkout, then come back here — this updates by itself once ABA confirms. (L396-397)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 403,
+     "text": "Ref: {tranId}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 593,
+     "text": "+{amount} in credits added to your balance. (L592-595; {amount} is the animated count-up value inside a <span className=\"font-bold tabular-nums\">, followed by the plain-text remainder). This needs rich-text interpolation (an element slot) or before/after keys, because Khmer may put the amount mid-sentence.",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 613,
+     "text": "Ref: {tranId}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 83,
+     "text": "aria-label: `{name}[, {badge}]: get {credits} credits[, save {bonus}], for {price}`. It has two optional parts (badge, and save only when bonus > 0), so it needs separate keys or keys per optional part. Example: 'Starter, Popular: get $15.00 credits, save $1, for $14.00'",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 124,
+     "text": "Get {credits} credits (inside a whitespace-nowrap span; e.g. 'Get $15.00 credits')",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 132,
+     "text": "save {bonus} (bold green span after a '· ' separator at L130, inside a second whitespace-nowrap span; e.g. 'save $1')",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 370,
+     "text": "\"Processing…\" : \"Pay\" (ternary on submittingId; no interpolation, but two keys)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 75,
+     "text": "Top up credit, balance {amount} (aria-label; the L74 variant 'Top up credit' is used while balance is undefined)",
+     "needsPlural": false
+    }
+   ],
+   "layoutRisks": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 368,
+     "description": "h2 'Confirming payment': text-[18px] leading-none uppercase -skew-x-3, with fontFamily var(--font-display) (Anton) set as an INLINE style at L369. leading-none will clip Khmer stacked vowels. Because the font is inline, a stylesheet rule such as `:lang(km) h2 { font-family }` will not override it. Either redefine the variable in the Khmer scope or change the inline style (see 'other' about --font-display also being used for numerals)."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 377,
+     "description": "Confirming paragraph has max-w-[280px] text-center text-[13px]. The Khmer copy will be longer and taller. Khmer has no spaces between words, so line breaking in a narrow 280px box depends on the WebView's Khmer word-break support (or ZWSP in the strings). Check that all four variants wrap cleanly."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 402,
+     "description": "'Ref:' label in font-mono text-[11px] (also L612). Khmer in font-mono falls back to a system font at 11px, which is hard to read. Consider putting only the tranId in mono."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 455,
+     "description": "h2 'Top-up failed': text-[22px] leading-none uppercase -skew-x-3 with Anton as an inline style (L456). Khmer will clip and the font won't switch without addressing the inline style."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 466,
+     "description": "'Try again' button: text-[12.5px] font-bold uppercase tracking-wide. The uppercase is a no-op for Khmer, and tracking-wide spreads Khmer clusters unnaturally. min-h-11 lets the height grow, so it won't clip, but drop the tracking for Khmer. The same applies to the 'Close' button at L472."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 586,
+     "description": "h2 'Thank you!': text-[24px] leading-none uppercase -skew-x-3 with Anton as an inline style (L587). Khmer will clip, and the inline font has to be addressed."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 619,
+     "description": "'Done' button: text-[12.5px] font-bold uppercase tracking-wide (same issue as the other pill buttons)."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 109,
+     "description": "Badge chip: text-[10px] font-bold uppercase leading-tight tracking-wide px-2 py-0.5. A tiny pill. The text is admin-entered (English today), but a Khmer badge would clip at leading-tight and 10px."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 104,
+     "description": "Package name at text-[15px] font-bold leading-tight. Names stay as entered, but a Khmer-script package name would be cramped or clipped at leading-tight."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 119,
+     "description": "Subtitle line at text-[12.5px] leading-snug. Khmer needs more line-height than leading-snug (1.375) at this size."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 123,
+     "description": "whitespace-nowrap on 'Get {credits} credits' (and on '· save {bonus}' at L129). The row is a 44px icon chip + a min-w-0 flex-1 text column + a shrink-0 price at L139, with no overflow-hidden. A longer Khmer phrase that can't wrap will spill horizontally under or past the price on 320-360px phones. Re-check the nowrap split for Khmer."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 315,
+     "description": "h2 'Top up credits': text-[22px] leading-none uppercase -skew-x-3 with Anton as an inline style (L316). Khmer will clip, and the inline font has to be addressed."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 366,
+     "description": "Sticky Pay button: text-[12.5px] font-bold uppercase tracking-wide ('Pay' / 'Processing…'). min-h-11 w-full, so there is no clipping, but the tracking is wrong for Khmer."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 55,
+     "description": "'Welcome back' eyebrow: text-[11px] font-bold uppercase tracking-wide. A small tracked label. Khmer needs more line-height and no tracking."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 58,
+     "description": "Customer name: line-clamp-2 leading-tight text-[17px]. Not translated, but Telegram names can already be in Khmer script, and leading-tight + line-clamp (overflow hidden) clips stacked marks on the clamped lines."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 80,
+     "description": "'Credit' label: text-[10px] font-bold uppercase leading-none tracking-wide. The highest clipping risk in these files: ក្រេឌីត has marks above the line, and leading-none at 10px clips them. The wallet button is shrink-0 and sized by its content (L77). The comment at L62-66 says width was fought for on 320px phones. A longer Khmer label (កាបូបលុយ is longer than ក្រេឌីត) widens the panel and squeezes the name."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 88,
+     "description": "Balance text-[22px] leading-none in var(--font-display) (Anton, inline style L89). Digits only, so it is fine per the design. Make sure the Khmer font override does not re-map this numeral to Kantumruy Pro."
+    }
+   ],
+   "outsideRoot": [
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 289,
+     "description": "sonner toast('Top-up cancelled.'). The <Toaster /> is mounted in app/layout.tsx L55, outside the Mini App root div (app/(mini-app)/layout.tsx L27), so it needs the Khmer font and line-height from an html[lang=km]-scoped rule, not a class on the Mini App root."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 277,
+     "description": "sonner toast.error(e.message or 'Could not start the payment'). Rendered by the root-layout Toaster, outside the Mini App root, the same as above."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 337,
+     "description": "Confirming overlay: fixed inset-0 z-40 backdrop-blur dialog. It is rendered in-tree (no portal), so it inherits the Mini App root's styles, but it visually covers the full screen."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 440,
+     "description": "TopUpFailedSheet: fixed inset-0 z-50 bottom sheet. In-tree, not a portal."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-confirming.tsx",
+     "line": 545,
+     "description": "TopUpSuccessSheet: fixed inset-0 z-50 bottom sheet with confetti. In-tree, not a portal."
+    },
+    {
+     "path": "app/(mini-app)/_components/topup-sheet.tsx",
+     "line": 296,
+     "description": "TopUpSheet: fixed inset-0 z-50 bottom sheet. In-tree, not a portal."
+    },
+    {
+     "path": "app/(mini-app)/_components/balance-card.tsx",
+     "line": 104,
+     "description": "abaPopup.element loads ABA PayWay's plugin script and form. ABA's checkout popup (z-index 99999, injected into the document by ABA's script) and, on phones, ABA's checkout opened outside the Mini App show ABA's own text, which we cannot translate. Its failure toast OPEN_FAILED lives in aba-popup-checkout.tsx, which is outside this file set."
+    }
+   ],
+   "other": "1) Hook placement: TopUpSheet returns early at L241 and TopUpConfirming at L317-332, both after their hooks. An i18n hook must be called with the other hooks, above those returns. 2) Font override trap: every heading here (topup-confirming L369, L456, L587; topup-sheet L316) and the balance numeral (balance-card L89) set `style={{ fontFamily: \"var(--font-display)\" }}` INLINE. A `:lang(km)` or `html[lang=km] h2` stylesheet rule cannot beat an inline style. Redefining `--font-display` in the Khmer scope would also turn the Anton digits (the balance at balance-card L88-91) into Kantumruy Pro, which the design says to keep in Anton. The clean fix is a separate heading variable (e.g. `--font-heading` = Anton in English, Kantumruy Pro in Khmer) for the text headings, leaving `--font-display` for numerals, or swapping the inline style per language. 3) These four headings are inline <h2>s, not ScreenHeader/HomeHeader. Each still carries the same title + accent problem (two spans in a fixed order), so the dictionary entries need title, accent and order per language. The 'Top-up failed' accent uses text-danger-text (red), not brand-gradient-text. 4) Rich text: '+{amount} in credits added to your balance.' (topup-confirming L592-595) wraps the amount in a bold span. The package subtitle (topup-sheet L123-135) splits the sentence into two whitespace-nowrap halves with a bold green 'save {bonus}'. Both need an element-slot or before/after pattern in t(), and the nowrap split must be redone for Khmer word order. 5) Glossary decisions these files force: one Khmer term for 'top up' (verb) and 'top-up' (noun), which appears as 'Top up credits', 'Top-up failed', 'Top-up cancelled.', 'Cancel top-up', 'Top-up package', 'No top-up packages', 'Top up credit'; 'credit/credits' → ក្រេឌីត per decision 6 (balance-card 'Credit' L82 is the balance-card label the design names as the possible កាបូបលុយ spot); 'balance' ('New balance', 'your balance'); 'QR code' (code-switch candidate); 'Ref'; 'Pay'/'Processing…'/'Close'/'Try again'/'Done' are likely shared common keys with the booking flow. Keep as is: ABA, ABA Mobile, KHQR. 6) Four mutually exclusive confirming-overlay variants (stillConfirming L380, isResumed L385, desktop in-app L390, phone L396), three failure lines, and the success sheet are only reachable through a live top-up flow (sandbox payment or mocked /api/customer/payments/{tranId}, /open and /abandon responses). The screenshot pass needs a way to force each state, and the desktop/phone variants depend on abaPopup.inApp/phone. 7) The success sheet's 'New balance' row shows '…' (L608) while /api/customer/me loads. That is not English. 8) The comment at topup-confirming L216-223 is out of date: it says e.message is surfaced, but the code shows FAILURE_COPY.error. resume-topup.ts and its test have no UI text and need no change. 9) No date or time display in these files; expiresAt is only converted to ms for a timer (topup-confirming L135-137, topup-sheet L271-273). 10) Server or DB text left in English inside Khmer UI: pkg.name, pkg.badge (e.g. an English 'Popular' chip), and toast.error(e.message) from /api/customer/topup. The badge also drives featuredIdOf's /popular/i match, so it must not be rewritten client-side. Flag the badge to the user as a visible English chip on the top-up sheet. 11) No Telegram native popups or MainButton with text here. haptic()/hapticSuccess() carry no text."
+  },
+  {
+   "group": "bookings",
+   "files": [
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "approxStrings": 15,
+     "kind": "component",
+     "notes": "3 two-part headings (L94 'Cancel'+'booking?', L98 'Why are you'+'cancelling?', L102 'Are you'+'sure?'), 'Back' L114, 'Continue' L124, 'Step {step} of 3' L152, aria-label 'Close' L166, 'Pick one to continue.' L211, aria-label 'Reason for cancelling' L215, 'Tell us why' L253, '(optional)' L254, placeholder 'Type your reason' L263, 'Refund <b>{refund}</b> as credit.' L280 (bold span inside the sentence, so it needs rich/React-node interpolation), 'Cancelling…' / 'Cancel booking' L291. It also renders the 4 CANCEL_REASONS values as labels at L242; those are counted under lib/cancel-reasons.ts and must be shown through a display map while the value stays English. Calls formatBookingWhen L196 (a date/time string from booking-card). The heading is a hand-built h2 (L154-160), not ScreenHeader: Anton set through an inline style (fontFamily var(--font-display)) at L157. An inline style beats any :lang(km) stylesheet rule unless the rule uses !important, so switch it to a class. The JSX space between title and accent is hard-coded. State holds only the reason VALUE and the user's note, never display strings, which is the right pattern. Names (booking.no, courtType, courtCode, branchName) stay."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "approxStrings": 12,
+     "kind": "component",
+     "notes": "11 unique / 12 sites: toast 'Failed to load bookings.' L47 and L62 (same key), toast.success 'Booking cancelled. {amount} returned to your credit.' L83 / 'Booking cancelled.' L84, toast fallback \"Couldn't cancel that booking.\" L91, ScreenHeader 'MY'+'BOOKINGS' L126, tab labels 'Upcoming'/'Past' L139 (rendered from the Filter id with CSS capitalize L133), 'Nothing here yet.' L153, 'Loading…' / 'Show more' L187, 'Showing {n} of {total}' L191. Every toast is fired from a callback (SWR onError, async cancelBooking), not during render, so capture t from the hook and use the closure. The toast text is fixed when shown. L90-92 shows the server's e.message as-is. The SSR'd HTML includes the English header and tabs (data is undefined on the server, so the list area is only the skeleton)."
+    },
+    {
+     "path": "app/(mini-app)/bookings/page.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Server page that only renders <BookingsClient />. No text, no metadata."
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "approxStrings": 8,
+     "kind": "component",
+     "notes": "7 unique / 8 sites: ScreenHeader 'MY'+'BOOKING' at L41 (not-found / not-ticketable state) and L53, 'Only confirmed bookings have a ticket to show.' L44, \"This booking can't be found.\" L45, line item '1x Court · {duration}' L62 (duration from bookingDuration → lib/time formatDurationMinutes '1h 30m'), 'Promo · {code}' / 'Promo' L74, 'Total' L82. Footer from paidWithLabel L70 and date from ticketDate L59: both plain functions returning finished English. Time L60 stays English. '—' L59 and '−' L75 are symbols. The tag (L58: sport ?? courtType) is a DB name and stays. The same 'Promo · …'/'Promo'/'Total'/'1x Court · …' strings are duplicated in book/book-client.tsx L1068, L1088-1089, L1098, so they should share one ticket namespace. The ScreenHeader back-button aria-label 'Back' lives in screen-header.tsx L37. There is no SWR onError: a failed fetch leaves LoadingSpinner up for good, with no message to translate."
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/page.tsx",
+     "approxStrings": 0,
+     "kind": "page",
+     "notes": "Server page that only renders <BookingDetailClient />. No text."
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "approxStrings": 4,
+     "kind": "plain-module",
+     "notes": "Not a React file, so no hook is possible. Module constant METHOD_NAMES L17-21: 'Credit' and 'Cash' translate, 'KHQR' stays. paidWithLabel L27-30 returns 'Paid by {methods}' joined with ' & ' (the joiner counts as a 4th translatable piece, e.g. Khmer និង). The `?? c` fallback shows a raw unknown method code. bookingTimeRange L33-38 → '6:00 PM - 7:30 PM' stays English (times unchanged per decision); its doc comment says '06:00 PM' but hhmmTo12Hour gives '6:00 PM'. bookingDuration L41-43 → formatDurationMinutes (lib/time.ts L72-78, shared with admin and book-client) → '1h 30m': English unit abbreviations; the design doesn't say whether Khmer translates them. The functions need a lang/t parameter (or a hook wrapper). paidWithLabel is also called by book/book-client.tsx L1074 and tested in booking-detail.test.ts."
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "approxStrings": 0,
+     "kind": "test",
+     "notes": "No UI strings. Asserts English output of paidWithLabel at L16-18 ('Paid by Credit', 'Paid by KHQR', 'Paid by Credit & KHQR') and the English time range regex at L27. If paidWithLabel gains a lang or t parameter, these calls need 'en' passed explicitly, and a km case should be added. L27 should keep passing because times stay English."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "approxStrings": 9,
+     "kind": "component",
+     "notes": "Exported plain functions (not hooks) that return finished English: relativeOrShortDate L10-21 ('Today' L18, 'Tomorrow' L19, toLocaleDateString('en-US',{month:'short',day:'numeric'}) L20 → 'Oct 25'); formatStartAndDuration L27-33 ('{n} hour'/'{n} hours' L31, a hand-built plural; totalHours can be 1.5, giving '1.5 hours'; joined ' · ' L32); formatBookingWhen L40-43 ('{date}, {time} · {duration}'). They are called from render in BookingCard L77 (compact, used by Home home-client.tsx L139) and L99, and in cancel-booking-sheet L196. JSX: aria-label 'View ticket for {no}' L124, 'Waiting for payment confirmation' L136, 'Pay at the counter when you arrive' L142, 'Starts in less than 2h — cancel locked' L146 (2h hard-coded), 'Cancel' L156. StatusPill is imported (L4) but its only use is commented out (L107). Names stay."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "approxStrings": 6,
+     "kind": "component",
+     "notes": "Literals: 'Your court' L94 (fallback when court === '—'), dt labels 'Branch:' L102, 'Court:' L104, 'Date:' L106, 'Time:' L108, 'Booking ID' L134. Exported plain function ticketDate L5-12: toLocaleDateString('en-US', weekday short, month short, day 2-digit, year numeric) → 'Wed, Oct 01, 2026'. Called from booking-detail-client L59 and book/book-client.tsx L1037. Everything else (lineItem.label, footer, section, TicketRow label) comes in as props, so callers translate. The `section` prop is documented ('Booking'/'Change') but neither caller passes it. Shared by the My Bookings ticket and the book-flow receipt."
+    },
+    {
+     "path": "app/(mini-app)/_components/status-pill.tsx",
+     "approxStrings": 7,
+     "kind": "component",
+     "notes": "Displays formatEnum(status) L21 (lib/format.ts L6-12, shared with admin), giving 'Pending', 'Unpaid', 'Paid', 'Completed', 'Cancelled', 'Expired', 'Failed'. The same status code keys STYLES L4-12. Nothing renders it today: its only import is booking-card.tsx L4, and the JSX use at L107 is commented out. Translate it through a status-code map with an English formatEnum fallback for unknown codes (cheap), or skip it while it stays dead. Don't change formatEnum, which admin uses."
+    },
+    {
+     "path": "app/(mini-app)/_components/time-left.tsx",
+     "approxStrings": 1,
+     "kind": "component",
+     "notes": "'Time left {left}' L41 (left = 'm:ss' from formatTimeLeft in _lib/payment-poll.ts L84-90, digits only). Dead code: neither TimeLeft nor useTimeLeft is imported anywhere in app/ or lib/. Its docstring still describes the confirming screen that was removed on 2026-10-07. Translate it for completeness (1 key) or leave it to the user."
+    },
+    {
+     "path": "lib/cancel-reasons.ts",
+     "approxStrings": 4,
+     "kind": "plain-module",
+     "notes": "Shared with the server. Module constant CANCEL_REASONS L9-14: 'Plans changed', 'Booked the wrong time', 'Weather or health', 'Other'. The server validates them with z.enum (L25, cancelBodySchema, used by app/api/customer/bookings/[id]/cancel/route.ts). They are stored in bookings.cancel_reason and shown verbatim in admin (booking-detail-dialog.tsx L274) and in the Telegram branch cancel notice (lib/core/booking-notice). The values MUST stay English. Translate only in the Mini App, with a display map keyed by value, e.g. Record<CancelReason, key>, so adding a reason forces a translation. CANCEL_NOTE_MAX_LENGTH L19 is a number."
+    }
+   ],
+   "nonHookTextSites": [
+    {
+     "path": "lib/cancel-reasons.ts",
+     "line": 9,
+     "symbol": "CANCEL_REASONS",
+     "text": "Plans changed | Booked the wrong time | Weather or health | Other",
+     "usedBy": "cancel-booking-sheet.tsx L218-242 (rendered as radio labels, value POSTed); server z.enum L25; admin booking-detail-dialog.tsx L274; Telegram branch cancel notice. Value stays English; translate the display only."
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 17,
+     "symbol": "METHOD_NAMES",
+     "text": "credits→'Credit', khqr→'KHQR', cash→'Cash'",
+     "usedBy": "paidWithLabel L29"
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 27,
+     "symbol": "paidWithLabel",
+     "text": "Paid by {methods} (methods joined with ' & ')",
+     "usedBy": "booking-detail-client.tsx L70 (BookingTicket footer prop); book/book-client.tsx L1074 (receipt footer); booking-detail.test.ts L16-21"
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 41,
+     "symbol": "bookingDuration",
+     "text": "'1h 30m' / '1h' / '30m' (via lib/time.ts formatDurationMinutes L72-78, shared with admin)",
+     "usedBy": "booking-detail-client.tsx L62 line item '1x Court · {duration}'; book-client.tsx L1068 calls formatDurationMinutes directly for the same label"
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 33,
+     "symbol": "bookingTimeRange",
+     "text": "'6:00 PM - 7:30 PM' / '—' (stays English per decision; listed for completeness)",
+     "usedBy": "booking-detail-client.tsx L60 (BookingTicket time prop); booking-detail.test.ts L27"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 10,
+     "symbol": "relativeOrShortDate",
+     "text": "'Today' (L18) / 'Tomorrow' (L19) / 'Oct 25' (L20 toLocaleDateString en-US) / '—'",
+     "usedBy": "formatBookingWhen L42"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 27,
+     "symbol": "formatStartAndDuration",
+     "text": "'{time} · {n} hour' / '{time} · {n} hours' (L31-32), '—'",
+     "usedBy": "formatBookingWhen L42"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 40,
+     "symbol": "formatBookingWhen",
+     "text": "'{relative date}, {time} · {n} hours' e.g. 'Today, 7:00 PM · 1 hour'",
+     "usedBy": "BookingCard L77 (compact, Home home-client.tsx L139), BookingCard L99 (My Bookings), cancel-booking-sheet.tsx L196"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 5,
+     "symbol": "ticketDate",
+     "text": "'Wed, Oct 01, 2026'",
+     "usedBy": "booking-detail-client.tsx L59 and book/book-client.tsx L1037, passed as BookingTicket `date` prop"
+    },
+    {
+     "path": "app/(mini-app)/_components/status-pill.tsx",
+     "line": 21,
+     "symbol": "formatEnum (lib/format.ts L6)",
+     "text": "Pending | Unpaid | Paid | Completed | Cancelled | Expired | Failed",
+     "usedBy": "StatusPill only; not rendered anywhere (booking-card.tsx L107 commented out). formatEnum is shared with admin, so don't change it."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 47,
+     "symbol": "useSWR onError callback (upcoming)",
+     "text": "Failed to load bookings.",
+     "usedBy": "sonner toast.error, run in a callback outside render. Use t captured from the hook in render; the text is fixed once shown."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 62,
+     "symbol": "useSWRInfinite onError callback (past)",
+     "text": "Failed to load bookings.",
+     "usedBy": "sonner toast.error, same pattern as L47"
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 81,
+     "symbol": "cancelBooking (async handler) toast.success",
+     "text": "Booking cancelled. {amount} returned to your credit. / Booking cancelled.",
+     "usedBy": "sonner toast after the POST resolves. The closure holds the t from the render that created onConfirm."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 91,
+     "symbol": "cancelBooking catch toast.error fallback",
+     "text": "Couldn't cancel that booking.",
+     "usedBy": "sonner toast. Only reached when the thrown value isn't an Error; otherwise e.message shows."
+    }
+   ],
+   "dateSites": [
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 20,
+     "code": "date.toLocaleDateString(\"en-US\", { month: \"short\", day: \"numeric\" })",
+     "exampleOutput": "Oct 25 (Khmer target: 25 តុលា). No weekday, no year."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 18,
+     "code": "if (diffDays === 0) return \"Today\"; if (diffDays === 1) return \"Tomorrow\";",
+     "exampleOutput": "Today / Tomorrow (diffDays from device-local midnight; keep that logic)"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 42,
+     "code": "`${relativeOrShortDate(booking.startsAt)}, ${formatStartAndDuration(booking.hours)}`",
+     "exampleOutput": "Today, 7:00 PM · 1 hour / Oct 25, 6:00 PM · 2 hours / Oct 25, 6:00 PM · 1.5 hours / — (slotless)"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 32,
+     "code": "`${hhmmTo12Hour(sorted[0])} · ${label}`",
+     "exampleOutput": "7:00 PM · 1 hour (time stays English; only 'hour(s)' translates)"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 77,
+     "code": "{formatBookingWhen(booking)} (compact card, Home)",
+     "exampleOutput": "Tomorrow, 6:00 PM · 2 hours"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 99,
+     "code": "{formatBookingWhen(booking)} (full card, My Bookings)",
+     "exampleOutput": "Oct 25, 6:00 PM · 2 hours"
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 196,
+     "code": "{formatBookingWhen(booking)}",
+     "exampleOutput": "Today, 7:00 PM · 1 hour"
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 6,
+     "code": "new Date(`${day}T00:00:00`).toLocaleDateString(\"en-US\", { weekday: \"short\", month: \"short\", day: \"2-digit\", year: \"numeric\" })",
+     "exampleOutput": "Wed, Oct 01, 2026 (Khmer target per decision: 'Wed, 01 តុលា 2026' or 'Wed, 1 តុលា 2026'. The day is 2-digit today, so decide on zero-padding.)"
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 59,
+     "code": "date={booking.date ? ticketDate(booking.date) : \"—\"}",
+     "exampleOutput": "Wed, Oct 01, 2026 / —"
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 60,
+     "code": "time={bookingTimeRange(booking.hours)}",
+     "exampleOutput": "6:00 PM - 7:30 PM (stays English)"
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 37,
+     "code": "`${hhmmTo12Hour(sorted[0])} - ${hhmmTo12Hour(end)}`",
+     "exampleOutput": "6:00 PM - 7:30 PM (stays English; the doc comment wrongly says 06:00 PM)"
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 42,
+     "code": "formatDurationMinutes(hours.length * 30)",
+     "exampleOutput": "1h 30m / 2h / 30m (a duration, not a date; English unit letters; lib/time.ts L72-78 is shared with admin)"
+    },
+    {
+     "path": "app/(mini-app)/_components/time-left.tsx",
+     "line": 41,
+     "code": "Time left {left}",
+     "exampleOutput": "Time left 2:41 (countdown m:ss; component unused)"
+    }
+   ],
+   "serverMessageSites": [
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 90,
+     "description": "toast.error(e instanceof Error ? e.message : \"Couldn't cancel that booking.\") after customerPost to /api/customer/bookings/{id}/cancel fails. e.message is the server's payload.error: 'Pick a reason for cancelling.' / 'That note is too long.' (cancel route L23-24), BookingError text such as the 409 'Bookings can only be cancelled at least 2 hours before they start. Call the front desk.', or auth errors from requireCustomer. Per the design it stays English. It can also be frontend or browser English that is NOT server text: api.ts L64's synthetic fallback 'Request to /api/customer/bookings/{id}/cancel failed ({status})' when the body has no `error` (e.g. a 502 HTML page), or a raw fetch TypeError ('Load failed' on iOS, 'Failed to fetch' on Chrome/Android). The implementer should decide whether those non-server cases fall back to the translated 'Couldn't cancel that booking.'"
+    }
+   ],
+   "headingSites": [
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 126,
+     "title": "MY",
+     "accent": "BOOKINGS",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 41,
+     "title": "MY",
+     "accent": "BOOKING",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 53,
+     "title": "MY",
+     "accent": "BOOKING",
+     "step": "",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 94,
+     "title": "Cancel",
+     "accent": "booking?",
+     "step": "Step {step} of 3",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 98,
+     "title": "Why are you",
+     "accent": "cancelling?",
+     "step": "Step {step} of 3",
+     "eyebrow": ""
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 102,
+     "title": "Are you",
+     "accent": "sure?",
+     "step": "Step {step} of 3",
+     "eyebrow": ""
+    }
+   ],
+   "serverValueLabels": [
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 242,
+     "description": "{r} renders the CANCEL_REASONS value as the radio label. The same string is compared (L219 reason === r), stored in state (L225 setReason(r)), and sent as cancel.reason (L286 → bookings-client.tsx L73-76 POST body) to the server's z.enum. Show a translated label looked up by value, and keep posting r."
+    },
+    {
+     "path": "lib/cancel-reasons.ts",
+     "line": 9,
+     "description": "CANCEL_REASONS values are the validated enum (L25), saved to bookings.cancel_reason, and shown verbatim in admin (booking-detail-dialog.tsx L274) and the Telegram branch cancel notice. The source constant must stay English."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 139,
+     "description": "The tab text {id} is the Filter state value 'upcoming'/'past' (shown as 'Upcoming'/'Past' through CSS capitalize, L133). The same id goes to setFilter (L132) and is compared at L58, L116, L118, L134 and L176, and it matches the API scope literals in L45/L59. Translate the display; keep the id."
+    },
+    {
+     "path": "app/(mini-app)/_components/status-pill.tsx",
+     "line": 21,
+     "description": "formatEnum(status) shows the server booking status code, the same code that keys STYLES (L4-12). Map the code to a translated label, with formatEnum as the fallback for unknown codes. Component is currently not rendered."
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 17,
+     "description": "METHOD_NAMES is keyed by the server payment-method codes in booking.paidWith ('credits', 'khqr', 'cash'; book-client.tsx L1074-1079 builds them as well). Codes stay; only the names translate. The `?? c` at L29 shows a raw code for an unknown method."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 94,
+     "description": "court === \"—\" compares against the display placeholder '—' (passed by book-client's receipt when the wizard state is gone) to swap in 'Your court'. Leave the '—' sentinel untranslated and unchanged."
+    }
+   ],
+   "englishAssertingTests": [
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 16,
+     "description": "expect(paidWithLabel([\"credits\"])).toBe(\"Paid by Credit\"). This breaks or needs an explicit 'en' argument once paidWithLabel is localized."
+    },
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 17,
+     "description": "expect(paidWithLabel([\"khqr\"])).toBe(\"Paid by KHQR\")"
+    },
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 18,
+     "description": "expect(paidWithLabel([\"credits\", \"khqr\"])).toBe(\"Paid by Credit & KHQR\") (also covers the ' & ' joiner)"
+    },
+    {
+     "testPath": "app/(mini-app)/_lib/booking-detail.test.ts",
+     "line": 27,
+     "description": "bookingTimeRange output matched against /^0?6:00 PM - 0?7:30 PM$/. Times stay English, so this should keep passing unchanged."
+    },
+    {
+     "testPath": "lib/cancel-reasons.test.ts",
+     "line": 7,
+     "description": "cancelBodySchema.parse with reason 'Weather or health' (also L8). This is a server VALUE, not display text: it must NOT move into dictionaries, and the test should keep passing untouched. It guards against translating the values."
+    },
+    {
+     "testPath": "lib/cancel-reasons.test.ts",
+     "line": 12,
+     "description": "reason 'Plans changed' parse/toEqual (L12-13), plus 'Other' at L17-18 and 'Plans changed' at L32. These are server values and stay English."
+    },
+    {
+     "testPath": "lib/core/booking-notice.test.ts",
+     "line": 359,
+     "description": "Server-side Telegram branch notice asserts '📝 Reason: Plans changed …' (also L372, and the reason fixtures at L334/L405). Out of scope (bot text stays English), but it confirms the stored reason must stay English."
+    }
+   ],
+   "pluralOrInterpolation": [
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 31,
+     "text": "{count} hour / {count} hours (hand-built: totalHours === 1 ? '' : 's'; count can be fractional, 1.5 → 'hours'; Khmer needs no plural)",
+     "needsPlural": true
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 32,
+     "text": "{time} · {duration}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 42,
+     "text": "{date}, {timeAndDuration}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 124,
+     "text": "aria-label: View ticket for {bookingNo}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 146,
+     "text": "Starts in less than 2h — cancel locked ('2h' is hard-coded; a variable count would need hour/hours)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 152,
+     "text": "Step {step} of 3 (total hard-coded)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 267,
+     "text": "{count}/{max} (digits only, nothing to translate)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 280,
+     "text": "Refund {amount} as credit. ({amount} is a bold <span>, so the amount needs rich/React-node interpolation, and Khmer may move it)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 83,
+     "text": "Booking cancelled. {amount} returned to your credit.",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 191,
+     "text": "Showing {shown} of {total}",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 62,
+     "text": "1x Court · {duration} (duration = '1h 30m'; same string in book-client.tsx L1068)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 74,
+     "text": "Promo · {code} (code stays as typed; same string in book-client.tsx L1088)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 29,
+     "text": "Paid by {methods} with the list joined by ' & ' (a list join; Khmer may use និង)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 37,
+     "text": "{start} - {end} (times stay English)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_lib/booking-detail.ts",
+     "line": 42,
+     "text": "{h}h {m}m via lib/time.ts formatDurationMinutes L75-77 (abbreviated units, no plural; Khmer unit words if localized)",
+     "needsPlural": false
+    },
+    {
+     "path": "app/(mini-app)/_components/time-left.tsx",
+     "line": 41,
+     "text": "Time left {left}",
+     "needsPlural": false
+    }
+   ],
+   "layoutRisks": [
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 156,
+     "description": "Sheet heading h2: inline-block -skew-x-3 text-[22px] leading-none uppercase. leading-none will clip Khmer stacked vowels and subscripts."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 157,
+     "description": "Anton set by inline style={{ fontFamily: 'var(--font-display)' }}. A :lang(km) or root-class stylesheet rule can't override it without !important, so move it to a class so Khmer can switch to Kantumruy Pro."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 94,
+     "description": "Accent word in span.brand-gradient-text (globals.css L162: background-clip:text, color:transparent) inside the leading-none h2. Glyph parts that extend past the inline box's background area paint invisible. Same at L98 and L102."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 149,
+     "description": "Step caption 'Step {step} of 3': text-[11px] font-bold tracking-wide uppercase (min-h-8). Tiny, tracked, uppercase label."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 289,
+     "description": "'Cancel booking' / 'Cancelling…' sits in a flex-1 rounded-full min-h-11 text-[12.5px] pill beside Back. Khmer is longer and may wrap to two lines inside a full-radius pill. Same for Back L112 and Continue L122."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 226,
+     "description": "Reason radio rows: min-h-11 text-[13px] font-bold with no explicit line-height. They grow, but check stacked-glyph spacing when Khmer reasons wrap."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 185,
+     "description": "'Show more' / 'Loading…' button: text-[12.5px] font-bold uppercase tracking-wide (min-h-11)."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 133,
+     "description": "Tab pills: min-h-11 flex-1 rounded-full text-[12.5px] font-bold capitalize. capitalize does nothing for Khmer, and longer labels could wrap inside the pill."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 126,
+     "description": "ScreenHeader inside a sticky bar (L125). The ScreenHeader h1 is Anton, inline style, -skew-x-3, text-[26px] leading-none uppercase (screen-header.tsx L54-55), with the accent in brand-gradient-text. Khmer clips unless line-height grows, and the sticky bar gets taller."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 191,
+     "description": "'Showing {n} of {total}' caption at text-[11px]: small for Khmer legibility."
+    },
+    {
+     "path": "app/(mini-app)/bookings/[id]/booking-detail-client.tsx",
+     "line": 53,
+     "description": "ScreenHeader 'MY BOOKING' (also L41). Same Anton leading-none heading risk as screen-header.tsx L54-55."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 93,
+     "description": "Court title: `truncate text-[17px] font-bold leading-tight`. truncate means overflow:hidden, and with leading-tight it will clip Khmer above and below the line. Hits the 'Your court' fallback (L94) in Khmer."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 101,
+     "description": "dl grid-cols-[auto_1fr] text-[12.5px]: longer Khmer dt labels (Branch:/Court:/Date:/Time:) widen the auto column and squeeze the dd values. The dd values at L103/L105 are `truncate` (overflow hidden), so they truncate sooner."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 133,
+     "description": "'Booking ID' label: text-[11px] font-semibold uppercase tracking-wide."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 97,
+     "description": "Tag chip: rounded-md px-2 py-0.5 text-[11px]. The content is a DB sport or court-type name that stays English, so the risk is low unless the Khmer font rule changes its line-height."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-ticket.tsx",
+     "line": 143,
+     "description": "Footer strip 'Paid by …': text-[12px] font-semibold py-3. Low risk; check wrap."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 145,
+     "description": "Status captions at text-[11.5px] (also L135, L141): small for Khmer; 'Starts in less than 2h — cancel locked' gets long."
+    },
+    {
+     "path": "app/(mini-app)/_components/booking-card.tsx",
+     "line": 154,
+     "description": "Card 'Cancel' button: min-h-11 rounded-full text-[12.5px] font-bold. Low risk, full width."
+    },
+    {
+     "path": "app/(mini-app)/_components/status-pill.tsx",
+     "line": 17,
+     "description": "Tiny chip: rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide. Currently not rendered."
+    },
+    {
+     "path": "app/(mini-app)/_components/time-left.tsx",
+     "line": 40,
+     "description": "text-[12.5px] font-semibold tabular-nums. Low risk; component unused."
+    }
+   ],
+   "outsideRoot": [
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 47,
+     "description": "sonner toast.error 'Failed to load bookings.' (also L62). The <Toaster/> is mounted in app/layout.tsx L55, outside TelegramProvider and outside the Mini App root div (app/(mini-app)/layout.tsx L26). A root-div class won't reach it, so the Khmer font and line-height must be scoped on html[lang=km] (or the toaster)."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 81,
+     "description": "sonner toast.success 'Booking cancelled. {amount} returned to your credit.' / 'Booking cancelled.' Same Toaster as above, outside the root."
+    },
+    {
+     "path": "app/(mini-app)/bookings/bookings-client.tsx",
+     "line": 90,
+     "description": "sonner toast.error showing the server message or the fallback 'Couldn't cancel that booking.' Outside the root."
+    },
+    {
+     "path": "app/(mini-app)/_components/cancel-booking-sheet.tsx",
+     "line": 130,
+     "description": "Full-screen fixed overlay (fixed inset-0 z-50 bg-black/40) with a bottom-sheet role=dialog (L133-137). It renders inline, with no portal, from bookings-client.tsx L197, so it stays inside the Mini App root div's DOM (a root-scoped rule reaches it) but visually covers the bottom nav."
+    }
+   ],
+   "other": "1) Shared keys with the book flow. BookingTicket, TicketRow, ticketDate and paidWithLabel are also used by the booking receipt in book/book-client.tsx (L1037, L1058-1105), which repeats '1x Court · {duration}' (L1068), 'Promo · {code}' / 'Promo' (L1088-1089) and 'Total' (L1098). Put these in one ticket namespace so the receipt and My Bookings › ticket can't drift. formatBookingWhen also reaches Home through BookingCard compact (home-client.tsx L139).\n\n2) Heading API. ScreenHeader (screen-header.tsx L54-61) renders {title}<span> {accent}</span>: the order is fixed and the space before the accent is hard-coded. 'MY'+'BOOKINGS' / 'MY'+'BOOKING' need accent-first order in Khmer (ការកក់ + របស់ខ្ញុំ), probably with no space. The cancel sheet's three headings (L94/L98/L102) hand-build the same pattern with a JSX space, so they need the same per-language parts and order. ScreenHeader's back-button aria-label 'Back' is in screen-header.tsx L37 (outside this file set, but the detail screen uses it). Uppercase and capitalize classes do nothing to Khmer; harmless.\n\n3) Plain functions need a lang argument (or t). These return finished strings and are not hooks: relativeOrShortDate, formatStartAndDuration, formatBookingWhen (booking-card.tsx), ticketDate (booking-ticket.tsx), paidWithLabel and bookingDuration (booking-detail.ts). Call sites are all in render, so passing the current lang or t down is enough. Do not change shared lib helpers used by admin: lib/time.ts formatDurationMinutes/hhmmTo12Hour and lib/format.ts formatEnum/formatCurrency. Add Mini App display wrappers instead.\n\n4) Open product questions to confirm with the user:\n(a) Whether the abbreviated duration '1h 30m' (ticket line item, here and in book-client) gets Khmer units (ម៉ោង/នាទី) or stays like the time does. The design covers times and dates, not durations.\n(b) Whether the spelled-out '1 hour'/'2 hours' on cards becomes '{n} ម៉ោង'.\n(c) Whether ticketDate's 2-digit day ('Oct 01') stays zero-padded in Khmer ('01 តុលា 2026').\n(d) Whether the ' & ' joiner in 'Paid by Credit & KHQR' becomes និង.\n(e) Glossary terms that appear here: credit (L280 sheet, L83 toast, METHOD_NAMES 'Credit' → ក្រេឌីត), Promo / promo code, Booking ID, Cancel (used for both the card button and 'Cancel booking'), Cash.\n\n5) Dead code (cheap to translate; ask before deleting). TimeLeft and useTimeLeft (time-left.tsx) are imported nowhere. StatusPill is only referenced by a commented-out line (booking-card.tsx L107). BookingTicket's `section` prop is passed by neither caller.\n\n6) Error and loading behaviour.\n(a) In bookings-client L90-92, e.message can be non-server English: api.ts L37/L64 builds the fallback `Request to ${url} failed (${status})`, and fetch throws raw TypeErrors ('Load failed'/'Failed to fetch'). Per the design, real server messages stay English. Decide whether only CustomerFetchError messages that came from a JSON `error` body are shown, with everything else using the translated fallback. That needs a small flag in api.ts, which is frontend-only.\n(b) The two SWR onError toasts are the same key, and both can fire at once.\n(c) booking-detail-client has no error UI: a failed fetch spins forever.\n\n7) SSR and flash. BookingsClient and BookingDetailClient are SSR'd as client components. /bookings server HTML contains the English 'MY BOOKINGS' header and the 'Upcoming'/'Past' tabs. The detail page's server HTML is only the spinner. Since the language comes from localStorage, the provider must avoid a hydration mismatch and an English flash on these strings.\n\n8) Toast library defaults. sonner's own container aria-label ('Notifications') is a library default in components/ui/sonner.tsx, which is shared with admin; optional to touch.\n\n9) No Telegram native popups, MainButton or BackButton text in these files; only haptic().\n\n10) Leftover-English guard allowlist candidates from these files: '—', '−', '·', '/', 'KHQR', the 'tabular-nums' digits, booking.no/courtCode/branchName/courtType/sport/promoCode values, and the CANCEL_REASONS source array in lib/cancel-reasons.ts (it must stay English).\n\n11) Tests. No tests cover booking-card's date helpers, ticketDate, the cancel sheet, bookings-client or the status pill. New date-helper tests should cover relativeOrShortDate (Today/Tomorrow/short date), ticketDate in both languages, and the plural hour/hours including 1.5. The booking-detail.test.ts paidWithLabel assertions will need the lang argument. lib/cancel-reasons.test.ts must stay unchanged, as a guard that the values weren't translated.\n\nTotals for this slice: about 66 customer-facing English strings across 12 files (cancel sheet 15, bookings-client 12, booking-detail-client 8, booking-card 9, booking-ticket 6, status-pill 7 (dead), booking-detail.ts 4, cancel-reasons 4, time-left 1 (dead), pages and tests 0), plus 2 date formats (short 'Oct 25', ticket 'Wed, Oct 01, 2026')."
+  }
+ ]
+}

@@ -1,14 +1,14 @@
+"use client";
+
 import type { ReactNode } from "react";
+import { useI18n } from "../_i18n/provider";
+import { formatTicketDate } from "../_i18n/dates";
+import type { Lang } from "../_i18n/types";
 import { CourtArt } from "./court-art";
 
-/** "Wed, Oct 01, 2026" — the ticket's Date row. */
-export function ticketDate(day: string): string {
-  return new Date(`${day}T00:00:00`).toLocaleDateString("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "2-digit",
-    year: "numeric",
-  });
+/** "Thu, Oct 01, 2026" — the ticket's Date row. */
+export function ticketDate(day: string, lang: Lang): string {
+  return formatTicketDate(day, lang);
 }
 
 /** A label/amount line in the ticket's money section, with an optional
@@ -84,14 +84,15 @@ export function BookingTicket({
   roomy?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const pad = roomy ? "p-5" : "p-4";
   return (
     <div className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white">
       <div className={`flex gap-3.5 ${pad}`}>
         <CourtArt branch={branch} court={court} className="w-[92px] shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[17px] font-bold leading-tight text-[#16151F]">
-            {court === "—" ? "Your court" : court}
+          <p className="truncate text-[17px] font-bold leading-tight km:leading-normal text-[#16151F]">
+            {court === "—" ? t("bookings.ticket.yourCourt") : court}
           </p>
           {tag ? (
             <span className="mt-1.5 inline-block rounded-md border border-[#E1DDD3] px-2 py-0.5 text-[11px] font-semibold text-[#16151F]">
@@ -99,13 +100,13 @@ export function BookingTicket({
             </span>
           ) : null}
           <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
-            <dt className="text-[#6B685F]">Branch:</dt>
+            <dt className="text-[#6B685F]">{t("bookings.ticket.branch")}</dt>
             <dd className="truncate text-[#16151F]">{branch || "—"}</dd>
-            <dt className="text-[#6B685F]">Court:</dt>
+            <dt className="text-[#6B685F]">{t("bookings.ticket.court")}</dt>
             <dd className="truncate text-[#16151F]">{court}</dd>
-            <dt className="text-[#6B685F]">Date:</dt>
+            <dt className="text-[#6B685F]">{t("bookings.ticket.date")}</dt>
             <dd className="text-[#16151F]">{date}</dd>
-            <dt className="text-[#6B685F]">Time:</dt>
+            <dt className="text-[#6B685F]">{t("bookings.ticket.time")}</dt>
             <dd className="text-[#16151F]">{time}</dd>
           </dl>
         </div>
@@ -131,7 +132,7 @@ export function BookingTicket({
 
         <div className={`${roomy ? "mt-8" : "mt-6"} text-center`}>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B685F]">
-            Booking ID
+            {t("bookings.ticket.bookingId")}
           </p>
           <p className="mt-1 text-[24px] font-bold tracking-wide text-[#16151F] tabular-nums">
             {bookingNo}

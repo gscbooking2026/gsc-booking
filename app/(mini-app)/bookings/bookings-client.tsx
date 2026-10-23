@@ -9,6 +9,9 @@ import { ScreenHeader } from "../_components/screen-header";
 import { BookingCard } from "../_components/booking-card";
 import { CancelBookingSheet } from "../_components/cancel-booking-sheet";
 import { BookingListSkeleton } from "../_components/skeletons";
+import { useI18n } from "../_i18n/provider";
+import { languageStore, translateNow } from "../_i18n/store";
+import { messageFromError, messageText } from "../_i18n/ui-message";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { canPreviewBooking } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
@@ -29,6 +32,7 @@ type CancelResponse = {
 
 export function BookingsClient() {
   const router = useRouter();
+  const { heading, t } = useI18n();
   const [filter, setFilter] = useState<Filter>("upcoming");
   // The booking whose Cancel was tapped: CancelBookingSheet asks to confirm
   // it (2026-10-02, replacing the confirm that unfolded inside the card).
@@ -44,7 +48,7 @@ export function BookingsClient() {
   const { data: upcomingData, mutate: mutateUpcoming } = useSWR<BookingsPage>(
     "/api/customer/bookings?scope=upcoming",
     customerFetcher,
-    { onError: () => toast.error("Failed to load bookings.") },
+    { onError: () => toast.error(translateNow("bookings.errors.loadFailed")) },
   );
   // Past only loads once its tab is opened.
   const {
@@ -59,7 +63,7 @@ export function BookingsClient() {
         ? `/api/customer/bookings?scope=past&offset=${index * PAST_PAGE_SIZE}&limit=${PAST_PAGE_SIZE}`
         : null,
     customerFetcher,
-    { onError: () => toast.error("Failed to load bookings.") },
+    { onError: () => toast.error(translateNow("bookings.errors.loadFailed")) },
   );
   const mutateBookings = () => Promise.all([mutateUpcoming(), mutatePast()]);
 
@@ -80,15 +84,17 @@ export function BookingsClient() {
       await Promise.all([mutateBookings(), mutate("/api/customer/me")]);
       toast.success(
         refund.amount > 0
-          ? `Booking cancelled. ${formatCurrency(refund.amount)} returned to your credit.`
-          : "Booking cancelled.",
+          ? translateNow("bookings.cancelledRefund", {
+              amount: formatCurrency(refund.amount),
+            })
+          : translateNow("bookings.cancelled"),
       );
     } catch (e) {
       // The API's own message, not a generic one — the 409 here is the 2h
       // window having closed while this screen sat open, and it tells the
       // customer to call the front desk.
       toast.error(
-        e instanceof Error ? e.message : "Couldn't cancel that booking.",
+        messageText(messageFromError(e, "bookings.errors.cancelFailed"), languageStore.get(), translateNow),
       );
       // Refresh anyway: a booking cancelled from another device (or by staff)
       // reads as an error here, and the list should stop offering to cancel it.
@@ -123,20 +129,20 @@ export function BookingsClient() {
           while scrolling a long Past list. The page-colour fill hides cards
           passing beneath; pb-2 gives the list the gap it had before. */}
       <div className="sticky top-0 z-10 bg-[#F1EFEA] pb-2">
-        <ScreenHeader title="MY" accent="BOOKINGS" />
+        <ScreenHeader heading={heading("bookings.title")} />
 
         <div className="flex gap-2 px-5">
           {(["upcoming", "past"] as Filter[]).map((id) => (
             <button
               key={id}
               onClick={() => setFilter(id)}
-              className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold capitalize ${
+              className={`min-h-11 flex-1 rounded-full border text-[12.5px] font-bold ${
                 filter === id
                   ? "border-brand-blue bg-brand-blue text-white"
                   : "border-[#E1DDD3] bg-white text-[#16151F]"
               }`}
             >
-              {id}
+              {t(`bookings.tabs.${id}`)}
             </button>
           ))}
         </div>
@@ -150,7 +156,7 @@ export function BookingsClient() {
           <BookingListSkeleton />
         ) : visible.length === 0 ? (
           <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
-            Nothing here yet.
+            {t("bookings.empty")}
           </p>
         ) : (
           visible.map((booking) => (
@@ -184,11 +190,11 @@ export function BookingsClient() {
                 disabled={loadingMorePast}
                 className="card-shadow min-h-11 w-full rounded-2xl border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-brand-blue disabled:opacity-60"
               >
-                {loadingMorePast ? "Loading…" : "Show more"}
+                {loadingMorePast ? t("bookings.loading") : t("bookings.showMore")}
               </button>
             ) : null}
             <p className="mt-2 text-[11px] text-[#6B685F]">
-              Showing {pastBookings.length} of {pastTotal}
+              {t("bookings.showing", { shown: pastBookings.length, total: pastTotal })}
             </p>
           </div>
         ) : null}

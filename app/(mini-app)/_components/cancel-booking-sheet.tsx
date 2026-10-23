@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { MapPin, X } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { formatBookingWhen } from "./booking-card";
+import { HeadingText } from "../_i18n/heading-text";
+import { useI18n } from "../_i18n/provider";
+import { cancelReasonOptions } from "../_lib/cancel-reason-options";
 import type { CustomerBooking } from "../_lib/types";
 import {
   CANCEL_NOTE_MAX_LENGTH,
-  CANCEL_REASONS,
   type CancelReason,
 } from "@/lib/cancel-reasons";
 
@@ -41,6 +43,7 @@ export function CancelBookingSheet({
     cancel: { reason: CancelReason; note: string },
   ) => void;
 }) {
+  const { t, rich, heading, lang } = useI18n();
   const open = !!booking;
   const [step, setStep] = useState<Step>(1);
   const [reason, setReason] = useState<CancelReason | null>(null);
@@ -88,20 +91,17 @@ export function CancelBookingSheet({
   const refund = formatCurrency(booking.total);
   /** A reason is required; the note is optional (2026-10-07). */
   const reasonReady = !!reason;
-  const heading =
-    step === 1 ? (
-      <>
-        Cancel <span className="brand-gradient-text">booking?</span>
-      </>
-    ) : step === 2 ? (
-      <>
-        Why are you <span className="brand-gradient-text">cancelling?</span>
-      </>
-    ) : (
-      <>
-        Are you <span className="brand-gradient-text">sure?</span>
-      </>
-    );
+  const title = (
+    <HeadingText
+      heading={heading(
+        step === 1
+          ? "cancel.headingStart"
+          : step === 2
+            ? "cancel.headingReason"
+            : "cancel.headingConfirm",
+      )}
+    />
+  );
 
   // Back (2026-10-07, replacing "Keep booking"): one step back, or out of
   // the sheet from step 1.
@@ -111,7 +111,7 @@ export function CancelBookingSheet({
       disabled={cancelling}
       className="min-h-11 flex-1 rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold text-[#16151F] disabled:opacity-50"
     >
-      Back
+      {t("common.back")}
     </button>
   );
   const continueButton = (
@@ -121,7 +121,7 @@ export function CancelBookingSheet({
       disabled={step === 2 && !reasonReady}
       className="brand-gradient-bg min-h-11 flex-1 rounded-full text-[12.5px] font-bold text-white transition-transform duration-150 active:scale-95 disabled:opacity-40 motion-reduce:transition-none"
     >
-      Continue
+      {t("cancel.continue")}
     </button>
   );
 
@@ -149,21 +149,20 @@ export function CancelBookingSheet({
               className="flex min-h-8 items-center text-[11px] font-bold tracking-wide text-[#8A8598] uppercase"
               aria-live="polite"
             >
-              Step {step} of 3
+              {t("cancel.step", { step })}
             </p>
             <h2
               id="cancel-sheet-heading"
-              className="mt-1.5 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
-              style={{ fontFamily: "var(--font-display)" }}
+              className="font-headline mt-1.5 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
             >
-              {heading}
+              {title}
             </h2>
           </div>
           <button
             ref={closeButtonRef}
             onClick={onClose}
             disabled={cancelling}
-            aria-label="Close"
+            aria-label={t("common.close")}
             className="card-shadow flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white disabled:opacity-50"
           >
             <X className="h-4 w-4 text-[#16151F]" />
@@ -193,7 +192,7 @@ export function CancelBookingSheet({
                   {booking.courtType} {booking.courtCode}
                 </p>
                 <p className="mt-0.5 text-[12.5px] text-[#6B685F]">
-                  {formatBookingWhen(booking)}
+                  {formatBookingWhen(booking, lang)}
                 </p>
                 <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6B685F]">
                   <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -208,14 +207,14 @@ export function CancelBookingSheet({
           ) : step === 2 ? (
             <>
               <p className="text-[12.5px] text-[#6B685F]">
-                Pick one to continue.
+                {t("cancel.pickOne")}
               </p>
               <div
                 role="radiogroup"
-                aria-label="Reason for cancelling"
+                aria-label={t("cancel.reasonGroup")}
                 className="mt-3 flex flex-col gap-2"
               >
-                {CANCEL_REASONS.map((r) => {
+                {cancelReasonOptions(lang).map(({ value: r, label }) => {
                   const picked = reason === r;
                   return (
                     <button
@@ -239,7 +238,7 @@ export function CancelBookingSheet({
                           <span className="h-2 w-2 rounded-full bg-brand-blue" />
                         ) : null}
                       </span>
-                      {r}
+                      {label}
                     </button>
                   );
                 })}
@@ -250,8 +249,10 @@ export function CancelBookingSheet({
                   htmlFor="cancel-note"
                   className="text-[12px] font-bold text-[#16151F]"
                 >
-                  Tell us why{" "}
-                  <span className="font-normal text-[#8A8598]">(optional)</span>
+                  {t("cancel.tellUs")}{" "}
+                  <span className="font-normal text-[#8A8598]">
+                    {t("cancel.optional")}
+                  </span>
                 </label>
                 {/* 16px text: smaller makes iOS zoom the page on focus. */}
                 <textarea
@@ -260,7 +261,7 @@ export function CancelBookingSheet({
                   onChange={(e) => setNote(e.target.value)}
                   maxLength={CANCEL_NOTE_MAX_LENGTH}
                   rows={3}
-                  placeholder="Type your reason"
+                  placeholder={t("cancel.placeholder")}
                   className="mt-1.5 w-full resize-none rounded-2xl border border-[#E1DDD3] bg-white px-3.5 py-2.5 text-[16px] text-[#16151F] placeholder:text-[#8A8598] focus:border-brand-blue focus:outline-none"
                 />
                 <p className="mt-1 text-right text-[11px] text-[#8A8598] tabular-nums">
@@ -277,7 +278,9 @@ export function CancelBookingSheet({
               {/* One line (2026-10-05) — the "Are you sure?" heading and the
                *  red Cancel booking button already carry the warning. */}
               <p className="rounded-2xl border border-[#E1DDD3] bg-[#FAF9F6] p-3.5 text-[13px] text-[#16151F]">
-                Refund <span className="font-bold">{refund}</span> as credit.
+                {rich("cancel.refund", {
+                  amount: <span className="font-bold">{refund}</span>,
+                })}
               </p>
               <div className="mt-5 flex gap-2">
                 {backButton}
@@ -288,7 +291,7 @@ export function CancelBookingSheet({
                   disabled={cancelling}
                   className="min-h-11 flex-1 rounded-full bg-danger-text text-[12.5px] font-bold text-white disabled:opacity-50"
                 >
-                  {cancelling ? "Cancelling…" : "Cancel booking"}
+                  {cancelling ? t("cancel.cancelling") : t("cancel.confirm")}
                 </button>
               </div>
             </>

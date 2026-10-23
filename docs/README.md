@@ -76,8 +76,9 @@ component rules documented in `DESIGN.md`.
 2. **`DESIGN.md`** — the locked design system: color tokens, type pairing
    (Anton for hero moments, Inter for UI text, Kantumruy Pro for Khmer,
    Fraunces italic reserved for promotional copy only), component rules, and
-   the **Open Questions** section (notably: Archivo Black has no Khmer
-   glyphs, so the Khmer display-face pairing is still unresolved).
+   the **Open Questions** section. The Khmer display face is resolved: Khmer
+   headings use Kantumruy Pro 700, slanted like the English ones. The Mini App
+   supports English and Khmer; see `KNOWLEDGE.md` §4.5.
 3. **`full-ui-flow-preview.html`** — see the whole flow at once.
 4. **`screens/`** — drill into any individual screen's markup.
 5. **`TODOS.md`** — known gaps to track as backlog items, not blockers.

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { ScreenHeader } from "../_components/screen-header";
 import { LoadingSpinner } from "../_components/loading-spinner";
+import { useI18n } from "../_i18n/provider";
 import { customerFetcher } from "../_lib/api";
 import type { CustomerProfile } from "../_lib/types";
 
@@ -13,21 +14,22 @@ export function MeClient() {
     "/api/customer/me",
     customerFetcher,
   );
+  const { t, heading } = useI18n();
 
   if (!me) return <LoadingSpinner />;
   const { customer } = me;
 
   return (
     <div>
-      <ScreenHeader onBack={() => router.push("/")} title="MY" accent="PROFILE" />
+      <ScreenHeader onBack={() => router.push("/")} heading={heading("profile.title")} />
 
       <div className="px-5">
         <div className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4">
-          <ProfileRow label="Name" value={customer.name} />
+          <ProfileRow label={t("profile.name")} value={customer.name} />
           <div className="my-3 h-px bg-[#E1DDD3]" />
           <ProfileRow
-            label="Telegram ID"
-            value={customer.telegramId ?? "Not linked"}
+            label={t("profile.telegramId")}
+            value={customer.telegramId ?? t("profile.notLinked")}
           />
         </div>
       </div>

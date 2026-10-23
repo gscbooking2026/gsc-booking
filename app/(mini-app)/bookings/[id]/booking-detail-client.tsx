@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { useParams, useRouter } from "next/navigation";
 import { ScreenHeader } from "../../_components/screen-header";
 import { LoadingSpinner } from "../../_components/loading-spinner";
+import { useI18n } from "../../_i18n/provider";
 import {
   BookingTicket,
   TicketRow,
@@ -30,6 +31,7 @@ export function BookingDetailClient() {
     "/api/customer/bookings",
     customerFetcher,
   );
+  const { heading, lang, t } = useI18n();
 
   if (!data) return <LoadingSpinner />;
   const booking = data.bookings.find((b) => b.id === id) ?? null;
@@ -38,11 +40,11 @@ export function BookingDetailClient() {
   if (!booking || !canPreviewBooking(booking)) {
     return (
       <div>
-        <ScreenHeader title="MY" accent="BOOKING" onBack={back} />
+        <ScreenHeader heading={heading("bookings.detailTitle")} onBack={back} />
         <p className="card-shadow mx-5 mt-4 rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
           {booking
-            ? "Only confirmed bookings have a ticket to show."
-            : "This booking can't be found."}
+            ? t("bookings.detail.notTicketable")
+            : t("bookings.detail.notFound")}
         </p>
       </div>
     );
@@ -50,16 +52,18 @@ export function BookingDetailClient() {
 
   return (
     <div className="pb-6">
-      <ScreenHeader title="MY" accent="BOOKING" onBack={back} />
+      <ScreenHeader heading={heading("bookings.detailTitle")} onBack={back} />
 
       <BookingTicket
         branch={booking.branchName}
         court={booking.courtCode}
         tag={booking.sport ?? booking.courtType}
-        date={booking.date ? ticketDate(booking.date) : "—"}
+        date={booking.date ? ticketDate(booking.date, lang) : "—"}
         time={bookingTimeRange(booking.hours)}
         lineItem={{
-          label: `1x Court · ${bookingDuration(booking.hours)}`,
+          label: t("book.receipt.lineItem", {
+            duration: bookingDuration(booking.hours, lang),
+          }),
           value: (
             <span className="font-bold text-[#16151F]">
               {formatCurrency(booking.subTotal)}
@@ -67,11 +71,15 @@ export function BookingDetailClient() {
           ),
         }}
         bookingNo={booking.no}
-        footer={paidWithLabel(booking.paidWith)}
+        footer={paidWithLabel(booking.paidWith, lang)}
       >
         {booking.discount > 0 ? (
           <TicketRow
-            label={booking.promoCode ? `Promo · ${booking.promoCode}` : "Promo"}
+            label={
+              booking.promoCode
+                ? t("book.receipt.promoWithCode", { code: booking.promoCode })
+                : t("book.receipt.promo")
+            }
             value={`−${formatCurrency(booking.discount)}`}
           />
         ) : null}
@@ -79,7 +87,7 @@ export function BookingDetailClient() {
             no Subtotal row. Then Total — the price after promo, never less
             credit. No Credit row (2026-10-14): how it was paid is the footer. */}
         <TicketRow
-          label="Total"
+          label={t("book.receipt.total")}
           value={formatCurrency(booking.total)}
           total
           // Only under a Promo row — straight under the line item, whose own

@@ -11,6 +11,11 @@ export class CustomerFetchError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** False for our own "Request to … failed" fallback, which the Mini App
+     *  translates; true for text the server sent, shown as-is. */
+    readonly fromServer: boolean = true,
+    /** The request URL, kept for the translated fallback. */
+    readonly url?: string,
   ) {
     super(message);
     this.name = "CustomerFetchError";
@@ -36,6 +41,8 @@ export async function customerFetcher<T>(url: string): Promise<T> {
     throw new CustomerFetchError(
       body.error ?? `Request to ${url} failed (${res.status})`,
       res.status,
+      body.error != null,
+      url,
     );
   }
   return res.json();
@@ -63,6 +70,8 @@ export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
     throw new CustomerFetchError(
       payload.error ?? `Request to ${url} failed (${res.status})`,
       res.status,
+      payload.error != null,
+      url,
     );
   return payload;
 }

@@ -14,6 +14,10 @@ import {
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import { formatCurrency } from "@/lib/format";
+import { HeadingText } from "../_i18n/heading-text";
+import { useI18n } from "../_i18n/provider";
+import { translateNow } from "../_i18n/store";
+import type { TextKey } from "../_i18n/types";
 
 export type { TopUpCheckout };
 
@@ -81,6 +85,7 @@ export function TopUpConfirming({
   /** Owned by BalanceCard; the same popup TopUpSheet opened. */
   abaPopup: AbaPopupCheckout;
 }) {
+  const { t, heading, rich } = useI18n();
   // Adopted from GET /api/customer/payments/open when the prop is empty —
   // held separately so a resumed payment is never mistaken for one this
   // session started, and so dismissing it cannot be undone by the lookup
@@ -286,7 +291,7 @@ export function TopUpConfirming({
     } finally {
       setLeaving(false);
     }
-    toast("Top-up cancelled.");
+    toast(translateNow("topup.cancelled"));
     setResumed(null);
     setStillConfirming(false);
     // Keep this mount's resume lookup from adopting it again.
@@ -338,14 +343,14 @@ export function TopUpConfirming({
       role="dialog"
       aria-modal="true"
       aria-live="polite"
-      aria-label="Confirming payment"
+      aria-label={t("topup.confirmingLabel")}
       className="fixed inset-0 z-40 flex flex-col items-center justify-center px-8 backdrop-blur-xs"
     >
       <button
         type="button"
         onClick={leave}
         disabled={leaving}
-        aria-label="Cancel top-up"
+        aria-label={t("topup.cancel")}
         className="card-shadow absolute right-5 top-5 flex h-9 w-9 items-center justify-center rounded-full border border-[#E1DDD3] bg-white disabled:opacity-50"
       >
         <X className="h-4 w-4 text-[#16151F]" />
@@ -365,52 +370,38 @@ export function TopUpConfirming({
       </div>
 
       <h2
-        className="mt-5 inline-block -skew-x-3 text-[18px] leading-none uppercase text-[#16151F]"
-        style={{ fontFamily: "var(--font-display)" }}
+        className="font-headline mt-5 inline-block -skew-x-3 text-[18px] leading-none uppercase text-[#16151F]"
       >
-        Confirming <span className="brand-gradient-text">payment</span>
+        <HeadingText heading={heading("topup.confirmingHeading")} />
       </h2>
 
       {/* Written to read correctly whether or not the checkout opened by
        *  itself: the automatic `openLink` in TopUpSheet.startCheckout is
        *  attempted, never relied on. */}
-      <p className="mt-2 max-w-[280px] text-center text-[13px] text-[#6B685F]">
-        {stillConfirming ? (
-          <>
-            This is taking longer than usual — we&apos;re still confirming with
-            the bank. No need to do anything; this updates by itself.
-          </>
-        ) : isResumed ? (
-          <>
-            We&apos;re still confirming your payment with the bank. This updates
-            by itself once ABA confirms.
-          </>
-        ) : abaPopup.inApp && !abaPopup.phone ? (
-          <>
-            Scan the QR code to pay {formatCurrency(active.amount)} with ABA
-            Mobile or any KHQR banking app — this updates by itself once ABA
-            confirms.
-          </>
-        ) : (
-          <>
-            Finish paying {formatCurrency(active.amount)} in the ABA checkout,
-            then come back here — this updates by itself once ABA confirms.
-          </>
-        )}
+      <p className="mt-2 max-w-[280px] text-center text-[13px] km:leading-normal text-[#6B685F]">
+        {stillConfirming
+          ? t("topup.stillConfirming")
+          : isResumed
+            ? t("topup.resumed")
+            : abaPopup.inApp && !abaPopup.phone
+              ? t("topup.scanQr", { amount: formatCurrency(active.amount) })
+              : t("topup.finishInAba", { amount: formatCurrency(active.amount) })}
       </p>
 
-      <p className="mt-3 font-mono text-[11px] text-[#8A8598]">
-        Ref: {active.tranId}
+      <p className="mt-3 font-mono text-[11px] text-[#8A8598] km:[font-family:inherit]">
+        {rich("topup.ref", {
+          tranId: <span className="font-mono">{active.tranId}</span>,
+        })}
       </p>
     </div>
   );
 }
 
 // One short line each — kept deliberately plain (2026-09-29).
-const FAILURE_COPY: Record<TopUpFailure["kind"], string> = {
-  failed: "Your payment didn't go through.",
-  expired: "The QR code has expired.",
-  error: "Something went wrong. Please try again.",
+const FAILURE_COPY: Record<TopUpFailure["kind"], TextKey> = {
+  failed: "topup.failed",
+  expired: "topup.expired",
+  error: "topup.error",
 };
 
 /** The end of a top-up that didn't add credits (2026-09-29) — a bottom sheet
@@ -424,6 +415,7 @@ function TopUpFailedSheet({
   onClose: () => void;
   onRetry: () => void;
 }) {
+  const { t, heading } = useI18n();
   const retryButtonRef = useRef<HTMLButtonElement>(null);
 
   // Focus the main action on open; Escape closes, like TopUpSheet.
@@ -452,26 +444,28 @@ function TopUpFailedSheet({
         <div className="mx-auto h-1 w-10 rounded-full bg-[#E1DDD3]" />
         <h2
           id="topup-failed-heading"
-          className="mt-4 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
+          className="font-headline mt-4 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
         >
-          Top-up <span className="text-danger-text">failed</span>
+          <HeadingText
+            heading={heading("topup.failedHeading")}
+            accentClassName="text-danger-text"
+          />
         </h2>
-        <p id="topup-failed-copy" className="mt-3 text-[14px] text-[#16151F]">
-          {FAILURE_COPY[failure.kind]}
+        <p id="topup-failed-copy" className="mt-3 text-[14px] km:leading-normal text-[#16151F]">
+          {t(FAILURE_COPY[failure.kind])}
         </p>
         <button
           ref={retryButtonRef}
           onClick={onRetry}
-          className="brand-gradient-bg mt-5 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
+          className="brand-gradient-bg mt-5 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide km:leading-normal text-white"
         >
-          Try again
+          {t("common.tryAgain")}
         </button>
         <button
           onClick={onClose}
-          className="mt-2 min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide text-[#16151F]"
+          className="mt-2 min-h-11 w-full rounded-full border border-[#E1DDD3] bg-white text-[12.5px] font-bold uppercase tracking-wide km:leading-normal text-[#16151F]"
         >
-          Close
+          {t("common.close")}
         </button>
       </div>
     </div>
@@ -524,6 +518,7 @@ function TopUpSuccessSheet({
   success: TopUpSuccess;
   onClose: () => void;
 }) {
+  const { t, heading, rich } = useI18n();
   const doneButtonRef = useRef<HTMLButtonElement>(null);
   const shownCredits = useCountUp(success.credits ?? success.amount);
   const { data: me } = useSWR<{ customer: { creditBalance: number } }>(
@@ -583,42 +578,46 @@ function TopUpSuccessSheet({
 
         <h2
           id="topup-success-heading"
-          className="mt-4 inline-block -skew-x-3 text-[24px] leading-none uppercase text-[#16151F]"
-          style={{ fontFamily: "var(--font-display)" }}
+          className="font-headline mt-4 inline-block -skew-x-3 text-[24px] leading-none uppercase text-[#16151F]"
         >
-          Thank <span className="brand-gradient-text">you!</span>
+          <HeadingText heading={heading("topup.successHeading")} />
         </h2>
-        <p id="topup-success-copy" className="mt-2 text-[14px] text-[#16151F]">
-          <span className="font-bold tabular-nums">
-            +{formatCurrency(shownCredits)}
-          </span>{" "}
-          in credits added to your balance.
+        <p id="topup-success-copy" className="mt-2 text-[14px] km:leading-normal text-[#16151F]">
+          {rich("topup.added", {
+            amount: (
+              <span className="font-bold tabular-nums">
+                +{formatCurrency(shownCredits)}
+              </span>
+            ),
+          })}
         </p>
 
         <div className="mt-4 space-y-1.5 rounded-2xl bg-[#F5F6F8] px-4 py-3 text-left text-[13px]">
           <div className="flex items-center justify-between">
-            <span className="text-[#6B685F]">Paid</span>
+            <span className="text-[#6B685F]">{t("topup.paid")}</span>
             <span className="tabular-nums text-[#16151F]">
               {formatCurrency(success.amount)}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[#6B685F]">New balance</span>
+            <span className="text-[#6B685F]">{t("topup.newBalance")}</span>
             <span className="font-bold tabular-nums text-[#16151F]">
               {me ? formatCurrency(me.customer.creditBalance) : "…"}
             </span>
           </div>
         </div>
-        <p className="mt-2 font-mono text-[11px] text-[#8A8598]">
-          Ref: {success.tranId}
+        <p className="mt-2 font-mono text-[11px] text-[#8A8598] km:[font-family:inherit]">
+          {rich("topup.ref", {
+            tranId: <span className="font-mono">{success.tranId}</span>,
+          })}
         </p>
 
         <button
           ref={doneButtonRef}
           onClick={onClose}
-          className="brand-gradient-bg mt-4 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
+          className="brand-gradient-bg mt-4 min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide km:leading-normal text-white"
         >
-          Done
+          {t("common.done")}
         </button>
       </div>
     </div>

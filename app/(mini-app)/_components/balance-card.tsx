@@ -6,6 +6,7 @@ import { TopUpSheet } from "./topup-sheet";
 import { TopUpConfirming, type TopUpCheckout } from "./topup-confirming";
 import { useAbaPopupCheckout } from "./aba-popup-checkout";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useI18n } from "../_i18n/provider";
 import { haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
 import { Plus, Wallet } from "lucide-react";
@@ -34,6 +35,7 @@ export function BalanceCard({
   const [checkout, setCheckout] = useState<TopUpCheckout | null>(null);
   const { mutate } = useSWRConfig();
   const abaPopup = useAbaPopupCheckout();
+  const { t } = useI18n();
 
   // Stable identities, not inline closures: TopUpConfirming's poll effect
   // lists these in its dependency array, and an unrelated re-render higher up
@@ -52,10 +54,10 @@ export function BalanceCard({
     <>
       <div className="card-shadow-lg flex items-center justify-between gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-[#8A8598]">
-            Welcome back
+          <p className="text-[11px] font-bold uppercase tracking-wide km:leading-normal text-[#8A8598]">
+            {t("home.welcomeBack")}
           </p>
-          <p className="mt-1 line-clamp-2 text-[17px] leading-tight font-bold break-words text-[#16151F]">
+          <p className="mt-1 line-clamp-2 text-[17px] leading-tight km:leading-normal font-bold break-words text-[#16151F]">
             {name}
           </p>
         </div>
@@ -71,15 +73,15 @@ export function BalanceCard({
           }}
           aria-label={
             balance === undefined
-              ? "Top up credit"
-              : `Top up credit, balance ${formatCurrency(balance)}`
+              ? t("home.topUpCredit")
+              : t("home.topUpCreditBalance", { amount: formatCurrency(balance) })
           }
           className="flex min-h-[52px] shrink-0 items-center gap-2.5 rounded-2xl border border-[#1E3FBF]/10 bg-[#EEF1FC] py-2 pr-2 pl-3 text-left transition-transform duration-150 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue motion-reduce:transition-none"
         >
           <span className="min-w-0">
-            <span className="flex items-center gap-1 text-[10px] font-bold uppercase leading-none tracking-wide text-[#5A6690]">
+            <span className="flex items-center gap-1 text-[10px] font-bold uppercase leading-none km:leading-normal tracking-wide text-[#5A6690]">
               <Wallet className="h-3 w-3" aria-hidden />
-              Credit
+              {t("common.credit")}
             </span>
             {balance === undefined ? (
               <Skeleton className="mt-1 h-5 w-12 bg-[#1E3FBF]/10" />

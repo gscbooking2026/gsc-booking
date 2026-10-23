@@ -385,7 +385,7 @@ _All tasks above are new build work — none are regressions, since no code exis
 |---|---|
 | Exact hex values for the brand gradient (currently visually approximated from photos) | Implementer eyeballs colors from screenshots; risk of visible drift from the real logo if the client later shares exact values |
 | Does the Fraunces editorial-serif register extend beyond marketing/News moments into any transactional UI? | Implementer guesses per-screen, inconsistent editorial-vs-utility voice across the app |
-| Is "Moul" the right Khmer display face, or does the client have an existing preferred Khmer typeface from other marketing? | Ships with an unconfirmed font choice that may clash with the client's other materials |
+| ~~Is "Moul" the right Khmer display face, or does the client have an existing preferred Khmer typeface from other marketing?~~ **Resolved 2026-10-23:** Kantumruy Pro 700 with the same slant and gradient accent as the English headings (user's pick from mockups); see `DESIGN.md` and `KNOWLEDGE.md` §4.5 | — |
 | Additional venue photo angles beyond the one pickleball-court photo used in mockups (badminton courts, exterior, lounge area) | Every hero moment reuses the same single photo, feels repetitive once there are multiple screens live |
 
 ## Design Implementation Tasks

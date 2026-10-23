@@ -4,8 +4,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import { Check, Coins } from "lucide-react";
+import { Coins } from "lucide-react";
 import { ScreenHeader } from "../_components/screen-header";
+import { useI18n } from "../_i18n/provider";
+import { translateNow } from "../_i18n/store";
+import { HeadingText } from "../_i18n/heading-text";
+import {
+  messageFromError,
+  messageText,
+  type UiMessage,
+} from "../_i18n/ui-message";
+import type { TextKey } from "../_i18n/types";
+import {
+  formatDuration,
+  formatShortDate,
+  weekdayShort,
+} from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
 import { PaymentMethodCard } from "../_components/payment-method-card";
@@ -43,7 +57,6 @@ import { splitForPayWith, type PayWith } from "@/lib/core/payment-split";
 import {
   SESSION_DURATIONS_MINUTES,
   floorToHour,
-  formatDurationMinutes,
   halfHoursFromStart,
   hhmmTo12Hour,
   hhmmToMinutes,
@@ -63,8 +76,7 @@ type Step = "court" | "duration-courts" | "payment" | "booked" | "credited";
  *  (2026-10-12; was the "Couldn't confirm" screen). Not a failure: a payment
  *  landing later still arrives as credit, and the bot says so
  *  (credit-notice.ts). */
-const CHECKOUT_TIMED_OUT =
-  "Payment time ran out and the court was released. If you already paid, it will arrive as credit.";
+const CHECKOUT_TIMED_OUT: TextKey = "book.errors.timedOut";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
@@ -150,8 +162,11 @@ export function isTerminalBookingPaymentStatus(status: string): boolean {
 export function paymentTotalRow(
   bankDue: number,
   payable: number,
-): { label: string; amount: number } {
-  return { label: "Total", amount: bankDue > 0 ? bankDue : payable };
+): { label: TextKey; amount: number } {
+  return {
+    label: "book.summary.total",
+    amount: bankDue > 0 ? bankDue : payable,
+  };
 }
 
 /** Why a booking payment came back as credit — mirrors `CreditedReason` in
@@ -159,7 +174,8 @@ export function paymentTotalRow(
 export type CreditedReason = "hold-expired" | "balance-spent" | null;
 
 /**
- * The words on the "you've been credited" screen, per reason.
+ * The words on the "you've been credited" screen, per reason, as dictionary
+ * keys (`book.credited.*`) the screen translates.
  *
  * There are two ways to land here and they are not the same story:
  *
@@ -175,29 +191,29 @@ export type CreditedReason = "hold-expired" | "balance-spent" | null;
  *    happened and assert no cause; never guess one.
  */
 export function creditedScreenCopy(reason: CreditedReason): {
-  body: string;
-  detail: { label: string; value: string } | null;
+  body: TextKey;
+  detail: { label: TextKey; value: TextKey } | null;
 } {
   if (reason === "hold-expired") {
     return {
-      body: "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
+      body: "book.credited.holdExpiredBody",
       detail: {
-        label: "Reason",
-        value: "Hold expired before payment confirmed",
+        label: "book.credited.reasonLabel",
+        value: "book.credited.holdExpiredReason",
       },
     };
   }
   if (reason === "balance-spent") {
     return {
-      body: "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
+      body: "book.credited.balanceSpentBody",
       detail: {
-        label: "Your credits",
-        value: "Not taken — still in your balance",
+        label: "book.credited.yourCreditsLabel",
+        value: "book.credited.creditsNotTaken",
       },
     };
   }
   return {
-    body: "We couldn't put this payment towards that booking, so we credited your account instead. This court wasn't booked.",
+    body: "book.credited.unknownBody",
     detail: null,
   };
 }
@@ -274,9 +290,12 @@ async function expireClosedCheckout(checkout: BookingCheckout) {
       }>(`/api/customer/payments/${checkout.tranId}/abandon`);
       if (res.outcome === "paid") {
         // Paid just before closing: the booking stands. They have moved on
-        // from the screen that would show the receipt, so say it here.
+        // from the screen that would show the receipt, so say it here — in
+        // the language chosen by now, which may be minutes later.
         toast.success(
-          `Payment received — booking ${checkout.bookingNo} is confirmed.`,
+          translateNow("book.summary.paymentReceived", {
+            no: checkout.bookingNo,
+          }),
         );
         globalMutate("/api/customer/me");
       }
@@ -296,6 +315,7 @@ async function expireClosedCheckout(checkout: BookingCheckout) {
 
 function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const router = useRouter();
+  const { t, heading, lang } = useI18n();
   const searchParams = useSearchParams();
   const presetCourtTypeId = searchParams.get("courtTypeId");
   const presetBranchId = searchParams.get("branchId");
@@ -320,7 +340,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [refusedCourtId, setRefusedCourtId] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<UiMessage | null>(null);
 
   // The ABA checkout in flight, if any — see the `BookingCheckout` type.
   // Non-null only while ABA's popup is up: set right after `confirmBooking()`
@@ -342,7 +362,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
-  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState<UiMessage | null>(null);
   // Drives the bottom spacer only (see `revealPromoField`), never the Confirm
   // bar itself — moving a live tap target out from under a finger mid-tap is
   // how the APPLY button would start missing.
@@ -417,8 +437,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       clearInterval(timer);
       setBookingCheckout(null);
       haptic("medium");
-      toast.error(CHECKOUT_TIMED_OUT);
-      setError(CHECKOUT_TIMED_OUT);
+      // translateNow, not `t`: this closure outlives a language switch.
+      toast.error(translateNow(CHECKOUT_TIMED_OUT));
+      setError({ key: CHECKOUT_TIMED_OUT });
       // The booking is `expired` and its slots are gone; a late settlement
       // would land as credit. Bookings, balance and the court list are all
       // stale.
@@ -468,7 +489,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           } else {
             // `failed` is terminal for every purpose (claimableStatesFor) —
             // only here is it correct to stop polling and invite a retry.
-            setError("That payment didn't go through. Try again?");
+            setError({ key: "book.errors.paymentFailed" });
           }
           setBookingCheckout(null);
         } else if (
@@ -487,7 +508,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           // blipping (mapped to 503, not 500), retrying this same poll will
           // fail identically forever, so surface it and stop.
           clearInterval(timer);
-          setError(e.message);
+          // `e` is a CustomerFetchError here, so this is always its own
+          // text (the server's, or our translated fallback), never the
+          // book.errors.paymentFailed fallback — unless the server's text
+          // is empty.
+          setError(messageFromError(e, "book.errors.paymentFailed"));
           setBookingCheckout(null);
           return;
         }
@@ -715,7 +740,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     "";
   const contextLine =
     date && startTime
-      ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)} · ${branchName}`
+      ? `${formatShortDate(date, lang)} · ${hhmmTo12Hour(startTime)} · ${branchName}`
       : undefined;
   // The summary card's own when-line. The header eyebrow above it is a
   // breadcrumb the customer scrolls past; this card is the thing they read
@@ -724,7 +749,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // plus the duration on the court row.
   const whenLine =
     date && startTime
-      ? `${new Date(`${date}T00:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
+      ? `${formatShortDate(date, lang)} · ${hhmmTo12Hour(startTime)}–${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
       : undefined;
 
   function pickCourtType(id: string) {
@@ -813,9 +838,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       });
       setPromoInput(quote.coupon.redeemCode);
     } catch (e) {
-      setPromoError(
-        e instanceof Error ? e.message : "Couldn't apply that code.",
-      );
+      setPromoError(messageFromError(e, "book.errors.promoFailed"));
     } finally {
       setApplyingPromo(false);
     }
@@ -941,7 +964,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         haptic("medium");
         // The toast says it where the customer is looking (the Pay bar);
         // the banner above the bar keeps saying it once the toast is gone.
-        toast.error("That court was just taken — go back and pick another.");
+        toast.error(translateNow("book.errors.courtTaken"));
         setRefusedCourtId(selectedCourt.id);
         globalMutate(
           (key) =>
@@ -954,7 +977,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // back here — drop it so the customer sees the real price rather than a
       // discount the server just refused.
       if (appliedPromo) removePromo();
-      setError(e instanceof Error ? e.message : "Failed to create booking.");
+      setError(messageFromError(e, "book.errors.createFailed"));
     } finally {
       setSubmitting(false);
     }
@@ -1034,27 +1057,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     // Fall back to "—" if the wizard state is gone.
     const receiptTag =
       selectedCourt?.sport?.name ?? selectedCourt?.courtType.name ?? null;
-    const receiptDate = date ? ticketDate(date) : "—";
+    const receiptDate = date ? ticketDate(date, lang) : "—";
     const receiptTime = startTime
       ? `${hhmmTo12Hour(startTime)} - ${hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))}`
       : "—";
     return (
       <div className="flex min-h-screen flex-col justify-center pt-10 pb-28">
-        {/* <div className="flex flex-col items-center px-5 text-center">
-          <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
-            <Check className="h-7 w-7 text-white" />
-          </div>
-          <h1
-            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            YOU&apos;RE <span className="brand-gradient-text">BOOKED!</span>
-          </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            A confirmation has been successfully sent. See you on the court.
-          </p>
-        </div> */}
-
         <BookingTicket
           branch={branchName}
           court={receipt.court}
@@ -1063,7 +1071,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           time={receiptTime}
           // The court's full price; the promo and credits are their own rows.
           lineItem={{
-            label: `1x Court · ${formatDurationMinutes(duration)}`,
+            label: t("book.receipt.lineItem", {
+              duration: formatDuration(duration, lang),
+            }),
             value: (
               <span className="font-bold text-[#16151F]">
                 {formatCurrency(receiptSubtotal)}
@@ -1077,6 +1087,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               : receipt.creditApplied > 0
                 ? ["credits", "khqr"]
                 : ["khqr"],
+            lang,
           )}
           roomy
         >
@@ -1085,7 +1096,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           {receipt.discount > 0 ? (
             <TicketRow
               label={
-                receipt.promoCode ? `Promo · ${receipt.promoCode}` : "Promo"
+                receipt.promoCode
+                  ? t("book.receipt.promoWithCode", { code: receipt.promoCode })
+                  : t("book.receipt.promo")
               }
               value={`−${formatCurrency(receipt.discount)}`}
             />
@@ -1095,7 +1108,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               carries the court's price) and no Credit row (2026-10-14): how
               it was paid is the footer. */}
           <TicketRow
-            label="Total"
+            label={t("book.receipt.total")}
             value={formatCurrency(receiptNet)}
             total
             // Only under a Promo row — straight under the line item, whose
@@ -1109,7 +1122,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             onClick={() => router.push("/")}
             className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white"
           >
-            Home
+            {t("book.receipt.home")}
           </button>
         </div>
       </div>
@@ -1132,25 +1145,23 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <div className="brand-gradient-bg card-shadow-lg flex h-14 w-14 items-center justify-center rounded-full">
             <Coins className="h-7 w-7 text-white" />
           </div>
-          <h1
-            className="mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]"
-            style={{ fontFamily: "var(--font-display)" }}
-          >
-            YOU&apos;VE BEEN{" "}
-            <span className="brand-gradient-text">CREDITED</span>
+          <h1 className="font-headline mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]">
+            <HeadingText heading={heading("book.credited.heading")} />
           </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">{credited.body}</p>
+          <p className="mt-2 text-[13px] text-[#6B685F]">
+            {t(credited.body)}
+          </p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
           <SummaryRow
-            label="Credited to your balance"
+            label={t("book.credited.creditedToBalance")}
             value={formatCurrency(creditedInfo.amount)}
           />
           {credited.detail ? (
             <SummaryRow
-              label={credited.detail.label}
-              value={credited.detail.value}
+              label={t(credited.detail.label)}
+              value={t(credited.detail.value)}
             />
           ) : null}
         </div>
@@ -1160,7 +1171,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             onClick={bookAnother}
             className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase text-white"
           >
-            Book again
+            {t("book.credited.bookAgain")}
           </button>
         </div>
       </div>
@@ -1173,29 +1184,20 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   return (
     <div>
       <ScreenHeader
-        title={
+        heading={
           step === "duration-courts"
-            ? "DURATION &"
+            ? heading("book.durationHeading")
             : step === "payment"
-              ? "BOOKING"
+              ? heading("book.summaryHeading")
               : undefined
-        }
-        // Payment carries no gradient accent: the card below it already owns
-        // the screen's one emphatic moment (the bold total), and a second
-        // gradient on the headline competes with it.
-        accent={
-          step === "court"
-            ? undefined
-            : step === "duration-courts"
-              ? "COURTS"
-              : "SUMMARY"
         }
         step={
           step === "court"
-            ? "BOOK A COURT"
-            : step === "duration-courts"
-              ? "STEP 2 OF 3"
-              : "STEP 3 OF 3"
+            ? t("book.court.step")
+            : t("book.duration.step", {
+                n: step === "duration-courts" ? 2 : 3,
+                total: 3,
+              })
         }
         // Step 2 only. On payment the summary card below states the day,
         // time and branch itself, so the eyebrow would be the same facts
@@ -1221,7 +1223,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Court type
+              {t("book.court.courtType")}
             </p>
             {!availability ? (
               <CourtTypeSkeleton />
@@ -1249,7 +1251,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
           <section className="mt-4 px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Pick a date
+              {t("book.court.pickDate")}
             </p>
             {/* Each card on its own layer (2026-10-05): iOS WebKit left the old
               blue paint on part of a card after the selection moved off it. */}
@@ -1271,7 +1273,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     }`}
                   >
                     <span className="block text-[10.5px] uppercase opacity-70">
-                      {parsed.toLocaleDateString("en-US", { weekday: "short" })}
+                      {weekdayShort(day)}
                     </span>
                     <span
                       className="block text-[17px]"
@@ -1287,7 +1289,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
           <section className="mt-4 px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Choose a time
+              {t("book.court.chooseTime")}
             </p>
             {!date || !activeCourtTypeId || !availability ? (
               <TimeGridSkeleton />
@@ -1320,7 +1322,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           {subOptions.length > 1 ? (
             <section ref={startTimeSectionRef} className="mt-4 px-5">
               <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-                Start time
+                {t("book.court.startTime")}
               </p>
               <div className="flex gap-2">
                 {subOptions.map((mark) => (
@@ -1353,7 +1355,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               disabled={!date || !activeCourtTypeId || !startTime}
               className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
-              Continue
+              {t("book.court.continue")}
             </button>
           </div>
         </>
@@ -1363,68 +1365,21 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Select duration
+              {t("book.duration.select")}
             </p>
-            {/* Chip-style duration picker — kept for reference, replaced below by the -/+ stepper.
-            <div className="flex flex-wrap gap-2">
-              {SESSION_DURATIONS_MINUTES.map((minutes) => {
-                const fits = startTime
-                  ? courts.some((c) => courtFits(c, startTime, minutes))
-                  : false;
-                const referenceCourt = courts[0];
-                const price =
-                  fits && referenceCourt && startTime
-                    ? halfHoursFromStart(startTime, minutes).reduce(
-                        (sum, mark) =>
-                          sum +
-                          Number(
-                            referenceCourt.hours.find((h) => h.hour === mark)
-                              ?.fullCourtRate ?? 0,
-                          ),
-                        0,
-                      )
-                    : null;
-                const isSelected = duration === minutes;
-                return (
-                  <button
-                    key={minutes}
-                    disabled={!fits}
-                    onClick={() => pickDuration(minutes)}
-                    className={`min-h-11 rounded-2xl border px-3 text-center ${
-                      isSelected
-                        ? "border-brand-blue bg-brand-blue text-white"
-                        : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
-                    } disabled:opacity-40`}
-                  >
-                    <span className="block text-[12.5px] font-bold">
-                      {formatDurationMinutes(minutes)}
-                    </span>
-                    {price != null ? (
-                      <span className="block text-[11px] opacity-80">
-                        {formatCurrency(price)}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-            */}
             <div className="flex items-center justify-center gap-5">
               <button
                 type="button"
                 onClick={() => stepDuration(-30)}
                 disabled={!canDecreaseDuration}
-                aria-label="Decrease duration by 30 minutes"
+                aria-label={t("book.duration.decrease")}
                 className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
               >
                 −
               </button>
               <div className="min-w-24 text-center">
-                <span
-                  className="block text-[17px]"
-                  style={{ fontFamily: "var(--font-display)" }}
-                >
-                  {formatDurationMinutes(duration)}
+                <span className="font-headline block text-[17px]">
+                  {formatDuration(duration, lang)}
                 </span>
                 {!availability ? (
                   <DurationPriceSkeleton />
@@ -1438,7 +1393,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 type="button"
                 onClick={() => stepDuration(30)}
                 disabled={!canIncreaseDuration}
-                aria-label="Increase duration by 30 minutes"
+                aria-label={t("book.duration.increase")}
                 className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
               >
                 +
@@ -1446,11 +1401,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </div>
             {startTime ? (
               <p className="mt-2 text-[11.5px] text-[#8A8598]">
-                Ends at{" "}
-                {hhmmTo12Hour(
-                  minutesToHHMM(hhmmToMinutes(startTime) + duration),
-                )}{" "}
-                — courts below show availability for the full block.
+                {t("book.duration.endsAt", {
+                  time: hhmmTo12Hour(
+                    minutesToHHMM(hhmmToMinutes(startTime) + duration),
+                  ),
+                })}
               </p>
             ) : null}
           </section>
@@ -1458,10 +1413,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <section className="mt-5 px-5">
             <div className="flex items-baseline justify-between">
               <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-                Choose a court
+                {t("book.duration.chooseCourt")}
               </p>
               <p className="text-[11.5px] font-bold text-brand-blue">
-                {selectedCourt ? selectedCourt.code : "None selected"}
+                {selectedCourt
+                  ? selectedCourt.code
+                  : t("book.duration.noneSelected")}
               </p>
             </div>
             {/* Without this, a missing availability response would read as
@@ -1472,7 +1429,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               <>
                 {eligibleCourts.length === 0 ? (
                   <p className="mt-2 text-[12.5px] text-[#6B685F]">
-                    No courts fit that duration — try a shorter block.
+                    {t("book.duration.noneFit")}
                   </p>
                 ) : null}
                 <div className="mt-2 space-y-2">
@@ -1509,7 +1466,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                             </span>
                           ) : (
                             <span className="text-[11.5px] font-bold text-[#6B685F]">
-                              Not available
+                              {t("book.duration.notAvailable")}
                             </span>
                           )}
                           <RadioDot selected={isSelected} />
@@ -1531,7 +1488,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               disabled={!courtId}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
-              Continue to payment
+              {t("book.duration.continueToPayment")}
             </button>
           </div>
         </>
@@ -1541,7 +1498,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         <>
           <section className="px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              Promo code
+              {t("common.promoCode")}
             </p>
             <div className="flex gap-2" ref={promoFieldRef}>
               <input
@@ -1553,8 +1510,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 onFocus={revealPromoField}
                 onBlur={() => setPromoFocused(false)}
                 readOnly={!!appliedPromo}
-                placeholder="Enter code (optional)"
-                aria-label="Promo code"
+                placeholder={t("book.summary.enterCode")}
+                aria-label={t("common.promoCode")}
                 autoCapitalize="characters"
                 autoCorrect="off"
                 spellCheck={false}
@@ -1573,12 +1530,16 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   appliedPromo ? "text-danger-text" : "text-[#16151F]"
                 }`}
               >
-                {applyingPromo ? "…" : appliedPromo ? "Remove" : "Apply"}
+                {applyingPromo
+                  ? "…"
+                  : appliedPromo
+                    ? t("book.summary.remove")
+                    : t("book.summary.apply")}
               </button>
             </div>
             {promoError ? (
               <p className="mt-2 rounded-2xl bg-danger-bg px-4 py-2.5 text-[12px] text-danger-text">
-                {promoError}
+                {messageText(promoError, lang, t)}
               </p>
             ) : null}
           </section>
@@ -1597,23 +1558,28 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  split and the total, which broke the one thing the card has
                *  to do: read as a single uninterrupted arithmetic — court fee,
                *  less promo, less credits, equals what you pay now. */}
-              <SummaryRow label="Branch" value={branchName} />
+              <SummaryRow label={t("book.summary.branch")} value={branchName} />
               {selectedCourt ? (
                 <SummaryRow
-                  label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDurationMinutes(duration)}`}
+                  label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDuration(duration, lang)}`}
                   value={formatCurrency(total)}
                 />
               ) : null}
               {whenLine ? (
-                <SummaryRow label="Date & time" value={whenLine} />
+                <SummaryRow
+                  label={t("book.summary.dateTime")}
+                  value={whenLine}
+                />
               ) : null}
               {/* Always shown, "—" until a code is applied — the reference keeps
                *  the line in place so the total's makeup doesn't shift around. */}
               <SummaryRow
                 label={
                   appliedPromo
-                    ? `Promo code (${appliedPromo.code})`
-                    : "Promo code"
+                    ? t("book.summary.promoCodeWithCode", {
+                        code: appliedPromo.code,
+                      })
+                    : t("common.promoCode")
                 }
                 value={discount > 0 ? `−${formatCurrency(discount)}` : "—"}
               />
@@ -1625,11 +1591,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  when the customer switches payment method. */}
               {creditApplied > 0 ? (
                 <SummaryRow
-                  label="Credit"
+                  label={t("common.credit")}
                   value={formatCurrency(creditApplied)}
                 />
               ) : (
-                <SummaryRow label="Credit" value="—" />
+                <SummaryRow label={t("common.credit")} value="—" />
               )}
               {/* The bold row IS the bank half when there is one — per the
                *  spec, and because a gross "Total" sitting under a −$15.00
@@ -1638,7 +1604,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  line, which is why it is labelled "Total". */}
               <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
                 <span className="text-[13px] font-bold text-[#16151F]">
-                  {totalRow.label}
+                  {t(totalRow.label)}
                 </span>
                 <span
                   className="text-[22px] text-brand-blue tabular-nums"
@@ -1655,13 +1621,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               role="alert"
               className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text"
             >
-              That court was just taken — go back and pick another.
+              {t("book.errors.courtTaken")}
             </p>
           ) : null}
 
           {error ? (
             <p className="mx-5 mt-3 rounded-2xl bg-danger-bg px-4 py-3 text-[12.5px] text-danger-text">
-              {error}
+              {messageText(error, lang, t)}
             </p>
           ) : null}
 
@@ -1701,7 +1667,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               {/* Just the verb (2026-10-05) — the amount is the bold Total
                *  row right above. "Processing…" while the booking is made
                *  and ABA's popup is up (2026-10-07). */}
-              {submitting || bookingCheckout ? "Processing…" : "Pay"}
+              {submitting || bookingCheckout
+                ? t("common.processing")
+                : t("common.pay")}
             </button>
           </div>
         </>

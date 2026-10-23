@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { BottomNav } from "./_components/bottom-nav";
 import { TelegramProvider } from "./_components/telegram-provider";
+import { LanguageProvider } from "./_i18n/provider";
 
 export const metadata: Metadata = {
   title: "Book a Court — Grand Sports Center",
@@ -24,10 +25,13 @@ export const viewport: Viewport = {
 export default function CustomerLayout({ children }: LayoutProps<"/">) {
   return (
     <TelegramProvider>
-      <div className="mx-auto flex min-h-screen w-full max-w-[500px] flex-col bg-[#F1EFEA]">
-        <main className="flex-1">{children}</main>
-        <BottomNav />
-      </div>
+      {/* Inside TelegramProvider: it reads Telegram's language_code. */}
+      <LanguageProvider>
+        <div className="mx-auto flex min-h-screen w-full max-w-[500px] flex-col bg-[#F1EFEA]">
+          <main className="flex-1">{children}</main>
+          <BottomNav />
+        </div>
+      </LanguageProvider>
     </TelegramProvider>
   );
 }

@@ -11,6 +11,7 @@ import {
   HomeSkeleton,
   UpcomingCardSkeleton,
 } from "./_components/skeletons";
+import { useI18n } from "./_i18n/provider";
 import { haptic } from "./_lib/telegram";
 import { useTelegram } from "./_components/telegram-provider";
 import { customerFetcher } from "./_lib/api";
@@ -44,6 +45,7 @@ export function HomeClient() {
     customerFetcher,
   );
 
+  const { t } = useI18n();
   const { user: telegramUser } = useTelegram();
   const telegramFullName = telegramUser
     ? [telegramUser.first_name, telegramUser.last_name]
@@ -81,7 +83,7 @@ export function HomeClient() {
       {!branches || branches.branches.length > 0 ? (
         <section className="mt-6 px-5">
           <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-            Choose a branch to book
+            {t("home.chooseBranch")}
           </h2>
           {!branches ? (
             <BranchCardsSkeleton />
@@ -92,7 +94,7 @@ export function HomeClient() {
                   key={branch.id}
                   href={`/book?branchId=${branch.id}`}
                   onClick={() => haptic()}
-                  aria-label={`Book a court at ${branch.name}`}
+                  aria-label={t("home.bookCourtAt", { branch: branch.name })}
                   className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
                 >
                   <Image
@@ -105,8 +107,7 @@ export function HomeClient() {
                   <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
                   <div className="absolute inset-x-0 bottom-0 p-3">
                     <p className="text-[11px] text-white/80">
-                      {branch.courtCount}{" "}
-                      {branch.courtCount === 1 ? "court" : "courts"}
+                      {t("home.courts", { count: branch.courtCount })}
                     </p>
                     <p className="text-[14px] font-bold leading-tight text-white">
                       {branch.name}
@@ -122,13 +123,13 @@ export function HomeClient() {
       <section className="mt-6 px-5">
         <div className="flex items-center justify-between">
           <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-            Your Upcoming
+            {t("home.yourUpcoming")}
           </h2>
           <Link
             href="/bookings"
             className="text-[12px] font-bold text-brand-blue"
           >
-            See all
+            {t("home.seeAll")}
           </Link>
         </div>
         <div className="mt-3">
@@ -139,7 +140,7 @@ export function HomeClient() {
             <BookingCard booking={nextBooking} compact />
           ) : (
             <p className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4 text-[12.5px] text-[#6B685F]">
-              No upcoming sessions. Pick a branch above to grab a court.
+              {t("home.noUpcoming")}
             </p>
           )}
         </div>

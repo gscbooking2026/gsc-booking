@@ -1,5 +1,8 @@
+"use client";
+
 import Image from "next/image";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useI18n } from "../_i18n/provider";
 
 /**
  * Loading placeholders for Home and My Bookings. Each matches the outer box
@@ -66,8 +69,9 @@ export function BookingListSkeleton({ rows = 3 }: { rows?: number }) {
  * on it pulses.
  */
 export function HomeSkeleton() {
+  const { t } = useI18n();
   return (
-    <div role="status" aria-label="Loading">
+    <div role="status" aria-label={t("common.loading")}>
       <div className="relative">
         <div className="relative h-72 w-full overflow-hidden">
           <Image

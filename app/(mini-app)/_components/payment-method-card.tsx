@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import { Landmark, Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { PayWith } from "@/lib/core/payment-split";
+import { useI18n } from "../_i18n/provider";
 
 /** Payment Method (2026-10-05, after the client's reference): one white card,
  *  a full-width row per method, nothing preselected. No amount on the rows
@@ -24,30 +25,33 @@ export function PaymentMethodCard({
   showShort: boolean;
   shortRef?: RefObject<HTMLParagraphElement | null>;
 }) {
+  const { t } = useI18n();
   return (
     <section className="mt-5 px-5">
       <div className="card-shadow rounded-3xl border border-[#E1DDD3] bg-white p-4">
         <h2 className="mb-3 text-[16px] font-bold text-[#16151F]">
-          Payment Method
+          {t("payment.method")}
         </h2>
         <div
           className="space-y-2.5"
           role="radiogroup"
-          aria-label="Payment Method"
+          aria-label={t("payment.method")}
         >
           {(
             [
               {
                 id: "credits",
                 Icon: Wallet,
-                label: "Credit",
-                hint: `Balance ${formatCurrency(creditBalance)}`,
+                label: t("common.credit"),
+                hint: t("payment.balance", {
+                  amount: formatCurrency(creditBalance),
+                }),
               },
               {
                 id: "khqr",
                 Icon: Landmark,
                 label: "ABA KHQR",
-                hint: "ABA or any bank app",
+                hint: t("payment.bankAppHint"),
               },
             ] as const
           ).map(({ id, Icon, label, hint }) => {
@@ -91,7 +95,7 @@ export function PaymentMethodCard({
                     role="alert"
                     className="mt-1.5 px-1 text-[12px] font-bold text-danger-text"
                   >
-                    Not enough credits balance
+                    {t("payment.creditShort")}
                   </p>
                 ) : null}
               </div>
