@@ -13,6 +13,8 @@ vi.mock("@/lib/telegram/bot", () => ({ sendTelegramMessage: sendMock }));
 const {
   formatBookingConfirmation,
   formatBranchBookingNotice,
+  formatBranchCancelNotice,
+  notifyBookingCancelled,
   notifyBookingConfirmed,
   sendBranchTestNotice,
 } = await import("./booking-notice");
@@ -318,6 +320,133 @@ describe("formatBranchBookingNotice", () => {
     expect(formatBranchBookingNotice(branch({ source: "Facebook <ad>" }))).toContain(
       "🧾 Source: Facebook &lt;ad&gt;",
     );
+  });
+});
+
+/* Branch group notice for a Mini App self-cancel (2026-10-23): the NEW
+ * BOOKING template with who cancelled, the refund and the reason. */
+describe("formatBranchCancelNotice", () => {
+  function cancelled(over: Record<string, unknown> = {}) {
+    return {
+      ...data(),
+      status: "cancelled",
+      refunded: 72,
+      cancelReason: "Plans changed",
+      cancelNote: "running late from work",
+      ...over,
+    } as Parameters<typeof formatBranchCancelNotice>[0];
+  }
+
+  it("fills the template with who cancelled, the refund and the reason", () => {
+    expect(formatBranchCancelNotice(cancelled())).toBe(
+      [
+        "❌ <b>BOOKING CANCELLED!</b>",
+        "",
+        "📋 <b>Booking Details:</b>",
+        "🆔 Booking ID: GSC-0228",
+        "👤 Customer: Daemen Tang",
+        "📱 Telegram: @daemen",
+        "🧾 Cancelled by: Customer (Mini App)",
+        "",
+        "🥎 Sport: Pickleball",
+        "📍 Branch: Grand Sports — Phnom Penh",
+        "📅 Date: September 26, 2026",
+        "⏰ Time: 9:00 AM",
+        "🏟 Court: Pickleball Court 1",
+        "⏱️ Duration: 3 hour(s)",
+        "💰 Price: $72.00",
+        "💸 Refund: $72.00 to credit",
+        '📝 Reason: Plans changed — "running late from work"',
+        "📊 Status: cancelled",
+      ].join("\n"),
+    );
+  });
+
+  it("says $0.00 when nothing was refunded", () => {
+    const lines = formatBranchCancelNotice(cancelled({ refunded: 0 })).split("\n");
+    expect(lines).toContain("💸 Refund: $0.00");
+  });
+
+  it("shows only the reason when the customer left no note", () => {
+    const lines = formatBranchCancelNotice(cancelled({ cancelNote: null })).split("\n");
+    expect(lines).toContain("📝 Reason: Plans changed");
+  });
+
+  it("escapes the customer's note", () => {
+    const text = formatBranchCancelNotice(
+      cancelled({ cancelReason: "Other", cancelNote: "<b>late</b> & sorry" }),
+    );
+    expect(text).toContain('📝 Reason: Other — "&lt;b&gt;late&lt;/b&gt; &amp; sorry"');
+  });
+});
+
+describe("notifyBookingCancelled", () => {
+  beforeEach(() => {
+    bookingDb.findUnique.mockReset();
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ ok: true });
+  });
+
+  // The cancel deletes the booking's slot rows, so the hours come from the
+  // caller, not the lookup.
+  const slots = ["18:00", "18:30"].map((t) => ({
+    slotDate: new Date("2026-09-26T00:00:00.000Z"),
+    hour: new Date(`1970-01-01T${t}:00.000Z`),
+  }));
+
+  function row(chatId: string | null = "-1001234") {
+    const base = data();
+    return {
+      no: base.no,
+      status: "cancelled",
+      total: "10.00",
+      customer: base.customer,
+      court: { ...base.court, branch: { ...base.court.branch, bookingUpdateChatId: chatId } },
+      cancelReason: "Plans changed",
+      cancelNote: null,
+    };
+  }
+
+  it("posts BOOKING CANCELLED to the branch group, with the hours it held", async () => {
+    bookingDb.findUnique.mockResolvedValue(row());
+
+    await notifyBookingCancelled(BigInt(9), { slots, refunded: 10 });
+
+    expect(bookingDb.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: BigInt(9) } }),
+    );
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    const [chatId, text] = sendMock.mock.calls[0];
+    expect(chatId).toBe("-1001234");
+    expect(text).toContain("❌ <b>BOOKING CANCELLED!</b>");
+    expect(text).toContain("⏰ Time: 6:00 PM");
+    expect(text).toContain("⏱️ Duration: 1 hour(s)");
+    expect(text).toContain("💸 Refund: $10.00 to credit");
+  });
+
+  it("sends nothing when the branch has no booking-update chat", async () => {
+    bookingDb.findUnique.mockResolvedValue(row(null));
+    await notifyBookingCancelled(BigInt(9), { slots, refunded: 10 });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("skips a booking that doesn't exist", async () => {
+    bookingDb.findUnique.mockResolvedValue(null);
+    await notifyBookingCancelled(BigInt(9), { slots, refunded: 10 });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("never throws — a failed send or lookup is only logged", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    bookingDb.findUnique.mockResolvedValue(row());
+    sendMock.mockResolvedValue({ ok: false, error: "HTTP 403: bot is not a member" });
+    await expect(notifyBookingCancelled(BigInt(9), { slots, refunded: 10 })).resolves.toBeUndefined();
+
+    bookingDb.findUnique.mockRejectedValue(new Error("db down"));
+    await expect(notifyBookingCancelled(BigInt(9), { slots, refunded: 10 })).resolves.toBeUndefined();
+
+    expect(log).toHaveBeenCalledTimes(2);
+    log.mockRestore();
   });
 });
 

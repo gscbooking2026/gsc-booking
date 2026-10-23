@@ -25,6 +25,18 @@ export type BookingNoticeData = {
  *  from — staff bookings post there too. */
 export type BranchNoticeData = BookingNoticeData & { source: string };
 
+/** The branch group message for a Mini App self-cancel (2026-10-23). The
+ *  hours are the ones the booking held — the cancel deletes its slot rows. */
+export type CancelNoticeData = Pick<
+  BookingNoticeData,
+  "no" | "status" | "total" | "customer" | "court" | "bookingSlots"
+> & {
+  /** Credit returned by the cancel, 0 if none. */
+  refunded: number;
+  cancelReason: string | null;
+  cancelNote: string | null;
+};
+
 const MONTHS = [
   "January",
   "February",
@@ -88,7 +100,7 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   const paid = paidWith(booking);
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING CONFIRMED!</b>",
-    paymentLine: `💳 Payment: ${PAYMENT_LABEL[paid]}`,
+    priceLines: [`💳 Payment: ${PAYMENT_LABEL[paid]}`],
     footer: FOOTER[paid],
   });
 }
@@ -120,7 +132,26 @@ export function formatBranchBookingNotice(booking: BranchNoticeData): string {
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING!</b>",
     sourceLine: `🧾 Source: ${escapeHtml(SOURCE_LABELS[booking.source] ?? booking.source)}`,
-    paymentLine: `💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`,
+    priceLines: [`💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`],
+  });
+}
+
+/**
+ * The message a branch's Telegram group gets when a customer cancels from
+ * the Mini App (2026-10-23) — the NEW BOOKING template with who cancelled,
+ * what went back to their credit and why, in their own words if they left
+ * a note.
+ */
+export function formatBranchCancelNotice(booking: CancelNoticeData): string {
+  const refund = formatCurrency(booking.refunded);
+  const reason = escapeHtml(booking.cancelReason ?? "—");
+  return noticeLines(booking, {
+    heading: "❌ <b>BOOKING CANCELLED!</b>",
+    sourceLine: "🧾 Cancelled by: Customer (Mini App)",
+    priceLines: [
+      `💸 Refund: ${booking.refunded > 0 ? `${refund} to credit` : refund}`,
+      `📝 Reason: ${booking.cancelNote ? `${reason} — "${escapeHtml(booking.cancelNote)}"` : reason}`,
+    ],
   });
 }
 
@@ -134,7 +165,7 @@ export function sportEmoji(courtTypeName: string): string {
 /** The template's shared body: who, what, when, where, how much. */
 function noticeLines(
   booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
-  parts: { heading: string; sourceLine?: string; paymentLine: string; footer?: string },
+  parts: { heading: string; sourceLine?: string; priceLines: string[]; footer?: string },
 ): string {
   const slots = [...booking.bookingSlots].sort(
     (a, b) =>
@@ -163,7 +194,7 @@ function noticeLines(
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
     `⏱️ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
-    parts.paymentLine,
+    ...parts.priceLines,
     `📊 Status: ${escapeHtml(booking.status)}`,
     ...(parts.footer ? ["", `✅ <i>${parts.footer}</i>`] : []),
   ].join("\n");
@@ -236,6 +267,59 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
     await Promise.all(sends);
   } catch (e) {
     console.error("[telegram] booking confirmation failed", {
+      bookingId: bookingId.toString(),
+      error: e instanceof Error ? e.message : e,
+    });
+  }
+}
+
+/**
+ * Posts BOOKING CANCELLED to the branch group after a customer cancels from
+ * the Mini App (2026-10-23), when the branch has a booking-update chat set.
+ * The customer gets no message — the Mini App already showed them the
+ * cancel. Best-effort and never throws, like notifyBookingConfirmed: the
+ * cancel (and any refund) has already committed.
+ *
+ * `slots` are the hours the booking held, read before the cancel — it
+ * deletes the booking's slot rows to free the court.
+ */
+export async function notifyBookingCancelled(
+  bookingId: bigint,
+  cancelled: { slots: { slotDate: Date; hour: Date }[]; refunded: number },
+): Promise<void> {
+  try {
+    const found = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        no: true,
+        status: true,
+        total: true,
+        cancelReason: true,
+        cancelNote: true,
+        customer: { select: { name: true, username: true, telegramId: true } },
+        court: {
+          select: {
+            code: true,
+            courtType: { select: { name: true } },
+            branch: { select: { name: true, bookingUpdateChatId: true } },
+          },
+        },
+      },
+    });
+    const branchChat = found?.court.branch.bookingUpdateChatId;
+    if (!found || !branchChat) return;
+
+    await send(
+      branchChat,
+      formatBranchCancelNotice({
+        ...found,
+        bookingSlots: cancelled.slots,
+        refunded: cancelled.refunded,
+      }),
+      { what: "branch cancel notice", bookingNo: found.no },
+    );
+  } catch (e) {
+    console.error("[telegram] branch cancel notice failed", {
       bookingId: bookingId.toString(),
       error: e instanceof Error ? e.message : e,
     });

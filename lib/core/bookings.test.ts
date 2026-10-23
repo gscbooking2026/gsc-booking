@@ -141,11 +141,17 @@ const couponsMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/core/coupons", () => couponsMocks);
 
+// The Mini App self-cancel's branch group message (2026-10-23) — its own
+// tests are in booking-notice.test.ts; here only whether it's sent, and with what.
+const { cancelNoticeMock } = vi.hoisted(() => ({ cancelNoticeMock: vi.fn() }));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingCancelled: cancelNoticeMock }));
+
 const {
   createCustomerBooking,
   createWalkInBooking,
   updateBooking,
   cancelBooking,
+  cancelCustomerBooking,
   quoteCustomerBooking,
   quoteWalkInBooking,
   isUnpaidBooking,
@@ -2091,6 +2097,40 @@ describe("cancel refund — ledger names the staff member", () => {
       action: "Cancel booking refund by Customer (Mini App)",
       bookingId: BigInt(101),
     });
+  });
+});
+
+// 2026-10-23: a Mini App self-cancel posts to the branch's group.
+describe("cancelCustomerBooking — tells the branch group", () => {
+  beforeEach(resetMocks);
+
+  const slots = [{ slotDate: new Date("2099-01-10T00:00:00.000Z"), hour: hhmmToDate("18:00") }];
+
+  it("passes the hours read before the cancel freed them, and the refund", async () => {
+    bookingFindFirstMock.mockResolvedValue({ id: BigInt(101), customerId: BigInt(7), bookingSlots: slots });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -20 }]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txBooking.findUnique.mockResolvedValue(null);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101), customerId: BigInt(7), total: 20,
+      customer: { id: BigInt(7), uuid: "c-7", creditBalance: 0 }, court: { branch: {} }, bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 20 });
+
+    await cancelCustomerBooking(BigInt(101), BigInt(7), { reason: "Plans changed", note: null });
+
+    expect(cancelNoticeMock).toHaveBeenCalledWith(BigInt(101), { slots, refunded: 20 });
+  });
+
+  it("posts nothing when the cancel is refused", async () => {
+    bookingFindFirstMock.mockResolvedValue({ id: BigInt(101), customerId: BigInt(7), bookingSlots: slots });
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      cancelCustomerBooking(BigInt(101), BigInt(7), { reason: "Plans changed", note: null }),
+    ).rejects.toThrow(/Only a confirmed booking/);
+    expect(cancelNoticeMock).not.toHaveBeenCalled();
   });
 });
 

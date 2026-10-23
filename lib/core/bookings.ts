@@ -24,6 +24,7 @@ import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
 import { creditAllOrNothing, splitForPayWith, type PayWith } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
+import { notifyBookingCancelled } from "@/lib/core/booking-notice";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -1778,10 +1779,17 @@ export async function cancelCustomerBooking(
     }
   }
 
-  return cancelBooking(id, null, {
+  const result = await cancelBooking(id, null, {
     refundCreditToCustomer: true,
     cancel,
   });
+  // The branch group hears about it (2026-10-23). The hours are the ones
+  // read above: the cancel has just deleted the booking's slot rows.
+  await notifyBookingCancelled(id, {
+    slots: booking.bookingSlots,
+    refunded: result.refunded,
+  });
+  return result;
 }
 
 /** `slotDate` is a date column and `hour` a time column; a booking's real start
