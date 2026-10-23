@@ -70,7 +70,7 @@ const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
 // The poll pace and the expired-payment grace window live in
-// _lib/payment-poll.ts, shared with the modify flow and the top-up confirming
+// _lib/payment-poll.ts, shared with the top-up confirming
 // card; re-exported so their tests stay here.
 export {
   EXPIRED_GRACE_MS,

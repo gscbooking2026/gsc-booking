@@ -51,16 +51,15 @@ describe("getCustomerPaymentReport — I4: only confirmed payments count", () =>
   });
 });
 
-describe("getCustomerBookingReport — a changed booking counts once", () => {
-  it("leaves replaced rows out of every count and the spend", async () => {
+describe("getCustomerBookingReport", () => {
+  it("counts every booking, and spends only paid and completed ones", async () => {
     customerDb.findMany.mockResolvedValue([
       {
         id: BigInt(7),
         name: "Dara",
         bookings: [
-          { id: BigInt(101), status: "cancelled", total: 15, modifiedFromId: null },
-          { id: BigInt(202), status: "paid", total: 20, modifiedFromId: BigInt(101) },
-          { id: BigInt(300), status: "cancelled", total: 10, modifiedFromId: null },
+          { id: BigInt(202), status: "paid", total: 20 },
+          { id: BigInt(300), status: "cancelled", total: 10 },
         ],
       },
     ]);
@@ -71,8 +70,8 @@ describe("getCustomerBookingReport — a changed booking counts once", () => {
   });
 });
 
-describe("getCouponUsageReport — a changed booking uses the coupon once", () => {
-  it("asks only for redemptions whose booking has not been replaced", async () => {
+describe("getCouponUsageReport", () => {
+  it("reads every redemption of each coupon", async () => {
     couponDb.findMany.mockResolvedValue([]);
 
     await getCouponUsageReport();
@@ -80,7 +79,7 @@ describe("getCouponUsageReport — a changed booking uses the coupon once", () =
     expect(couponDb.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: expect.objectContaining({
-          redemptions: { where: { booking: { modifiedTo: { is: null } } } },
+          redemptions: true,
         }),
       }),
     );

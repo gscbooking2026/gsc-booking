@@ -1,22 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { bookingDb, branchDb, modificationDb, sendMock } = vi.hoisted(() => ({
+const { bookingDb, branchDb, sendMock } = vi.hoisted(() => ({
   bookingDb: { findUnique: vi.fn() },
   branchDb: { findFirst: vi.fn() },
-  modificationDb: { findUnique: vi.fn() },
   sendMock: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { booking: bookingDb, branch: branchDb, bookingModification: modificationDb },
+  prisma: { booking: bookingDb, branch: branchDb },
 }));
 vi.mock("@/lib/telegram/bot", () => ({ sendTelegramMessage: sendMock }));
 
 const {
   formatBookingConfirmation,
-  formatBookingUpdated,
   formatBranchBookingNotice,
   notifyBookingConfirmed,
-  notifyBookingModified,
   sendBranchTestNotice,
 } = await import("./booking-notice");
 
@@ -41,7 +38,7 @@ function data(over: Record<string, unknown> = {}) {
       })),
     ],
     paymentMethod: { code: "credits" },
-    paymentAllocations: [],
+    creditPaid: 0,
     ...over,
   } as Parameters<typeof formatBookingConfirmation>[0];
 }
@@ -89,13 +86,7 @@ describe("formatBookingConfirmation", () => {
 
   it("names both for a credit + ABA split", () => {
     const text = formatBookingConfirmation(
-      data({
-        paymentMethod: { code: "khqr" },
-        paymentAllocations: [
-          { status: "confirmed", paymentMethod: { code: "credits" } },
-          { status: "confirmed", paymentMethod: { code: "khqr" } },
-        ],
-      }),
+      data({ paymentMethod: { code: "khqr" }, creditPaid: 15 }),
     );
     expect(text).toContain("💳 Payment: credits + khqr");
     expect(text).toContain("✅ <i>Booking confirmed with GSC Credits + KHQR</i>");
@@ -147,6 +138,7 @@ describe("notifyBookingConfirmed", () => {
       source: "mini_app",
       createdBy: null,
       court: { ...base.court, branch: { ...base.court.branch, bookingUpdateChatId: chatId } },
+      creditHistoryLogs: [],
       ...over,
     };
   }
@@ -163,6 +155,20 @@ describe("notifyBookingConfirmed", () => {
       "28120972",
       expect.stringContaining("🆔 Booking ID: GSC-0228"),
     );
+  });
+
+  it("reads a split's credit part off the booking's ledger debits", async () => {
+    bookingDb.findUnique.mockResolvedValue(
+      row({ paymentMethod: { code: "khqr" }, creditHistoryLogs: [{ amount: "-15.00" }] }),
+    );
+
+    await notifyBookingConfirmed(BigInt(9));
+
+    expect(bookingDb.findUnique.mock.calls[0][0].select.creditHistoryLogs).toEqual({
+      where: { amount: { lt: 0 } },
+      select: { amount: true },
+    });
+    expect(sendMock).toHaveBeenCalledWith("28120972", expect.stringContaining("💳 Payment: credits + khqr"));
   });
 
   it("skips a staff walk-in booking", async () => {
@@ -292,13 +298,7 @@ describe("formatBranchBookingNotice", () => {
 
   it("names both halves of a counter split, credit first", () => {
     const text = formatBranchBookingNotice(
-      branch({
-        paymentMethod: { code: "credits" },
-        paymentAllocations: [
-          { status: "confirmed", paymentMethod: { code: "cash" } },
-          { status: "confirmed", paymentMethod: { code: "credits" } },
-        ],
-      }),
+      branch({ paymentMethod: { code: "cash" }, creditPaid: 8 }),
     );
     expect(text).toContain("💳 Payment: credits + cash");
   });
@@ -309,11 +309,7 @@ describe("formatBranchBookingNotice", () => {
     ).toContain("💳 Payment: pay later");
     expect(
       formatBranchBookingNotice(
-        branch({
-          status: "unpaid",
-          paymentMethod: { code: "credits" },
-          paymentAllocations: [{ status: "confirmed", paymentMethod: { code: "credits" } }],
-        }),
+        branch({ status: "unpaid", paymentMethod: null, creditPaid: 8 }),
       ),
     ).toContain("💳 Payment: credits + pay later");
   });
@@ -322,126 +318,6 @@ describe("formatBranchBookingNotice", () => {
     expect(formatBranchBookingNotice(branch({ source: "Facebook <ad>" }))).toContain(
       "🧾 Source: Facebook &lt;ad&gt;",
     );
-  });
-});
-
-/* Booking modifications (2026-09-26): after a change is applied the customer
- * gets the same template headed BOOKING UPDATED, with what they paid or got
- * back for the change. */
-describe("formatBookingUpdated", () => {
-  const booking = { ...data(), modificationCount: 1 };
-
-  it("shows the new session and the paid difference", () => {
-    const text = formatBookingUpdated(booking, { difference: 12, creditApplied: 5, bankDue: 7 });
-
-    expect(text).toBe(
-      [
-        "🔄 <b>BOOKING UPDATED!</b>",
-        "",
-        "📋 <b>Booking Details:</b>",
-        "🆔 Booking ID: GSC-0228",
-        "👤 Customer: Daemen Tang",
-        "📱 Telegram: @daemen",
-        "",
-        "🥎 Sport: Pickleball",
-        "📍 Branch: Grand Sports — Phnom Penh",
-        "📅 Date: September 26, 2026",
-        "⏰ Time: 9:00 AM",
-        "🏟 Court: Pickleball Court 1",
-        "⏱️ Duration: 3 hour(s)",
-        "💰 Price: $72.00",
-        "💳 Paid difference: $12.00 (credits + khqr)",
-        "📊 Status: paid",
-        "",
-        "✅ <i>Booking updated — change 1 of 2</i>",
-      ].join("\n"),
-    );
-  });
-
-  it("names the one method that paid the difference", () => {
-    expect(formatBookingUpdated(booking, { difference: 5, creditApplied: 5, bankDue: 0 })).toContain(
-      "💳 Paid difference: $5.00 (credits)",
-    );
-    expect(formatBookingUpdated(booking, { difference: 7, creditApplied: 0, bankDue: 7 })).toContain(
-      "💳 Paid difference: $7.00 (khqr)",
-    );
-  });
-
-  it("shows a refund to credit for a cheaper change", () => {
-    expect(formatBookingUpdated(booking, { difference: -8, creditApplied: 0, bankDue: 0 })).toContain(
-      "💸 Refunded to credit: $8.00",
-    );
-  });
-
-  it("says nothing was charged when the price is the same", () => {
-    expect(formatBookingUpdated(booking, { difference: 0, creditApplied: 0, bankDue: 0 })).toContain(
-      "💳 Price difference: $0.00",
-    );
-  });
-});
-
-describe("notifyBookingModified", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    sendMock.mockResolvedValue({ ok: true });
-  });
-
-  function applied(over: Record<string, unknown> = {}) {
-    return {
-      status: "refunded",
-      difference: -8,
-      creditApplied: 0,
-      bankDue: 0,
-      newBooking: { ...data(), createdBy: null, modificationCount: 1 },
-      ...over,
-    };
-  }
-
-  it("sends BOOKING UPDATED for an applied change, looked up by payment", async () => {
-    modificationDb.findUnique.mockResolvedValue(applied());
-
-    await notifyBookingModified({ paymentId: BigInt(55) });
-
-    expect(modificationDb.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { paymentId: BigInt(55) } }),
-    );
-    expect(sendMock).toHaveBeenCalledWith("28120972", expect.stringContaining("BOOKING UPDATED"));
-  });
-
-  it("skips a change that wasn't applied", async () => {
-    modificationDb.findUnique.mockResolvedValue(applied({ status: "credited" }));
-
-    await notifyBookingModified({ id: BigInt(900) });
-
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it("skips a customer with no Telegram account", async () => {
-    const m = applied();
-    modificationDb.findUnique.mockResolvedValue({
-      ...m,
-      newBooking: { ...m.newBooking, customer: { ...m.newBooking.customer, telegramId: null } },
-    });
-
-    await notifyBookingModified({ id: BigInt(900) });
-
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it("skips when the change has no replacement booking", async () => {
-    modificationDb.findUnique.mockResolvedValue(applied({ newBooking: null }));
-
-    await notifyBookingModified({ id: BigInt(900) });
-
-    expect(sendMock).not.toHaveBeenCalled();
-  });
-
-  it("never throws", async () => {
-    modificationDb.findUnique.mockRejectedValue(new Error("db down"));
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await expect(notifyBookingModified({ id: BigInt(900) })).resolves.toBeUndefined();
-    err.mockRestore();
   });
 });
 

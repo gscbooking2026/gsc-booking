@@ -140,9 +140,6 @@ const listInclude = {
   customer: true,
   court: { include: { branch: true } },
   bookingSlots: { orderBy: { hour: "asc" } },
-  // A replaced booking (a customer's change, 2026-10-16) is a cancelled row
-  // another booking points at; the page opens it read-only from this.
-  modifiedTo: { select: { id: true } },
 } satisfies Prisma.BookingInclude;
 
 /**

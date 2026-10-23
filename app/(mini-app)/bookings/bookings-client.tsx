@@ -161,12 +161,6 @@ export function BookingsClient() {
                 haptic();
                 setCancelTarget(b);
               }}
-              // Modify is back (user, 2026-10-16), hidden 2026-10-02 until a
-              // change became cancel + new booking with the same number.
-              onModify={(b) => {
-                haptic();
-                router.push(`/bookings/${b.id}/modify`);
-              }}
               onOpen={
                 canPreviewBooking(booking)
                   ? (b) => {

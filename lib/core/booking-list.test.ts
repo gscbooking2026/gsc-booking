@@ -113,8 +113,8 @@ describe("bookingListOrderBy", () => {
   });
 });
 
-describe("listBookingsPage — replaced rows are marked (2026-10-16)", () => {
-  it("includes modifiedTo so the page can tell a replaced booking from a cancelled one", async () => {
+describe("listBookingsPage", () => {
+  it("reads the page with its customer, court and slots", async () => {
     db.booking.count.mockResolvedValue(0);
     db.booking.groupBy.mockResolvedValue([]);
     db.booking.findMany.mockResolvedValue([]);
@@ -125,7 +125,11 @@ describe("listBookingsPage — replaced rows are marked (2026-10-16)", () => {
 
     expect(db.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: expect.objectContaining({ modifiedTo: { select: { id: true } } }),
+        include: {
+          customer: true,
+          court: { include: { branch: true } },
+          bookingSlots: { orderBy: { hour: "asc" } },
+        },
       }),
     );
   });

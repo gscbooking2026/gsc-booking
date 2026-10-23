@@ -47,7 +47,6 @@ type Booking = {
   court: { code: string; branch: { name: string } };
   bookingSlots: { slotDate: string; hour: string }[];
   createdAt: string;
-  modifiedTo: { id: string } | null;
 };
 
 const STATUS_CHIPS = [
@@ -393,8 +392,7 @@ export function BookingsClient() {
   );
 }
 
-/** Mirrors the server rule in `updateBooking`: every status, except a
- *  booking a customer change replaced (2026-10-16). */
-function isEditable(b: { status: string; modifiedTo: { id: string } | null }) {
-  return !b.modifiedTo && includes(EDITABLE_BOOKING_STATUSES, b.status);
+/** Mirrors the server rule in `updateBooking`: every status. */
+function isEditable(b: { status: string }) {
+  return includes(EDITABLE_BOOKING_STATUSES, b.status);
 }

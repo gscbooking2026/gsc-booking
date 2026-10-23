@@ -4,10 +4,8 @@ import { NextRequest } from "next/server";
 const mocks = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   snapshotMock: vi.fn(),
-  bookingDb: { findFirst: vi.fn() },
 }));
 
-vi.mock("@/lib/prisma", () => ({ prisma: { booking: mocks.bookingDb } }));
 vi.mock("@/lib/auth/customer-auth", () => ({ requireCustomer: mocks.requireCustomerMock }));
 vi.mock("@/lib/core/live-courts", () => ({ getLiveCourtsSnapshot: mocks.snapshotMock }));
 
@@ -47,33 +45,17 @@ beforeEach(() => {
   });
 });
 
-/* Modify screen (2026-09-26): the customer's own booking's hours show as free
- * so they can shift within them — only when that booking is theirs. */
-describe("GET /api/customer/availability — ownBookingId", () => {
-  it("shows the customer's own booking's hours as available", async () => {
-    mocks.bookingDb.findFirst.mockResolvedValue({ id: BigInt(101) });
-
-    const body = await (await get("date=2026-09-28&ownBookingId=101")).json();
-
-    expect(body.courts[0].hours.map((h: { available: boolean }) => h.available)).toEqual([true, false, true]);
-    expect(mocks.bookingDb.findFirst).toHaveBeenCalledWith({
-      where: { id: BigInt(101), customerId: BigInt(42) },
-      select: { id: true },
-    });
-  });
-
-  it("404s another customer's booking", async () => {
-    mocks.bookingDb.findFirst.mockResolvedValue(null);
-
-    const res = await get("date=2026-09-28&ownBookingId=202");
-
-    expect(res.status).toBe(404);
-  });
-
-  it("is unchanged without it", async () => {
+/* A taken hour is never offered, whoever holds it. */
+describe("GET /api/customer/availability", () => {
+  it("marks booked hours unavailable and open ones available", async () => {
     const body = await (await get("date=2026-09-28")).json();
 
     expect(body.courts[0].hours.map((h: { available: boolean }) => h.available)).toEqual([false, false, true]);
-    expect(mocks.bookingDb.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("ignores a left-over ownBookingId — the customer's own booking still blocks", async () => {
+    const body = await (await get("date=2026-09-28&ownBookingId=101")).json();
+
+    expect(body.courts[0].hours.map((h: { available: boolean }) => h.available)).toEqual([false, false, true]);
   });
 });

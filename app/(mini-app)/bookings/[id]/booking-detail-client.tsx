@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import useSWR from "swr";
 import { useParams, useRouter } from "next/navigation";
 import { ScreenHeader } from "../../_components/screen-header";
@@ -22,23 +21,17 @@ import type { CustomerBooking } from "../../_lib/types";
 
 /** A booking's ticket, opened from its card on My Bookings — the same
  *  receipt the customer saw on "You're booked!", rebuilt from the saved
- *  booking. Reads the list the previous screen already fetched (as Modify
- *  does), so it opens instantly from cache. */
+ *  booking. Reads the list the previous screen already fetched, so it opens
+ *  instantly from cache. */
 export function BookingDetailClient() {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
-  const { data } = useSWR<{ bookings: CustomerBooking[]; replaced?: Record<string, string> }>(
+  const { data } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
     customerFetcher,
   );
-  // A replaced booking id (a Telegram link, an old bookmark) opens the
-  // booking that replaced it (2026-10-16).
-  const replacedBy = data?.replaced?.[id];
-  useEffect(() => {
-    if (replacedBy) router.replace(`/bookings/${replacedBy}`);
-  }, [replacedBy, router]);
 
-  if (!data || replacedBy) return <LoadingSpinner />;
+  if (!data) return <LoadingSpinner />;
   const booking = data.bookings.find((b) => b.id === id) ?? null;
   const back = () => router.push("/bookings");
 

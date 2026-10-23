@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { filter, flatMap, groupBy, map, uniq } from "lodash-es";
+import { map } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
   BookingError,
-  CARRIED_METHOD_CODE,
   CUSTOMER_CANCELLATION_WINDOW_HOURS,
   bookingSlotStartsAt,
   createCustomerBooking,
@@ -15,14 +14,11 @@ import {
 import {
   CREDITED_ACTION_BALANCE_SPENT,
   CREDITED_ACTION_HOLD_EXPIRED,
-  CREDITED_ACTION_MODIFICATION,
   PaymentError,
   createBookingPayment,
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
 import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
-import { chainLinks } from "@/lib/core/booking-chain";
-import { modificationEligibility } from "@/lib/core/booking-modifications";
 import { dateToHHMM } from "@/lib/time";
 
 // The customer no longer picks a method: the server applies promo, then
@@ -37,36 +33,17 @@ const createBookingSchema = customerBookingInputSchema.extend({
   payWith: z.enum(["credits", "khqr"]).optional(),
 });
 
-/** Payment method codes that paid for a booking — the active allocations
- *  when the payment was split, else the booking's own method. Empty for a
- *  booking with nothing recorded (e.g. an older walk-in). */
-function paidWithCodes(booking: {
-  paymentMethod: { code: string } | null;
-  paymentAllocations: { paymentMethod: { code: string } }[];
-}): string[] {
-  const codes = booking.paymentAllocations.length
-    ? map(booking.paymentAllocations, (a) => a.paymentMethod.code)
-    : booking.paymentMethod
-      ? [booking.paymentMethod.code]
-      : [];
-  // "carried" is bookkeeping for money moved from the replaced booking, not
-  // a method the customer paid with.
-  return uniq(codes.filter((c) => c !== CARRIED_METHOD_CODE));
-}
-
 /** Ledger rows for a bank payment that went to credit INSTEAD of the
  *  booking — money the booking never received, so not "credit spent" on it. */
 const CREDITED_INSTEAD_ACTIONS = new Set([
   CREDITED_ACTION_HOLD_EXPIRED,
   CREDITED_ACTION_BALANCE_SPENT,
-  CREDITED_ACTION_MODIFICATION,
 ]);
 
 /** Credit the booking cost the customer, net: its debits (payment, credit
- *  portion of a split, paid changes) less refunds from cheaper changes. Read
- *  off the ledger rather than the split allocations, which exist only for a
- *  split and don't cover changes. The rest of `total` is what the bank took,
- *  so the two always sum to the total the admin shows. */
+ *  portion of a split) less any credit given back. Read off the ledger. The
+ *  rest of `total` is what the bank took, so the two always sum to the total
+ *  the admin shows. */
 function creditSpent(booking: {
   total: unknown;
   creditHistoryLogs: { amount: unknown; action: string }[];
@@ -82,14 +59,22 @@ type CustomerBookingRow = Awaited<
   ReturnType<typeof listCustomerBookings>
 >[number];
 
-/** One booking as the Mini App's list, card and ticket read it. `chain` is
- *  the booking with the ones it replaced, oldest first (2026-10-16) — the
- *  ticket reads as one booking, so its money is the whole chain's. */
-function toCustomerBooking(
-  booking: CustomerBookingRow,
-  now: number,
-  chain: CustomerBookingRow[] = [booking],
-) {
+/** Payment method codes that paid for a booking: credits first when credit
+ *  paid any of it, then the booking's own method for the rest. Empty for a
+ *  booking with nothing recorded (e.g. an older walk-in). */
+function paidWithCodes(
+  booking: { paymentMethod: { code: string } | null },
+  creditApplied: number,
+): string[] {
+  const method = booking.paymentMethod?.code;
+  return [
+    ...(creditApplied > 0 ? ["credits"] : []),
+    ...(method && !(creditApplied > 0 && method === "credits") ? [method] : []),
+  ];
+}
+
+/** One booking as the Mini App's list, card and ticket read it. */
+function toCustomerBooking(booking: CustomerBookingRow, now: number) {
   const startsAt = booking.bookingSlots[0]
     ? bookingSlotStartsAt(
         booking.bookingSlots[0].slotDate,
@@ -97,15 +82,13 @@ function toCustomerBooking(
       )
     : null;
   // Same rule cancelCustomerBooking enforces — computed here too so the
-  // list view can grey out Modify/Cancel before a customer taps and gets
-  // refused, rather than only finding out from the error.
+  // list view can grey out Cancel before a customer taps and gets refused,
+  // rather than only finding out from the error.
   const locked = startsAt
     ? startsAt.getTime() - now <
       CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
     : false;
-  // Whether "Modify (n/2)" is live, and the words shown when it isn't —
-  // the same rules requestModification enforces.
-  const eligibility = modificationEligibility(booking, new Date(now));
+  const creditApplied = creditSpent(booking);
 
   return {
     id: booking.id.toString(),
@@ -125,20 +108,13 @@ function toCustomerBooking(
     date: booking.bookingSlots[0]
       ? booking.bookingSlots[0].slotDate.toISOString().slice(0, 10)
       : null,
-    modificationCount: booking.modificationCount,
-    canModify: eligibility.ok,
-    modifyReason: eligibility.ok ? null : eligibility.reason,
     sport: booking.court.sports[0]?.sport.name ?? null,
     subTotal: Number(booking.subTotal),
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,
-    // Every method that paid a part, so a split reads "Credits + ABA"
-    // without summing allocations (a modify can add more of them).
-    paidWith: uniq(flatMap(chain, paidWithCodes)),
-    creditApplied: creditSpent({
-      total: booking.total,
-      creditHistoryLogs: flatMap(chain, (c) => c.creditHistoryLogs),
-    }),
+    // Every method that paid a part, so a split reads "Credits + ABA".
+    paidWith: paidWithCodes(booking, creditApplied),
+    creditApplied,
   };
 }
 
@@ -158,7 +134,7 @@ export async function GET(req: NextRequest) {
 
   // `?scope=upcoming` (every upcoming booking) or `?scope=past&offset&limit`
   // (one page): My Bookings' two tabs. Without `scope`, the full list —
-  // Home, the ticket and the modify flow still read that.
+  // Home and the ticket still read that.
   const params = req.nextUrl.searchParams;
   if (params.has("scope")) {
     const parsed = scopeQuerySchema.safeParse(Object.fromEntries(params));
@@ -166,43 +142,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Invalid query" }, { status: 400 });
     }
     const { scope, offset, limit } = parsed.data;
-    // Paid bookings only, so a replaced (cancelled) row is never listed.
-    const { bookings, total, chains } = await listCustomerBookingsInScope(
+    const { bookings, total } = await listCustomerBookingsInScope(
       customerId,
       scope,
       scope === "past" ? { skip: offset, take: limit } : undefined,
     );
     return NextResponse.json({
-      bookings: map(bookings, (booking) =>
-        toCustomerBooking(booking, now, chains[booking.id.toString()]),
-      ),
+      bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
       total,
     });
   }
 
   const bookings = await listCustomerBookings(customerId);
 
-  // A change replaces the booking (2026-10-16): only the current booking of
-  // each chain is listed; a replaced id maps to it so links to it still open.
-  const { currentOf, isReplaced } = chainLinks(bookings);
-  const chains = groupBy(bookings, (b) => currentOf(b.id.toString()));
-  const replaced = Object.fromEntries(
-    map(
-      filter(bookings, (b) => isReplaced(b.id.toString())),
-      (b) => [b.id.toString(), currentOf(b.id.toString())],
-    ),
-  );
-
   return NextResponse.json({
-    bookings: map(
-      filter(bookings, (b) => !isReplaced(b.id.toString())),
-      // The chain oldest first (the list is newest first).
-      (booking) =>
-        toCustomerBooking(booking, now, [
-          ...(chains[booking.id.toString()] ?? [booking]),
-        ].reverse()),
-    ),
-    replaced,
+    bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
   });
 }
 

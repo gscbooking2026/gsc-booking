@@ -3,7 +3,6 @@
 import { Calendar, ChevronRight, MapPin } from "lucide-react";
 import { StatusPill } from "./status-pill";
 import { hhmmTo12Hour } from "@/lib/time";
-import { modifyButtonLabel } from "../_lib/modify-booking";
 import type { CustomerBooking } from "../_lib/types";
 
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
@@ -51,7 +50,6 @@ export function formatBookingWhen(booking: CustomerBooking): string {
 export function BookingCard({
   booking,
   onCancel,
-  onModify,
   onOpen,
   compact,
 }: {
@@ -61,8 +59,6 @@ export function BookingCard({
   onOpen?: (booking: CustomerBooking) => void;
   /** Asks to cancel — the caller opens CancelBookingSheet to confirm it. */
   onCancel?: (booking: CustomerBooking) => void;
-  /** Opens the Modify screen; the button shows only with this set. */
-  onModify?: (booking: CustomerBooking) => void;
   compact?: boolean;
 }) {
   if (compact) {
@@ -147,35 +143,18 @@ export function BookingCard({
           </p>
         ) : booking.status === "paid" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Starts in less than 2h —{" "}
-            {onModify ? "changes and cancel" : "cancel"} locked
+            Starts in less than 2h — cancel locked
           </p>
         ) : booking.status === "paid" ? (
           // Cancel asks first in a bottom sheet (2026-10-02) — the caller's
           // CancelBookingSheet — instead of unfolding a confirm in the card.
-          <div className="mt-3">
-            <div className="flex gap-2">
-              {onModify ? (
-                <button
-                  onClick={() => onModify(booking)}
-                  disabled={!booking.canModify}
-                  className="min-h-11 flex-1 rounded-full border border-brand-blue/40 text-[12.5px] font-bold text-brand-blue disabled:border-[#E1DDD3] disabled:text-[#8A8598]"
-                >
-                  {modifyButtonLabel(booking.modificationCount)}
-                </button>
-              ) : null}
-              <button
-                onClick={() => onCancel(booking)}
-                className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
-              >
-                Cancel
-              </button>
-            </div>
-            {onModify && !booking.canModify && booking.modifyReason ? (
-              <p className="mt-2 text-center text-[11.5px] text-[#6B685F]">
-                {booking.modifyReason}
-              </p>
-            ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              onClick={() => onCancel(booking)}
+              className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
+            >
+              Cancel
+            </button>
           </div>
         ) : null
       ) : null}

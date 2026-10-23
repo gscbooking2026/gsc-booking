@@ -2,8 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
 import { dateToHHMM, hhmmTo12Hour } from "@/lib/time";
 import { sendTelegramMessage } from "@/lib/telegram/bot";
-import { MAX_BOOKING_MODIFICATIONS } from "@/lib/core/booking-modifications";
-import { isDoneModification } from "@/lib/core/modification-status";
 
 /** What the confirmation message needs from a booking. */
 export type BookingNoticeData = {
@@ -17,8 +15,10 @@ export type BookingNoticeData = {
   };
   court: { code: string; courtType: { name: string }; branch: { name: string } };
   bookingSlots: { slotDate: Date; hour: Date }[];
+  /** The non-credit method of a split, else `credits` or the one method. */
   paymentMethod: { code: string } | null;
-  paymentAllocations: { status: string; paymentMethod: { code: string } }[];
+  /** Credit spent on the booking (its ledger debits), 0 if none. */
+  creditPaid: number;
 };
 
 /** The branch group message (2026-10-22) also says where the booking came
@@ -57,13 +57,13 @@ function longDate(slotDate: Date): string {
 
 type PaidWith = "credits" | "khqr" | "split";
 
+/** Whether part was paid with credit and the rest some other way. */
+function isSplit(booking: BookingNoticeData): boolean {
+  return booking.creditPaid > 0 && booking.paymentMethod?.code !== "credits";
+}
+
 function paidWith(booking: BookingNoticeData): PaidWith {
-  const confirmed = new Set(
-    booking.paymentAllocations
-      .filter((a) => a.status === "confirmed")
-      .map((a) => a.paymentMethod.code),
-  );
-  if (confirmed.has("credits") && confirmed.size > 1) return "split";
+  if (isSplit(booking)) return "split";
   return booking.paymentMethod?.code === "credits" ? "credits" : "khqr";
 }
 
@@ -102,15 +102,11 @@ const SOURCE_LABELS: Record<string, string> = {
 /** How a booking was paid, for staff: every confirmed method, credit first,
  *  and "pay later" for what a staff Pay-later booking still owes. */
 function branchPaymentLabel(booking: BranchNoticeData): string {
-  const confirmed = [
-    ...new Set(
-      booking.paymentAllocations
-        .filter((a) => a.status === "confirmed")
-        .map((a) => a.paymentMethod.code),
-    ),
-  ].sort((a, b) => Number(b === "credits") - Number(a === "credits"));
-  if (booking.status === "unpaid") return [...confirmed, "pay later"].join(" + ");
-  if (confirmed.length > 1) return confirmed.join(" + ");
+  const credit = booking.creditPaid > 0 ? ["credits"] : [];
+  if (booking.status === "unpaid") return [...credit, "pay later"].join(" + ");
+  if (isSplit(booking) && booking.paymentMethod) {
+    return [...credit, booking.paymentMethod.code].join(" + ");
+  }
   return booking.paymentMethod?.code ?? "—";
 }
 
@@ -173,43 +169,6 @@ function noticeLines(
   ].join("\n");
 }
 
-type ModificationNotice = {
-  difference: { toString(): string } | number;
-  creditApplied: { toString(): string } | number;
-  bankDue: { toString(): string } | number;
-};
-
-/**
- * The message a customer gets after changing their booking (2026-09-26):
- * the confirmation template with the new session, headed BOOKING UPDATED,
- * and what the change cost or gave back.
- */
-export function formatBookingUpdated(
-  booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots"> & {
-    modificationCount: number;
-  },
-  change: ModificationNotice,
-): string {
-  const difference = Number(change.difference);
-  let paymentLine: string;
-  if (difference > 0) {
-    const methods = [
-      ...(Number(change.creditApplied) > 0 ? ["credits"] : []),
-      ...(Number(change.bankDue) > 0 ? ["khqr"] : []),
-    ];
-    paymentLine = `💳 Paid difference: ${formatCurrency(String(difference))} (${methods.join(" + ")})`;
-  } else if (difference < 0) {
-    paymentLine = `💸 Refunded to credit: ${formatCurrency(String(-difference))}`;
-  } else {
-    paymentLine = `💳 Price difference: ${formatCurrency("0")}`;
-  }
-  return noticeLines(booking, {
-    heading: "🔄 <b>BOOKING UPDATED!</b>",
-    paymentLine,
-    footer: `Booking updated — change ${booking.modificationCount} of ${MAX_BOOKING_MODIFICATIONS}`,
-  });
-}
-
 /**
  * Sends the messages for a booking that has just been made: the customer's
  * confirmation and the branch group's NEW BOOKING. Best-effort and never
@@ -224,7 +183,7 @@ export function formatBookingUpdated(
  */
 export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
   try {
-    const booking = await prisma.booking.findUnique({
+    const found = await prisma.booking.findUnique({
       where: { id: bookingId },
       select: {
         no: true,
@@ -242,12 +201,14 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         },
         bookingSlots: { select: { slotDate: true, hour: true } },
         paymentMethod: { select: { code: true } },
-        paymentAllocations: {
-          select: { status: true, paymentMethod: { select: { code: true } } },
-        },
+        creditHistoryLogs: { where: { amount: { lt: 0 } }, select: { amount: true } },
       },
     });
-    if (!booking) return;
+    if (!found) return;
+    const booking = {
+      ...found,
+      creditPaid: -found.creditHistoryLogs.reduce((sum, l) => sum + Number(l.amount), 0),
+    };
 
     const sends: Promise<void>[] = [];
     const customerChat = booking.customer.telegramId;
@@ -292,66 +253,6 @@ async function send(
     console.error(`[telegram] ${log.what} not sent`, {
       bookingNo: log.bookingNo,
       error: result.error,
-    });
-  }
-}
-
-/**
- * Sends BOOKING UPDATED for an applied booking change — by its id (applied at
- * once) or its payment (applied at settlement). Best-effort and never throws,
- * like notifyBookingConfirmed.
- */
-export async function notifyBookingModified(
-  where: { id: bigint } | { paymentId: bigint },
-): Promise<void> {
-  try {
-    const mod = await prisma.bookingModification.findUnique({
-      where,
-      select: {
-        status: true,
-        difference: true,
-        creditApplied: true,
-        bankDue: true,
-        newBooking: {
-          select: {
-            no: true,
-            status: true,
-            total: true,
-            createdBy: true,
-            modificationCount: true,
-            customer: { select: { name: true, username: true, telegramId: true } },
-            court: {
-              select: {
-                code: true,
-                courtType: { select: { name: true } },
-                branch: { select: { name: true } },
-              },
-            },
-            bookingSlots: { select: { slotDate: true, hour: true } },
-          },
-        },
-      },
-    });
-    // The replacement booking the change produced (2026-10-16).
-    const booking = mod?.newBooking;
-    if (!mod || !isDoneModification(mod.status) || !booking?.customer.telegramId) return;
-
-    const result = await sendTelegramMessage(
-      booking.customer.telegramId,
-      formatBookingUpdated(booking, mod),
-    );
-    if (!result.ok) {
-      console.error("[telegram] booking update not sent", {
-        bookingNo: booking.no,
-        error: result.error,
-      });
-    }
-  } catch (e) {
-    console.error("[telegram] booking update failed", {
-      where: JSON.stringify(where, (_k, v) =>
-        typeof v === "bigint" ? v.toString() : v,
-      ),
-      error: e instanceof Error ? e.message : e,
     });
   }
 }

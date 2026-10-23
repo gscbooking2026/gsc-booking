@@ -103,14 +103,6 @@ export type WalkInPaymentMethodCode =
  *  mid-booking. The two lists are composed where a surface needs both. */
 export const WALKIN_CREDIT_METHOD_CODE = "credits" as const;
 
-/** Allocation method for the amount a changed booking carries over to its
- *  replacement (2026-10-16). */
-export const CARRIED_METHOD_CODE = "carried" as const;
-
-/** `cancel_reason` on a booking a customer change replaced (2026-10-16) —
- *  stored as text like the Mini App's own cancel reasons. */
-export const MODIFIED_CANCEL_REASON = "Modified by customer";
-
 /** Everything the walk-in drawer may record as *the* method on a booking. */
 export const WALKIN_SETTLEMENT_METHOD_CODES = [
   ...WALKIN_PAYMENT_METHOD_CODES,
@@ -514,7 +506,7 @@ export async function createWalkInBooking(
         }
         // Credit that contributes nothing is not a payment method. Without
         // this, saving a `credits` booking for a customer with an empty balance
-        // would record a $0 credit allocation and quietly leave the entire
+        // would record a $0 credit payment and quietly leave the entire
         // total owed at the desk with nothing saying so.
         if (options?.counterSplitWithCredit && creditApplied <= 0) {
           throw new BookingError(
@@ -523,7 +515,7 @@ export async function createWalkInBooking(
           );
         }
         // A remainder with no method chosen would be money collected and
-        // attributed to nothing — the allocation row below has nowhere to land,
+        // attributed to nothing — the booking's method has nothing to name,
         // and the day's cash-vs-KHQR reconciliation silently loses it. Refused
         // rather than defaulted to cash: which drawer the money went into is a
         // fact about the world, not one this function may invent.
@@ -571,6 +563,12 @@ export async function createWalkInBooking(
           // against a booking nothing would ever come back to settle.
           Boolean(options?.counterSplitWithCredit);
 
+        // A split's credit part is its ledger debit, so the booking records
+        // the method of the rest: KHQR for a Mini App split, the counter
+        // method staff picked, or none yet for a Pay later remainder.
+        const splitRemainderCode = options?.counterSplitWithCredit && bankDue > 0
+          ? input.remainderPaymentMethod!
+          : null;
         const recordedMethodId = options?.recordMethodFromWaterfall
           ? (
               await tx.paymentMethod.findUniqueOrThrow({
@@ -579,7 +577,15 @@ export async function createWalkInBooking(
                 },
               })
             ).id
-          : paymentMethodId;
+          : splitRemainderCode === WALKIN_PAY_LATER_CODE
+            ? null
+            : splitRemainderCode
+              ? (
+                  await tx.paymentMethod.findUniqueOrThrow({
+                    where: { code: splitRemainderCode },
+                  })
+                ).id
+              : paymentMethodId;
 
         const booking = await tx.booking.create({
           data: {
@@ -636,68 +642,6 @@ export async function createWalkInBooking(
               isActive: true,
             },
           });
-        }
-
-        // Only a split booking has credit that is promised but not yet
-        // spent. A credits-only booking is evidenced by its CreditHistoryLog
-        // debit and a pure-ABA booking by its Payment row; neither gains
-        // anything from a second record, so neither writes one. Note what
-        // this does NOT do: it does not touch the customer's balance. That
-        // debit waits for settlePayment (Task 5), inside the transaction
-        // that confirms the booking when the bank half settles — the
-        // customer leaves for the ABA app here and may never come back, and
-        // debiting now would strand their credit against a booking that
-        // expires.
-        if (creditApplied > 0 && bankDue > 0) {
-          // A counter split's two halves are both in hand the moment staff
-          // save, so they are written `confirmed` — there is nothing left for
-          // `settlePayment` to come back and claim, and leaving them `pending`
-          // would show up in every "awaiting payment" reading of this table as
-          // money still owed on a booking that is fully paid. The ABA split is
-          // the opposite case and keeps `pending`.
-          const settledAtCounter = Boolean(options?.counterSplitWithCredit);
-          const bankCode = settledAtCounter
-            ? input.remainderPaymentMethod!
-            : "khqr";
-          // The credit half of a counter split is always spent now, so it is
-          // `confirmed` even when the remainder is Pay later.
-          const allocationStatus = settledAtCounter ? "confirmed" : "pending";
-
-          const payLaterRemainder =
-            settledAtCounter && bankCode === WALKIN_PAY_LATER_CODE;
-          const [credits, bank] = await Promise.all([
-            tx.paymentMethod.findUniqueOrThrow({
-              where: { code: WALKIN_CREDIT_METHOD_CODE },
-            }),
-            payLaterRemainder
-              ? Promise.resolve(null)
-              : tx.paymentMethod.findUniqueOrThrow({ where: { code: bankCode } }),
-          ]);
-          await tx.bookingPaymentAllocation.create({
-            data: {
-              bookingId: booking.id,
-              paymentMethodId: credits.id,
-              couponId,
-              amount: creditApplied,
-              status: allocationStatus,
-              isActive: true,
-            },
-          });
-          // Pay later: the remainder has no method until Mark as Paid, and an
-          // allocation must name one — so only the credit part is recorded
-          // now; confirmPendingBooking writes the rest.
-          if (!payLaterRemainder) {
-            await tx.bookingPaymentAllocation.create({
-              data: {
-                bookingId: booking.id,
-                paymentMethodId: bank!.id,
-                couponId: null,
-                amount: bankDue,
-                status: allocationStatus,
-                isActive: true,
-              },
-            });
-          }
         }
 
         // Paying with credit is a customer-only concept for now (walk-ins are
@@ -901,10 +845,6 @@ const CUSTOMER_BOOKING_INCLUDE = {
   // used and how it was paid.
   coupon: { select: { redeemCode: true } },
   paymentMethod: { select: { code: true } },
-  paymentAllocations: {
-    where: { isActive: true },
-    select: { paymentMethod: { select: { code: true } } },
-  },
   // Net credit spent on the booking, summed by the route.
   creditHistoryLogs: { select: { amount: true, action: true } },
 } satisfies Prisma.BookingInclude;
@@ -940,8 +880,8 @@ export async function listCustomerBookingsInScope(
 ) {
   const rows = await prisma.booking.findMany({
     where: { customerId, status: "paid" },
-    // id breaks ties: a modification's replacement shares its createdAt,
-    // and offset pages need one fixed order or a booking can repeat or vanish.
+    // id breaks ties: offset pages need one fixed order or a booking can
+    // repeat or vanish.
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: {
       id: true,
@@ -973,35 +913,7 @@ export async function listCustomerBookingsInScope(
       })
     : [];
 
-  // A change replaces the booking (2026-10-16), and the replaced rows hold
-  // part of what the customer paid — the ticket's money is summed over the
-  // chain. Walked back one generation per read (2 changes max, so ≤ 2 reads),
-  // only for the bookings on this page.
-  const chains: Record<string, typeof bookings> = Object.fromEntries(
-    bookings.map((b) => [b.id.toString(), [b]]),
-  );
-  let frontier = bookings
-    .filter((b) => b.modifiedFromId != null)
-    .map((b) => ({ current: b.id.toString(), from: b.modifiedFromId! }));
-  while (frontier.length) {
-    const rows = await prisma.booking.findMany({
-      where: { id: { in: frontier.map((f) => f.from) } },
-      include: CUSTOMER_BOOKING_INCLUDE,
-    });
-    const byId = new Map(rows.map((r) => [r.id.toString(), r]));
-    const next: typeof frontier = [];
-    for (const { current, from } of frontier) {
-      const row = byId.get(from.toString());
-      if (!row) continue;
-      chains[current].unshift(row);
-      if (row.modifiedFromId != null) {
-        next.push({ current, from: row.modifiedFromId });
-      }
-    }
-    frontier = next;
-  }
-
-  return { bookings, total: ids.length, chains };
+  return { bookings, total: ids.length };
 }
 
 /** Bookings are identified to staff and customers as GSC-00000001, GSC-00000002, …
@@ -1009,17 +921,18 @@ export async function listCustomerBookingsInScope(
  *  highest one issued so far rather than a counter table, so it stays correct
  *  through restores and manual inserts. */
 async function nextBookingNo() {
-  const latest = await prisma.booking.findFirst({
-    // Replacements (customer changes, 2026-10-16) reuse an older number and
-    // can be the newest row — reading one would hand out a taken number.
-    where: { no: { startsWith: `${BOOKING_NO_PREFIX}-` }, modifiedFromId: null },
-    // Numbers are handed out in insertion order, so the newest row holds the
-    // highest one. The padding makes a string sort agree with a numeric one, but
-    // only until the series outgrows it, so order by insertion instead.
-    orderBy: { id: "desc" },
-    select: { no: true },
-  });
-  const current = Number(latest?.no.slice(BOOKING_NO_PREFIX.length + 1)) || 0;
+  // The highest plain number, compared as a number: the padding makes a string
+  // sort agree with a numeric one only until the series outgrows it. Numbers
+  // with a suffix (old modify chains, renamed when modify was removed) aren't
+  // part of the series. The digits are cut with a pattern in the SQL, not a
+  // position parameter: Prisma sends a JS number as bigint, and Postgres has
+  // no substring(varchar, bigint).
+  const [latest] = await prisma.$queryRaw<{ n: bigint | null }[]>`
+    SELECT MAX(CAST(SUBSTRING(no FROM '[0-9]+$') AS BIGINT)) AS n
+    FROM bookings
+    WHERE no ~ ${`^${BOOKING_NO_PREFIX}-[0-9]+$`}
+  `;
+  const current = Number(latest?.n ?? 0);
   // A series past 99,999,999 keeps counting rather than wrapping — it just gets
   // one digit wider.
   return `${BOOKING_NO_PREFIX}-${String(current + 1).padStart(BOOKING_NO_DIGITS, "0")}`;
@@ -1088,26 +1001,6 @@ export function listBookings(filters: {
   });
 }
 
-/** Every booking in `id`'s change chain, oldest first (2026-10-16). A chain
- *  is at most 3 rows (the 2-change cap), so a few point reads is fine. */
-export async function bookingChainIds(id: bigint): Promise<bigint[]> {
-  const ids = [id];
-  let back = await prisma.booking.findUnique({ where: { id }, select: { modifiedFromId: true } });
-  while (back?.modifiedFromId) {
-    ids.unshift(back.modifiedFromId);
-    back = await prisma.booking.findUnique({
-      where: { id: back.modifiedFromId },
-      select: { modifiedFromId: true },
-    });
-  }
-  let next = await prisma.booking.findUnique({ where: { modifiedFromId: id }, select: { id: true } });
-  while (next) {
-    ids.push(next.id);
-    next = await prisma.booking.findUnique({ where: { modifiedFromId: next.id }, select: { id: true } });
-  }
-  return ids;
-}
-
 export async function getBooking(id: bigint) {
   const booking = await prisma.booking.findUnique({
     where: { id },
@@ -1122,73 +1015,12 @@ export async function getBooking(id: bigint) {
         include: { paymentMethod: true },
         orderBy: { createdAt: "desc" },
       },
-      // How a split booking's total was divided between credit and the bank
-      // or desk. A counter split's desk half (cash/KHQR taken alongside credit)
-      // has no Payment row — its confirmed allocation is the only record it
-      // was collected, which the edit drawer needs to not show it as owed.
-      // Pending ones (an ABA split still awaiting the bank) are returned too,
-      // for display; callers filter on status before counting any as paid.
-      paymentAllocations: {
-        where: { isActive: true },
-        include: { paymentMethod: true },
-        orderBy: { createdAt: "asc" },
-      },
-      // The booking that replaced this one after a customer change.
-      modifiedTo: { select: { id: true, no: true } },
+      // The credit ledger of this booking: a split's credit part is its
+      // debits, and the booking's method names the rest.
+      creditHistoryLogs: { orderBy: { createdAt: "desc" } },
     },
   });
   if (!booking) return null;
-
-  // A change creates a new booking (2026-10-16), so the history (2026-09-26,
-  // newest first) is every request made on any booking of the chain.
-  const chainIds = await bookingChainIds(id);
-  const chainModifications = await prisma.bookingModification.findMany({
-    where: { bookingId: { in: chainIds } },
-    orderBy: { createdAt: "desc" },
-  });
-
-  // The credit ledger of this booking AND the ones it replaced (2026-10-20):
-  // a change carries the old booking's money over, but its "paid with
-  // credit" entry stays on the old id — so a replacement alone read "Credit -"
-  // while Pay With said Credit. Summed back through the chain it nets to the
-  // credit in this booking (−13 paid; −13 +6 refunded = 7 after a cheaper
-  // change). Not the later ones: an old, replaced row shows only its own.
-  const creditHistoryLogs = await prisma.creditHistoryLog.findMany({
-    where: { bookingId: { in: chainIds.slice(0, chainIds.indexOf(id) + 1) } },
-    orderBy: { createdAt: "desc" },
-  });
-
-  // The chain's first booking, as Change history's "Original" row
-  // (2026-10-22). Only when there's a chain to head.
-  const original =
-    chainIds.length > 1
-      ? await prisma.booking.findUnique({
-          where: { id: chainIds[0] },
-          select: {
-            id: true,
-            createdAt: true,
-            courtId: true,
-            total: true,
-            status: true,
-            paymentMethod: { select: { code: true, name: true } },
-          },
-        })
-      : null;
-  // Its slots were released by the change that replaced it, which kept them.
-  const firstChange = find(chainModifications, (m) => m.newBookingId === chainIds[1]);
-
-  // A modification row keeps only the court id it moved to, no relation.
-  const modCourtIds = [
-    ...new Set([...map(chainModifications, (m) => m.courtId), ...(original ? [original.courtId] : [])]),
-  ];
-  const modCourts = modCourtIds.length
-    ? await prisma.court.findMany({
-        where: { id: { in: modCourtIds } },
-        select: { id: true, code: true },
-      })
-    : [];
-  // Just the court's code — the branch name made the drawer row wrap.
-  const courtLabel = (id: bigint) => find(modCourts, (c) => c.id === id)?.code ?? null;
 
   const actorIds = [
     ...new Set(
@@ -1211,24 +1043,6 @@ export async function getBooking(id: bigint) {
     ...booking,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
-    replacedBy: booking.modifiedTo,
-    creditHistoryLogs,
-    modifications: map(chainModifications, (m) => ({
-      ...m,
-      courtLabel: courtLabel(m.courtId),
-    })),
-    originalBooking: original
-      ? {
-          id: original.id,
-          createdAt: original.createdAt,
-          courtLabel: courtLabel(original.courtId),
-          total: original.total,
-          status: original.status,
-          paymentMethod: original.paymentMethod,
-          slotDate: firstChange?.fromSlotDate ?? null,
-          hours: (firstChange?.fromHours as string[] | null | undefined) ?? null,
-        }
-      : null,
   };
 }
 
@@ -1266,17 +1080,6 @@ export async function updateBooking(
 ) {
   const existing = await prisma.booking.findUnique({ where: { id } });
   if (!existing) throw new BookingError("Booking not found.", 404);
-
-  // Replaced by a customer change (2026-10-16): it is cancelled, but its
-  // replacement holds the session and the money, so reopening it (saving a
-  // cancelled booking does) would double-book.
-  const replacement = await prisma.booking.findUnique({
-    where: { modifiedFromId: id },
-    select: { id: true },
-  });
-  if (replacement) {
-    throw new BookingError("This booking was replaced by a change.", 409);
-  }
 
   // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
   // as confirmed rather than staying in a status that claims it holds none. Staff can
@@ -1360,7 +1163,6 @@ export async function updateBooking(
             customer,
             newTotal: total,
             paymentMethodId,
-            couponId,
           })
         : 0;
 
@@ -1402,8 +1204,8 @@ export async function updateBooking(
           // edit form, so clearing it back to "not recorded" has to be possible
           // too — this is a replacement, not a merge, exactly like every other
           // field this update rebuilds from the submitted form.
-          // Any credit makes credits the booking's method, the parts in its
-          // allocations — the same record Mark as Paid writes.
+          // An extra paid with credit sets the method itself (see
+          // payEditExtraWithCredit).
           paymentMethodId: creditExtra > 0 ? undefined : paymentMethodId,
           // Cleared alongside the method it belongs to: switching a booking
           // from KHQR back to Cash must not leave the old KHQR reference
@@ -1454,11 +1256,10 @@ export async function updateBooking(
  *
  * The claim on the booking's current total runs first, so two staff saving
  * the same booking can't both charge for one price change. Then the debit
- * (tied to the booking, so a refunding cancel counts it), and the records
- * Mark as Paid writes: credits becomes the booking's method and allocations
- * say how the total split. A booking that had no allocations gets one for
- * what it was already paid — unless that was credit too, which stays a
- * single-method booking — and one for the extra.
+ * (tied to the booking, so a refunding cancel counts it). The booking keeps
+ * the method of what was already paid — the extra is its ledger debit, so a
+ * cash booking becomes a cash + credit split — or becomes credits when it had
+ * none recorded.
  */
 async function payEditExtraWithCredit(
   tx: Prisma.TransactionClient,
@@ -1468,14 +1269,12 @@ async function payEditExtraWithCredit(
     customer,
     newTotal,
     paymentMethodId,
-    couponId,
   }: {
     id: bigint;
     existing: { status: string; total: Prisma.Decimal | number | string; paymentMethodId: bigint | null };
     customer: { id: bigint; uuid: string };
     newTotal: number;
     paymentMethodId: bigint | null;
-    couponId: bigint | null;
   },
 ): Promise<number> {
   if (existing.status !== "paid") {
@@ -1503,39 +1302,11 @@ async function payEditExtraWithCredit(
     bookingId: id,
   });
 
-  const credits = await tx.paymentMethod.findUniqueOrThrow({
-    where: { code: WALKIN_CREDIT_METHOD_CODE },
-  });
-  const allocations = await tx.bookingPaymentAllocation.findMany({
-    where: { bookingId: id, isActive: true },
-  });
-  const paidWith = paymentMethodId ?? existing.paymentMethodId;
-  const creditOnly = allocations.length === 0 && paidWith === credits.id;
-  if (allocations.length === 0 && paidWith != null && !creditOnly && paidTotal > 0) {
-    await tx.bookingPaymentAllocation.create({
-      data: {
-        bookingId: id,
-        paymentMethodId: paidWith,
-        couponId,
-        amount: paidTotal,
-        status: "confirmed",
-        isActive: true,
-      },
-    });
-  }
-  if (!creditOnly) {
-    await tx.bookingPaymentAllocation.create({
-      data: {
-        bookingId: id,
-        paymentMethodId: credits.id,
-        couponId: null,
-        amount: extra,
-        status: "confirmed",
-        isActive: true,
-      },
-    });
-  }
-  await tx.booking.update({ where: { id }, data: { paymentMethodId: credits.id } });
+  const paidWith =
+    paymentMethodId ??
+    existing.paymentMethodId ??
+    (await tx.paymentMethod.findUniqueOrThrow({ where: { code: WALKIN_CREDIT_METHOD_CODE } })).id;
+  await tx.booking.update({ where: { id }, data: { paymentMethodId: paidWith } });
   return extra;
 }
 
@@ -1585,9 +1356,9 @@ export type ConfirmPendingInput = z.infer<typeof confirmPendingInputSchema>;
  * and the counter method for whatever is left — required only if something
  * is. Any refusal throws after the claim, rolling the whole thing back.
  *
- * Records: no credit anywhere → the booking's method is the counter method.
- * Any credit → the booking's method is credits, and allocations say how it
- * split (only when there is more than one part, as at create).
+ * Records: the booking's method is the counter method whenever something
+ * was left for it, credits when credit paid it all. The credit part is the
+ * booking's ledger debits.
  */
 export async function confirmPendingBooking(
   id: bigint,
@@ -1639,15 +1410,12 @@ export async function confirmPendingBooking(
           couponId: true,
           customerId: true,
           customer: { select: { uuid: true, creditBalance: true } },
-          paymentAllocations: {
-            select: { status: true, amount: true, paymentMethod: { select: { code: true } } },
-          },
+          creditHistoryLogs: { where: { amount: { lt: 0 } }, select: { amount: true } },
         },
       });
 
       // 1. Promo — one code per booking.
       let total = roundToCents(Number(current.total));
-      let couponId = current.couponId;
       if (candidate) {
         if (current.couponId != null) {
           throw new BookingError("This booking already has a promo code.", 422);
@@ -1660,7 +1428,6 @@ export async function confirmPendingBooking(
         });
         if (!applied.ok) throw new BookingError(applied.reason, 422);
         total = roundToCents(Number(current.subTotal) - applied.discount);
-        couponId = applied.couponId;
         await tx.booking.update({
           where: { id },
           data: { couponId: applied.couponId, discountTotal: applied.discount, total },
@@ -1678,11 +1445,7 @@ export async function confirmPendingBooking(
 
       // 2. What is still due after credit already spent at creation.
       const creditBefore = roundToCents(
-        current.paymentAllocations
-          .filter(
-            (a) => a.status === "confirmed" && a.paymentMethod.code === WALKIN_CREDIT_METHOD_CODE,
-          )
-          .reduce((sum, a) => sum + Number(a.amount), 0),
+        -current.creditHistoryLogs.reduce((sum, l) => sum + Number(l.amount), 0),
       );
       // A promo may not bring the total under credit already paid — that would
       // leave the customer overpaid with nothing recording it (review finding).
@@ -1722,43 +1485,13 @@ export async function confirmPendingBooking(
 
       // 5. Records.
       const anyCredit = creditBefore + creditNow > 0;
-      if (!anyCredit) {
-        if (method) {
-          await tx.booking.update({ where: { id }, data: { paymentMethodId: method.id } });
-        }
-      } else {
+      if (rest > 0 || (!anyCredit && method)) {
+        await tx.booking.update({ where: { id }, data: { paymentMethodId: method!.id } });
+      } else if (anyCredit) {
         const credits = await tx.paymentMethod.findUniqueOrThrow({
           where: { code: WALKIN_CREDIT_METHOD_CODE },
         });
-        if (creditBefore === 0) {
-          await tx.booking.update({ where: { id }, data: { paymentMethodId: credits.id } });
-        }
-        // Allocations only when the payment is split, as at create.
-        const split = creditBefore > 0 || rest > 0;
-        if (split && creditNow > 0) {
-          await tx.bookingPaymentAllocation.create({
-            data: {
-              bookingId: id,
-              paymentMethodId: credits.id,
-              couponId: couponId ?? null,
-              amount: creditNow,
-              status: "confirmed",
-              isActive: true,
-            },
-          });
-        }
-        if (rest > 0 && method) {
-          await tx.bookingPaymentAllocation.create({
-            data: {
-              bookingId: id,
-              paymentMethodId: method.id,
-              couponId: null,
-              amount: rest,
-              status: "confirmed",
-              isActive: true,
-            },
-          });
-        }
+        await tx.booking.update({ where: { id }, data: { paymentMethodId: credits.id } });
       }
 
       return tx.booking.findUniqueOrThrow({ where: { id } });
@@ -1933,39 +1666,12 @@ async function cancelRefundAmountTx(
     orderBy: { id: "asc" },
   });
 
-  // A pricier customer change (booking modification) may have taken a
-  // second ABA payment. Only an applied change counts — one that couldn't
-  // be made was already handed back as credit at settlement.
-  const changePayments = await tx.payment.findMany({
-    where: {
-      bookingId: id,
-      purpose: "modification",
-      status: "confirmed",
-      modification: { status: "paid" },
-    },
-  });
-  // A replacement booking (modify = cancel + new booking, 2026-10-16) was
-  // paid partly with the old booking's money, which stays on the OLD id; its
-  // only proof here is the `carried` allocation. `credits`/`khqr` ones are
-  // not counted — the ledger debit and the change Payment above prove them.
-  const carriedAllocations = await tx.bookingPaymentAllocation.findMany({
-    where: {
-      bookingId: id,
-      status: "confirmed",
-      isActive: true,
-      paymentMethod: { code: CARRIED_METHOD_CODE },
-    },
-  });
-  const abaPaid =
-    (confirmedPayment ? Number(confirmedPayment.amount) : 0) +
-    changePayments.reduce((sum, p) => sum + Number(p.amount), 0) +
-    carriedAllocations.reduce((sum, a) => sum + Number(a.amount), 0);
+  const abaPaid = confirmedPayment ? Number(confirmedPayment.amount) : 0;
 
   // Staff counter payments (2026-10-06): cash or KHQR taken at the desk
   // writes no Payment or ledger row — the booking's method is the record.
-  // A split says how much went through the counter in its allocations;
-  // a single-method counter booking was paid whatever credit and ABA
-  // didn't cover. Mini App bookings never take counter money (their
+  // The booking's method is the counter one (a split's credit part is in
+  // the ledger), so the counter took whatever credit and ABA didn't cover. Mini App bookings never take counter money (their
   // `khqr` method means ABA, counted above).
   const counterPaid = await counterPaidTx(tx, id, total, {
     creditPaid: creditPaid != null ? -creditPaid : 0,
@@ -1989,20 +1695,6 @@ async function counterPaidTx(
   });
   if (!booking || booking.source === "mini_app") return 0;
 
-  const allocations = await tx.bookingPaymentAllocation.findMany({
-    where: { bookingId: id, isActive: true, status: "confirmed" },
-    include: { paymentMethod: { select: { code: true } } },
-  });
-  if (allocations.length > 0) {
-    return roundToCents(
-      sumBy(
-        filter(allocations, (a) =>
-          includes(WALKIN_PAYMENT_METHOD_CODES, a.paymentMethod.code),
-        ),
-        (a) => Number(a.amount),
-      ),
-    );
-  }
   if (!includes(WALKIN_PAYMENT_METHOD_CODES, booking.paymentMethod?.code)) return 0;
   return Math.max(roundToCents(total - other.creditPaid - other.abaPaid), 0);
 }

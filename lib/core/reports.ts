@@ -6,10 +6,7 @@ export async function getCouponUsageReport() {
   const coupons = await prisma.coupon.findMany({
     orderBy: { createdAt: "desc" },
     include: {
-      // One active redemption per chain: a change deactivates the old one and
-      // makes a new one, so leave out redemptions of replaced bookings
-      // (2026-10-16). Real cancellations still count.
-      redemptions: { where: { booking: { modifiedTo: { is: null } } } },
+      redemptions: true,
       branches: { include: { branch: true } },
     },
   });
@@ -67,15 +64,7 @@ export async function getCustomerBookingReport() {
     include: { bookings: true },
   });
 
-  // A changed booking is one booking (2026-10-16): the row a change replaced
-  // is cancelled, but it's neither a cancellation nor another booking.
-  const live = map(customers, (c) => {
-    const replaced = new Set(
-      c.bookings.flatMap((b) => (b.modifiedFromId != null ? [b.modifiedFromId.toString()] : [])),
-    );
-    return { ...c, bookings: filter(c.bookings, (b) => !replaced.has(b.id.toString())) };
-  });
-  const withBookings = filter(live, (c) => c.bookings.length > 0);
+  const withBookings = filter(customers, (c) => c.bookings.length > 0);
 
   const rows = map(withBookings, (c) => {
     const completed = filter(c.bookings, (b) => b.status === "completed").length;

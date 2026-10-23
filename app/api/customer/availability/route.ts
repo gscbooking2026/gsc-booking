@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { map, filter } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
-import { prisma } from "@/lib/prisma";
 import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
 import { parseIdParam } from "@/lib/params";
 
@@ -15,7 +14,7 @@ import { parseIdParam } from "@/lib/params";
  * prices, never who booked the ones that are taken.
  */
 export async function GET(req: NextRequest) {
-  const { error, session } = await requireCustomer();
+  const { error } = await requireCustomer();
   if (error) return error;
 
   const dateParam = req.nextUrl.searchParams.get("date");
@@ -35,22 +34,6 @@ export async function GET(req: NextRequest) {
     ids[key] = parsed.id;
   }
 
-  // Modify screen: the booking being changed doesn't block itself, so its
-  // own hours show as free. Only the customer's own booking — anyone else's
-  // id would reveal nothing but must not free anything either.
-  let ownBookingId: string | null = null;
-  const rawOwn = req.nextUrl.searchParams.get("ownBookingId");
-  if (rawOwn) {
-    const parsed = parseIdParam(rawOwn);
-    if (parsed.error) return NextResponse.json({ error: "Invalid ownBookingId" }, { status: 400 });
-    const own = await prisma.booking.findFirst({
-      where: { id: parsed.id, customerId: BigInt(session.customerId) },
-      select: { id: true },
-    });
-    if (!own) return NextResponse.json({ error: "Booking not found." }, { status: 404 });
-    ownBookingId = own.id.toString();
-  }
-
   const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), ids);
 
   const courts = map(
@@ -68,8 +51,7 @@ export async function GET(req: NextRequest) {
         durationMinutes: hour.durationMinutes,
         fullCourtRate: hour.fullCourtRate,
         perPersonRate: hour.perPersonRate,
-        available:
-          (hour.booking == null || hour.booking.id === ownBookingId) && hour.block == null,
+        available: hour.booking == null && hour.block == null,
       })),
     }),
   );

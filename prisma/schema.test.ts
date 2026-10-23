@@ -38,19 +38,18 @@ describe("Payment's ABA hand-off columns", () => {
 });
 
 /**
- * Modify = cancel + new booking (2026-10-16): a change keeps the booking
- * number, so the old row and its replacement share `no`. They differ in
- * `modificationCount` (0, 1, 2), which is what makes the pair unique.
+ * Booking modification was removed for go-live (2026-10-22): one booking per
+ * number again, and no modification or allocation tables.
  */
 describe("Booking number uniqueness", () => {
-  it("is unique together with modificationCount, not alone", () => {
-    expect(fieldLine("Booking", "no")).not.toContain("@unique");
-    const body = schema.split("model Booking {")[1]?.split("\n}")[0] ?? "";
-    expect(body).toContain("@@unique([no, modificationCount])");
+  it("is unique on its own", () => {
+    expect(fieldLine("Booking", "no")).toContain("@unique");
   });
 
-  it("links a replacement to the booking it replaced, at most once", () => {
-    expect(fieldLine("Booking", "modifiedFromId")).toContain("@unique");
-    expect(fieldLine("BookingModification", "newBookingId")).toContain("@unique");
+  it("has no modification or allocation models left", () => {
+    expect(schema).not.toMatch(/model BookingModification\b/);
+    expect(schema).not.toMatch(/model BookingPaymentAllocation\b/);
+    expect(schema).not.toContain("modificationCount");
+    expect(schema).not.toContain("modifiedFromId");
   });
 });
