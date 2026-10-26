@@ -288,7 +288,9 @@ export function PanelEditor({ id }: { id: string }) {
               ) : null}
             </div>
 
-            <Label htmlFor="panel-columns">Columns</Label>
+            <Label htmlFor="panel-columns" required>
+              Columns
+            </Label>
             <div className="space-y-1">
               <Input
                 id="panel-columns"
