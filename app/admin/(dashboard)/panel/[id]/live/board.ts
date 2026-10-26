@@ -3,7 +3,7 @@
  * directly (board.test.ts).
  *
  * One panel per screen, always in columns: courts across, hours down, every court
- * and every hour at once — nothing pages or rotates. The panel's `layout` is its
+ * and every hour at once — nothing pages or rotates. The panel's `columns` is its
  * column count: fewer courts than that keep the 1/N width and leave the right side
  * empty; more courts than that all squeeze into the one row. The board is a CSS
  * grid whose tracks are `minmax(0, 1fr)`, which always fills the viewport exactly

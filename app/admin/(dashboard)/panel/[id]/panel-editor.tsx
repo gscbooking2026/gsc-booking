@@ -39,14 +39,14 @@ import {
   columnsError,
 } from "../shared";
 
-/** `layout` is kept as typed so the Columns field can be cleared mid-edit; it's
+/** `columns` is kept as typed so the Columns field can be cleared mid-edit; it's
  *  saved as a number. */
-type Draft = { name: string; layout: string; courtIds: string[] };
+type Draft = { name: string; columns: string; courtIds: string[] };
 
 function draftOf(panel: Panel): Draft {
   return {
     name: panel.name,
-    layout: String(panel.layout),
+    columns: String(panel.columns),
     courtIds: map(panel.courts, "id"),
   };
 }
@@ -122,11 +122,11 @@ export function PanelEditor({ id }: { id: string }) {
     !!panel &&
     !!draft &&
     !isEqual(
-      { ...draft, name: draft.name.trim(), layout: draft.layout.trim() },
+      { ...draft, name: draft.name.trim(), columns: draft.columns.trim() },
       draftOf(panel),
     );
   const invalidName = draft ? nameError(draft.name) : null;
-  const invalidColumns = draft ? columnsError(draft.layout) : null;
+  const invalidColumns = draft ? columnsError(draft.columns) : null;
 
   // Reload / closing the tab with unsaved changes gets the browser's own prompt.
   useEffect(() => {
@@ -149,7 +149,7 @@ export function PanelEditor({ id }: { id: string }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: draft.name.trim(),
-        layout: Number(draft.layout),
+        columns: Number(draft.columns),
         courtIds: draft.courtIds,
       }),
     }).catch(() => null);
@@ -296,9 +296,9 @@ export function PanelEditor({ id }: { id: string }) {
                 inputMode="numeric"
                 min={COLUMNS_MIN}
                 step={1}
-                value={draft.layout}
+                value={draft.columns}
                 aria-invalid={!!invalidColumns || undefined}
-                onChange={(e) => update({ layout: e.target.value })}
+                onChange={(e) => update({ columns: e.target.value })}
                 className="max-w-sm"
               />
               {invalidColumns ? (

@@ -39,7 +39,6 @@ import { useConfirmClose } from "../_components/confirm-close";
 import {
   type BranchCourt,
   type Panel,
-  COLUMNS_DEFAULT,
   COLUMNS_MIN,
   PanelStatusBadge,
   columnsError,
@@ -48,9 +47,9 @@ import {
 
 type Branch = { id: string; name: string; isActive: boolean };
 
-// `layout` is kept as typed so the field can be cleared mid-edit; it's sent as a number.
-const EMPTY_FORM = { name: "", branchId: "", layout: String(COLUMNS_DEFAULT) };
-type FormErrors = Partial<Record<"name" | "branchId" | "layout", string>>;
+// `columns` is kept as typed so the field can be cleared mid-edit; it's sent as a number.
+const EMPTY_FORM = { name: "", branchId: "", columns: "" };
+type FormErrors = Partial<Record<"name" | "branchId" | "columns", string>>;
 
 /** Mirrors panelCreateSchema so the form can point at the field before a round trip. */
 function validate(form: typeof EMPTY_FORM): FormErrors {
@@ -60,8 +59,8 @@ function validate(form: typeof EMPTY_FORM): FormErrors {
   else if (name.length > 40)
     errors.name = "Name must be 40 characters or fewer";
   if (!form.branchId) errors.branchId = "Choose a branch";
-  const layout = columnsError(form.layout);
-  if (layout) errors.layout = layout;
+  const columns = columnsError(form.columns);
+  if (columns) errors.columns = columns;
   return errors;
 }
 
@@ -122,7 +121,7 @@ export function PanelsClient() {
                   {/* Phone: the column headings are hidden, so the facts ride under the name. */}
                   <span className="mt-0.5 block text-[12px] text-[#6B685F] sm:hidden">
                     {panel.branch.name} · {panel.courts.length} courts ·{" "}
-                    {columnsLabel(panel.layout)}
+                    {columnsLabel(panel.columns)}
                   </span>
                 </TableCell>
                 <TableCell className="text-[#6B685F] max-sm:hidden">
@@ -137,7 +136,7 @@ export function PanelsClient() {
                   </span>
                 </TableCell>
                 <TableCell className="text-[#6B685F] max-sm:hidden">
-                  {columnsLabel(panel.layout)}
+                  {columnsLabel(panel.columns)}
                 </TableCell>
                 <TableCell className="max-sm:hidden">
                   <PanelStatusBadge panel={panel} />
@@ -212,7 +211,7 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
   const touched =
     form.name.trim() !== "" ||
     form.branchId !== "" ||
-    form.layout !== String(COLUMNS_DEFAULT);
+    form.columns.trim() !== "";
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -220,13 +219,13 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
     setErrors(found);
     if (found.name) return nameRef.current?.focus();
     if (found.branchId) return document.getElementById("panel-branch")?.focus();
-    if (found.layout) return document.getElementById("panel-layout")?.focus();
+    if (found.columns) return document.getElementById("panel-columns")?.focus();
 
     setSaving(true);
     const res = await fetch("/api/admin/panels", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, layout: Number(form.layout) }),
+      body: JSON.stringify({ ...form, columns: Number(form.columns) }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -312,22 +311,22 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="panel-layout" required>
+              <Label htmlFor="panel-columns" required>
                 Columns
               </Label>
               <Input
-                id="panel-layout"
+                id="panel-columns"
                 type="number"
                 inputMode="numeric"
                 min={COLUMNS_MIN}
                 step={1}
-                value={form.layout}
-                aria-invalid={!!errors.layout || undefined}
-                onChange={(e) => setForm({ ...form, layout: e.target.value })}
+                value={form.columns}
+                aria-invalid={!!errors.columns || undefined}
+                onChange={(e) => setForm({ ...form, columns: e.target.value })}
                 className="w-full"
               />
-              {errors.layout ? (
-                <p className="text-[12px] text-destructive">{errors.layout}</p>
+              {errors.columns ? (
+                <p className="text-[12px] text-destructive">{errors.columns}</p>
               ) : null}
             </div>
           </div>

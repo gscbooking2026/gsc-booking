@@ -284,8 +284,7 @@ model Panel {
   name      String    @db.VarChar(40)
   // How many court columns the live screen shows at once (1 or more); more courts than
   // that rotate a page at a time. CHECK-constrained in the migration; see PANEL_COLUMNS_MIN.
-  layout    Int       @default(4)
-  seqNo     Int       @default(0) @map("seq_no")
+  columns   Int
   isActive  Boolean   @default(true) @map("is_active")
   createdBy BigInt?   @map("created_by")
   updatedBy BigInt?   @map("updated_by")

@@ -16,7 +16,7 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/admi
   return NextResponse.json({ panel });
 }
 
-/** Partial save: name / layout / isActive, and `courtIds` as the full ordered
+/** Partial save: name / columns / isActive, and `courtIds` as the full ordered
  *  court list (replaced in one transaction — a failure leaves the panel as it was). */
 export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/admin/panels/[id]">) {
   const { error, session } = await requireApiPermission("settings.manage");

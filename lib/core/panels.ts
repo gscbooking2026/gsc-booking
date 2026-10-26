@@ -12,18 +12,17 @@ import { maskPhone } from "@/lib/phone";
  * here writes bookings, payments or prices. See docs/live-courts-panels/PLAN.md.
  */
 
-/** `layout` is how many court columns the live screen shows at once; a panel with
+/** `columns` is how many court columns the live screen shows at once; a panel with
  *  more courts rotates through them a page at a time. At least 1, no upper limit
- *  (2026-10-26) — mirrors the panels_layout_check constraint in the migration. */
+ *  (2026-10-26) — mirrors the panels_columns_check constraint in the migration. */
 export const PANEL_COLUMNS_MIN = 1;
-export const PANEL_COLUMNS_DEFAULT = 4;
 
 const nameSchema = z
   .string()
   .trim()
   .min(1, "Name is required")
   .max(40, "Name must be 40 characters or fewer");
-const layoutSchema = z
+const columnsSchema = z
   .number({ message: "Choose how many columns" })
   .int("Choose how many columns")
   .min(PANEL_COLUMNS_MIN, `Columns must be at least ${PANEL_COLUMNS_MIN}`);
@@ -32,14 +31,14 @@ const idSchema = z.string().regex(/^\d+$/, "Invalid id");
 export const panelCreateSchema = z.object({
   name: nameSchema,
   branchId: z.string().min(1, "Branch is required").regex(/^\d+$/, "Invalid branch"),
-  layout: layoutSchema,
+  columns: columnsSchema,
 });
 
 /** `courtIds` is the panel's full ordered court list — it replaces the saved one
  *  wholesale, never merges. The branch can't be changed after create. */
 export const panelUpdateSchema = z.object({
   name: nameSchema.optional(),
-  layout: layoutSchema.optional(),
+  columns: columnsSchema.optional(),
   isActive: z.boolean().optional(),
   courtIds: z
     .array(idSchema)
@@ -92,7 +91,7 @@ function toPanel(panel: PanelRow) {
 export async function listPanels() {
   const panels = await prisma.panel.findMany({
     where: { deletedAt: null },
-    orderBy: [{ seqNo: "asc" }, { id: "asc" }],
+    orderBy: { id: "asc" },
     include: panelInclude,
   });
   return withActorNames(map(panels, toPanel));
@@ -104,19 +103,17 @@ export async function getPanel(id: bigint) {
 }
 
 /** Creates the panel with no courts — the admin adds them on the panel page. New
- *  panels go to the end of the list. */
+ *  panels go to the end of the list (the list is in id order). */
 export async function createPanel(input: PanelCreateInput, createdBy: bigint) {
   const branchId = BigInt(input.branchId);
   const branch = await prisma.branch.findFirst({ where: { id: branchId, deletedAt: null }, select: { id: true } });
   if (!branch) throw new PanelError("Branch not found", 400);
 
-  const last = await prisma.panel.aggregate({ _max: { seqNo: true } });
   const panel = await prisma.panel.create({
     data: {
       name: input.name,
       branchId,
-      layout: input.layout,
-      seqNo: (last._max.seqNo ?? -1) + 1,
+      columns: input.columns,
       isActive: true,
       createdBy,
     },
@@ -126,7 +123,7 @@ export async function createPanel(input: PanelCreateInput, createdBy: bigint) {
 }
 
 /**
- * Saves name / layout / active and, when `courtIds` is given, replaces the court
+ * Saves name / columns / active and, when `courtIds` is given, replaces the court
  * list — all in one transaction, so a failure leaves the saved panel exactly as it
  * was. Deleting then re-inserting the rows is what lets positions swap freely
  * without tripping the (panel_id, position) unique index mid-save.
@@ -155,7 +152,7 @@ export async function updatePanel(id: bigint, input: PanelUpdateInput, updatedBy
 
     const saved = await tx.panel.update({
       where: { id },
-      data: { name: input.name, layout: input.layout, isActive: input.isActive, updatedBy },
+      data: { name: input.name, columns: input.columns, isActive: input.isActive, updatedBy },
       include: panelInclude,
     });
     return toPanel(saved);
@@ -186,7 +183,7 @@ export async function getPanelScreen(id: bigint, date: Date) {
     getLiveCourtsSnapshot(date, { branchId: panel.branch.id }),
     prisma.panel.findMany({
       where: { deletedAt: null },
-      orderBy: [{ seqNo: "asc" }, { id: "asc" }],
+      orderBy: { id: "asc" },
       select: { id: true, name: true, isActive: true },
     }),
   ]);
