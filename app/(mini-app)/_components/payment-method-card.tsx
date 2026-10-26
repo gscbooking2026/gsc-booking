@@ -13,7 +13,8 @@ import { useI18n } from "../_i18n/provider";
  *  under Credit on Pay (`showShort`) — no shortfall line on the row
  *  (2026-10-07). Rows follow the client's standard method row (2026-10-26):
  *  40×40 icon tile, bold title over a grey subtitle — radio dot kept on the
- *  right, not the reference's chevron, since this is a pick-then-Pay. */
+ *  right, not the reference's chevron, since this is a pick-then-Pay.
+ *  Methods listed alphabetically (2026-10-26): ABA KHQR, then Credit. */
 export function PaymentMethodCard({
   payWith,
   onPick,
@@ -42,18 +43,6 @@ export function PaymentMethodCard({
           {(
             [
               {
-                id: "credits",
-                icon: (
-                  <span className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[#EFF1FC] text-brand-blue">
-                    <Wallet className="h-5 w-5" aria-hidden="true" />
-                  </span>
-                ),
-                label: t("common.credit"),
-                hint: t("payment.balance", {
-                  amount: formatCurrency(creditBalance),
-                }),
-              },
-              {
                 id: "khqr",
                 icon: (
                   // eslint-disable-next-line @next/next/no-img-element -- static 40×40 brand mark
@@ -67,6 +56,18 @@ export function PaymentMethodCard({
                 ),
                 label: "ABA KHQR",
                 hint: t("payment.bankAppHint"),
+              },
+              {
+                id: "credits",
+                icon: (
+                  <span className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[#EFF1FC] text-brand-blue">
+                    <Wallet className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                ),
+                label: t("common.credit"),
+                hint: t("payment.balance", {
+                  amount: formatCurrency(creditBalance),
+                }),
               },
             ] as const
           ).map(({ id, icon, label, hint }) => {
