@@ -1,7 +1,7 @@
 "use client";
 
 import type { RefObject } from "react";
-import { Landmark, Wallet } from "lucide-react";
+import { Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import type { PayWith } from "@/lib/core/payment-split";
 import { useI18n } from "../_i18n/provider";
@@ -11,7 +11,9 @@ import { useI18n } from "../_i18n/provider";
  *  (2026-10-07) — the summary carries it. Not disabled by a short balance: it
  *  can still be picked, and the caller shows "Not enough credits balance"
  *  under Credit on Pay (`showShort`) — no shortfall line on the row
- *  (2026-10-07). */
+ *  (2026-10-07). Rows follow the client's standard method row (2026-10-26):
+ *  40×40 icon tile, bold title over a grey subtitle — radio dot kept on the
+ *  right, not the reference's chevron, since this is a pick-then-Pay. */
 export function PaymentMethodCard({
   payWith,
   onPick,
@@ -41,7 +43,11 @@ export function PaymentMethodCard({
             [
               {
                 id: "credits",
-                Icon: Wallet,
+                icon: (
+                  <span className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-[#EFF1FC] text-brand-blue">
+                    <Wallet className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                ),
                 label: t("common.credit"),
                 hint: t("payment.balance", {
                   amount: formatCurrency(creditBalance),
@@ -49,12 +55,21 @@ export function PaymentMethodCard({
               },
               {
                 id: "khqr",
-                Icon: Landmark,
+                icon: (
+                  // eslint-disable-next-line @next/next/no-img-element -- static 40×40 brand mark
+                  <img
+                    src="/ABA%20BANK.svg"
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10"
+                  />
+                ),
                 label: "ABA KHQR",
                 hint: t("payment.bankAppHint"),
               },
             ] as const
-          ).map(({ id, Icon, label, hint }) => {
+          ).map(({ id, icon, label, hint }) => {
             const isActive = payWith === id;
             const showShortRow = id === "credits" && isActive && showShort;
             return (
@@ -75,14 +90,12 @@ export function PaymentMethodCard({
                         : "border-[#E1DDD3] bg-white"
                   }`}
                 >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#EFF1FC] text-brand-blue">
-                    <Icon className="h-5 w-5" aria-hidden="true" />
-                  </span>
+                  <span className="shrink-0">{icon}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-bold whitespace-nowrap text-[#16151F]">
+                    <span className="block text-[15px] leading-tight font-bold whitespace-nowrap text-[#16151F]">
                       {label}
                     </span>
-                    <span className="block text-[12px] text-[#6B685F]">
+                    <span className="mt-0.5 block text-[13px] leading-snug text-[#6B685F]">
                       {hint}
                     </span>
                   </span>
