@@ -53,7 +53,7 @@ describe("permissions", () => {
 
   it("returns the guard's response when the permission is missing", async () => {
     requireApiPermissionMock.mockResolvedValue({ error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) });
-    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: "rows" }));
+    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: 3 }));
     expect(res.status).toBe(403);
     expect(core.createPanel).not.toHaveBeenCalled();
   });
@@ -62,15 +62,15 @@ describe("permissions", () => {
 describe("POST /api/admin/panels", () => {
   it("creates with the session user as creator", async () => {
     core.createPanel.mockResolvedValue({ id: "9" });
-    const res = await list.POST(req("/api/admin/panels", "POST", { name: " Panel C ", branchId: "1", layout: "columns" }));
+    const res = await list.POST(req("/api/admin/panels", "POST", { name: " Panel C ", branchId: "1", layout: 4 }));
     expect(res.status).toBe(201);
-    expect(core.createPanel).toHaveBeenCalledWith({ name: "Panel C", branchId: "1", layout: "columns" }, BigInt(5));
+    expect(core.createPanel).toHaveBeenCalledWith({ name: "Panel C", branchId: "1", layout: 4 }, BigInt(5));
   });
 
   it("400s on invalid input with the first message", async () => {
-    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: "grid" }));
+    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: 12 }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Choose columns or rows" });
+    expect(await res.json()).toEqual({ error: "Columns must be 1–8" });
   });
 
   it("400s on a non-JSON body", async () => {
@@ -80,7 +80,7 @@ describe("POST /api/admin/panels", () => {
 
   it("maps a PanelError to its status", async () => {
     core.createPanel.mockRejectedValue(new PanelError("Branch not found", 400));
-    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "9", layout: "rows" }));
+    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "9", layout: 3 }));
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Branch not found" });
   });

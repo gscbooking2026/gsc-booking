@@ -22,19 +22,22 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows } from "../_components/table-skeleton";
+import { useConfirmClose } from "../_components/confirm-close";
 import {
   type BranchCourt,
   type Panel,
-  type PanelLayout,
-  LAYOUT_HINT,
-  LAYOUT_LABEL,
-  LayoutToggle,
+  COLUMNS_DEFAULT,
+  COLUMNS_MAX,
+  COLUMNS_MIN,
   PanelStatusBadge,
+  columnsError,
+  columnsLabel,
 } from "./shared";
 
 type Branch = { id: string; name: string; isActive: boolean };
 
-const EMPTY_FORM = { name: "", branchId: "", layout: null as PanelLayout | null };
+// `layout` is kept as typed so the field can be cleared mid-edit; it's sent as a number.
+const EMPTY_FORM = { name: "", branchId: "", layout: String(COLUMNS_DEFAULT) };
 type FormErrors = Partial<Record<"name" | "branchId" | "layout", string>>;
 
 /** Mirrors panelCreateSchema so the form can point at the field before a round trip. */
@@ -44,7 +47,8 @@ function validate(form: typeof EMPTY_FORM): FormErrors {
   if (!name) errors.name = "Name is required";
   else if (name.length > 40) errors.name = "Name must be 40 characters or fewer";
   if (!form.branchId) errors.branchId = "Choose a branch";
-  if (!form.layout) errors.layout = "Choose columns or rows";
+  const layout = columnsError(form.layout);
+  if (layout) errors.layout = layout;
   return errors;
 }
 
@@ -76,7 +80,7 @@ export function PanelsClient() {
               <TableHead>Panel</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead>Courts</TableHead>
-              <TableHead>Layout</TableHead>
+              <TableHead>Columns</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="w-[140px]" />
             </TableRow>
@@ -93,7 +97,7 @@ export function PanelsClient() {
                   <span className="font-bold uppercase">{panel.name}</span>
                   {/* Phone: the column headings are hidden, so the facts ride under the name. */}
                   <span className="mt-0.5 block text-[12px] text-[#6B685F] sm:hidden">
-                    {panel.branch.name} · {panel.courts.length} courts · {LAYOUT_LABEL[panel.layout]}
+                    {panel.branch.name} · {panel.courts.length} courts · {columnsLabel(panel.layout)}
                   </span>
                 </TableCell>
                 <TableCell className="text-[#6B685F] max-sm:hidden">{panel.branch.name}</TableCell>
@@ -101,9 +105,7 @@ export function PanelsClient() {
                   <span className="font-bold tabular-nums">{panel.courts.length}</span>{" "}
                   <span className="text-[#6B685F]">{panel.courts.length === 1 ? "court" : "courts"}</span>
                 </TableCell>
-                <TableCell className="text-[#6B685F] max-sm:hidden" title={LAYOUT_HINT[panel.layout]}>
-                  {LAYOUT_LABEL[panel.layout]}
-                </TableCell>
+                <TableCell className="text-[#6B685F] max-sm:hidden">{columnsLabel(panel.layout)}</TableCell>
                 <TableCell className="max-sm:hidden">
                   <PanelStatusBadge panel={panel} />
                 </TableCell>
@@ -138,7 +140,7 @@ export function PanelsClient() {
   );
 }
 
-/** Name, branch and layout only. Courts are added on the panel page it opens. */
+/** Name, branch and columns only. Courts are added on the panel page it opens. */
 function AddPanelDialog({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const { data: branchData } = useSWR<{ branches: Branch[] }>("/api/admin/branches", fetcher);
@@ -153,6 +155,9 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
+  // The X, the backdrop and Esc only ask before throwing away something typed.
+  const closeGuard = useConfirmClose(onClose);
+  const touched = form.name.trim() !== "" || form.branchId !== "" || form.layout !== String(COLUMNS_DEFAULT);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -160,13 +165,13 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
     setErrors(found);
     if (found.name) return nameRef.current?.focus();
     if (found.branchId) return document.getElementById("panel-branch")?.focus();
-    if (found.layout) return document.getElementById("panel-layout")?.querySelector("button")?.focus();
+    if (found.layout) return document.getElementById("panel-layout")?.focus();
 
     setSaving(true);
     const res = await fetch("/api/admin/panels", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({ ...form, layout: Number(form.layout) }),
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -179,7 +184,7 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => (touched ? closeGuard.handleOpenChange(open) : !open && onClose())}>
       <DialogContent className="sm:max-w-[480px]">
         <form onSubmit={handleCreate} noValidate>
           <DialogHeader>
@@ -227,31 +232,34 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="panel-layout" required>Layout</Label>
-              <div>
-                <LayoutToggle
-                  id="panel-layout"
-                  value={form.layout}
-                  invalid={!!errors.layout}
-                  onChange={(layout) => setForm({ ...form, layout })}
-                />
-              </div>
-              <p className="text-[12px] text-[#8A8598]">
-                {form.layout ? LAYOUT_HINT[form.layout] : "Columns: courts across. Rows: courts down."}
-              </p>
+              <Label htmlFor="panel-layout" required>Columns</Label>
+              <Input
+                id="panel-layout"
+                type="number"
+                inputMode="numeric"
+                min={COLUMNS_MIN}
+                max={COLUMNS_MAX}
+                step={1}
+                value={form.layout}
+                aria-invalid={!!errors.layout || undefined}
+                onChange={(e) => setForm({ ...form, layout: e.target.value })}
+                className="w-24"
+              />
               {errors.layout ? <p className="text-[12px] text-destructive">{errors.layout}</p> : null}
+              <p className="text-[12px] text-[#8A8598]">
+                Courts shown side by side on the live screen. More courts than this take turns, a page at a time.
+              </p>
             </div>
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
-            </Button>
             <Button type="submit" variant="gradient" disabled={saving}>
-              {saving ? "Creating…" : "Create panel"}
+              {saving ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>
         </form>
+
+        {closeGuard.confirmDialog}
       </DialogContent>
     </Dialog>
   );

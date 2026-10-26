@@ -2,112 +2,90 @@
  * Pure layout logic for the panel live screen — no React, so it's unit-tested
  * directly (board.test.ts).
  *
- * One panel per screen (PLAN §1), so the spec's multi-panel packing is not needed:
- * the board is a CSS grid whose tracks are `minmax(0, 1fr)`, which always fills the
- * viewport exactly and can never scroll. What's left to decide here is how big the
- * text can be (the tier) and, when cells would drop below a readable size, how to
- * split the board into pages that rotate instead.
+ * One panel per screen, always in columns: courts across, hours down, every court
+ * and every hour at once — nothing pages or rotates. The panel's `layout` is its
+ * column count: fewer courts than that keep the 1/N width and leave the right side
+ * empty; more courts than that all squeeze into the one row. The board is a CSS
+ * grid whose tracks are `minmax(0, 1fr)`, which always fills the viewport exactly
+ * and can never scroll; what's left to decide here is how big the text can be.
  */
 
-export type PanelLayout = "columns" | "rows";
 export type Tier = "full" | "compact" | "dense";
 
 /** Pixel constants — keep in step with the classes in live-client.tsx. */
 export const BOARD = {
   GAP: 3, // between cells
-  TIME_GUTTER: 52, // columns layout: the hour labels down the left
-  NAME_COL: 150, // rows layout: the court names down the left
-  NAME_COL_NARROW: 64, // …on a phone, where only "C1" fits
-  HEAD: 30, // court-header row (columns) / hour-header row (rows)
-  MIN_SLOT: 9, // columns: readable hour-row height (SPEC §5.3)
-  MIN_CELL: 36, // columns: readable court-column width; rows: readable hour width
-  MIN_ROW: 18, // rows: one line of text per court row
+  TIME_GUTTER: 52, // the hour labels down the left
+  HEAD: 30, // court-header row
 };
 
 export type Fit = {
   tier: Tier;
-  /** px of one hour along the time axis (height in columns, width in rows). */
+  /** px of one hour down the board. */
   hourPx: number;
-  /** px of one court across the court axis (width in columns, height in rows). */
+  /** px of one court column. */
   courtPx: number;
-  /** Width of the left label column. */
+  /** Width of the time gutter. */
   labelCol: number;
-  /** Courts per page and hours per page — the full panel when it all fits. */
-  courtsPerPage: number;
-  hoursPerPage: number;
+  /** Court columns on the board: the panel's count, or every court when it has more. */
+  tracks: number;
 };
 
-/**
- * Sizes one panel's board into a `width` × `height` box. When every court and hour
- * fits at a readable size the board is a single page; otherwise courts and/or
- * hours are split into the fewest, evenly sized pages that are readable.
- */
+/** Sizes one panel's board into a `width` × `height` box. */
 export function fitBoard({
-  layout,
+  columns,
   courts,
   hours,
   width,
   height,
 }: {
-  layout: PanelLayout;
+  columns: number;
   courts: number;
   hours: number;
   width: number;
   height: number;
 }): Fit {
-  const n = Math.max(courts, 1);
   const h = Math.max(hours, 1);
-  const labelCol =
-    layout === "columns" ? BOARD.TIME_GUTTER : width < 640 ? BOARD.NAME_COL_NARROW : BOARD.NAME_COL;
-  const across = Math.max(width - labelCol, 0); // room for the grid's own columns
-  const down = Math.max(height - BOARD.HEAD, 0); // room for the grid's own rows
+  const tracks = Math.max(Math.floor(columns), courts, 1);
+  const labelCol = BOARD.TIME_GUTTER;
+  const across = Math.max(width - labelCol, 0); // room for the court columns
+  const down = Math.max(height - BOARD.HEAD, 0); // room for the hour rows
 
-  // In `columns` courts run across and hours down; in `rows` the reverse.
-  const courtRoom = layout === "columns" ? across : down;
-  const hourRoom = layout === "columns" ? down : across;
-  const minCourt = layout === "columns" ? BOARD.MIN_CELL : BOARD.MIN_ROW;
-  const minHour = layout === "columns" ? BOARD.MIN_SLOT : BOARD.MIN_CELL;
+  const courtPx = (across - BOARD.GAP * (tracks - 1)) / tracks;
+  const hourPx = (down - BOARD.GAP * (h - 1)) / h;
 
-  const courtCapacity = Math.max(1, Math.floor((courtRoom + BOARD.GAP) / (minCourt + BOARD.GAP)));
-  const hourCapacity = Math.max(1, Math.floor((hourRoom + BOARD.GAP) / (minHour + BOARD.GAP)));
-
-  // Fewest pages on each axis, then spread evenly so no page is a lone straggler.
-  const courtPages = Math.ceil(n / courtCapacity);
-  const hourPages = Math.ceil(h / hourCapacity);
-  const courtsPerPage = Math.ceil(n / courtPages);
-  const hoursPerPage = Math.ceil(h / hourPages);
-
-  const courtPx = (courtRoom - BOARD.GAP * (courtsPerPage - 1)) / courtsPerPage;
-  const hourPx = (hourRoom - BOARD.GAP * (hoursPerPage - 1)) / hoursPerPage;
-
-  return { tier: tierFor(layout, hourPx, courtPx), hourPx, courtPx, labelCol, courtsPerPage, hoursPerPage };
+  return { tier: tierFor(hourPx), hourPx, courtPx, labelCol, tracks };
 }
 
-/** Text size follows how thick a booking block is: its height in `columns` (one
- *  hour row), its height in `rows` (one court row). Boundaries from SPEC §5.3. */
-export function tierFor(layout: PanelLayout, hourPx: number, courtPx: number): Tier {
-  const thickness = layout === "columns" ? hourPx : courtPx;
-  if (thickness >= 34) return "full";
-  if (thickness >= 20) return "compact";
+/** Text size follows how tall one hour row is. Boundaries from SPEC §5.3. */
+export function tierFor(hourPx: number): Tier {
+  if (hourPx >= 34) return "full";
+  if (hourPx >= 20) return "compact";
   return "dense";
 }
 
-export type Page = { courtStart: number; courtEnd: number; hourStart: number; hourEnd: number };
-
-/** Every page, courts-major: all hour windows of the first court chunk, then the next. */
-export function pagesOf(courts: number, hours: number, fit: Pick<Fit, "courtsPerPage" | "hoursPerPage">): Page[] {
-  const pages: Page[] = [];
-  for (let c = 0; c < Math.max(courts, 1); c += fit.courtsPerPage) {
-    for (let hr = 0; hr < Math.max(hours, 1); hr += fit.hoursPerPage) {
-      pages.push({
-        courtStart: c,
-        courtEnd: Math.min(c + fit.courtsPerPage, courts),
-        hourStart: hr,
-        hourEnd: Math.min(hr + fit.hoursPerPage, hours),
-      });
-    }
-  }
-  return pages;
+/**
+ * Where the current-time line sits: the half-hour row it falls in and how far down
+ * that row (0–1). Null when `now` isn't on the board's date or falls outside its
+ * hours.
+ */
+export function nowMark({
+  date,
+  today,
+  nowMinutes,
+  firstHour,
+  hours,
+}: {
+  date: string;
+  today: string;
+  nowMinutes: number;
+  firstHour: number;
+  hours: number;
+}) {
+  if (date !== today) return null;
+  const offset = nowMinutes - firstHour * 60;
+  if (offset < 0 || offset >= hours * 60) return null;
+  return { half: Math.floor(offset / 30), fraction: (offset % 30) / 30 };
 }
 
 // ─── Cells → segments ────────────────────────────────────────────────────────
@@ -117,7 +95,15 @@ export type Cell = {
   hour: string; // "HH:MM", on the hour or half hour
   fullCourtRate: string | null;
   perPersonRate: string | null;
-  booking: { id: string; no: string; customerName: string; status: string; total: string | null } | null;
+  booking: {
+    id: string;
+    no: string;
+    customerName: string;
+    status: string;
+    total: string | null;
+    /** Already masked on the server ("012 *** 678"); null when the customer has none. */
+    phone: string | null;
+  } | null;
   block: { id: string; reason: string | null } | null;
 };
 
@@ -204,14 +190,6 @@ export function segmentsOf(cells: Cell[], firstHour: number, offline = false): S
   return segments;
 }
 
-/** Clips a segment to a page's hour window; null when it falls outside. */
-export function clipToPage(segment: Segment, page: Pick<Page, "hourStart" | "hourEnd">) {
-  const from = Math.max(segment.start, page.hourStart * 2);
-  const to = Math.min(segment.start + segment.span, page.hourEnd * 2);
-  if (to <= from) return null;
-  return { start: from - page.hourStart * 2, span: to - from };
-}
-
 // ─── Text that fits ──────────────────────────────────────────────────────────
 
 /** "Badminton Court 1" → "C1"; anything without a trailing number keeps its first
@@ -231,15 +209,16 @@ export function courtHeaderMode(widthPx: number): "full" | "code" | "short" {
 export const FONT_PX: Record<Tier, number> = { full: 13, compact: 11, dense: 10 };
 
 /**
- * How a booking block lays out its three facts — booking no. (never cut), customer
- * (cut first), total — given the block's size (SPEC §5.5):
- * - `two-line`: "GSC-0701 ··· $24.00" over the customer (2+ lines, ≥ 118px wide);
- * - `one-line`: "GSC-0701 · Customer ··· $24.00" (1 line, wide);
+ * How a booking block lays out its facts — booking no. (never cut), payment status,
+ * customer (cut first), masked phone, total — given the block's size (SPEC §5.5):
+ * - `two-line`: "GSC-0701 ··· $24.00" over "Customer · 012 *** 678 ··· [Paid]"
+ *   (2+ lines, ≥ 118px wide);
+ * - `one-line`: "GSC-0701 · Customer · 012 *** 678 ··· [Paid] $24.00" (1 line, wide);
  * - `stacked`: one fact per line, as many lines as fit (narrow).
  */
 export function bookingBlockMode(widthPx: number, heightPx: number, tier: Tier) {
   const lineHeight = FONT_PX[tier] * 1.3;
   const lines = Math.max(1, Math.floor((heightPx - 6) / lineHeight));
   if (widthPx >= 118) return { mode: lines >= 2 ? ("two-line" as const) : ("one-line" as const), lines };
-  return { mode: "stacked" as const, lines: Math.min(lines, 3) };
+  return { mode: "stacked" as const, lines: Math.min(lines, 5) };
 }

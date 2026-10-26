@@ -3,16 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { map, slice } from "lodash-es";
+import { includes, map, some, sortBy, without } from "lodash-es";
 import useSWR from "swr";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Pause,
-  Pencil,
-  Play,
-  RefreshCw,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Select,
@@ -22,38 +15,36 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { fetcher } from "@/lib/fetcher";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatEnum } from "@/lib/format";
+import { halfHoursFromStart } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../../../_components/brand-loader";
+import { WalkInDrawer } from "../../../_components/walkin-drawer";
+import { STATUS_STYLES } from "../../../_components/booking-status-badge";
 import {
-  isCurrentHour,
   isPastHour,
   localDateString,
   useNow,
 } from "../../../live-courts/shared";
-import type { PanelLayout } from "../../shared";
 import {
   BOARD,
   type Cell,
   type Fit,
   FONT_PX,
-  type Page,
   type Segment,
   type Tier,
   bookingBlockMode,
-  clipToPage,
   courtHeaderMode,
   fitBoard,
   hourWindow,
-  pagesOf,
+  nowMark,
   segmentsOf,
   shortCourtLabel,
 } from "./board";
+import { BlockSlotDialog, SelectionBar, type SlotSelection, releaseBlocks } from "./slot-actions";
 
 /** Same poll as the Live Courts board, so the two screens agree within 30s. */
 const REFRESH_INTERVAL_MS = 30_000;
-/** How long each page stays up when the board doesn't fit on one (SPEC §5.4). */
-const PAGE_SECONDS = 15;
 
 type ScreenCourt = {
   id: string;
@@ -67,7 +58,8 @@ type Screen = {
   panel: {
     id: string;
     name: string;
-    layout: PanelLayout;
+    /** Court columns shown at once. */
+    layout: number;
     branch: { id: string; name: string };
     courts: { id: string }[];
   };
@@ -93,14 +85,24 @@ function dateLabel(dateStr: string) {
 const hh = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
 
 /**
- * One panel on one screen, read-only (PLAN §1) — a venue TV. Fits itself to the
- * viewport and never scrolls: when cells would get too small to read, it splits
- * into pages that rotate every 15s instead.
+ * One panel on one screen — a venue TV, courts across and hours down. Fits itself
+ * to the viewport and never scrolls, with every court and hour on screen at once.
+ * A line marks the current time. As on Live Courts, clicking an open slot picks it
+ * and a bar offers Book (the walk-in drawer) or Block (maintenance); clicking a
+ * booking opens that booking.
  */
 export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   const router = useRouter();
   const now = useNow();
   const [date, setDate] = useState(() => localDateString());
+  const [bookSlot, setBookSlot] = useState<{
+    courtId: string;
+    hours: string[];
+  } | null>(null);
+  const [editBookingId, setEditBookingId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<SlotSelection | null>(null);
+  const [blocking, setBlocking] = useState(false);
+  const [releasing, setReleasing] = useState(false);
   const { data, error, isValidating, mutate } = useSWR<Screen>(
     `/api/admin/panels/${id}/screen?date=${date}`,
     fetcher,
@@ -126,20 +128,16 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
   const dayHours = useMemo(() => hourWindow(courts), [courts]);
-  const layout = data?.panel.layout ?? "columns";
+  const columns = data?.panel.layout ?? 4;
   const fit = useMemo(
     () =>
       fitBoard({
-        layout,
+        columns,
         courts: courts.length,
         hours: dayHours.hours,
         ...size,
       }),
-    [layout, courts.length, dayHours.hours, size],
-  );
-  const pages = useMemo(
-    () => pagesOf(courts.length, dayHours.hours, fit),
-    [courts.length, dayHours.hours, fit],
+    [columns, courts.length, dayHours.hours, size],
   );
   const segments = useMemo(
     () =>
@@ -149,30 +147,7 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
     [courts, dayHours.firstHour],
   );
 
-  const [pageIndex, setPageIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(PAGE_SECONDS);
-  const paging = pages.length > 1;
-  const page = pages[pageIndex % pages.length];
-
-  useEffect(() => {
-    if (!paging || paused) return;
-    const tick = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s > 1) return s - 1;
-        setPageIndex((i) => (i + 1) % pages.length);
-        return PAGE_SECONDS;
-      });
-    }, 1000);
-    return () => clearInterval(tick);
-  }, [paging, paused, pages.length]);
-
-  const turnPage = (step: number) => {
-    setPageIndex((i) => (i + step + pages.length) % pages.length);
-    setSecondsLeft(PAGE_SECONDS);
-  };
-
-  // Each booking once, however many cells or pages it spans.
+  // Each booking once, however many cells it spans.
   const summary = useMemo(() => {
     const bookings = new Map<string, { last: Segment; total: number }>();
     for (const seg of segments.flat()) {
@@ -187,6 +162,41 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
       if (isPastHour(date, last.hour, now, last.minutes)) passed++;
     return { count: bookings.size, passed, remaining: bookings.size - passed };
   }, [segments, date, now]);
+
+  /** A selection belongs to one date, so a new date drops it. */
+  function changeDate(next: string) {
+    setDate(next);
+    setSelection(null);
+  }
+
+  /**
+   * As on Live Courts: an open slot is a single pick (a new one replaces it, the
+   * same one clears it) — duration comes later, in the drawer or block dialog.
+   * Maintenance slots toggle in and out of a multi-pick on one court, so a run of
+   * them can be released together. Another court, or the other kind, starts over.
+   */
+  function pickSlot(court: ScreenCourt, seg: Segment) {
+    const kind = seg.kind === "blocked" ? "blocked" : "open";
+    const hours = halfHoursFromStart(seg.hour, seg.minutes);
+    setSelection((current) => {
+      const fresh = { courtId: court.id, code: court.code, kind, hours } as const;
+      if (!current || current.courtId !== court.id || current.kind !== kind) return fresh;
+      if (kind === "open") return current.hours[0] === hours[0] ? null : fresh;
+      const next = some(hours, (h) => includes(current.hours, h))
+        ? without(current.hours, ...hours)
+        : sortBy([...current.hours, ...hours]);
+      return next.length ? { ...current, hours: next } : null;
+    });
+  }
+
+  async function releaseSelection() {
+    if (!selection) return;
+    setReleasing(true);
+    await releaseBlocks(selection, date);
+    setReleasing(false);
+    setSelection(null);
+    mutate();
+  }
 
   if (error && !data) {
     return (
@@ -254,14 +264,14 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
             variant="outline"
             size="icon"
             aria-label="Previous day"
-            onClick={() => setDate((d) => shiftDate(d, -1))}
+            onClick={() => changeDate(shiftDate(date, -1))}
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
           {date !== localDateString(now) ? (
             <Button
               variant="outline"
-              onClick={() => setDate(localDateString())}
+              onClick={() => changeDate(localDateString())}
             >
               Today
             </Button>
@@ -270,7 +280,7 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
             variant="outline"
             size="icon"
             aria-label="Next day"
-            onClick={() => setDate((d) => shiftDate(d, 1))}
+            onClick={() => changeDate(shiftDate(date, 1))}
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
@@ -284,64 +294,10 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
               className={cn("h-4 w-4", isValidating && "animate-spin")}
             />
           </Button>
-          {canEdit ? (
-            <Link
-              href={`/admin/panel/${id}`}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              <Pencil className="h-4 w-4" />
-              Edit panel
-            </Link>
-          ) : null}
         </div>
       </header>
 
       <Legend />
-
-      {/* Takes space only when it's needed — the board re-measures around it. */}
-      {paging && page ? (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-[#C7D0F5] bg-[#EEF2FF] px-3 py-1.5 text-[12px] text-[#3730A3]"
-        >
-          <span>
-            Screen too small for everything · page{" "}
-            {(pageIndex % pages.length) + 1} of {pages.length} ·{" "}
-            {pageLabel(page, courts, dayHours.firstHour)} ·{" "}
-            {paused ? "paused" : `next in ${secondsLeft}s`}
-          </span>
-          <div className="ml-auto flex gap-1">
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label="Previous page"
-              onClick={() => turnPage(-1)}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={paused ? "Resume" : "Pause"}
-              onClick={() => setPaused((p) => !p)}
-            >
-              {paused ? (
-                <Play className="h-3.5 w-3.5" />
-              ) : (
-                <Pause className="h-3.5 w-3.5" />
-              )}
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label="Next page"
-              onClick={() => turnPage(1)}
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {/* Panel card. min-h-0 lets the grid inside shrink to the space left. */}
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E4E1DA] bg-white p-2">
@@ -364,36 +320,78 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
           </div>
         ) : (
           <div ref={boardRef} className="min-h-0 flex-1 overflow-hidden">
-            {size.width > 0 && page ? (
+            {size.width > 0 ? (
               <Board
-                layout={layout}
-                courts={slice(courts, page.courtStart, page.courtEnd)}
-                segments={slice(segments, page.courtStart, page.courtEnd)}
-                page={page}
+                courts={courts}
+                segments={segments}
                 firstHour={dayHours.firstHour}
+                hourCount={dayHours.hours}
                 fit={fit}
                 date={date}
                 now={now}
+                selection={selection}
+                onOpenSlot={pickSlot}
+                onOpenBooking={setEditBookingId}
               />
             ) : null}
           </div>
         )}
       </section>
+
+      {selection && !bookSlot && !blocking ? (
+        <SelectionBar
+          selection={selection}
+          releasing={releasing}
+          onBook={() => setBookSlot({ courtId: selection.courtId, hours: selection.hours })}
+          onBlock={() => setBlocking(true)}
+          onRelease={releaseSelection}
+          onClear={() => setSelection(null)}
+        />
+      ) : null}
+
+      {selection && blocking ? (
+        <BlockSlotDialog
+          selection={selection}
+          date={date}
+          dateLabel={dateLabel(date)}
+          onClose={() => setBlocking(false)}
+          onBlocked={() => {
+            setBlocking(false);
+            setSelection(null);
+            mutate();
+          }}
+        />
+      ) : null}
+
+      <WalkInDrawer
+        open={!!bookSlot}
+        onOpenChange={(open) => !open && setBookSlot(null)}
+        onSaved={() => {
+          setSelection(null);
+          mutate();
+        }}
+        prefill={
+          bookSlot && data
+            ? {
+                branchId: data.panel.branch.id,
+                courtId: bookSlot.courtId,
+                date,
+                hours: bookSlot.hours,
+              }
+            : undefined
+        }
+      />
+
+      {/* An existing booking opens in the same drawer's edit mode, kept separate from
+          the walk-in one above so neither re-seeds the other. */}
+      <WalkInDrawer
+        open={!!editBookingId}
+        onOpenChange={(open) => !open && setEditBookingId(null)}
+        onSaved={() => mutate()}
+        editBookingId={editBookingId}
+      />
     </div>
   );
-}
-
-function pageLabel(page: Page, courts: ScreenCourt[], firstHour: number) {
-  const parts: string[] = [];
-  if (page.courtEnd - page.courtStart < courts.length) {
-    parts.push(
-      `${courts[page.courtStart]?.code} – ${courts[page.courtEnd - 1]?.code}`,
-    );
-  }
-  parts.push(
-    `${hh(firstHour + page.hourStart)}–${hh(firstHour + page.hourEnd)}`,
-  );
-  return parts.join(" · ");
 }
 
 function Chip({ value, label }: { value: number; label: string }) {
@@ -435,44 +433,45 @@ function Legend() {
 }
 
 /**
- * The grid itself. `columns`: a time gutter, then one column per court and one row
- * per half hour. `rows`: a court-name column, then one row per court and one column
- * per half hour. Tracks are `minmax(0, 1fr)`, so the grid always fills its box and
- * never overflows; the fit only decides text size and paging.
+ * The grid itself: a time gutter, then `fit.tracks` court columns (empty on the
+ * right when the panel has fewer courts than its column count) and one row per
+ * half hour. Tracks are `minmax(0, 1fr)`, so the grid always fills its box and
+ * never overflows; the fit only decides text size.
  */
 function Board({
-  layout,
   courts,
   segments,
-  page,
   firstHour,
+  hourCount,
   fit,
   date,
   now,
+  selection,
+  onOpenSlot,
+  onOpenBooking,
 }: {
-  layout: PanelLayout;
   courts: ScreenCourt[];
   segments: Segment[][];
-  page: Page;
   firstHour: number;
+  hourCount: number;
   fit: Fit;
   date: string;
   now: Date;
+  selection: SlotSelection | null;
+  onOpenSlot: (court: ScreenCourt, seg: Segment) => void;
+  onOpenBooking: (bookingId: string) => void;
 }) {
-  const halves = (page.hourEnd - page.hourStart) * 2;
-  const columns = layout === "columns";
+  const halves = hourCount * 2;
   const fontPx = FONT_PX[fit.tier];
   const halfPx = fit.hourPx / 2;
-  const hours = Array.from(
-    { length: page.hourEnd - page.hourStart },
-    (_, i) => firstHour + page.hourStart + i,
-  );
-
-  // Grid position helpers: `axis` = the court's index, `t` = half-hour offset.
-  const place = (court: number, start: number, span: number) =>
-    columns
-      ? { gridColumn: `${court + 2}`, gridRow: `${start + 2} / span ${span}` }
-      : { gridRow: `${court + 2}`, gridColumn: `${start + 2} / span ${span}` };
+  const hours = Array.from({ length: hourCount }, (_, i) => firstHour + i);
+  const mark = nowMark({
+    date,
+    today: localDateString(now),
+    nowMinutes: now.getHours() * 60 + now.getMinutes(),
+    firstHour,
+    hours: hourCount,
+  });
 
   return (
     <div
@@ -480,12 +479,8 @@ function Board({
       style={{
         gap: BOARD.GAP,
         fontSize: fontPx,
-        gridTemplateColumns: columns
-          ? `${fit.labelCol}px repeat(${courts.length}, minmax(0, 1fr))`
-          : `${fit.labelCol}px repeat(${halves}, minmax(0, 1fr))`,
-        gridTemplateRows: columns
-          ? `${BOARD.HEAD}px repeat(${halves}, minmax(0, 1fr))`
-          : `${BOARD.HEAD}px repeat(${courts.length}, minmax(0, 1fr))`,
+        gridTemplateColumns: `${fit.labelCol}px repeat(${fit.tracks}, minmax(0, 1fr))`,
+        gridTemplateRows: `${BOARD.HEAD}px repeat(${halves}, minmax(0, 1fr))`,
       }}
     >
       {/* Court labels */}
@@ -493,68 +488,91 @@ function Board({
         <CourtLabel
           key={court.id}
           court={court}
-          widthPx={columns ? fit.courtPx : fit.labelCol}
-          style={
-            columns
-              ? { gridColumn: `${i + 2}`, gridRow: "1" }
-              : { gridColumn: "1", gridRow: `${i + 2}` }
-          }
-          vertical={!columns}
+          widthPx={fit.courtPx}
+          style={{ gridColumn: `${i + 2}`, gridRow: "1" }}
         />
       ))}
 
-      {/* Hour labels, with NOW on the current one */}
-      {map(hours, (hour, i) => {
-        const label = hh(hour);
-        const current = isCurrentHour(date, label, now);
-        return (
-          <div
-            key={hour}
-            className={cn(
-              "flex items-center gap-1 text-[11px] font-medium text-[#52525B] tabular-nums",
-              columns ? "justify-start" : "justify-start px-1",
-            )}
-            style={
-              columns
-                ? { gridColumn: "1", gridRow: `${i * 2 + 2} / span 2` }
-                : { gridRow: "1", gridColumn: `${i * 2 + 2} / span 2` }
-            }
-          >
-            {current ? (
-              <span className="rounded-full bg-[#4F46E5] px-1.5 text-[9px] font-bold text-white">
-                NOW
-              </span>
-            ) : (
-              label
-            )}
-          </div>
-        );
-      })}
-
+      {/* Hour labels */}
+      {map(hours, (hour, i) => (
+        <div
+          key={hour}
+          className="flex items-start pt-0.5 text-[11px] font-medium text-[#52525B] tabular-nums"
+          style={{ gridColumn: "1", gridRow: `${i * 2 + 2} / span 2` }}
+        >
+          {hh(hour)}
+        </div>
+      ))}
       {/* Cells */}
       {map(courts, (court, ci) =>
         map(segments[ci], (seg) => {
-          const clipped = clipToPage(seg, page);
-          if (!clipped) return null;
           const past = isPastHour(date, seg.hour, now, seg.minutes);
-          const current = isCurrentHour(date, seg.hour, now, seg.minutes);
-          const widthPx = columns ? fit.courtPx : clipped.span * halfPx;
-          const heightPx = columns ? clipped.span * halfPx : fit.courtPx;
+          const booking = seg.booking;
+          const onClick =
+            seg.kind === "booked" && booking
+              ? () => onOpenBooking(booking.id)
+              : seg.kind === "open" ||
+                  // A block staff placed — not a whole court out of service,
+                  // which is ended in Settings, not released here.
+                  (seg.kind === "blocked" && seg.block && court.status !== "maintenance")
+                ? () => onOpenSlot(court, seg)
+                : undefined;
           return (
             <SegmentCell
               key={`${court.id}-${seg.start}`}
               seg={seg}
               court={court}
               past={past}
-              current={current}
               tier={fit.tier}
-              widthPx={widthPx}
-              heightPx={heightPx}
-              style={place(ci, clipped.start, clipped.span)}
+              widthPx={fit.courtPx}
+              heightPx={seg.span * halfPx}
+              selected={
+                selection?.courtId === court.id &&
+                selection.kind === (seg.kind === "blocked" ? "blocked" : "open") &&
+                seg.kind !== "booked" &&
+                includes(selection.hours, seg.hour)
+              }
+              style={{
+                gridColumn: `${ci + 2}`,
+                gridRow: `${seg.start + 2} / span ${seg.span}`,
+              }}
+              onClick={onClick}
             />
           );
         }),
       )}
+      {/* Current time: a line across every court, with the time in the gutter. It
+          sits inside the half-hour row it falls in, so it lines up with the cells
+          however the gaps fall, and lets clicks through to them. It stops at the
+          last court rather than crossing the empty columns. */}
+      {mark ? (
+        <>
+          <div
+            aria-hidden
+            className="pointer-events-none relative z-10"
+            style={{
+              gridColumn: `2 / span ${courts.length}`,
+              gridRow: `${mark.half + 2}`,
+            }}
+          >
+            <div
+              className="absolute inset-x-0 h-0.5 -translate-y-1/2 bg-[#E5484D] shadow-[0_0_0_1px_rgba(255,255,255,0.7)]"
+              style={{ top: `${mark.fraction * 100}%` }}
+            />
+          </div>
+          <div
+            className="pointer-events-none relative z-10"
+            style={{ gridColumn: "1", gridRow: `${mark.half + 2}` }}
+          >
+            <span
+              className="absolute right-0 -translate-y-1/2 rounded-full bg-[#E5484D] px-1.5 text-[10px] leading-[16px] font-bold text-white tabular-nums"
+              style={{ top: `${mark.fraction * 100}%` }}
+            >
+              {`${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`}
+            </span>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -563,27 +581,22 @@ function CourtLabel({
   court,
   widthPx,
   style,
-  vertical,
 }: {
   court: ScreenCourt;
   widthPx: number;
   style: React.CSSProperties;
-  vertical: boolean;
 }) {
   const mode = courtHeaderMode(widthPx);
   return (
     <div
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 overflow-hidden",
-        vertical ? "pr-2" : "px-1",
-      )}
+      className="flex min-w-0 items-center gap-1.5 overflow-hidden px-1"
       style={style}
       title={court.code}
     >
       <span className="truncate text-[12px] font-bold uppercase">
         {mode === "short" ? shortCourtLabel(court.code) : court.code}
       </span>
-      {mode === "full" && court.sport && !vertical ? (
+      {mode === "full" && court.sport ? (
         <span className="shrink-0 rounded-full bg-[#EEEAFE] px-1.5 text-[10px] font-medium text-[#5B3FD6] uppercase">
           {court.sport.name}
         </span>
@@ -596,20 +609,25 @@ function SegmentCell({
   seg,
   court,
   past,
-  current,
   tier,
   widthPx,
   heightPx,
+  selected,
   style,
+  onClick,
 }: {
   seg: Segment;
   court: ScreenCourt;
   past: boolean;
-  current: boolean;
   tier: Tier;
   widthPx: number;
   heightPx: number;
+  /** Picked for the selection bar (an open slot, or maintenance to release). */
+  selected: boolean;
   style: React.CSSProperties;
+  /** Set for open slots (pick to book), placed blocks (pick to release) and
+   *  bookings (open it); a court wholly in maintenance has none. */
+  onClick?: () => void;
 }) {
   const state =
     seg.kind === "booked"
@@ -622,17 +640,24 @@ function SegmentCell({
   const range = `${seg.hour}, ${seg.minutes} min`;
   const title =
     seg.kind === "booked" && seg.booking
-      ? `${court.code} · ${seg.booking.no} · ${seg.booking.customerName} · ${range} · ${formatCurrency(seg.booking.total)}${seg.booking.status === "pending" ? " · pending payment" : ""}`
+      ? `${court.code} · ${seg.booking.no} · ${seg.booking.customerName}${seg.booking.phone ? ` · ${seg.booking.phone}` : ""} · ${range} · ${formatCurrency(seg.booking.total)} · ${formatEnum(seg.booking.status)}`
       : seg.kind === "blocked"
         ? `${court.code} · ${range} · Maintenance${seg.block?.reason ? ` — ${seg.block.reason}` : ""}`
         : `${court.code} · ${range} · ${seg.rate == null ? "Open" : formatCurrency(seg.rate)}`;
 
+  // A button only when there's something to do, so maintenance stays inert.
+  const Tag = onClick ? "button" : "div";
   return (
-    <div
+    <Tag
+      type={onClick ? "button" : undefined}
+      onClick={onClick}
+      aria-pressed={onClick && seg.kind !== "booked" ? selected : undefined}
       className={cn(
-        "flex min-h-0 min-w-0 overflow-hidden rounded-[5px] border leading-[1.3]",
+        "flex min-h-0 min-w-0 overflow-hidden rounded-[5px] border text-left leading-[1.3]",
         STATE_CLASS[state],
-        current && "ring-2 ring-[#4F46E5]/50 ring-inset",
+        selected && "ring-2 ring-brand-violet ring-inset",
+        onClick &&
+          "cursor-pointer transition-[filter] outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#1E3FBF] focus-visible:ring-inset",
       )}
       style={style}
       title={title}
@@ -656,7 +681,7 @@ function SegmentCell({
               : formatPrice(seg.rate, tier)}
         </span>
       )}
-    </div>
+    </Tag>
   );
 }
 
@@ -667,7 +692,23 @@ function formatPrice(value: number, tier: Tier) {
     : `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
 }
 
-/** Booking no. (regular, never cut) → customer (bold, cut first) → total (bold). */
+/** The booking's payment status as a small pill, in the same colours the status
+ *  badge uses everywhere else in the admin. */
+function StatusPill({ status }: { status: string }) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 rounded-full px-1.5 text-[0.85em] leading-[1.45] font-bold uppercase",
+        STATUS_STYLES[status] ?? "bg-white/70 text-[#3F3F46]",
+      )}
+    >
+      {formatEnum(status)}
+    </span>
+  );
+}
+
+/** Booking no. (regular, never cut) + total (bold) → customer (bold, cut first)
+ *  with the masked phone beside it + payment status. */
 function BookingBlock({
   booking,
   tier,
@@ -690,7 +731,15 @@ function BookingBlock({
           <span className="shrink-0">{booking.no}</span>
           <span className="shrink-0 font-bold">{total}</span>
         </div>
-        <span className="truncate font-bold">{booking.customerName}</span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate font-bold">{booking.customerName}</span>
+          {booking.phone ? (
+            <span className="shrink-0 tabular-nums opacity-80">· {booking.phone}</span>
+          ) : null}
+          <span className="ml-auto flex shrink-0">
+            <StatusPill status={booking.status} />
+          </span>
+        </div>
       </div>
     );
   }
@@ -701,18 +750,29 @@ function BookingBlock({
         <span className="min-w-0 truncate font-bold">
           · {booking.customerName}
         </span>
-        <span className="ml-auto shrink-0 font-bold">{total}</span>
+        {booking.phone ? (
+          <span className="shrink-0 tabular-nums opacity-80">· {booking.phone}</span>
+        ) : null}
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          <StatusPill status={booking.status} />
+          <span className="font-bold">{total}</span>
+        </span>
       </div>
     );
   }
   // Narrow: one fact per line, keeping as many as fit — the number always first.
+  const rest = [
+    <span key="name" className="truncate font-bold">{booking.customerName}</span>,
+    ...(booking.phone
+      ? [<span key="phone" className="truncate tabular-nums opacity-80">{booking.phone}</span>]
+      : []),
+    <span key="status" className="flex"><StatusPill status={booking.status} /></span>,
+    <span key="total" className="truncate font-bold">{total}</span>,
+  ];
   return (
     <div className="flex w-full min-w-0 flex-col justify-center px-1">
       <span className="shrink-0 whitespace-nowrap">{booking.no}</span>
-      {lines >= 2 ? (
-        <span className="truncate font-bold">{booking.customerName}</span>
-      ) : null}
-      {lines >= 3 ? <span className="truncate font-bold">{total}</span> : null}
+      {rest.slice(0, lines - 1)}
     </div>
   );
 }

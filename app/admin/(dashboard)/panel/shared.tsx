@@ -1,16 +1,18 @@
 "use client";
 
-import { Columns3, Rows3 } from "lucide-react";
-import { map } from "lodash-es";
 import { cn } from "@/lib/utils";
 
-export type PanelLayout = "columns" | "rows";
+/** Mirrors PANEL_COLUMNS_MIN / MAX / DEFAULT in lib/core/panels.ts. */
+export const COLUMNS_MIN = 1;
+export const COLUMNS_MAX = 8;
+export const COLUMNS_DEFAULT = 4;
 
 /** `GET /api/admin/panels[/:id]` — bigints arrive as strings (see lib/prisma.ts). */
 export type Panel = {
   id: string;
   name: string;
-  layout: PanelLayout;
+  /** How many court columns the live screen shows at once. */
+  layout: number;
   seqNo: number;
   isActive: boolean;
   branchId: string;
@@ -27,13 +29,10 @@ export type BranchCourt = {
   isActive: boolean;
 };
 
-export const LAYOUT_LABEL: Record<PanelLayout, string> = { columns: "Columns", rows: "Rows" };
-
-/** What each layout looks like, in the words staff see under the toggle. */
-export const LAYOUT_HINT: Record<PanelLayout, string> = {
-  columns: "Courts across, hours down",
-  rows: "Courts down, hours across",
-};
+/** "4 columns" — how the count reads in the list. */
+export function columnsLabel(count: number) {
+  return `${count} ${count === 1 ? "column" : "columns"}`;
+}
 
 /** LIVE once it has something to show; NEW until its first court is added. */
 export function panelStatus(panel: Pick<Panel, "courts">) {
@@ -55,50 +54,11 @@ export function PanelStatusBadge({ panel }: { panel: Pick<Panel, "courts"> }) {
   );
 }
 
-/** Two-option segmented control — the only layout choice a panel has. */
-export function LayoutToggle({
-  value,
-  onChange,
-  id,
-  invalid,
-}: {
-  value: PanelLayout | null;
-  onChange: (layout: PanelLayout) => void;
-  id?: string;
-  invalid?: boolean;
-}) {
-  return (
-    <div
-      id={id}
-      role="radiogroup"
-      aria-label="Layout"
-      aria-invalid={invalid || undefined}
-      className={cn(
-        "inline-flex rounded-lg border bg-white p-0.5",
-        invalid ? "border-destructive" : "border-[#E4E1DA]",
-      )}
-    >
-      {map(["columns", "rows"] as const, (layout) => {
-        const Icon = layout === "columns" ? Columns3 : Rows3;
-        const selected = value === layout;
-        return (
-          <button
-            key={layout}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            title={LAYOUT_HINT[layout]}
-            onClick={() => onChange(layout)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium transition-colors",
-              selected ? "bg-[#1E3FBF] text-white" : "text-[#4A4757] hover:bg-[#F5F6F8]",
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {LAYOUT_LABEL[layout]}
-          </button>
-        );
-      })}
-    </div>
-  );
+/** The Columns field is typed as text so it can be cleared mid-edit; this checks
+ *  it the way panelCreateSchema / panelUpdateSchema will. */
+export function columnsError(value: string) {
+  const columns = Number(value);
+  if (!value.trim() || !Number.isInteger(columns)) return "Enter how many columns";
+  if (columns < COLUMNS_MIN || columns > COLUMNS_MAX) return `Columns must be ${COLUMNS_MIN}–${COLUMNS_MAX}`;
+  return null;
 }

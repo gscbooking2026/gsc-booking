@@ -9,7 +9,7 @@ import { formatEnum } from "@/lib/format";
  *  Grouped by what the status MEANS, not by name: the two that mean the
  *  booking is good (`paid`, `completed`) share a colour, and the three
  *  that mean it is over (`cancelled`, `expired`, `failed`) share another. */
-const STATUS_STYLES: Record<string, string> = {
+export const STATUS_STYLES: Record<string, string> = {
   paid: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   completed: "bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]",
   pending: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",

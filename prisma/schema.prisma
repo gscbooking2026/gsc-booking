@@ -282,9 +282,9 @@ model Panel {
   branchId  BigInt    @map("branch_id")
   branch    Branch    @relation(fields: [branchId], references: [id])
   name      String    @db.VarChar(40)
-  // columns = courts across, hours down | rows = courts down, hours across.
-  // CHECK-constrained in the migration; see PANEL_LAYOUTS.
-  layout    String    @default("columns") @db.VarChar(16)
+  // How many court columns the live screen shows at once (1–8); more courts than
+  // that rotate a page at a time. CHECK-constrained in the migration; see PANEL_COLUMNS_MIN/MAX.
+  layout    Int       @default(4)
   seqNo     Int       @default(0) @map("seq_no")
   isActive  Boolean   @default(true) @map("is_active")
   createdBy BigInt?   @map("created_by")

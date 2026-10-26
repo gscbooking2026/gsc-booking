@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { filter, includes, isEqual, map, without } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
 import Sortable from "sortablejs";
-import { ChevronLeft, GripVertical, MonitorPlay, Plus, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, GripVertical, MonitorPlay, Trash2 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,12 +24,15 @@ import {
 import { fetcher } from "@/lib/fetcher";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../../_components/brand-loader";
-import { type BranchCourt, type Panel, type PanelLayout, LayoutToggle } from "../shared";
+import { useConfirmClose } from "../../_components/confirm-close";
+import { type BranchCourt, type Panel, COLUMNS_MAX, COLUMNS_MIN, columnsError } from "../shared";
 
-type Draft = { name: string; layout: PanelLayout; courtIds: string[] };
+/** `layout` is kept as typed so the Columns field can be cleared mid-edit; it's
+ *  saved as a number. */
+type Draft = { name: string; layout: string; courtIds: string[] };
 
 function draftOf(panel: Panel): Draft {
-  return { name: panel.name, layout: panel.layout, courtIds: map(panel.courts, "id") };
+  return { name: panel.name, layout: String(panel.layout), courtIds: map(panel.courts, "id") };
 }
 
 function nameError(name: string) {
@@ -41,10 +46,10 @@ function nameError(name: string) {
 const byCode = (a: BranchCourt, b: BranchCourt) => a.code.localeCompare(b.code, undefined, { numeric: true });
 
 /**
- * The full-screen panel page: two shared lists — the branch's other courts on the
- * left, the panel's courts in live order on the right — plus name and layout.
- * Everything is a local draft until Save changes; the live screen keeps showing
- * the saved panel until then.
+ * The panel page, inside the dashboard like any other: a settings card (name,
+ * columns, branch) over two shared lists — the branch's other courts on the left,
+ * the panel's courts in live order on the right. Everything is a local draft until
+ * Save; the live screen keeps showing the saved panel until then.
  */
 export function PanelEditor({ id }: { id: string }) {
   const router = useRouter();
@@ -53,14 +58,15 @@ export function PanelEditor({ id }: { id: string }) {
   const { data: courtData } = useSWR<{ courts: BranchCourt[] }>("/api/admin/courts", fetcher);
   const panel = data?.panel;
 
-  // Seeded once from the saved panel, then owned by the page until a save or discard.
+  // Seeded once from the saved panel, then owned by the page until a save.
   const [draft, setDraft] = useState<Draft | null>(null);
   if (panel && draft === null) setDraft(draftOf(panel));
 
   const [saving, setSaving] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const leaveGuard = useConfirmClose(() => router.push("/admin/panel"), {
+    description: "Your changes to this panel won't be saved.",
+  });
 
   const branchCourts = useMemo(
     () =>
@@ -78,24 +84,12 @@ export function PanelEditor({ id }: { id: string }) {
     [branchCourts, draft?.courtIds],
   );
 
-  const dirty = !!panel && !!draft && !isEqual({ ...draft, name: draft.name.trim() }, draftOf(panel));
+  const dirty =
+    !!panel &&
+    !!draft &&
+    !isEqual({ ...draft, name: draft.name.trim(), layout: draft.layout.trim() }, draftOf(panel));
   const invalidName = draft ? nameError(draft.name) : null;
-
-  const goBack = useCallback(() => {
-    if (dirty) setLeaving(true);
-    else router.push("/admin/panel");
-  }, [dirty, router]);
-
-  // Esc does what ‹ Panels does. Ignored while a dialog owns the keyboard.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key !== "Escape" || deleting || document.querySelector("[role=dialog], [role=alertdialog]")) return;
-      if (leaving) setLeaving(false);
-      else goBack();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [goBack, leaving, deleting]);
+  const invalidColumns = draft ? columnsError(draft.layout) : null;
 
   // Reload / closing the tab with unsaved changes gets the browser's own prompt.
   useEffect(() => {
@@ -105,21 +99,24 @@ export function PanelEditor({ id }: { id: string }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  function goBack() {
+    if (dirty) leaveGuard.ask();
+    else router.push("/admin/panel");
+  }
+
   async function save() {
-    if (!draft || invalidName) return;
+    if (!draft || invalidName || invalidColumns) return;
     setSaving(true);
-    setSaveFailed(false);
     const res = await fetch(panelKey, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: draft.name.trim(), layout: draft.layout, courtIds: draft.courtIds }),
+      body: JSON.stringify({ name: draft.name.trim(), layout: Number(draft.layout), courtIds: draft.courtIds }),
     }).catch(() => null);
     const body = res ? await res.json().catch(() => ({})) : {};
     setSaving(false);
     if (!res?.ok) {
-      // The draft stays exactly as it is — the bar offers Retry.
-      setSaveFailed(true);
-      if (body.error) toast.error(body.error);
+      // The draft stays exactly as it is, so Save can simply be pressed again.
+      toast.error(body.error ?? "Couldn't save the panel. Your changes are kept — try again.");
       return;
     }
     await mutate({ panel: body.panel }, { revalidate: false });
@@ -140,124 +137,133 @@ export function PanelEditor({ id }: { id: string }) {
   }
 
   const update = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
-  const addCourt = (cid: string) => setDraft((d) => (d ? { ...d, courtIds: [...d.courtIds, cid] } : d));
-  const removeCourt = (cid: string) => setDraft((d) => (d ? { ...d, courtIds: without(d.courtIds, cid) } : d));
 
   if (loadError) {
     return (
-      <FullScreen>
-        <div className="m-auto text-center">
-          <p className="mb-3 text-[14px] text-[#6B685F]">That panel doesn&rsquo;t exist or was deleted.</p>
-          <Link href="/admin/panel" className={buttonVariants({ variant: "outline" })}>
-            <ChevronLeft className="h-4 w-4" />
-            Panels
-          </Link>
-        </div>
-      </FullScreen>
+      <div className="py-16 text-center">
+        <p className="mb-3 text-[14px] text-[#6B685F]">That panel doesn&rsquo;t exist or was deleted.</p>
+        <Link href="/admin/panel" className={buttonVariants({ variant: "outline" })}>
+          <ArrowLeft className="h-4 w-4" />
+          Panels
+        </Link>
+      </div>
     );
   }
 
   if (!panel || !draft || !courtData) {
     return (
-      <FullScreen>
-        <div className="m-auto">
-          <BrandLoader />
-        </div>
-      </FullScreen>
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <BrandLoader />
+      </div>
     );
   }
 
   return (
-    <FullScreen>
-      {/* Top bar */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-[#E4E1DA] bg-white px-4 py-3 lg:px-6">
-        <Button variant="outline" onClick={goBack}>
-          <ChevronLeft className="h-4 w-4" />
-          Panels
-        </Button>
-        <div className="min-w-0">
-          <input
-            aria-label="Panel name"
-            maxLength={40}
-            value={draft.name}
-            onChange={(e) => update({ name: e.target.value })}
-            className={cn(
-              "w-[min(18rem,60vw)] rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[22px] uppercase outline-none hover:border-[#E4E1DA] focus:border-[#1E3FBF]",
-              invalidName && "border-destructive",
-            )}
-            style={{ fontFamily: "var(--font-display)" }}
-          />
-          {invalidName ? <p className="px-1.5 text-[12px] text-destructive">{invalidName}</p> : null}
+    <div>
+      {/* Header — breadcrumb, back, title, then the panel's own actions. */}
+      <div className="mb-6">
+        <div className="mb-2 flex items-center gap-1.5 text-[12px] text-[#8A8598]">
+          <button type="button" onClick={goBack} className="hover:text-[#1E3FBF]">
+            Panels
+          </button>
+          <ChevronRight className="h-3 w-3" />
+          <span className="truncate text-[#16151F]">{panel.name}</span>
         </div>
-        <span className="rounded-full bg-[#EEEAFE] px-2.5 py-0.5 text-[12px] font-medium text-[#5B3FD6]">
-          {panel.branch.name}
-        </span>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-bold tracking-wide text-[#6B685F] uppercase max-sm:hidden">Layout</span>
-          <LayoutToggle value={draft.layout} onChange={(layout) => update({ layout })} />
-          <span className="mx-1 h-6 w-px bg-[#E4E1DA] max-sm:hidden" />
-          <Link href={`/admin/panel/${panel.id}/live`} className={buttonVariants({ variant: "outline" })}>
-            <MonitorPlay className="h-4 w-4" />
-            Live
-          </Link>
-          <Button variant="outline" onClick={() => setDeleting(true)}>
-            <Trash2 className="h-4 w-4" />
-            Delete
-          </Button>
-          {dirty ? (
-            <Button variant="outline" onClick={() => setDraft(draftOf(panel))} disabled={saving}>
-              Discard
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={goBack}
+            aria-label="Back to Panels"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E4E1DA] bg-white hover:bg-[#F5F6F8]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+          <h1 className="min-w-0 truncate text-[21px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
+            {panel.name}
+          </h1>
+          <div className="ml-auto flex items-center gap-2">
+            <Link href={`/admin/panel/${panel.id}/live`} className={buttonVariants({ variant: "outline" })}>
+              <MonitorPlay className="h-4 w-4" />
+              Live
+            </Link>
+            <Button variant="outline" onClick={() => setDeleting(true)}>
+              <Trash2 className="h-4 w-4" />
+              Delete
             </Button>
-          ) : null}
-          <Button variant="gradient" onClick={save} disabled={!dirty || !!invalidName || saving}>
-            {saving ? "Saving…" : dirty ? "Save changes" : "Saved"}
-          </Button>
+          </div>
         </div>
       </div>
 
-      {leaving ? (
-        <Bar tone="warn">
-          <span>You have unsaved changes to {panel.name}.</span>
-          <div className="ml-auto flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setLeaving(false)}>
-              Keep editing
-            </Button>
-            <Button size="sm" variant="destructive" onClick={() => router.push("/admin/panel")}>
-              Discard and go back
-            </Button>
+      <div className="max-w-[1100px] space-y-4">
+        {/* Settings */}
+        <section className="rounded-xl border border-[#E4E1DA] bg-white">
+          <header className="border-b border-[#E4E1DA] px-4 py-3">
+            <h2 className="text-[13px] font-bold tracking-wide uppercase">Settings</h2>
+          </header>
+          <div className="grid gap-4 p-4 sm:grid-cols-[120px_1fr] sm:items-center">
+            <Label htmlFor="panel-name" required>
+              Name
+            </Label>
+            <div className="space-y-1">
+              <Input
+                id="panel-name"
+                maxLength={40}
+                value={draft.name}
+                aria-invalid={!!invalidName || undefined}
+                onChange={(e) => update({ name: e.target.value })}
+                className="max-w-sm"
+              />
+              {invalidName ? <p className="text-[12px] text-destructive">{invalidName}</p> : null}
+            </div>
+
+            <Label htmlFor="panel-columns">Columns</Label>
+            <div className="space-y-1">
+              <Input
+                id="panel-columns"
+                type="number"
+                inputMode="numeric"
+                min={COLUMNS_MIN}
+                max={COLUMNS_MAX}
+                step={1}
+                value={draft.layout}
+                aria-invalid={!!invalidColumns || undefined}
+                onChange={(e) => update({ layout: e.target.value })}
+                className="w-24"
+              />
+              {invalidColumns ? <p className="text-[12px] text-destructive">{invalidColumns}</p> : null}
+              <p className="text-[12px] text-[#8A8598]">
+                Courts shown side by side on the live screen. More courts than this take turns, a page at a time.
+              </p>
+            </div>
+
+            <Label>Branch</Label>
+            <p className="text-[14px]">
+              {panel.branch.name} <span className="text-[12px] text-[#8A8598]">· can&rsquo;t be changed</span>
+            </p>
           </div>
-        </Bar>
-      ) : null}
+        </section>
 
-      {saveFailed ? (
-        <Bar tone="error">
-          <span>
-            Couldn&rsquo;t save {panel.name}. The live screen still shows the last saved layout. Your changes are kept
-            here.
-          </span>
-          <Button size="sm" variant="outline" className="ml-auto" onClick={save} disabled={saving}>
-            Retry save
-          </Button>
-        </Bar>
-      ) : null}
-
-      {/* Body */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[1100px] px-4 py-5 lg:px-6">
-          <p className="mb-4 text-[13px] text-[#6B685F]">
-            Drag courts between the two lists, or use + and ×. The order on the right is the order on the live screen.
+        {/* Courts */}
+        <div>
+          <p className="mb-3 text-[13px] text-[#6B685F]">
+            Drag courts between the two lists. The order on the right is the order on the live screen.
           </p>
           <CourtLists
             branchName={panel.branch.name}
             available={available}
             onPanel={onPanel}
-            onAdd={addCourt}
-            onRemove={removeCourt}
             onChange={(courtIds) => update({ courtIds })}
           />
         </div>
+
+        <div className="flex justify-end">
+          <Button variant="gradient" size="lg" className="px-6" onClick={save} disabled={!dirty || !!invalidName || !!invalidColumns || saving}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
       </div>
+
+      {leaveGuard.confirmDialog}
 
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent>
@@ -273,25 +279,6 @@ export function PanelEditor({ id }: { id: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </FullScreen>
-  );
-}
-
-/** Covers the dashboard chrome — the panel page is a full-screen task. */
-function FullScreen({ children }: { children: React.ReactNode }) {
-  return <div className="fixed inset-0 z-40 flex flex-col bg-[#F5F6F8] text-[#16151F]">{children}</div>;
-}
-
-function Bar({ tone, children }: { tone: "warn" | "error"; children: React.ReactNode }) {
-  return (
-    <div
-      role="alert"
-      className={cn(
-        "flex flex-wrap items-center gap-3 border-b px-4 py-2.5 text-[13px] lg:px-6",
-        tone === "warn" ? "border-[#F3C27A] bg-[#FDEFD9] text-[#7A4A06]" : "border-[#F2B8B8] bg-[#FCE8E8] text-[#7F1D1D]",
-      )}
-    >
-      {children}
     </div>
   );
 }
@@ -308,15 +295,11 @@ function CourtLists({
   branchName,
   available,
   onPanel,
-  onAdd,
-  onRemove,
   onChange,
 }: {
   branchName: string;
   available: BranchCourt[];
   onPanel: BranchCourt[];
-  onAdd: (id: string) => void;
-  onRemove: (id: string) => void;
   onChange: (courtIds: string[]) => void;
 }) {
   const leftRef = useRef<HTMLUListElement>(null);
@@ -358,8 +341,6 @@ function CourtLists({
       group: "panel-courts",
       animation: 150,
       draggable: "li[data-court-id]",
-      filter: "button",
-      preventOnFilter: false,
       forceFallback: true,
       ghostClass: "court-ghost",
       fallbackClass: "court-lifted",
@@ -398,14 +379,6 @@ function CourtLists({
               >
                 <GripVertical className="h-4 w-4 text-[#B5B1A7]" aria-hidden />
                 <span className="flex-1 text-[14px] font-bold uppercase">{court.code}</span>
-                <button
-                  type="button"
-                  onClick={() => onAdd(court.id)}
-                  aria-label={`Add ${court.code} to this panel`}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E4E1DA] text-[#1E3FBF] hover:bg-[#EEF2FF]"
-                >
-                  <Plus className="h-4 w-4" />
-                </button>
               </li>
             ))}
           </ul>
@@ -440,14 +413,6 @@ function CourtLists({
                   {String(i + 1).padStart(2, "0")}
                 </span>
                 <span className="flex-1 text-[14px] font-bold uppercase">{court.code}</span>
-                <button
-                  type="button"
-                  onClick={() => onRemove(court.id)}
-                  aria-label={`Remove ${court.code} from this panel`}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-[#6B685F] hover:bg-[#F5F6F8]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </li>
             ))}
           </ul>

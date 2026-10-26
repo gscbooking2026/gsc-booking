@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   type Cell,
   bookingBlockMode,
-  clipToPage,
   courtHeaderMode,
   fitBoard,
   hourWindow,
-  pagesOf,
+  nowMark,
   segmentsOf,
   shortCourtLabel,
   tierFor,
@@ -15,67 +14,69 @@ import {
 const HOURS = 18; // 06:00–24:00
 
 describe("fitBoard", () => {
-  it("fits 8 courts in columns at 1920×1080 on one page, full tier", () => {
-    const fit = fitBoard({ layout: "columns", courts: 8, hours: HOURS, width: 1800, height: 900 });
-    expect(fit.courtsPerPage).toBe(8);
-    expect(fit.hoursPerPage).toBe(HOURS);
+  const box = { hours: HOURS, width: 1800, height: 900 };
+  const quarter = (1800 - 52 - 3 * 3) / 4;
+
+  it("draws 4 courts at 4 columns across the full width, every hour at once", () => {
+    const fit = fitBoard({ columns: 4, courts: 4, ...box });
+    expect(fit.tracks).toBe(4);
+    expect(fit.courtPx).toBeCloseTo(quarter);
+    expect(fit.hourPx).toBeCloseTo((900 - 30 - 3 * (HOURS - 1)) / HOURS);
     expect(fit.tier).toBe("full");
   });
 
-  it("fits 8 courts in rows at 1920×1080 on one page", () => {
-    const fit = fitBoard({ layout: "rows", courts: 8, hours: HOURS, width: 1800, height: 900 });
-    expect(pagesOf(8, HOURS, fit)).toHaveLength(1);
-    expect(fit.tier).toBe("full");
-  });
-
-  it("still fits at 1280×720", () => {
-    for (const layout of ["columns", "rows"] as const) {
-      const fit = fitBoard({ layout, courts: 12, hours: HOURS, width: 1180, height: 560 });
-      expect(pagesOf(12, HOURS, fit)).toHaveLength(1);
+  it("keeps the 1/4 width when there are fewer courts — the rest stays empty", () => {
+    for (const courts of [2, 3]) {
+      const fit = fitBoard({ columns: 4, courts, ...box });
+      expect(fit.tracks).toBe(4);
+      expect(fit.courtPx).toBeCloseTo(quarter);
     }
   });
 
-  it("pages courts on a phone in columns: 12 courts can't each get 36px across 390px", () => {
-    const fit = fitBoard({ layout: "columns", courts: 12, hours: HOURS, width: 358, height: 640 });
-    const pages = pagesOf(12, HOURS, fit);
-    expect(pages.length).toBeGreaterThanOrEqual(2);
-    expect(fit.courtPx).toBeGreaterThanOrEqual(36);
-    // Evenly split — no lone straggler page.
-    expect(pages.map((p) => p.courtEnd - p.courtStart)).toEqual([6, 6]);
+  it("puts every court in the one row when there are more courts than columns", () => {
+    const fit = fitBoard({ columns: 4, courts: 6, ...box });
+    expect(fit.tracks).toBe(6);
+    expect(fit.courtPx).toBeCloseTo((1800 - 52 - 3 * 5) / 6);
   });
 
-  it("pages hours on a phone in rows: 18 hours can't each get 36px", () => {
-    const fit = fitBoard({ layout: "rows", courts: 4, hours: HOURS, width: 358, height: 640 });
-    expect(fit.hoursPerPage).toBeLessThan(HOURS);
-    expect(fit.hourPx).toBeGreaterThanOrEqual(36);
-    expect(fit.labelCol).toBe(64);
-    const pages = pagesOf(4, HOURS, fit);
-    expect(pages.at(-1)?.hourEnd).toBe(HOURS);
-  });
-
-  it("treats an empty panel as one page", () => {
-    const fit = fitBoard({ layout: "columns", courts: 0, hours: HOURS, width: 1800, height: 900 });
-    expect(pagesOf(0, HOURS, fit)).toHaveLength(1);
+  it("treats an empty panel as one column's worth of board", () => {
+    expect(fitBoard({ columns: 4, courts: 0, ...box }).tracks).toBe(4);
   });
 });
 
 describe("tierFor", () => {
   it.each([
-    ["columns", 34, 100, "full"],
-    ["columns", 33.9, 100, "compact"],
-    ["columns", 20, 100, "compact"],
-    ["columns", 19.9, 100, "dense"],
-    ["rows", 100, 34, "full"],
-    ["rows", 100, 19, "dense"],
-  ] as const)("%s hour=%s court=%s → %s", (layout, hourPx, courtPx, tier) => {
-    expect(tierFor(layout, hourPx, courtPx)).toBe(tier);
+    [34, "full"],
+    [33.9, "compact"],
+    [20, "compact"],
+    [19.9, "dense"],
+  ] as const)("hour=%s → %s", (hourPx, tier) => {
+    expect(tierFor(hourPx)).toBe(tier);
+  });
+});
+
+describe("nowMark", () => {
+  const base = { date: "2026-10-26", today: "2026-10-26", firstHour: 6, hours: 18 }; // 06:00–24:00
+
+  it("places 14:45 halfway down the 14:30 row", () => {
+    const mark = nowMark({ ...base, nowMinutes: 14 * 60 + 45 });
+    expect(mark).toEqual({ half: 17, fraction: 0.5 });
+  });
+
+  it("is hidden on another date", () => {
+    expect(nowMark({ ...base, today: "2026-10-27", nowMinutes: 600 })).toBeNull();
+  });
+
+  it("is hidden before the first hour and after the last", () => {
+    expect(nowMark({ ...base, nowMinutes: 5 * 60 })).toBeNull();
+    expect(nowMark({ ...base, hours: 9, nowMinutes: 15 * 60 })).toBeNull();
   });
 });
 
 function cell(hour: string, extra: Partial<Cell> = {}): Cell {
   return { hour, fullCourtRate: "6", perPersonRate: null, booking: null, block: null, ...extra };
 }
-const booking = (id: string) => ({ id, no: `GSC-${id}`, customerName: "Sok Dara", status: "paid", total: "24" });
+const booking = (id: string) => ({ id, no: `GSC-${id}`, customerName: "Sok Dara", status: "paid", total: "24", phone: "012 *** 678" });
 
 describe("segmentsOf", () => {
   it("pairs the two open halves of an hour into one priced segment", () => {
@@ -132,19 +133,6 @@ describe("hourWindow", () => {
   });
 });
 
-describe("clipToPage", () => {
-  const seg = segmentsOf([cell("09:00", { booking: booking("1") }), cell("09:30", { booking: booking("1") })], 6)[0];
-  it("keeps a segment inside the page, re-based to the page start", () => {
-    expect(clipToPage(seg, { hourStart: 2, hourEnd: 10 })).toEqual({ start: 2, span: 2 });
-  });
-  it("cuts a segment that crosses the page edge", () => {
-    expect(clipToPage({ ...seg, span: 4 }, { hourStart: 0, hourEnd: 4 })).toEqual({ start: 6, span: 2 });
-  });
-  it("drops one outside the page", () => {
-    expect(clipToPage(seg, { hourStart: 9, hourEnd: 18 })).toBeNull();
-  });
-});
-
 describe("text fitting", () => {
   it("shortens court codes", () => {
     expect(shortCourtLabel("Badminton Court 01")).toBe("C1");
@@ -164,7 +152,8 @@ describe("text fitting", () => {
   it("lays a booking out by its size", () => {
     expect(bookingBlockMode(300, 80, "full").mode).toBe("two-line");
     expect(bookingBlockMode(300, 20, "full").mode).toBe("one-line");
-    expect(bookingBlockMode(60, 80, "full")).toEqual({ mode: "stacked", lines: 3 });
+    expect(bookingBlockMode(60, 80, "full")).toEqual({ mode: "stacked", lines: 4 });
+    expect(bookingBlockMode(60, 200, "full").lines).toBe(5);
     expect(bookingBlockMode(60, 20, "dense").lines).toBe(1);
   });
 });

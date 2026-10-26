@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
 import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
+import { maskPhone } from "@/lib/phone";
 
 /**
  * Live panels (2026-10-24): one venue display showing an ordered set of one
@@ -11,17 +12,23 @@ import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
  * here writes bookings, payments or prices. See docs/live-courts-panels/PLAN.md.
  */
 
-/** columns = courts across, hours down; rows = courts down, hours across. Mirrors
- *  the panels_layout_check constraint in the migration. */
-export const PANEL_LAYOUTS = ["columns", "rows"] as const;
-export type PanelLayout = (typeof PANEL_LAYOUTS)[number];
+/** `layout` is how many court columns the live screen shows at once; a panel with
+ *  more courts rotates through them a page at a time. Mirrors the
+ *  panels_layout_check constraint in the migration. */
+export const PANEL_COLUMNS_MIN = 1;
+export const PANEL_COLUMNS_MAX = 8;
+export const PANEL_COLUMNS_DEFAULT = 4;
 
 const nameSchema = z
   .string()
   .trim()
   .min(1, "Name is required")
   .max(40, "Name must be 40 characters or fewer");
-const layoutSchema = z.enum(PANEL_LAYOUTS, { message: "Choose columns or rows" });
+const layoutSchema = z
+  .number({ message: "Choose how many columns" })
+  .int("Choose how many columns")
+  .min(PANEL_COLUMNS_MIN, `Columns must be ${PANEL_COLUMNS_MIN}–${PANEL_COLUMNS_MAX}`)
+  .max(PANEL_COLUMNS_MAX, `Columns must be ${PANEL_COLUMNS_MIN}–${PANEL_COLUMNS_MAX}`);
 const idSchema = z.string().regex(/^\d+$/, "Invalid id");
 
 export const panelCreateSchema = z.object({
@@ -168,7 +175,9 @@ export async function deletePanel(id: bigint) {
  * prices come from the same snapshot the Live Courts board uses, scoped to the
  * panel's branch and then narrowed to the panel's courts in panel order — so the
  * two screens can never disagree about a slot. The snapshot carries no booking
- * total, so the totals are looked up once here and attached to each booked cell.
+ * total or customer phone, so both are looked up once here and attached to each
+ * booked cell — the phone already masked (maskPhone), since this screen is a venue
+ * TV and the full number never needs to leave the server.
  * `panels` is the short list for the screen's panel switcher.
  */
 export async function getPanelScreen(id: bigint, date: Date) {
@@ -199,13 +208,15 @@ export async function getPanelScreen(id: bigint, date: Date) {
       (v): v is string => v != null,
     ),
   );
-  const totals = bookingIds.length
+  const extras = bookingIds.length
     ? await prisma.booking.findMany({
         where: { id: { in: map(bookingIds, (b) => BigInt(b)) } },
-        select: { id: true, total: true },
+        select: { id: true, total: true, customer: { select: { phone: true } } },
       })
     : [];
-  const totalById = new Map(map(totals, (b) => [b.id.toString(), b.total.toString()]));
+  const extraById = new Map(
+    map(extras, (b) => [b.id.toString(), { total: b.total.toString(), phone: maskPhone(b.customer.phone) }]),
+  );
 
   return {
     panel,
@@ -213,7 +224,16 @@ export async function getPanelScreen(id: bigint, date: Date) {
     courts: map(courts, (court) => ({
       ...court,
       hours: map(court.hours, (h) =>
-        h.booking ? { ...h, booking: { ...h.booking, total: totalById.get(h.booking.id) ?? null } } : h,
+        h.booking
+          ? {
+              ...h,
+              booking: {
+                ...h.booking,
+                total: extraById.get(h.booking.id)?.total ?? null,
+                phone: extraById.get(h.booking.id)?.phone ?? null,
+              },
+            }
+          : h,
       ),
     })),
   };

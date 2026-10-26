@@ -47,7 +47,7 @@ function panelRow(courts: ReturnType<typeof court>[], extra: Record<string, unkn
     uuid: "u",
     branchId: BigInt(1),
     name: "Panel A",
-    layout: "rows",
+    layout: 3,
     seqNo: 0,
     isActive: true,
     createdBy: null,
@@ -68,7 +68,7 @@ beforeEach(() => {
 });
 
 describe("panelCreateSchema", () => {
-  const valid = { name: "Panel A", branchId: "1", layout: "rows" };
+  const valid = { name: "Panel A", branchId: "1", layout: 3 };
 
   it("accepts a valid panel and trims the name", () => {
     expect(panelCreateSchema.parse({ ...valid, name: "  Panel A  " }).name).toBe("Panel A");
@@ -79,8 +79,11 @@ describe("panelCreateSchema", () => {
     ["41-character name", { name: "x".repeat(41) }, "Name must be 40 characters or fewer"],
     ["missing branch", { branchId: "" }, "Branch is required"],
     ["non-numeric branch", { branchId: "abc" }, "Invalid branch"],
-    ["unknown layout", { layout: "grid" }, "Choose columns or rows"],
-    ["missing layout", { layout: undefined }, "Choose columns or rows"],
+    ["0 columns", { layout: 0 }, "Columns must be 1–8"],
+    ["9 columns", { layout: 9 }, "Columns must be 1–8"],
+    ["fractional columns", { layout: 2.5 }, "Choose how many columns"],
+    ["old layout name", { layout: "columns" }, "Choose how many columns"],
+    ["missing layout", { layout: undefined }, "Choose how many columns"],
   ])("rejects %s", (_label, patch, message) => {
     const result = panelCreateSchema.safeParse({ ...valid, ...patch });
     expect(result.success).toBe(false);
@@ -90,7 +93,7 @@ describe("panelCreateSchema", () => {
 
 describe("panelUpdateSchema", () => {
   it("accepts a partial update", () => {
-    expect(panelUpdateSchema.safeParse({ layout: "columns" }).success).toBe(true);
+    expect(panelUpdateSchema.safeParse({ layout: 4 }).success).toBe(true);
     expect(panelUpdateSchema.safeParse({ courtIds: [] }).success).toBe(true);
   });
 
@@ -111,7 +114,7 @@ describe("panelUpdateSchema", () => {
 describe("createPanel", () => {
   it("rejects a branch that doesn't exist or was deleted", async () => {
     db.branch.findFirst.mockResolvedValue(null);
-    await expect(createPanel({ name: "X", branchId: "9", layout: "rows" }, BigInt(1))).rejects.toMatchObject({
+    await expect(createPanel({ name: "X", branchId: "9", layout: 3 }, BigInt(1))).rejects.toMatchObject({
       status: 400,
       message: "Branch not found",
     });
@@ -123,11 +126,11 @@ describe("createPanel", () => {
     db.panel.aggregate.mockResolvedValue({ _max: { seqNo: 2 } });
     db.panel.create.mockResolvedValue(panelRow([]));
 
-    const panel = await createPanel({ name: "Panel C", branchId: "1", layout: "columns" }, BigInt(5));
+    const panel = await createPanel({ name: "Panel C", branchId: "1", layout: 4 }, BigInt(5));
 
     expect(db.panel.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { name: "Panel C", branchId: BigInt(1), layout: "columns", seqNo: 3, isActive: true, createdBy: BigInt(5) },
+        data: { name: "Panel C", branchId: BigInt(1), layout: 4, seqNo: 3, isActive: true, createdBy: BigInt(5) },
       }),
     );
     expect(db.panelCourt.createMany).not.toHaveBeenCalled();
@@ -138,7 +141,7 @@ describe("createPanel", () => {
     db.branch.findFirst.mockResolvedValue({ id: BigInt(1) });
     db.panel.aggregate.mockResolvedValue({ _max: { seqNo: null } });
     db.panel.create.mockResolvedValue(panelRow([]));
-    await createPanel({ name: "Panel A", branchId: "1", layout: "rows" }, BigInt(5));
+    await createPanel({ name: "Panel A", branchId: "1", layout: 3 }, BigInt(5));
     expect(db.panel.create.mock.calls[0][0].data.seqNo).toBe(0);
   });
 });
@@ -192,12 +195,12 @@ describe("updatePanel", () => {
   });
 
   it("leaves the courts alone when courtIds isn't sent", async () => {
-    await updatePanel(BigInt(7), { name: "Renamed", layout: "columns" }, BigInt(5));
+    await updatePanel(BigInt(7), { name: "Renamed", layout: 4 }, BigInt(5));
     expect(db.panelCourt.deleteMany).not.toHaveBeenCalled();
     expect(db.panel.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: BigInt(7) },
-        data: { name: "Renamed", layout: "columns", isActive: undefined, updatedBy: BigInt(5) },
+        data: { name: "Renamed", layout: 4, isActive: undefined, updatedBy: BigInt(5) },
       }),
     );
   });
@@ -259,7 +262,7 @@ describe("getPanelScreen", () => {
     await expect(getPanelScreen(BigInt(7), new Date())).rejects.toMatchObject({ status: 404 });
   });
 
-  it("returns the panel's courts in panel order, with booking totals attached", async () => {
+  it("returns the panel's courts in panel order, with booking totals and masked phones attached", async () => {
     db.panel.findFirst.mockResolvedValue(panelRow([court(3), court(1)]));
     db.panel.findMany.mockResolvedValue([{ id: BigInt(7), name: "Panel A", isActive: true }]);
     snapshotMock.mockResolvedValue({
@@ -269,17 +272,19 @@ describe("getPanelScreen", () => {
         { id: "3", code: "Court 3", hours: [hour("09:00")] },
       ],
     });
-    db.booking.findMany.mockResolvedValue([{ id: BigInt(50), total: { toString: () => "24.00" } }]);
+    db.booking.findMany.mockResolvedValue([
+      { id: BigInt(50), total: { toString: () => "24.00" }, customer: { phone: "+855 12 345 678" } },
+    ]);
 
     const date = new Date("2026-10-24T00:00:00.000Z");
     const screen = await getPanelScreen(BigInt(7), date);
 
     expect(snapshotMock).toHaveBeenCalledWith(date, { branchId: BigInt(1) });
     expect(screen.courts.map((c) => c.id)).toEqual(["3", "1"]);
-    expect(screen.courts[1].hours[0].booking).toMatchObject({ no: "GSC-50", total: "24.00" });
+    expect(screen.courts[1].hours[0].booking).toMatchObject({ no: "GSC-50", total: "24.00", phone: "012 *** 678" });
     expect(db.booking.findMany).toHaveBeenCalledWith({
       where: { id: { in: [BigInt(50)] } },
-      select: { id: true, total: true },
+      select: { id: true, total: true, customer: { select: { phone: true } } },
     });
     expect(screen.panels).toEqual([{ id: BigInt(7), name: "Panel A", isActive: true }]);
   });
