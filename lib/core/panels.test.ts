@@ -11,7 +11,6 @@ const { db, snapshotMock } = vi.hoisted(() => {
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
-      aggregate: vi.fn(),
     },
     panelCourt: { deleteMany: vi.fn(), createMany: vi.fn() },
     branch: { findFirst: vi.fn() },
@@ -47,8 +46,7 @@ function panelRow(courts: ReturnType<typeof court>[], extra: Record<string, unkn
     uuid: "u",
     branchId: BigInt(1),
     name: "Panel A",
-    layout: 3,
-    seqNo: 0,
+    columns: 3,
     isActive: true,
     createdBy: null,
     updatedBy: null,
@@ -68,7 +66,7 @@ beforeEach(() => {
 });
 
 describe("panelCreateSchema", () => {
-  const valid = { name: "Panel A", branchId: "1", layout: 3 };
+  const valid = { name: "Panel A", branchId: "1", columns: 3 };
 
   it("accepts a valid panel and trims the name", () => {
     expect(panelCreateSchema.parse({ ...valid, name: "  Panel A  " }).name).toBe("Panel A");
@@ -79,10 +77,10 @@ describe("panelCreateSchema", () => {
     ["41-character name", { name: "x".repeat(41) }, "Name must be 40 characters or fewer"],
     ["missing branch", { branchId: "" }, "Branch is required"],
     ["non-numeric branch", { branchId: "abc" }, "Invalid branch"],
-    ["0 columns", { layout: 0 }, "Columns must be at least 1"],
-    ["fractional columns", { layout: 2.5 }, "Choose how many columns"],
-    ["old layout name", { layout: "columns" }, "Choose how many columns"],
-    ["missing layout", { layout: undefined }, "Choose how many columns"],
+    ["0 columns", { columns: 0 }, "Columns must be at least 1"],
+    ["fractional columns", { columns: 2.5 }, "Choose how many columns"],
+    ["old string value", { columns: "columns" }, "Choose how many columns"],
+    ["missing columns", { columns: undefined }, "Choose how many columns"],
   ])("rejects %s", (_label, patch, message) => {
     const result = panelCreateSchema.safeParse({ ...valid, ...patch });
     expect(result.success).toBe(false);
@@ -92,7 +90,7 @@ describe("panelCreateSchema", () => {
 
 describe("panelUpdateSchema", () => {
   it("accepts a partial update", () => {
-    expect(panelUpdateSchema.safeParse({ layout: 4 }).success).toBe(true);
+    expect(panelUpdateSchema.safeParse({ columns: 4 }).success).toBe(true);
     expect(panelUpdateSchema.safeParse({ courtIds: [] }).success).toBe(true);
   });
 
@@ -113,7 +111,7 @@ describe("panelUpdateSchema", () => {
 describe("createPanel", () => {
   it("rejects a branch that doesn't exist or was deleted", async () => {
     db.branch.findFirst.mockResolvedValue(null);
-    await expect(createPanel({ name: "X", branchId: "9", layout: 3 }, BigInt(1))).rejects.toMatchObject({
+    await expect(createPanel({ name: "X", branchId: "9", columns: 3 }, BigInt(1))).rejects.toMatchObject({
       status: 400,
       message: "Branch not found",
     });
@@ -122,26 +120,17 @@ describe("createPanel", () => {
 
   it("creates the panel with no courts, last in the list", async () => {
     db.branch.findFirst.mockResolvedValue({ id: BigInt(1) });
-    db.panel.aggregate.mockResolvedValue({ _max: { seqNo: 2 } });
     db.panel.create.mockResolvedValue(panelRow([]));
 
-    const panel = await createPanel({ name: "Panel C", branchId: "1", layout: 4 }, BigInt(5));
+    const panel = await createPanel({ name: "Panel C", branchId: "1", columns: 4 }, BigInt(5));
 
     expect(db.panel.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { name: "Panel C", branchId: BigInt(1), layout: 4, seqNo: 3, isActive: true, createdBy: BigInt(5) },
+        data: { name: "Panel C", branchId: BigInt(1), columns: 4, isActive: true, createdBy: BigInt(5) },
       }),
     );
     expect(db.panelCourt.createMany).not.toHaveBeenCalled();
     expect(panel.courts).toEqual([]);
-  });
-
-  it("starts seqNo at 0 for the first panel", async () => {
-    db.branch.findFirst.mockResolvedValue({ id: BigInt(1) });
-    db.panel.aggregate.mockResolvedValue({ _max: { seqNo: null } });
-    db.panel.create.mockResolvedValue(panelRow([]));
-    await createPanel({ name: "Panel A", branchId: "1", layout: 3 }, BigInt(5));
-    expect(db.panel.create.mock.calls[0][0].data.seqNo).toBe(0);
   });
 });
 
@@ -194,12 +183,12 @@ describe("updatePanel", () => {
   });
 
   it("leaves the courts alone when courtIds isn't sent", async () => {
-    await updatePanel(BigInt(7), { name: "Renamed", layout: 4 }, BigInt(5));
+    await updatePanel(BigInt(7), { name: "Renamed", columns: 4 }, BigInt(5));
     expect(db.panelCourt.deleteMany).not.toHaveBeenCalled();
     expect(db.panel.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: BigInt(7) },
-        data: { name: "Renamed", layout: 4, isActive: undefined, updatedBy: BigInt(5) },
+        data: { name: "Renamed", columns: 4, isActive: undefined, updatedBy: BigInt(5) },
       }),
     );
   });

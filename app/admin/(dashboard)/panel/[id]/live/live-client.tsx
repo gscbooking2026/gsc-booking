@@ -48,7 +48,7 @@ type Screen = {
     id: string;
     name: string;
     /** Court columns shown at once. */
-    layout: number;
+    columns: number;
     branch: { id: string; name: string };
     courts: { id: string }[];
   };
@@ -121,7 +121,7 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   const courts = useMemo(() => data?.courts ?? [], [data]);
   const dayHours = useMemo(() => hourWindow(courts), [courts]);
-  const columns = data?.panel.layout ?? 4;
+  const columns = data?.panel.columns ?? 4;
   const fit = useMemo(
     () =>
       fitBoard({

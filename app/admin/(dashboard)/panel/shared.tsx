@@ -2,17 +2,16 @@
 
 import { cn } from "@/lib/utils";
 
-/** Mirrors PANEL_COLUMNS_MIN / DEFAULT in lib/core/panels.ts. */
+/** Mirrors PANEL_COLUMNS_MIN in lib/core/panels.ts. No default: the create form
+ *  starts empty and the admin types the count. */
 export const COLUMNS_MIN = 1;
-export const COLUMNS_DEFAULT = 4;
 
 /** `GET /api/admin/panels[/:id]` — bigints arrive as strings (see lib/prisma.ts). */
 export type Panel = {
   id: string;
   name: string;
   /** How many court columns the live screen shows at once. */
-  layout: number;
-  seqNo: number;
+  columns: number;
   isActive: boolean;
   branchId: string;
   branch: { id: string; name: string };

@@ -6,7 +6,7 @@ Last updated: 24 Oct 2026.
 This plan adapts [`SPEC.md`](SPEC.md) to the real GSC Booking codebase. Where they disagree, this plan wins and says why.
 
 > **Update 26 Oct 2026. These changes supersede the sections below where they differ.**
-> - `panels.layout` is now an **integer column count (1 or more — no upper limit since 2026-10-26 — default 4)**, not `columns | rows`. Migration `20261026100000_panel_layout_column_count` sets existing panels to 4.
+> - `panels.layout` is now `panels.columns` (renamed 2026-10-26, migration `20261026140000_panels_layout_to_columns`), an **integer column count (1 or more — no upper limit since 2026-10-26 — default 4)**, not `columns | rows`. Migration `20261026100000_panel_layout_column_count` sets existing panels to 4.
 > - The live screen is **columns only** (courts across, hours down). Nothing pages or rotates: every court and hour is on screen at once. A panel with fewer courts than its count keeps the 1/N width and leaves the right side empty (2 courts at 4 columns fill the left half). A panel with more courts puts them all in the one row (6 courts at 4 columns → 6 narrower columns). A red line marks the current time.
 > - Booking blocks show the payment status (booking status pill, same colours as the admin badge) and the customer's phone masked on the server by `maskPhone` ("012 *** 678"); the full number never reaches the screen.
 > - Live slots are clickable. An open slot is picked and the Live Courts selection bar appears (Book → walk-in drawer prefilled with that court, date and hour; Block → maintenance dialog; Clear). A maintenance block slot can be picked too (several on one court toggle together) and the bar offers Release block; a court wholly in maintenance stays inert — `live/slot-actions.tsx`. A booking opens in the drawer's edit mode. Maintenance slots can't be clicked.
@@ -78,7 +78,6 @@ model Panel {
   branch    Branch    @relation(fields: [branchId], references: [id])
   name      String    @db.VarChar(40)
   layout    String    @default("columns") @db.VarChar(16) // columns | rows (PANEL_LAYOUTS)
-  seqNo     Int       @default(0) @map("seq_no")    // panel order in the list
   isActive  Boolean   @default(true) @map("is_active")
   createdBy BigInt?   @map("created_by")
   updatedBy BigInt?   @map("updated_by")
@@ -112,7 +111,7 @@ model PanelCourt {
 
 ### Key decisions
 
-- **Project conventions:** a `BigInt` id plus a public `uuid`, snake_case via `@map`, `created_by` / `updated_by` / `deleted_at`, and `seq_no` (the name `taxonomies` uses). The join table has its own `id` and a named unique pair, like `court_sports` and `coupon_branches`.
+- **Project conventions:** a `BigInt` id plus a public `uuid`, snake_case via `@map`, `created_by` / `updated_by` / `deleted_at`. Panels list in id order — `seq_no` was dropped on 2026-10-26 since nothing reorders them. The join table has its own `id` and a named unique pair, like `court_sports` and `coupon_branches`.
 - **Atomic court save:** `PATCH` sends the full ordered `courtIds`. In one `$transaction`, delete the panel's rows, then `createMany` the new list. So the spec's deferrable unique on `position` isn't needed (Prisma can't express it anyway), and a failed save leaves the saved panel unchanged.
 - **Branch rule in the service:** every court must belong to the panel's branch, not be soft-deleted, and appear once. Checked with zod and one query inside the transaction.
 - **Stale courts are filtered when read, not cleaned up:** courts that were soft-deleted, made inactive or moved to another branch are skipped. Bookings are never touched.
