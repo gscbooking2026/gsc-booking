@@ -13,8 +13,14 @@ import { DashboardNav } from "./nav";
  *  internally-scrolling region (see live-courts-client) sized off 100vh. */
 const RAIL_ROUTES = ["/admin/live-courts"];
 
+/** A panel's live screen (/admin/panel/{id}/live) wants the same chrome: it fits
+ *  itself to the viewport and must never scroll (docs/live-courts-panels). */
+const PANEL_LIVE_ROUTE = /^\/admin\/panel\/[^/]+\/live\/?$/;
+
 function isRailRoute(pathname: string) {
-  return RAIL_ROUTES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  return (
+    RAIL_ROUTES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) || PANEL_LIVE_ROUTE.test(pathname)
+  );
 }
 
 /**

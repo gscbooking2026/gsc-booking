@@ -36,6 +36,7 @@ model Branch {
   trainers       Trainer[]
   couponBranches CouponBranch[]
   bookings       Booking[]
+  panels         Panel[]
 
   @@map("branches")
 }
@@ -211,6 +212,7 @@ model Court {
   sports       CourtSport[]
   bookings     Booking[]
   bookingSlots BookingSlot[]
+  panelCourts  PanelCourt[]
 
   @@map("courts")
 }
@@ -264,6 +266,56 @@ model CourtSlot {
 
   @@unique([courtTypeId, hour], map: "court_slots_type_hour")
   @@map("court_slots")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Panels (2026-10-24)
+// ─────────────────────────────────────────────────────────────
+
+// One live display (usually a venue TV) showing a chosen, ordered set of one
+// branch's courts at /admin/panel/{id}/live. Display-only configuration: it never
+// changes bookings, payments or prices. branchId is fixed after create — to show
+// another branch, make another panel. See docs/live-courts-panels/PLAN.md.
+model Panel {
+  id        BigInt    @id @default(autoincrement())
+  uuid      String    @unique @default(uuid()) @db.Uuid
+  branchId  BigInt    @map("branch_id")
+  branch    Branch    @relation(fields: [branchId], references: [id])
+  name      String    @db.VarChar(40)
+  // columns = courts across, hours down | rows = courts down, hours across.
+  // CHECK-constrained in the migration; see PANEL_LAYOUTS.
+  layout    String    @default("columns") @db.VarChar(16)
+  seqNo     Int       @default(0) @map("seq_no")
+  isActive  Boolean   @default(true) @map("is_active")
+  createdBy BigInt?   @map("created_by")
+  updatedBy BigInt?   @map("updated_by")
+  createdAt DateTime? @default(now()) @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  courts PanelCourt[]
+
+  @@index([branchId])
+  @@map("panels")
+}
+
+// A court's place on a panel. Saving a panel replaces all of its rows in one
+// transaction, so position never needs a deferred unique. The court must belong
+// to the panel's branch — checked in the service, not here. A court that is later
+// deleted, deactivated or moved is skipped when read, not cleaned up.
+model PanelCourt {
+  id        BigInt    @id @default(autoincrement())
+  panelId   BigInt    @map("panel_id")
+  panel     Panel     @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  courtId   BigInt    @map("court_id")
+  court     Court     @relation(fields: [courtId], references: [id])
+  position  Int // 0-based display order
+  createdAt DateTime? @default(now()) @map("created_at")
+
+  @@unique([panelId, courtId], map: "panel_courts_pair")
+  @@unique([panelId, position], map: "panel_courts_position")
+  @@index([courtId])
+  @@map("panel_courts")
 }
 
 // ─────────────────────────────────────────────────────────────
