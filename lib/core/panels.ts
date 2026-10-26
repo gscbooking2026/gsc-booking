@@ -13,10 +13,9 @@ import { maskPhone } from "@/lib/phone";
  */
 
 /** `layout` is how many court columns the live screen shows at once; a panel with
- *  more courts rotates through them a page at a time. Mirrors the
- *  panels_layout_check constraint in the migration. */
+ *  more courts rotates through them a page at a time. At least 1, no upper limit
+ *  (2026-10-26) — mirrors the panels_layout_check constraint in the migration. */
 export const PANEL_COLUMNS_MIN = 1;
-export const PANEL_COLUMNS_MAX = 8;
 export const PANEL_COLUMNS_DEFAULT = 4;
 
 const nameSchema = z
@@ -27,8 +26,7 @@ const nameSchema = z
 const layoutSchema = z
   .number({ message: "Choose how many columns" })
   .int("Choose how many columns")
-  .min(PANEL_COLUMNS_MIN, `Columns must be ${PANEL_COLUMNS_MIN}–${PANEL_COLUMNS_MAX}`)
-  .max(PANEL_COLUMNS_MAX, `Columns must be ${PANEL_COLUMNS_MIN}–${PANEL_COLUMNS_MAX}`);
+  .min(PANEL_COLUMNS_MIN, `Columns must be at least ${PANEL_COLUMNS_MIN}`);
 const idSchema = z.string().regex(/^\d+$/, "Invalid id");
 
 export const panelCreateSchema = z.object({

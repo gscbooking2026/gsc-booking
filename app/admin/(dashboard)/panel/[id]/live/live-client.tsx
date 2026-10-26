@@ -2,30 +2,19 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { includes, map, some, sortBy, without } from "lodash-es";
 import useSWR from "swr";
-import { ChevronLeft, ChevronRight, Pencil, RefreshCw } from "lucide-react";
+import { ChevronLeft, Pencil, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { fetcher } from "@/lib/fetcher";
 import { formatCurrency, formatEnum } from "@/lib/format";
 import { halfHoursFromStart } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../../../_components/brand-loader";
+import { RefreshBar } from "../../../_components/refresh-bar";
 import { WalkInDrawer } from "../../../_components/walkin-drawer";
 import { STATUS_STYLES } from "../../../_components/booking-status-badge";
-import {
-  isPastHour,
-  localDateString,
-  useNow,
-} from "../../../live-courts/shared";
+import { isPastHour, localDateString } from "../../../live-courts/shared";
 import {
   BOARD,
   type Cell,
@@ -63,15 +52,8 @@ type Screen = {
     branch: { id: string; name: string };
     courts: { id: string }[];
   };
-  panels: { id: string; name: string }[];
   courts: ScreenCourt[];
 };
-
-function shiftDate(dateStr: string, days: number) {
-  const d = new Date(`${dateStr}T00:00:00.000Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 function dateLabel(dateStr: string) {
   return new Date(`${dateStr}T00:00:00.000Z`).toLocaleDateString("en-US", {
@@ -92,9 +74,12 @@ const hh = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
  * booking opens that booking.
  */
 export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
-  const router = useRouter();
-  const now = useNow();
-  const [date, setDate] = useState(() => localDateString());
+  // The clock moves with the poll, not on its own timer: the time line, the
+  // greyed-out past slots and "passed" all step together with the board's data.
+  const [now, setNow] = useState(() => new Date());
+  // Always today: the board rolls over to the next day with the first poll after
+  // midnight.
+  const date = localDateString(now);
   const [bookSlot, setBookSlot] = useState<{
     courtId: string;
     hours: string[];
@@ -106,8 +91,16 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   const { data, error, isValidating, mutate } = useSWR<Screen>(
     `/api/admin/panels/${id}/screen?date=${date}`,
     fetcher,
-    { refreshInterval: REFRESH_INTERVAL_MS, keepPreviousData: true },
+    {
+      refreshInterval: REFRESH_INTERVAL_MS,
+      keepPreviousData: true,
+      onSuccess: () => setNow(new Date()),
+      onError: () => setNow(new Date()),
+    },
   );
+  // As on Live Courts: a poll refreshing the board in place shows the hairline
+  // bar, not the loader — the first load has no board to keep on screen.
+  const refreshing = isValidating && !!data;
 
   // The board element only exists once there are courts to draw — re-attach then.
   const boardShown = (data?.courts.length ?? 0) > 0;
@@ -146,28 +139,6 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
       ),
     [courts, dayHours.firstHour],
   );
-
-  // Each booking once, however many cells it spans.
-  const summary = useMemo(() => {
-    const bookings = new Map<string, { last: Segment; total: number }>();
-    for (const seg of segments.flat()) {
-      if (!seg.booking) continue;
-      bookings.set(seg.booking.id, {
-        last: seg,
-        total: Number(seg.booking.total ?? 0),
-      });
-    }
-    let passed = 0;
-    for (const { last } of bookings.values())
-      if (isPastHour(date, last.hour, now, last.minutes)) passed++;
-    return { count: bookings.size, passed, remaining: bookings.size - passed };
-  }, [segments, date, now]);
-
-  /** A selection belongs to one date, so a new date drops it. */
-  function changeDate(next: string) {
-    setDate(next);
-    setSelection(null);
-  }
 
   /**
    * As on Live Courts: an open slot is a single pick (a new one replaces it, the
@@ -217,6 +188,8 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
 
   return (
     <div className="flex h-full flex-col gap-2 py-3">
+      <RefreshBar active={refreshing} />
+
       {/* Header — one compact strip that wraps on a phone. */}
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0">
@@ -231,67 +204,16 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
             auto-refreshes every 30s
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          <Chip value={summary.count} label="bookings" />
-          <Chip value={summary.passed} label="passed" />
-          <Chip value={summary.remaining} label="remaining" />
-        </div>
-
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          {data && data.panels.length > 1 ? (
-            <Select
-              value={id}
-              onValueChange={(v) =>
-                v && v !== id && router.push(`/admin/panel/${v}/live`)
-              }
-              items={Object.fromEntries(
-                map(data.panels, (p) => [p.id, p.name]),
-              )}
-            >
-              <SelectTrigger className="w-44" aria-label="Panel">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {map(data.panels, (p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : null}
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Previous day"
-            onClick={() => changeDate(shiftDate(date, -1))}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          {date !== localDateString(now) ? (
-            <Button
-              variant="outline"
-              onClick={() => changeDate(localDateString())}
-            >
-              Today
-            </Button>
-          ) : null}
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Next day"
-            onClick={() => changeDate(shiftDate(date, 1))}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
           <Button
             variant="outline"
             size="icon"
             aria-label="Refresh"
             onClick={() => mutate()}
+            disabled={refreshing}
           >
             <RefreshCw
-              className={cn("h-4 w-4", isValidating && "animate-spin")}
+              className={cn("h-4 w-4", refreshing && "animate-spin")}
             />
           </Button>
         </div>
@@ -391,15 +313,6 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
         editBookingId={editBookingId}
       />
     </div>
-  );
-}
-
-function Chip({ value, label }: { value: number; label: string }) {
-  return (
-    <span className="rounded-full border border-[#E4E1DA] bg-white px-2.5 py-0.5">
-      <span className="font-bold tabular-nums">{value}</span>{" "}
-      <span className="text-[#6B685F]">{label}</span>
-    </span>
   );
 }
 

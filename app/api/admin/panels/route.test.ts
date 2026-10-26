@@ -68,9 +68,9 @@ describe("POST /api/admin/panels", () => {
   });
 
   it("400s on invalid input with the first message", async () => {
-    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: 12 }));
+    const res = await list.POST(req("/api/admin/panels", "POST", { name: "X", branchId: "1", layout: 0 }));
     expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Columns must be 1–8" });
+    expect(await res.json()).toEqual({ error: "Columns must be at least 1" });
   });
 
   it("400s on a non-JSON body", async () => {

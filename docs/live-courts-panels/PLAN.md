@@ -6,7 +6,7 @@ Last updated: 24 Oct 2026.
 This plan adapts [`SPEC.md`](SPEC.md) to the real GSC Booking codebase. Where they disagree, this plan wins and says why.
 
 > **Update 26 Oct 2026. These changes supersede the sections below where they differ.**
-> - `panels.layout` is now an **integer column count (1–8, default 4)**, not `columns | rows`. Migration `20261026100000_panel_layout_column_count` sets existing panels to 4.
+> - `panels.layout` is now an **integer column count (1 or more — no upper limit since 2026-10-26 — default 4)**, not `columns | rows`. Migration `20261026100000_panel_layout_column_count` sets existing panels to 4.
 > - The live screen is **columns only** (courts across, hours down). Nothing pages or rotates: every court and hour is on screen at once. A panel with fewer courts than its count keeps the 1/N width and leaves the right side empty (2 courts at 4 columns fill the left half). A panel with more courts puts them all in the one row (6 courts at 4 columns → 6 narrower columns). A red line marks the current time.
 > - Booking blocks show the payment status (booking status pill, same colours as the admin badge) and the customer's phone masked on the server by `maskPhone` ("012 *** 678"); the full number never reaches the screen.
 > - Live slots are clickable. An open slot is picked and the Live Courts selection bar appears (Book → walk-in drawer prefilled with that court, date and hour; Block → maintenance dialog; Clear). A maintenance block slot can be picked too (several on one court toggle together) and the bar offers Release block; a court wholly in maintenance stays inert — `live/slot-actions.tsx`. A booking opens in the drawer's edit mode. Maintenance slots can't be clicked.

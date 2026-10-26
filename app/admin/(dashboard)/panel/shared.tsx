@@ -2,9 +2,8 @@
 
 import { cn } from "@/lib/utils";
 
-/** Mirrors PANEL_COLUMNS_MIN / MAX / DEFAULT in lib/core/panels.ts. */
+/** Mirrors PANEL_COLUMNS_MIN / DEFAULT in lib/core/panels.ts. */
 export const COLUMNS_MIN = 1;
-export const COLUMNS_MAX = 8;
 export const COLUMNS_DEFAULT = 4;
 
 /** `GET /api/admin/panels[/:id]` — bigints arrive as strings (see lib/prisma.ts). */
@@ -59,6 +58,6 @@ export function PanelStatusBadge({ panel }: { panel: Pick<Panel, "courts"> }) {
 export function columnsError(value: string) {
   const columns = Number(value);
   if (!value.trim() || !Number.isInteger(columns)) return "Enter how many columns";
-  if (columns < COLUMNS_MIN || columns > COLUMNS_MAX) return `Columns must be ${COLUMNS_MIN}–${COLUMNS_MAX}`;
+  if (columns < COLUMNS_MIN) return `Columns must be at least ${COLUMNS_MIN}`;
   return null;
 }

@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { filter, includes, isEqual, map, without } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
 import Sortable from "sortablejs";
-import { ArrowLeft, ChevronRight, GripVertical, MonitorPlay, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  GripVertical,
+  MonitorPlay,
+  Trash2,
+} from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,14 +32,23 @@ import { fetcher } from "@/lib/fetcher";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../../_components/brand-loader";
 import { useConfirmClose } from "../../_components/confirm-close";
-import { type BranchCourt, type Panel, COLUMNS_MAX, COLUMNS_MIN, columnsError } from "../shared";
+import {
+  type BranchCourt,
+  type Panel,
+  COLUMNS_MIN,
+  columnsError,
+} from "../shared";
 
 /** `layout` is kept as typed so the Columns field can be cleared mid-edit; it's
  *  saved as a number. */
 type Draft = { name: string; layout: string; courtIds: string[] };
 
 function draftOf(panel: Panel): Draft {
-  return { name: panel.name, layout: String(panel.layout), courtIds: map(panel.courts, "id") };
+  return {
+    name: panel.name,
+    layout: String(panel.layout),
+    courtIds: map(panel.courts, "id"),
+  };
 }
 
 function nameError(name: string) {
@@ -43,7 +59,8 @@ function nameError(name: string) {
 }
 
 /** "Badminton Court 2" before "Badminton Court 10" — branch order is by code. */
-const byCode = (a: BranchCourt, b: BranchCourt) => a.code.localeCompare(b.code, undefined, { numeric: true });
+const byCode = (a: BranchCourt, b: BranchCourt) =>
+  a.code.localeCompare(b.code, undefined, { numeric: true });
 
 /**
  * The panel page, inside the dashboard like any other: a settings card (name,
@@ -54,8 +71,15 @@ const byCode = (a: BranchCourt, b: BranchCourt) => a.code.localeCompare(b.code, 
 export function PanelEditor({ id }: { id: string }) {
   const router = useRouter();
   const panelKey = `/api/admin/panels/${id}`;
-  const { data, error: loadError, mutate } = useSWR<{ panel: Panel }>(panelKey, fetcher);
-  const { data: courtData } = useSWR<{ courts: BranchCourt[] }>("/api/admin/courts", fetcher);
+  const {
+    data,
+    error: loadError,
+    mutate,
+  } = useSWR<{ panel: Panel }>(panelKey, fetcher);
+  const { data: courtData } = useSWR<{ courts: BranchCourt[] }>(
+    "/api/admin/courts",
+    fetcher,
+  );
   const panel = data?.panel;
 
   // Seeded once from the saved panel, then owned by the page until a save.
@@ -70,13 +94,23 @@ export function PanelEditor({ id }: { id: string }) {
 
   const branchCourts = useMemo(
     () =>
-      filter(courtData?.courts ?? [], (c) => c.isActive && c.branchId === panel?.branchId).sort(byCode),
+      filter(
+        courtData?.courts ?? [],
+        (c) => c.isActive && c.branchId === panel?.branchId,
+      ).sort(byCode),
     [courtData, panel?.branchId],
   );
-  const courtById = useMemo(() => new Map(map(branchCourts, (c) => [c.id, c])), [branchCourts]);
+  const courtById = useMemo(
+    () => new Map(map(branchCourts, (c) => [c.id, c])),
+    [branchCourts],
+  );
 
   const onPanel = useMemo(
-    () => filter(map(draft?.courtIds ?? [], (cid) => courtById.get(cid)), (c): c is BranchCourt => c != null),
+    () =>
+      filter(
+        map(draft?.courtIds ?? [], (cid) => courtById.get(cid)),
+        (c): c is BranchCourt => c != null,
+      ),
     [draft?.courtIds, courtById],
   );
   const available = useMemo(
@@ -87,7 +121,10 @@ export function PanelEditor({ id }: { id: string }) {
   const dirty =
     !!panel &&
     !!draft &&
-    !isEqual({ ...draft, name: draft.name.trim(), layout: draft.layout.trim() }, draftOf(panel));
+    !isEqual(
+      { ...draft, name: draft.name.trim(), layout: draft.layout.trim() },
+      draftOf(panel),
+    );
   const invalidName = draft ? nameError(draft.name) : null;
   const invalidColumns = draft ? columnsError(draft.layout) : null;
 
@@ -110,13 +147,20 @@ export function PanelEditor({ id }: { id: string }) {
     const res = await fetch(panelKey, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: draft.name.trim(), layout: Number(draft.layout), courtIds: draft.courtIds }),
+      body: JSON.stringify({
+        name: draft.name.trim(),
+        layout: Number(draft.layout),
+        courtIds: draft.courtIds,
+      }),
     }).catch(() => null);
     const body = res ? await res.json().catch(() => ({})) : {};
     setSaving(false);
     if (!res?.ok) {
       // The draft stays exactly as it is, so Save can simply be pressed again.
-      toast.error(body.error ?? "Couldn't save the panel. Your changes are kept — try again.");
+      toast.error(
+        body.error ??
+          "Couldn't save the panel. Your changes are kept — try again.",
+      );
       return;
     }
     await mutate({ panel: body.panel }, { revalidate: false });
@@ -136,13 +180,19 @@ export function PanelEditor({ id }: { id: string }) {
     router.push("/admin/panel");
   }
 
-  const update = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const update = (patch: Partial<Draft>) =>
+    setDraft((d) => (d ? { ...d, ...patch } : d));
 
   if (loadError) {
     return (
       <div className="py-16 text-center">
-        <p className="mb-3 text-[14px] text-[#6B685F]">That panel doesn&rsquo;t exist or was deleted.</p>
-        <Link href="/admin/panel" className={buttonVariants({ variant: "outline" })}>
+        <p className="mb-3 text-[14px] text-[#6B685F]">
+          That panel doesn&rsquo;t exist or was deleted.
+        </p>
+        <Link
+          href="/admin/panel"
+          className={buttonVariants({ variant: "outline" })}
+        >
           <ArrowLeft className="h-4 w-4" />
           Panels
         </Link>
@@ -163,7 +213,11 @@ export function PanelEditor({ id }: { id: string }) {
       {/* Header — breadcrumb, back, title, then the panel's own actions. */}
       <div className="mb-6">
         <div className="mb-2 flex items-center gap-1.5 text-[12px] text-[#8A8598]">
-          <button type="button" onClick={goBack} className="hover:text-[#1E3FBF]">
+          <button
+            type="button"
+            onClick={goBack}
+            className="hover:text-[#1E3FBF]"
+          >
             Panels
           </button>
           <ChevronRight className="h-3 w-3" />
@@ -178,17 +232,31 @@ export function PanelEditor({ id }: { id: string }) {
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
-          <h1 className="min-w-0 truncate text-[21px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
+          <h1
+            className="min-w-0 truncate text-[21px] uppercase"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
             {panel.name}
           </h1>
           <div className="ml-auto flex items-center gap-2">
-            <Link href={`/admin/panel/${panel.id}/live`} className={buttonVariants({ variant: "outline" })}>
+            <Link
+              href={`/admin/panel/${panel.id}/live`}
+              className={buttonVariants({ variant: "outline" })}
+            >
               <MonitorPlay className="h-4 w-4" />
               Live
             </Link>
             <Button variant="outline" onClick={() => setDeleting(true)}>
               <Trash2 className="h-4 w-4" />
               Delete
+            </Button>
+            <Button
+              variant="gradient"
+              className="px-5"
+              onClick={save}
+              disabled={!dirty || !!invalidName || !!invalidColumns || saving}
+            >
+              {saving ? "Saving…" : "Save"}
             </Button>
           </div>
         </div>
@@ -198,7 +266,9 @@ export function PanelEditor({ id }: { id: string }) {
         {/* Settings */}
         <section className="rounded-xl border border-[#E4E1DA] bg-white">
           <header className="border-b border-[#E4E1DA] px-4 py-3">
-            <h2 className="text-[13px] font-bold tracking-wide uppercase">Settings</h2>
+            <h2 className="text-[13px] font-bold tracking-wide uppercase">
+              Settings
+            </h2>
           </header>
           <div className="grid gap-4 p-4 sm:grid-cols-[120px_1fr] sm:items-center">
             <Label htmlFor="panel-name" required>
@@ -213,7 +283,9 @@ export function PanelEditor({ id }: { id: string }) {
                 onChange={(e) => update({ name: e.target.value })}
                 className="max-w-sm"
               />
-              {invalidName ? <p className="text-[12px] text-destructive">{invalidName}</p> : null}
+              {invalidName ? (
+                <p className="text-[12px] text-destructive">{invalidName}</p>
+              ) : null}
             </div>
 
             <Label htmlFor="panel-columns">Columns</Label>
@@ -223,22 +295,23 @@ export function PanelEditor({ id }: { id: string }) {
                 type="number"
                 inputMode="numeric"
                 min={COLUMNS_MIN}
-                max={COLUMNS_MAX}
                 step={1}
                 value={draft.layout}
                 aria-invalid={!!invalidColumns || undefined}
                 onChange={(e) => update({ layout: e.target.value })}
-                className="w-24"
+                className="max-w-sm"
               />
-              {invalidColumns ? <p className="text-[12px] text-destructive">{invalidColumns}</p> : null}
-              <p className="text-[12px] text-[#8A8598]">
-                Courts shown side by side on the live screen. More courts than this take turns, a page at a time.
-              </p>
+              {invalidColumns ? (
+                <p className="text-[12px] text-destructive">{invalidColumns}</p>
+              ) : null}
             </div>
 
             <Label>Branch</Label>
             <p className="text-[14px]">
-              {panel.branch.name} <span className="text-[12px] text-[#8A8598]">· can&rsquo;t be changed</span>
+              {panel.branch.name}{" "}
+              <span className="text-[12px] text-[#8A8598]">
+                · can&rsquo;t be changed
+              </span>
             </p>
           </div>
         </section>
@@ -246,7 +319,8 @@ export function PanelEditor({ id }: { id: string }) {
         {/* Courts */}
         <div>
           <p className="mb-3 text-[13px] text-[#6B685F]">
-            Drag courts between the two lists. The order on the right is the order on the live screen.
+            Drag courts between the two lists. The order on the right is the
+            order on the live screen.
           </p>
           <CourtLists
             branchName={panel.branch.name}
@@ -255,12 +329,6 @@ export function PanelEditor({ id }: { id: string }) {
             onChange={(courtIds) => update({ courtIds })}
           />
         </div>
-
-        <div className="flex justify-end">
-          <Button variant="gradient" size="lg" className="px-6" onClick={save} disabled={!dirty || !!invalidName || !!invalidColumns || saving}>
-            {saving ? "Saving…" : "Save"}
-          </Button>
-        </div>
       </div>
 
       {leaveGuard.confirmDialog}
@@ -268,9 +336,12 @@ export function PanelEditor({ id }: { id: string }) {
       <AlertDialog open={deleting} onOpenChange={setDeleting}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete &ldquo;{panel.name}&rdquo;?</AlertDialogTitle>
+            <AlertDialogTitle>
+              Delete &ldquo;{panel.name}&rdquo;?
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Any screen showing this panel stops updating. Courts and bookings aren&rsquo;t affected.
+              Any screen showing this panel stops updating. Courts and bookings
+              aren&rsquo;t affected.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -323,24 +394,37 @@ function CourtLists({
       from.insertBefore(item, from.children[oldIndex] ?? null);
 
       const ids = map(latest.current.onPanel, "id");
+      let next: string[] | null = null;
       if (from === right && to === right) {
         if (oldIndex === newIndex) return;
-        const next = without(ids, courtId);
+        next = without(ids, courtId);
         next.splice(newIndex, 0, courtId);
-        latest.current.onChange(next);
       } else if (to === right) {
-        const next = [...ids];
+        next = [...ids];
         next.splice(newIndex, 0, courtId);
-        latest.current.onChange(next);
       } else if (from === right) {
-        latest.current.onChange(without(ids, courtId));
+        next = without(ids, courtId);
       }
+      // Re-render before the browser paints: the card was just put back where it
+      // started, and a deferred render would flash it there for a frame.
+      if (next) flushSync(() => latest.current.onChange(next));
     }
 
     const common: Sortable.Options = {
       group: "panel-courts",
-      animation: 150,
+      animation: 200,
+      easing: "cubic-bezier(0.2, 0, 0, 1)",
       draggable: "li[data-court-id]",
+      // A few pixels of slack so a click doesn't turn into a tiny drag.
+      fallbackTolerance: 4,
+      // On a touchscreen a short hold picks a court up, so a swipe still
+      // scrolls the page.
+      delay: 150,
+      delayOnTouchOnly: true,
+      touchStartThreshold: 5,
+      // Cards trade places once the dragged one covers most of a neighbour,
+      // not at its edge — steadier when moving through a long list.
+      swapThreshold: 0.65,
       forceFallback: true,
       ghostClass: "court-ghost",
       fallbackClass: "court-lifted",
@@ -355,22 +439,32 @@ function CourtLists({
 
   // The placeholder and the lifted copy SortableJS draws while dragging.
   const dragStyles =
-    "[&_.court-ghost]:border-dashed [&_.court-ghost]:border-[#1E3FBF] [&_.court-ghost]:bg-[#EEF2FF] [&_.court-ghost>*]:opacity-0 [&_.court-lifted]:shadow-[0_12px_28px_-8px_rgba(22,21,31,0.35)] [&_.court-lifted]:rotate-1";
+    "[&_.court-ghost]:border-dashed [&_.court-ghost]:border-[#1E3FBF] [&_.court-ghost]:bg-[#EEF2FF] [&_.court-ghost>*]:opacity-0 [&_.court-lifted]:cursor-grabbing [&_.court-lifted]:shadow-[0_12px_28px_-8px_rgba(22,21,31,0.35)] [&_.court-lifted]:rotate-1";
 
   return (
+    // Each list stretches to the bottom of its card (the cards match heights), so
+    // a court dropped in the empty space under the last one lands at the end
+    // instead of snapping back.
     <div className="grid gap-4 md:grid-cols-2">
-      <section className="rounded-xl border border-[#E4E1DA] bg-white">
+      <section className="flex flex-col rounded-xl border border-[#E4E1DA] bg-white">
         <header className="flex items-center justify-between border-b border-[#E4E1DA] px-4 py-3">
-          <h2 className="text-[13px] font-bold tracking-wide uppercase">Available · {branchName}</h2>
-          <span className="rounded-full bg-[#F0EFEC] px-2 text-[12px] font-bold tabular-nums">{available.length}</span>
+          <h2 className="text-[13px] font-bold tracking-wide uppercase">
+            Available · {branchName}
+          </h2>
+          <span className="rounded-full bg-[#F0EFEC] px-2 text-[12px] font-bold tabular-nums">
+            {available.length}
+          </span>
         </header>
-        <div className="relative p-3">
+        <div className="relative flex flex-1 flex-col p-3">
           {available.length === 0 ? (
             <p className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-[#E4E1DA] text-[13px] text-[#6B685F]">
               Every {branchName} court is on this panel
             </p>
           ) : null}
-          <ul ref={leftRef} className={cn("min-h-24 space-y-2", dragStyles)}>
+          <ul
+            ref={leftRef}
+            className={cn("min-h-24 flex-1 space-y-2", dragStyles)}
+          >
             {map(available, (court) => (
               <li
                 key={court.id}
@@ -378,27 +472,34 @@ function CourtLists({
                 className="flex cursor-grab items-center gap-3 rounded-lg border border-dashed border-[#CFCBC2] bg-white px-3 py-2.5 active:cursor-grabbing"
               >
                 <GripVertical className="h-4 w-4 text-[#B5B1A7]" aria-hidden />
-                <span className="flex-1 text-[14px] font-bold uppercase">{court.code}</span>
+                <span className="flex-1 text-[14px] font-bold uppercase">
+                  {court.code}
+                </span>
               </li>
             ))}
           </ul>
         </div>
       </section>
 
-      <section className="rounded-xl border border-[#E4E1DA] bg-white">
+      <section className="flex flex-col rounded-xl border border-[#E4E1DA] bg-white">
         <header className="flex items-center justify-between border-b border-[#E4E1DA] px-4 py-3">
-          <h2 className="text-[13px] font-bold tracking-wide text-[#1E3FBF] uppercase">On this panel</h2>
+          <h2 className="text-[13px] font-bold tracking-wide text-[#1E3FBF] uppercase">
+            On this panel
+          </h2>
           <span className="rounded-full bg-[#1E3FBF] px-2 text-[12px] font-bold text-white tabular-nums">
             {onPanel.length}
           </span>
         </header>
-        <div className="relative p-3">
+        <div className="relative flex flex-1 flex-col p-3">
           {onPanel.length === 0 ? (
             <p className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-lg border-2 border-dashed border-[#C7D0F5] text-[13px] text-[#6B685F]">
               Drag courts here
             </p>
           ) : null}
-          <ul ref={rightRef} className={cn("min-h-24 space-y-2", dragStyles)}>
+          <ul
+            ref={rightRef}
+            className={cn("min-h-24 flex-1 space-y-2", dragStyles)}
+          >
             {map(onPanel, (court, i) => (
               <li
                 key={court.id}
@@ -412,7 +513,9 @@ function CourtLists({
                 >
                   {String(i + 1).padStart(2, "0")}
                 </span>
-                <span className="flex-1 text-[14px] font-bold uppercase">{court.code}</span>
+                <span className="flex-1 text-[14px] font-bold uppercase">
+                  {court.code}
+                </span>
               </li>
             ))}
           </ul>
