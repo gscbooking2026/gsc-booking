@@ -1,18 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { includes, map, some, sortBy, without } from "lodash-es";
+import { map } from "lodash-es";
 import useSWR from "swr";
-import { ChevronLeft, Pencil, RefreshCw } from "lucide-react";
+import { ChevronLeft, Maximize2, Minimize2, Pencil, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { fetcher } from "@/lib/fetcher";
 import { formatCurrency, formatEnum } from "@/lib/format";
-import { halfHoursFromStart } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { BrandLoader } from "../../../_components/brand-loader";
 import { RefreshBar } from "../../../_components/refresh-bar";
-import { WalkInDrawer } from "../../../_components/walkin-drawer";
 import { STATUS_STYLES } from "../../../_components/booking-status-badge";
 import { isPastHour, localDateString } from "../../../live-courts/shared";
 import {
@@ -30,7 +28,6 @@ import {
   segmentsOf,
   shortCourtLabel,
 } from "./board";
-import { BlockSlotDialog, SelectionBar, type SlotSelection, releaseBlocks } from "./slot-actions";
 
 /** Same poll as the Live Courts board, so the two screens agree within 30s. */
 const REFRESH_INTERVAL_MS = 30_000;
@@ -55,13 +52,37 @@ type Screen = {
   courts: ScreenCourt[];
 };
 
-function dateLabel(dateStr: string) {
-  return new Date(`${dateStr}T00:00:00.000Z`).toLocaleDateString("en-US", {
+/** "Tue, Oct 27, 09:42:15" — seconds, so a 30s poll visibly moves it. */
+function refreshedLabel(at: Date) {
+  const day = at.toLocaleDateString("en-US", {
     weekday: "short",
     day: "numeric",
     month: "short",
-    timeZone: "UTC",
   });
+  const time = [at.getHours(), at.getMinutes(), at.getSeconds()]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+  return `${day}, ${time}`;
+}
+
+/** Whether the page is in full screen, kept in step with Esc and the browser's own
+ *  exit as well as the button. */
+function useFullscreen() {
+  const active = useSyncExternalStore(
+    (onChange) => {
+      document.addEventListener("fullscreenchange", onChange);
+      return () => document.removeEventListener("fullscreenchange", onChange);
+    },
+    () => !!document.fullscreenElement,
+    () => false,
+  );
+  // iPhone Safari has no element full screen, so the button hides there.
+  const supported = useSyncExternalStore(
+    () => () => {},
+    () => document.fullscreenEnabled,
+    () => false,
+  );
+  return { active, supported };
 }
 
 const hh = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
@@ -69,9 +90,8 @@ const hh = (hour: number) => `${String(hour % 24).padStart(2, "0")}:00`;
 /**
  * One panel on one screen — a venue TV, courts across and hours down. Fits itself
  * to the viewport and never scrolls, with every court and hour on screen at once.
- * A line marks the current time. As on Live Courts, clicking an open slot picks it
- * and a bar offers Book (the walk-in drawer) or Block (maintenance); clicking a
- * booking opens that booking.
+ * A line marks the current time. The board is display-only — nothing on it is
+ * clickable. Full screen hides the admin chrome, for a TV.
  */
 export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   // The clock moves with the poll, not on its own timer: the time line, the
@@ -80,21 +100,20 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   // Always today: the board rolls over to the next day with the first poll after
   // midnight.
   const date = localDateString(now);
-  const [bookSlot, setBookSlot] = useState<{
-    courtId: string;
-    hours: string[];
-  } | null>(null);
-  const [editBookingId, setEditBookingId] = useState<string | null>(null);
-  const [selection, setSelection] = useState<SlotSelection | null>(null);
-  const [blocking, setBlocking] = useState(false);
-  const [releasing, setReleasing] = useState(false);
+  // Only a poll that got data counts as a refresh — a failed one keeps the board
+  // (and this time) from the last good one.
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const { data, error, isValidating, mutate } = useSWR<Screen>(
     `/api/admin/panels/${id}/screen?date=${date}`,
     fetcher,
     {
       refreshInterval: REFRESH_INTERVAL_MS,
       keepPreviousData: true,
-      onSuccess: () => setNow(new Date()),
+      onSuccess: () => {
+        const at = new Date();
+        setNow(at);
+        setRefreshedAt(at);
+      },
       onError: () => setNow(new Date()),
     },
   );
@@ -106,6 +125,8 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   const boardShown = (data?.courts.length ?? 0) > 0;
   const boardRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const fullscreen = useFullscreen();
   useEffect(() => {
     const el = boardRef.current;
     if (!el) return;
@@ -140,33 +161,11 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
     [courts, dayHours.firstHour],
   );
 
-  /**
-   * As on Live Courts: an open slot is a single pick (a new one replaces it, the
-   * same one clears it) — duration comes later, in the drawer or block dialog.
-   * Maintenance slots toggle in and out of a multi-pick on one court, so a run of
-   * them can be released together. Another court, or the other kind, starts over.
-   */
-  function pickSlot(court: ScreenCourt, seg: Segment) {
-    const kind = seg.kind === "blocked" ? "blocked" : "open";
-    const hours = halfHoursFromStart(seg.hour, seg.minutes);
-    setSelection((current) => {
-      const fresh = { courtId: court.id, code: court.code, kind, hours } as const;
-      if (!current || current.courtId !== court.id || current.kind !== kind) return fresh;
-      if (kind === "open") return current.hours[0] === hours[0] ? null : fresh;
-      const next = some(hours, (h) => includes(current.hours, h))
-        ? without(current.hours, ...hours)
-        : sortBy([...current.hours, ...hours]);
-      return next.length ? { ...current, hours: next } : null;
-    });
-  }
-
-  async function releaseSelection() {
-    if (!selection) return;
-    setReleasing(true);
-    await releaseBlocks(selection, date);
-    setReleasing(false);
-    setSelection(null);
-    mutate();
+  function toggleFullscreen() {
+    const request = document.fullscreenElement
+      ? document.exitFullscreen()
+      : rootRef.current?.requestFullscreen();
+    request?.catch(() => {});
   }
 
   if (error && !data) {
@@ -187,7 +186,14 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
   }
 
   return (
-    <div className="flex h-full flex-col gap-2 py-3">
+    <div
+      ref={rootRef}
+      className={cn(
+        "flex h-full flex-col gap-2 py-3",
+        // Out of the dashboard shell, so it brings the shell's background and gutter.
+        fullscreen.active && "bg-[#F5F6F8] px-4 lg:px-8",
+      )}
+    >
       <RefreshBar active={refreshing} />
 
       {/* Header — one compact strip that wraps on a phone. */}
@@ -200,11 +206,13 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
             {data?.panel.name ?? "Live Courts"}
           </h1>
           <p className="text-[12px] text-[#6B685F]">
-            {dateLabel(date)} · {data?.panel.branch.name ?? "…"} ·
-            auto-refreshes every 30s
+            {data?.panel.branch.name ?? "…"}
           </p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <span className="mr-1.5 text-[12px] text-[#6B685F] tabular-nums">
+            Last refreshed {refreshedAt ? refreshedLabel(refreshedAt) : "…"}
+          </span>
           <Button
             variant="outline"
             size="icon"
@@ -216,6 +224,16 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
               className={cn("h-4 w-4", refreshing && "animate-spin")}
             />
           </Button>
+          {fullscreen.supported ? (
+            <Button variant="outline" onClick={toggleFullscreen}>
+              {fullscreen.active ? (
+                <Minimize2 className="h-4 w-4" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
+              {fullscreen.active ? "Exit full screen" : "Full screen"}
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -251,67 +269,11 @@ export function PanelLive({ id, canEdit }: { id: string; canEdit: boolean }) {
                 fit={fit}
                 date={date}
                 now={now}
-                selection={selection}
-                onOpenSlot={pickSlot}
-                onOpenBooking={setEditBookingId}
               />
             ) : null}
           </div>
         )}
       </section>
-
-      {selection && !bookSlot && !blocking ? (
-        <SelectionBar
-          selection={selection}
-          releasing={releasing}
-          onBook={() => setBookSlot({ courtId: selection.courtId, hours: selection.hours })}
-          onBlock={() => setBlocking(true)}
-          onRelease={releaseSelection}
-          onClear={() => setSelection(null)}
-        />
-      ) : null}
-
-      {selection && blocking ? (
-        <BlockSlotDialog
-          selection={selection}
-          date={date}
-          dateLabel={dateLabel(date)}
-          onClose={() => setBlocking(false)}
-          onBlocked={() => {
-            setBlocking(false);
-            setSelection(null);
-            mutate();
-          }}
-        />
-      ) : null}
-
-      <WalkInDrawer
-        open={!!bookSlot}
-        onOpenChange={(open) => !open && setBookSlot(null)}
-        onSaved={() => {
-          setSelection(null);
-          mutate();
-        }}
-        prefill={
-          bookSlot && data
-            ? {
-                branchId: data.panel.branch.id,
-                courtId: bookSlot.courtId,
-                date,
-                hours: bookSlot.hours,
-              }
-            : undefined
-        }
-      />
-
-      {/* An existing booking opens in the same drawer's edit mode, kept separate from
-          the walk-in one above so neither re-seeds the other. */}
-      <WalkInDrawer
-        open={!!editBookingId}
-        onOpenChange={(open) => !open && setEditBookingId(null)}
-        onSaved={() => mutate()}
-        editBookingId={editBookingId}
-      />
     </div>
   );
 }
@@ -359,9 +321,6 @@ function Board({
   fit,
   date,
   now,
-  selection,
-  onOpenSlot,
-  onOpenBooking,
 }: {
   courts: ScreenCourt[];
   segments: Segment[][];
@@ -370,9 +329,6 @@ function Board({
   fit: Fit;
   date: string;
   now: Date;
-  selection: SlotSelection | null;
-  onOpenSlot: (court: ScreenCourt, seg: Segment) => void;
-  onOpenBooking: (bookingId: string) => void;
 }) {
   const halves = hourCount * 2;
   const fontPx = FONT_PX[fit.tier];
@@ -420,16 +376,6 @@ function Board({
       {map(courts, (court, ci) =>
         map(segments[ci], (seg) => {
           const past = isPastHour(date, seg.hour, now, seg.minutes);
-          const booking = seg.booking;
-          const onClick =
-            seg.kind === "booked" && booking
-              ? () => onOpenBooking(booking.id)
-              : seg.kind === "open" ||
-                  // A block staff placed — not a whole court out of service,
-                  // which is ended in Settings, not released here.
-                  (seg.kind === "blocked" && seg.block && court.status !== "maintenance")
-                ? () => onOpenSlot(court, seg)
-                : undefined;
           return (
             <SegmentCell
               key={`${court.id}-${seg.start}`}
@@ -439,24 +385,17 @@ function Board({
               tier={fit.tier}
               widthPx={fit.courtPx}
               heightPx={seg.span * halfPx}
-              selected={
-                selection?.courtId === court.id &&
-                selection.kind === (seg.kind === "blocked" ? "blocked" : "open") &&
-                seg.kind !== "booked" &&
-                includes(selection.hours, seg.hour)
-              }
               style={{
                 gridColumn: `${ci + 2}`,
                 gridRow: `${seg.start + 2} / span ${seg.span}`,
               }}
-              onClick={onClick}
             />
           );
         }),
       )}
       {/* Current time: a line across every court, with the time in the gutter. It
           sits inside the half-hour row it falls in, so it lines up with the cells
-          however the gaps fall, and lets clicks through to them. It stops at the
+          however the gaps fall. It stops at the
           last court rather than crossing the empty columns. */}
       {mark ? (
         <>
@@ -525,9 +464,7 @@ function SegmentCell({
   tier,
   widthPx,
   heightPx,
-  selected,
   style,
-  onClick,
 }: {
   seg: Segment;
   court: ScreenCourt;
@@ -535,12 +472,7 @@ function SegmentCell({
   tier: Tier;
   widthPx: number;
   heightPx: number;
-  /** Picked for the selection bar (an open slot, or maintenance to release). */
-  selected: boolean;
   style: React.CSSProperties;
-  /** Set for open slots (pick to book), placed blocks (pick to release) and
-   *  bookings (open it); a court wholly in maintenance has none. */
-  onClick?: () => void;
 }) {
   const state =
     seg.kind === "booked"
@@ -558,19 +490,11 @@ function SegmentCell({
         ? `${court.code} · ${range} · Maintenance${seg.block?.reason ? ` — ${seg.block.reason}` : ""}`
         : `${court.code} · ${range} · ${seg.rate == null ? "Open" : formatCurrency(seg.rate)}`;
 
-  // A button only when there's something to do, so maintenance stays inert.
-  const Tag = onClick ? "button" : "div";
   return (
-    <Tag
-      type={onClick ? "button" : undefined}
-      onClick={onClick}
-      aria-pressed={onClick && seg.kind !== "booked" ? selected : undefined}
+    <div
       className={cn(
         "flex min-h-0 min-w-0 overflow-hidden rounded-[5px] border text-left leading-[1.3]",
         STATE_CLASS[state],
-        selected && "ring-2 ring-brand-violet ring-inset",
-        onClick &&
-          "cursor-pointer transition-[filter] outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-[#1E3FBF] focus-visible:ring-inset",
       )}
       style={style}
       title={title}
@@ -594,7 +518,7 @@ function SegmentCell({
               : formatPrice(seg.rate, tier)}
         </span>
       )}
-    </Tag>
+    </div>
   );
 }
 
