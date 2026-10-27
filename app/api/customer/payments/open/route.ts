@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/auth/customer-auth";
-import { prisma } from "@/lib/prisma";
 import {
   listOpenBookingPaymentForCustomer,
-  listOpenModificationPaymentForCustomer,
   listOpenTopupForCustomer,
+  promisedCredit,
 } from "@/lib/core/payments";
 
 /**
@@ -34,10 +33,9 @@ export async function GET() {
   if (error) return error;
 
   const customerId = BigInt(session.customerId);
-  const [payment, bookingPayment, modificationPayment] = await Promise.all([
+  const [payment, bookingPayment] = await Promise.all([
     listOpenTopupForCustomer(customerId),
     listOpenBookingPaymentForCustomer(customerId),
-    listOpenModificationPaymentForCustomer(customerId),
   ]);
 
   // Task 8: a resumed booking payment needs to know whether the booking it
@@ -46,25 +44,10 @@ export async function GET() {
   // depend on it, and both would otherwise understate what the customer
   // paid (silently dropping the credit half entirely).
   //
-  // Read straight off the BookingPaymentAllocation row lib/core/bookings.ts
-  // writes for a genuine split — never inferred as
-  // `booking.total - payment.amount`. That would be a second, independent
-  // calculation of a number we already store, and if it ever disagreed with
-  // the allocation the receipt would show a confidently wrong figure, which
-  // is worse than showing none. That write only happens when
-  // `creditApplied > 0 && bankDue > 0`, so a booking with no "pending"
-  // credits allocation is not a split booking — 0 either way, same as a
+  // The credit half the checkout promised, from the payment's own snapshot —
+  // the same figure settlePayment debits when the bank half lands. 0 for a
   // pure-ABA payment.
-  const creditAllocation = bookingPayment?.bookingId
-    ? await prisma.bookingPaymentAllocation.findFirst({
-        where: {
-          bookingId: bookingPayment.bookingId,
-          status: "pending",
-          paymentMethod: { code: "credits" },
-        },
-        select: { amount: true },
-      })
-    : null;
+  const creditApplied = bookingPayment ? promisedCredit(bookingPayment) : 0;
 
   return NextResponse.json({
     payment: payment
@@ -85,7 +68,7 @@ export async function GET() {
           amount: Number(bookingPayment.amount),
           bookingId: bookingPayment.bookingId != null ? bookingPayment.bookingId.toString() : null,
           bookingNo: bookingPayment.booking?.no ?? null,
-          creditApplied: creditAllocation ? Number(creditAllocation.amount) : 0,
+          creditApplied,
           // So the client can drop the resume prompt once the checkout it
           // offers has closed. `listOpenBookingPaymentForCustomer` already
           // refuses to return anything past its expiry, so this is never
@@ -96,19 +79,6 @@ export async function GET() {
           // expiry is not a fabricated one, and the client keeps showing an
           // offer the server already vouched for by returning the row.
           expiresAt: bookingPayment.expiresAt?.toISOString() ?? null,
-        }
-      : null,
-    // A booking change's checkout (2026-09-29) — kept apart from
-    // `bookingPayment` so the new-booking wizard never offers it. The modify
-    // screen shows it only on the booking it belongs to.
-    modificationPayment: modificationPayment
-      ? {
-          tranId: modificationPayment.tranId,
-          amount: Number(modificationPayment.amount),
-          bookingId:
-            modificationPayment.bookingId != null ? modificationPayment.bookingId.toString() : null,
-          bookingNo: modificationPayment.booking?.no ?? null,
-          expiresAt: modificationPayment.expiresAt?.toISOString() ?? null,
         }
       : null,
   });

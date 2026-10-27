@@ -13,6 +13,7 @@ const {
   expireStaleBookingHoldsMock,
   notifyMock,
   listMock,
+  listInScopeMock,
 } = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   createCustomerBookingMock: vi.fn(),
@@ -20,6 +21,7 @@ const {
   expireStaleBookingHoldsMock: vi.fn(),
   notifyMock: vi.fn(),
   listMock: vi.fn(),
+  listInScopeMock: vi.fn(),
 }));
 
 // lib/core/bookings.ts (transitively, via lib/core/customers.ts and
@@ -34,7 +36,12 @@ vi.mock("@/lib/auth/customer-auth", () => ({
 
 vi.mock("@/lib/core/bookings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/core/bookings")>();
-  return { ...actual, createCustomerBooking: createCustomerBookingMock, listCustomerBookings: listMock };
+  return {
+    ...actual,
+    createCustomerBooking: createCustomerBookingMock,
+    listCustomerBookings: listMock,
+    listCustomerBookingsInScope: listInScopeMock,
+  };
 });
 
 vi.mock("@/lib/core/payments", async (importOriginal) => {
@@ -63,6 +70,10 @@ function bookingBody(overrides: Record<string, unknown> = {}) {
     peopleCount: 1,
     ...overrides,
   };
+}
+
+function get(query = "") {
+  return GET(new NextRequest(`http://localhost/api/customer/bookings${query}`));
 }
 
 function post(body: unknown) {
@@ -542,9 +553,9 @@ describe("POST /api/customer/bookings — Telegram confirmation", () => {
   });
 });
 
-/* Booking modifications (2026-09-26): each booking says whether the customer
- * may change it now, how many changes are used, and why not. */
-describe("GET /api/customer/bookings — modify eligibility", () => {
+/* My Bookings' list and the ticket: how each booking was paid, read off the
+ * credit ledger and the booking's own method. */
+describe("GET /api/customer/bookings", () => {
   function listed(over: Record<string, unknown> = {}) {
     return {
       id: BigInt(101),
@@ -553,14 +564,12 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
       total: 24,
       peopleCount: 1,
       createdBy: null,
-      modificationCount: 1,
       courtId: BigInt(5),
-      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, games: [] },
+      court: { code: "C1", branchId: BigInt(2), courtTypeId: BigInt(8), courtType: { name: "Pickleball" }, branch: { name: "Main" }, sports: [] },
       subTotal: 24,
       discountTotal: 0,
       coupon: null,
       paymentMethod: { code: "khqr" },
-      paymentAllocations: [],
       creditHistoryLogs: [],
       // Far in the future → outside the 2 h window.
       bookingSlots: [{ slotDate: new Date("2099-01-01T00:00:00.000Z"), hour: new Date("1970-01-01T18:00:00.000Z") }],
@@ -568,47 +577,90 @@ describe("GET /api/customer/bookings — modify eligibility", () => {
     };
   }
 
-  it("lists every method of a split payment once, for the ticket footer", async () => {
+  it("lists credit then the rest's method for a split payment, for the ticket footer", async () => {
+    listMock.mockResolvedValue([
+      listed({
+        paymentMethod: { code: "khqr" },
+        creditHistoryLogs: [{ amount: -15, action: "Booking payment" }],
+      }),
+    ]);
+    const body = await (await get()).json();
+    expect(body.bookings[0].paidWith).toEqual(["credits", "khqr"]);
+    expect(body.bookings[0].creditApplied).toBe(15);
+  });
+
+  it("says credits once for a booking credit paid in full", async () => {
     listMock.mockResolvedValue([
       listed({
         paymentMethod: { code: "credits" },
-        paymentAllocations: [
-          { paymentMethod: { code: "credits" } },
-          { paymentMethod: { code: "khqr" } },
-          { paymentMethod: { code: "credits" } },
-        ],
+        creditHistoryLogs: [{ amount: -24, action: "Booking payment" }],
       }),
     ]);
-    const res = await GET();
-    const body = await res.json();
-    expect(body.bookings[0].paidWith).toEqual(["credits", "khqr"]);
+    const body = await (await get()).json();
+    expect(body.bookings[0].paidWith).toEqual(["credits"]);
+    expect(body.bookings[0].creditApplied).toBe(24);
   });
 
-  it("marks a changeable booking with its count", async () => {
+  it("doesn't count a payment credited instead of booked as credit spent", async () => {
+    listMock.mockResolvedValue([
+      listed({
+        creditHistoryLogs: [{ amount: 24, action: "Booking payment credited — hold expired" }],
+      }),
+    ]);
+    const body = await (await get()).json();
+    expect(body.bookings[0].paidWith).toEqual(["khqr"]);
+    expect(body.bookings[0].creditApplied).toBe(0);
+  });
+
+  it("sends the booking's session, with no modify fields", async () => {
     listMock.mockResolvedValue([listed()]);
 
-    const body = await (await GET()).json();
+    const body = await (await get()).json();
 
     expect(body.bookings[0]).toMatchObject({
-      modificationCount: 1,
-      canModify: true,
-      modifyReason: null,
-      // What the Modify screen prefills and filters availability on.
       courtId: "5",
       branchId: "2",
       courtTypeId: "8",
       date: "2099-01-01",
     });
+    expect(body.bookings[0]).not.toHaveProperty("canModify");
+    expect(body.bookings[0]).not.toHaveProperty("modificationCount");
+    expect(body).not.toHaveProperty("replaced");
   });
 
-  it("gives the reason a booking can't be changed", async () => {
-    listMock.mockResolvedValue([listed({ modificationCount: 2 })]);
-
-    const body = await (await GET()).json();
-
-    expect(body.bookings[0]).toMatchObject({
-      canModify: false,
-      modifyReason: "This booking has already been changed twice.",
+  /* My Bookings' tabs (2026-10-21): Upcoming whole, Past one page at a time. */
+  it("sends one page of Past with the total, in the same booking shape", async () => {
+    listInScopeMock.mockResolvedValue({
+      bookings: [listed()],
+      total: 134,
     });
+
+    const body = await (await get("?scope=past&offset=20&limit=20")).json();
+
+    expect(listInScopeMock).toHaveBeenCalledWith(expect.any(BigInt), "past", {
+      skip: 20,
+      take: 20,
+    });
+    expect(body.total).toBe(134);
+    expect(body.bookings[0]).toMatchObject({ id: "101", courtCode: "C1" });
+  });
+
+  it("sends every Upcoming booking, unpaged", async () => {
+    listInScopeMock.mockResolvedValue({ bookings: [], total: 0 });
+
+    await get("?scope=upcoming");
+
+    expect(listInScopeMock).toHaveBeenCalledWith(
+      expect.any(BigInt),
+      "upcoming",
+      undefined,
+    );
+  });
+
+  it("refuses an unknown scope", async () => {
+    const res = await get("?scope=everything");
+
+    expect(res.status).toBe(400);
+    expect(listInScopeMock).not.toHaveBeenCalled();
   });
 });

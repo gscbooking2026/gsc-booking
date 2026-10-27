@@ -28,7 +28,7 @@ export type AvailableCourt = {
   code: string;
   branch: { id: string; name: string };
   courtType: { id: string; name: string };
-  game: { id: string; name: string } | null;
+  sport: { id: string; name: string } | null;
   /** One-line location note ("Nearest the entrance") shown under the court
    *  name in Duration & Courts — not modeled server-side yet. */
   descriptor?: string;
@@ -72,20 +72,15 @@ export type CustomerBooking = {
   branchName: string;
   hours: string[];
   startsAt: string | null;
-  /** Within the cancellation window (docs/DESIGN.md's "modify/cancel locked" state). */
+  /** Within the cancellation window (docs/DESIGN.md's "cancel locked" state). */
   locked: boolean;
   courtId: string;
   branchId: string;
   courtTypeId: string;
   /** The session's venue date, "YYYY-MM-DD" — null for a slotless booking. */
   date: string | null;
-  /** Customer changes used (max 2) — shown as "Modify (n/2)". */
-  modificationCount: number;
-  canModify: boolean;
-  /** Why the booking can't be changed now; null when it can. */
-  modifyReason: string | null;
-  /** The court's sport — the ticket's tag; null if its game was unlinked. */
-  game: string | null;
+  /** The court's sport — the ticket's tag; null if its sport was unlinked. */
+  sport: string | null;
   /** Price before the promo; `total` is after it. */
   subTotal: number;
   discount: number;

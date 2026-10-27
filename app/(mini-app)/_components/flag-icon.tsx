@@ -18,23 +18,12 @@ function FlagUK() {
   );
 }
 
-/** Simplified five-tower silhouette standing in for Angkor Wat on the flag's
- *  red band — recognizable at icon size without tracing the real temple. */
+/** The real flag, Angkor Wat drawn in full (2026-10-23) — flag-icons' square
+ *  crop, licence inside the file. A file rather than inline: its SVG reuses
+ *  an internal id, and the pill and its open menu would put it on the page
+ *  twice. */
 function FlagKH() {
-  return (
-    <svg viewBox="0 0 20 14" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
-      <rect width="20" height="14" fill="#032ea1" />
-      <rect y="3.5" width="20" height="7" fill="#e00025" />
-      <g fill="#fff">
-        <rect x="8.2" y="5.3" width="0.7" height="3" />
-        <rect x="9.15" y="4.6" width="0.7" height="3.7" />
-        <rect x="10.15" y="4.2" width="0.7" height="4.1" />
-        <rect x="11.15" y="4.6" width="0.7" height="3.7" />
-        <rect x="12.1" y="5.3" width="0.7" height="3" />
-        <rect x="7.8" y="8.3" width="4.9" height="0.6" />
-      </g>
-    </svg>
-  );
+  return <img src="/flags/kh.svg" alt="" className="h-full w-full object-cover" />;
 }
 
 const FLAG_ICONS = { EN: FlagUK, KH: FlagKH } as const;

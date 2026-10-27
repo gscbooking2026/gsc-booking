@@ -45,7 +45,7 @@ import { SortableHead, useTableSort, type SortValue } from "../../_components/ta
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
 import { dateToShortDate } from "@/lib/time";
 
-type Game = {
+type Sport = {
   id: string;
   name: string;
   code: string;
@@ -61,21 +61,21 @@ type Game = {
 const EMPTY_FORM = { name: "", code: "", internalNote: "" };
 
 export function SportsClient() {
-  const { data, isLoading, mutate } = useSWR<{ games: Game[] }>("/api/admin/games", fetcher, {
+  const { data, isLoading, mutate } = useSWR<{ sports: Sport[] }>("/api/admin/sports", fetcher, {
     onError: () => toast.error("Failed to load sports."),
   });
-  const games = data?.games ?? [];
+  const sports = data?.sports ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedGames = sort.apply(games, gameSortValue);
-  const pagination = useTablePagination(sortedGames);
+  const sortedSports = sort.apply(sports, sportSortValue);
+  const pagination = useTablePagination(sortedSports);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
-  const [editing, setEditing] = useState<Game | null>(null);
+  const [editing, setEditing] = useState<Sport | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<Game | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Sport | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
-  const [viewTarget, setViewTarget] = useState<Game | null>(null);
+  const [viewTarget, setViewTarget] = useState<Sport | null>(null);
 
   function openCreate() {
     setEditing(null);
@@ -83,15 +83,15 @@ export function SportsClient() {
     setDrawerOpen(true);
   }
 
-  function openEdit(game: Game) {
-    setEditing(game);
-    setForm({ name: game.name, code: game.code, internalNote: game.internalNote ?? "" });
+  function openEdit(sport: Sport) {
+    setEditing(sport);
+    setForm({ name: sport.name, code: sport.code, internalNote: sport.internalNote ?? "" });
     setDrawerOpen(true);
   }
 
   async function handleSave() {
     setSaving(true);
-    const url = editing ? `/api/admin/games/${editing.id}` : "/api/admin/games";
+    const url = editing ? `/api/admin/sports/${editing.id}` : "/api/admin/sports";
     const method = editing ? "PATCH" : "POST";
     const res = await fetch(url, {
       method,
@@ -113,7 +113,7 @@ export function SportsClient() {
 
   async function handleDelete() {
     if (!deleteTarget) return;
-    const res = await fetch(`/api/admin/games/${deleteTarget.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/sports/${deleteTarget.id}`, { method: "DELETE" });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       toast.error(body.error ?? "Failed to delete.");
@@ -130,7 +130,7 @@ export function SportsClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${games.length} sport${games.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${sports.length} sport${sports.length === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -146,10 +146,10 @@ export function SportsClient() {
 
       {statusFilter === "deleted" ? (
         <DeletedItemsPanel
-          apiBase="/api/admin/games"
-          dataKey="games"
-          getLabel={(g: Game) => g.name}
-          getDetail={(g: Game) => g.code}
+          apiBase="/api/admin/sports"
+          dataKey="sports"
+          getLabel={(g: Sport) => g.name}
+          getDetail={(g: Sport) => g.code}
           onRestored={mutate}
         />
       ) : (
@@ -197,7 +197,7 @@ export function SportsClient() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!isLoading && games.length === 0 ? (
+              {!isLoading && sports.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={8} className="py-10 text-center text-[13px] text-[#8A8598]">
                     No sports yet — add the first one.
@@ -217,25 +217,25 @@ export function SportsClient() {
           </SheetHeader>
           <div className="space-y-4 px-4">
             <div className="space-y-1.5">
-              <Label htmlFor="game-name" required>Name</Label>
+              <Label htmlFor="sport-name" required>Name</Label>
               <Input
-                id="game-name"
+                id="sport-name"
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="e.g. Pickleball"
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="game-code" required>Code</Label>
+              <Label htmlFor="sport-code" required>Code</Label>
               <Input
-                id="game-code"
+                id="sport-code"
                 value={form.code}
                 onChange={(e) => setForm({ ...form, code: e.target.value })}
                 placeholder="e.g. pickleball"
               />
             </div>
             <InternalNoteField
-              id="game-internal-note"
+              id="sport-internal-note"
               value={form.internalNote}
               onChange={(internalNote) => setForm({ ...form, internalNote })}
             />
@@ -277,13 +277,13 @@ export function SportsClient() {
           setDeleteTarget(viewTarget);
           setViewTarget(null);
         }}
-        fields={viewTarget ? gameFields(viewTarget) : []}
+        fields={viewTarget ? sportFields(viewTarget) : []}
       />
     </div>
   );
 }
 
-function gameFields(g: Game): ViewField[] {
+function sportFields(g: Sport): ViewField[] {
   return [
     { label: "Name", value: g.name },
     { label: "Code", value: g.code },
@@ -294,7 +294,7 @@ function gameFields(g: Game): ViewField[] {
   ];
 }
 
-function gameSortValue(g: Game, key: string): SortValue {
+function sportSortValue(g: Sport, key: string): SortValue {
   switch (key) {
     case "id":
       return Number(g.id);

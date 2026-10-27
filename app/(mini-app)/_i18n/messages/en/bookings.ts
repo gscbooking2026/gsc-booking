@@ -1,0 +1,37 @@
+export const bookings = {
+  title: { before: "MY", accent: "BOOKINGS", after: "" },
+  detailTitle: { before: "MY", accent: "BOOKING", after: "" },
+  tabs: { upcoming: "Upcoming", past: "Past" },
+  empty: "Nothing here yet.",
+  loading: "Loading…",
+  showMore: "Show more",
+  showing: "Showing {shown} of {total}",
+  today: "Today",
+  tomorrow: "Tomorrow",
+  hoursCount: { one: "{count} hour", other: "{count} hours" },
+  timeLeft: "Time left {left}",
+  cancelled: "Booking cancelled.",
+  cancelledRefund: "Booking cancelled. {amount} returned to your credit.",
+  errors: {
+    loadFailed: "Failed to load bookings.",
+    cancelFailed: "Couldn't cancel that booking.",
+  },
+  card: {
+    viewTicket: "View ticket for {no}",
+    waiting: "Waiting for payment confirmation",
+    payAtCounter: "Pay at the counter when you arrive",
+    locked: "Starts in less than 2h — cancel locked",
+  },
+  ticket: {
+    yourCourt: "Your court",
+    branch: "Branch:",
+    court: "Court:",
+    date: "Date:",
+    time: "Time:",
+    bookingId: "Booking ID",
+  },
+  detail: {
+    notTicketable: "Only confirmed bookings have a ticket to show.",
+    notFound: "This booking can't be found.",
+  },
+} as const;

@@ -3,15 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // I4: getCustomerPaymentReport's only I/O boundary is Prisma — mocked here so
 // the where-clause it builds (the thing this fix actually changes) can be
 // asserted directly, the same mocked-boundary style as lib/core/payments.test.ts.
-const { paymentDb } = vi.hoisted(() => ({
+const { paymentDb, customerDb, couponDb } = vi.hoisted(() => ({
   paymentDb: { findMany: vi.fn() },
+  customerDb: { findMany: vi.fn() },
+  couponDb: { findMany: vi.fn() },
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { payment: paymentDb },
+  prisma: { payment: paymentDb, customer: customerDb, coupon: couponDb },
 }));
 
-const { getCustomerPaymentReport } = await import("./reports");
+const { getCustomerPaymentReport, getCustomerBookingReport, getCouponUsageReport } = await import("./reports");
 
 describe("getCustomerPaymentReport — I4: only confirmed payments count", () => {
   beforeEach(() => {
@@ -44,6 +46,41 @@ describe("getCustomerPaymentReport — I4: only confirmed payments count", () =>
           createdAt: { gte: dateFrom, lte: dateTo },
           paymentMethod: { code: "khqr" },
         },
+      }),
+    );
+  });
+});
+
+describe("getCustomerBookingReport", () => {
+  it("counts every booking, and spends only paid and completed ones", async () => {
+    customerDb.findMany.mockResolvedValue([
+      {
+        id: BigInt(7),
+        name: "Dara",
+        bookings: [
+          { id: BigInt(202), status: "paid", total: 20 },
+          { id: BigInt(300), status: "cancelled", total: 10 },
+        ],
+      },
+    ]);
+
+    const [row] = await getCustomerBookingReport();
+
+    expect(row).toMatchObject({ totalBookings: 2, confirmed: 1, cancelled: 1, totalSpent: 20 });
+  });
+});
+
+describe("getCouponUsageReport", () => {
+  it("reads every redemption of each coupon", async () => {
+    couponDb.findMany.mockResolvedValue([]);
+
+    await getCouponUsageReport();
+
+    expect(couponDb.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          redemptions: true,
+        }),
       }),
     );
   });

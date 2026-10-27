@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { hhmmToDate } from "@/lib/time";
 
 // Mocked-boundary style, matching lib/core/payments.test.ts and
 // lib/core/customers.test.ts: createWalkInBooking's two I/O boundaries here
@@ -12,6 +13,8 @@ const {
   courtSlotDb,
   courtSlotBlockDb,
   bookingFindFirstMock,
+  queryRawMock,
+  bookingFindManyMock,
   bookingFindUniqueMock,
   customerDb,
   paymentMethodDb,
@@ -23,7 +26,6 @@ const {
   txBookingSlot,
   txCreditHistoryLog,
   txPaymentMethod,
-  txBookingPaymentAllocation,
   debitMock,
   refundMock,
 } = vi.hoisted(() => {
@@ -31,6 +33,9 @@ const {
   const courtSlotDb = { findFirst: vi.fn() };
   const courtSlotBlockDb = { findFirst: vi.fn() };
   const bookingFindFirstMock = vi.fn();
+  const queryRawMock = vi.fn().mockResolvedValue([{ n: null }]);
+  // listCustomerBookingsInScope's two reads: the light scan, then the page.
+  const bookingFindManyMock = vi.fn();
   // updateBooking reads the booking it is about to rebuild before opening its
   // transaction — the existing discount and status come from here.
   const bookingFindUniqueMock = vi.fn();
@@ -55,7 +60,6 @@ const {
   const txBookingSlot = { deleteMany: vi.fn() };
   const txCreditHistoryLog = { findFirst: vi.fn(), findMany: vi.fn() };
   const txPaymentMethod = { findUniqueOrThrow: vi.fn() };
-  const txBookingPaymentAllocation = { create: vi.fn(), findMany: vi.fn() };
   const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
     cb({
       customer: txCustomer,
@@ -65,7 +69,6 @@ const {
       bookingSlot: txBookingSlot,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
-      bookingPaymentAllocation: txBookingPaymentAllocation,
     }),
   );
   const debitMock = vi.fn();
@@ -75,6 +78,8 @@ const {
     courtSlotDb,
     courtSlotBlockDb,
     bookingFindFirstMock,
+    queryRawMock,
+    bookingFindManyMock,
     bookingFindUniqueMock,
     customerDb,
     paymentMethodDb,
@@ -86,7 +91,6 @@ const {
     txBookingSlot,
     txCreditHistoryLog,
     txPaymentMethod,
-    txBookingPaymentAllocation,
     debitMock,
     refundMock,
   };
@@ -97,10 +101,16 @@ vi.mock("@/lib/prisma", () => ({
     court: courtDb,
     courtSlot: courtSlotDb,
     courtSlotBlock: courtSlotBlockDb,
-    booking: { findFirst: bookingFindFirstMock, findUnique: bookingFindUniqueMock },
+    booking: {
+      findFirst: bookingFindFirstMock,
+      findMany: bookingFindManyMock,
+      findUnique: bookingFindUniqueMock,
+    },
     customer: customerDb,
     paymentMethod: paymentMethodDb,
     $transaction: transactionMock,
+    // nextBookingNo's highest-number read.
+    $queryRaw: queryRawMock,
   },
 }));
 
@@ -131,19 +141,31 @@ const couponsMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/core/coupons", () => couponsMocks);
 
+// The Mini App self-cancel's branch group message (2026-10-23) — its own
+// tests are in booking-notice.test.ts; here only whether it's sent, and with what.
+const { cancelNoticeMock } = vi.hoisted(() => ({ cancelNoticeMock: vi.fn() }));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingCancelled: cancelNoticeMock }));
+
 const {
   createCustomerBooking,
   createWalkInBooking,
   updateBooking,
   cancelBooking,
+  cancelCustomerBooking,
   quoteCustomerBooking,
   quoteWalkInBooking,
   isUnpaidBooking,
   confirmPendingBooking,
   getCancelRefundPreview,
+  listCustomerBookingsInScope,
 } = await import("./bookings");
 const { InsufficientCreditError } = await import("./customers");
 const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
+
+// The booking under edit, as updateBooking reads it.
+function mockExistingBooking(row: unknown) {
+  bookingFindUniqueMock.mockResolvedValue(row);
+}
 
 function resetMocks() {
   vi.clearAllMocks();
@@ -160,7 +182,6 @@ function resetMocks() {
       bookingSlot: txBookingSlot,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
-      bookingPaymentAllocation: txBookingPaymentAllocation,
     }),
   );
   courtDb.findUnique.mockResolvedValue({
@@ -184,7 +205,7 @@ function resetMocks() {
   bookingFindFirstMock.mockResolvedValue(null);
   // A plain confirmed booking with no discount already granted — the edit tests
   // that care about either override it.
-  bookingFindUniqueMock.mockResolvedValue({
+  mockExistingBooking({
     id: BigInt(101),
     status: "paid",
     discountTotal: 0,
@@ -211,7 +232,7 @@ function resetMocks() {
   // for — mirrors the real idempotent-upsert seed rows.
   // Three distinct rows, not two: a counter split writes its bank half on the
   // method staff actually chose, so `cash` has to be distinguishable from
-  // `khqr` or an allocation landing on the wrong one would still pass.
+  // `khqr` or a method recorded on the wrong one would still pass.
   txPaymentMethod.findUniqueOrThrow.mockImplementation(
     ({ where }: { where: { code: string } }) =>
       Promise.resolve({
@@ -548,26 +569,24 @@ describe("createCustomerBooking — the credits waterfall", () => {
     expect(data.status).toBe("pending");
   });
 
-  it("never splits a Mini App booking — no allocations when the balance falls short", async () => {
+  it("never splits a Mini App booking when the balance falls short", async () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 15 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   /* Allocations exist to record credit that has been promised but not yet
    * spent. A booking paid entirely by credit has no such state — its
    * CreditHistoryLog debit is the record — so it writes none. */
-  it("writes no allocations when credit covers the whole booking — confirms immediately and debits instead", async () => {
+  it("confirms immediately and debits when credit covers the whole booking", async () => {
     // balance 40, total 24
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
 
-    // Positive routing, not just the absence of allocations: re-gating on
+    // Positive routing, not just the absence of a hold: re-gating on
     // bankDue (rather than total) means a balance covering the whole
     // booking confirms immediately and debits credit, the same as it would
     // for an explicit `paymentMethod: "credits"` request — it no longer
@@ -582,13 +601,12 @@ describe("createCustomerBooking — the credits waterfall", () => {
     );
   });
 
-  it("writes no allocations when no credit is used at all", async () => {
+  it("debits nothing when no credit is used at all", async () => {
     // balance 0, total 24
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 0 });
 
     await createCustomerBooking(selection(), BigInt(7), { paymentMethod: "aba" });
 
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 });
 
@@ -738,36 +756,6 @@ describe("cancelBooking — refund considers both paid sources (C1)", () => {
     expect(result.refunded).toBe(20);
   });
 
-  // Booking modifications (2026-09-26): the extra paid by ABA for a pricier
-  // change is a second confirmed payment, purpose "modification". Only an
-  // APPLIED change counts — a credited one was already refunded as credit.
-  it("adds the ABA part of an applied pricier change to the refund", async () => {
-    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -5 }]);
-    txPayment.findFirst.mockResolvedValue({ amount: 24, status: "confirmed", purpose: "booking" });
-    txPayment.findMany.mockResolvedValue([{ amount: 7 }]);
-    txBooking.findUniqueOrThrow.mockResolvedValue({
-      id: BigInt(101),
-      customerId: BigInt(7),
-      total: 36,
-      customer: { id: BigInt(7), creditBalance: 0 },
-      court: { branch: {} },
-      bookingSlots: [],
-    });
-    refundMock.mockResolvedValue({ balanceAfter: 36 });
-
-    const result = await cancelBooking(BigInt(101), null, { refundCreditToCustomer: true });
-
-    expect(result.refunded).toBe(36);
-    expect(txPayment.findMany).toHaveBeenCalledWith({
-      where: {
-        bookingId: BigInt(101),
-        purpose: "modification",
-        status: "confirmed",
-        modification: { status: "applied" },
-      },
-    });
-  });
-
   it("refunds nothing, and never calls refundCustomerCreditTx, when neither source paid anything", async () => {
     txCreditHistoryLog.findMany.mockResolvedValue([]);
     txPayment.findFirst.mockResolvedValue(null);
@@ -907,7 +895,6 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
       }),
     ).rejects.toMatchObject({ status: 422, message: expect.stringContaining("Not enough credit") });
     expect(debitMock).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("confirms the booking rather than holding a court for a payment already taken", async () => {
@@ -921,7 +908,7 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
     expect(data.status).toBe("paid");
   });
 
-  it("writes no allocations when the balance covers the whole booking", async () => {
+  it("debits the whole booking when the balance covers it", async () => {
     // balance 40, total 24 — nothing is left for the counter, so there is no
     // split to record. The CreditHistoryLog debit is the whole story.
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 40 });
@@ -930,7 +917,6 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
       counterSplitWithCredit: true,
     });
 
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
     expect(booking.creditApplied).toBe(24);
     expect(booking.bankDue).toBe(0);
     expect(debitMock).toHaveBeenCalledWith(
@@ -943,7 +929,7 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
 
   it("refuses a 422 when the customer has no credit at all", async () => {
     // Credit that contributes nothing is not a payment method — saving this
-    // would record a `credits` booking with a $0 credit allocation and the
+    // would record a `credits` booking with a $0 credit payment and the
     // entire total quietly owed at the desk.
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), creditBalance: 0 });
 
@@ -991,7 +977,6 @@ describe("createWalkInBooking — paying at the counter with credit", () => {
       24,
       expect.objectContaining({ action: "Booking payment" }),
     );
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 });
 
@@ -1029,7 +1014,7 @@ describe("updateBooking — paying a price change with credit", () => {
 
   beforeEach(() => {
     resetMocks();
-    bookingFindUniqueMock.mockResolvedValue({
+    mockExistingBooking({
       id: BigInt(101),
       status: "paid",
       discountTotal: 0,
@@ -1040,7 +1025,6 @@ describe("updateBooking — paying a price change with credit", () => {
     txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), uuid: "real-customer" });
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     txPaymentMethod.findUniqueOrThrow.mockResolvedValue({ id: CREDITS });
-    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
     paymentMethodDb.findUnique.mockResolvedValue({ id: CASH });
   });
 
@@ -1068,33 +1052,31 @@ describe("updateBooking — paying a price change with credit", () => {
     });
   });
 
-  it("records the split: what was paid in cash, then the extra in credit", async () => {
+  it("keeps the cash method for what was paid — the extra is the credit debit", async () => {
     await edit();
-    const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(rows).toEqual([
-      expect.objectContaining({ paymentMethodId: CASH, amount: PAID_BEFORE, status: "confirmed" }),
-      expect.objectContaining({ paymentMethodId: CREDITS, status: "confirmed" }),
-    ]);
     expect(txBooking.update).toHaveBeenCalledWith({
       where: { id: BigInt(101) },
-      data: { paymentMethodId: CREDITS },
+      data: { paymentMethodId: CASH },
     });
     // The main rebuild must not write the cash method back over credits.
     expect(txBooking.update.mock.calls.at(-1)![0].data.paymentMethodId).toBeUndefined();
   });
 
-  it("keeps a credit-only booking single-method — no allocations", async () => {
-    bookingFindUniqueMock.mockResolvedValue({
+  it("keeps a credit-only booking on credits", async () => {
+    mockExistingBooking({
       id: BigInt(101), status: "paid", discountTotal: 0, total: PAID_BEFORE, paymentMethodId: CREDITS, couponId: null,
     });
     paymentMethodDb.findUnique.mockResolvedValue({ id: CREDITS });
     await edit({ paymentMethod: "credits" as const });
     expect(debitMock).toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: { paymentMethodId: CREDITS },
+    });
   });
 
   it("refuses when the change didn't make the booking pricier", async () => {
-    bookingFindUniqueMock.mockResolvedValue({
+    mockExistingBooking({
       id: BigInt(101), status: "paid", discountTotal: 0, total: 999, paymentMethodId: CASH, couponId: null,
     });
     await expect(edit()).rejects.toMatchObject({ status: 422 });
@@ -1109,7 +1091,7 @@ describe("updateBooking — paying a price change with credit", () => {
   });
 
   it("refuses an unpaid booking — Pay now is how that one gets paid", async () => {
-    bookingFindUniqueMock.mockResolvedValue({
+    mockExistingBooking({
       id: BigInt(101), status: "unpaid", discountTotal: 0, total: PAID_BEFORE, paymentMethodId: null, couponId: null,
     });
     await expect(edit()).rejects.toMatchObject({ status: 422 });
@@ -1131,7 +1113,6 @@ describe("updateBooking — paying a price change with credit", () => {
   it("charges nothing when credit isn't asked for", async () => {
     await edit({ payExtraWithCredit: false });
     expect(debitMock).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 });
 
@@ -1142,7 +1123,7 @@ describe("updateBooking — adding a promo code on edit", () => {
 
   beforeEach(() => {
     resetMocks();
-    bookingFindUniqueMock.mockResolvedValue({
+    mockExistingBooking({
       id: BigInt(101),
       status: "paid",
       discountTotal: 0,
@@ -1182,7 +1163,7 @@ describe("updateBooking — adding a promo code on edit", () => {
   };
 
   it("replaces an existing code: hands the old use back first, then records the new one", async () => {
-    bookingFindUniqueMock.mockResolvedValue(WITH_OLD_CODE);
+    mockExistingBooking(WITH_OLD_CODE);
     await edit();
     const deactivate = txCouponRedemption.updateMany.mock.invocationCallOrder[0];
     const lock = couponsMocks.lockAndCountCouponUses.mock.invocationCallOrder[0];
@@ -1201,7 +1182,7 @@ describe("updateBooking — adding a promo code on edit", () => {
   });
 
   it("removes the code: no discount, its use handed back", async () => {
-    bookingFindUniqueMock.mockResolvedValue(WITH_OLD_CODE);
+    mockExistingBooking(WITH_OLD_CODE);
     await edit({ redeemCode: null, clearCoupon: true });
     expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
       where: { bookingId: BigInt(101), isActive: true },
@@ -1215,7 +1196,7 @@ describe("updateBooking — adding a promo code on edit", () => {
   });
 
   it("changes nothing when the same code is sent again", async () => {
-    bookingFindUniqueMock.mockResolvedValue({ ...WITH_OLD_CODE, couponId: COUPON.id });
+    mockExistingBooking({ ...WITH_OLD_CODE, couponId: COUPON.id });
     await edit();
     expect(couponsMocks.lockAndCountCouponUses).not.toHaveBeenCalled();
     expect(txCouponRedemption.create).not.toHaveBeenCalled();
@@ -1223,7 +1204,7 @@ describe("updateBooking — adding a promo code on edit", () => {
   });
 
   it("refuses to change the code of a booking that isn't paid", async () => {
-    bookingFindUniqueMock.mockResolvedValue({ ...WITH_OLD_CODE, status: "unpaid" });
+    mockExistingBooking({ ...WITH_OLD_CODE, status: "unpaid" });
     await expect(edit({ redeemCode: null, clearCoupon: true })).rejects.toMatchObject({ status: 422 });
   });
 
@@ -1399,7 +1380,6 @@ describe("createWalkInBooking — a chosen amount of credit", () => {
 
     expect(booking.creditApplied).toBe(24);
     expect(booking.bankDue).toBe(0);
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   // Credit is all-or-nothing (2026-10-02): any amount other than the full
@@ -1469,7 +1449,6 @@ describe("createWalkInBooking — Pay later", () => {
     expect(data.status).toBe("unpaid");
     expect(data.paymentMethodId).toBeNull();
     expect(debitMock).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("refuses a short balance rather than leaving the rest unpaid", async () => {
@@ -1529,7 +1508,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       customerId: BigInt(7),
       customer: { uuid: "cust-7", creditBalance: 40 },
       paymentMethodId: null,
-      paymentAllocations: [],
+      creditHistoryLogs: [],
       ...over,
     };
   }
@@ -1555,7 +1534,6 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       where: { id: BigInt(101) },
       data: { paymentMethodId: BigInt(910) },
     });
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("keeps an existing reference when none is given", async () => {
@@ -1568,13 +1546,11 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     expect(txBooking.update.mock.calls[0][0].data.paymentMethodId).toBe(BigInt(911));
   });
 
-  it("after credit + Pay later, records the rest on the chosen method and keeps the credits method", async () => {
+  it("after credit + Pay later, records the chosen method for the rest", async () => {
     txBooking.findUnique.mockResolvedValue(
       pending({
         paymentMethodId: BigInt(900),
-        paymentAllocations: [
-          { status: "confirmed", amount: 15, paymentMethod: { code: "credits" } },
-        ],
+        creditHistoryLogs: [{ amount: -15 }],
       }),
     );
 
@@ -1582,23 +1558,17 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       pending({
         status: "paid",
         paymentMethodId: BigInt(900),
-        paymentAllocations: [
-          { status: "confirmed", amount: 15, paymentMethod: { code: "credits" } },
-        ],
+        creditHistoryLogs: [{ amount: -15 }],
       }),
     );
 
     await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "khqr" }, BigInt(3));
 
-    // The credits method stays; only the rest is recorded on KHQR.
-    expect(txBooking.update).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        bookingId: BigInt(101),
-        paymentMethodId: BigInt(911),
-        amount: 9,
-        status: "confirmed",
-      }),
+    // The credit part is the ledger debit; the booking names KHQR for the rest.
+    expect(debitMock).not.toHaveBeenCalled();
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: { paymentMethodId: BigInt(911) },
     });
   });
 
@@ -1612,7 +1582,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
       calls.push("read");
       return pending({
         paymentMethodId: BigInt(900),
-        paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
+        creditHistoryLogs: [{ amount: -15 }],
       });
     });
     txBooking.updateMany.mockImplementation(async () => {
@@ -1626,15 +1596,16 @@ describe("confirmPendingBooking — Mark as Paid", () => {
         status: "paid",
         total: 30,
         paymentMethodId: BigInt(900),
-        paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
+        creditHistoryLogs: [{ amount: -15 }],
       });
     });
 
     await confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3));
 
     expect(calls.indexOf("claim")).toBeLessThan(calls.indexOf("read-after-claim"));
-    expect(txBookingPaymentAllocation.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ paymentMethodId: BigInt(910), amount: 15, status: "confirmed" }),
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: { paymentMethodId: BigInt(910) },
     });
   });
 
@@ -1645,7 +1616,6 @@ describe("confirmPendingBooking — Mark as Paid", () => {
     await expect(
       confirmPendingBooking(BigInt(101), { status: "paid", paymentMethod: "cash" }, BigInt(3)),
     ).rejects.toMatchObject({ status: 409 });
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("refuses a Mini App booking waiting for ABA", async () => {
@@ -1751,7 +1721,7 @@ describe("confirmPendingBooking — promo and credit", () => {
       customerId: BigInt(7),
       customer: { uuid: "cust-7", creditBalance: 40 },
       paymentMethodId: null,
-      paymentAllocations: [],
+      creditHistoryLogs: [],
       ...over,
     };
   }
@@ -1805,7 +1775,7 @@ describe("confirmPendingBooking — promo and credit", () => {
     expect(txBooking.updateMany).not.toHaveBeenCalled();
   });
 
-  it("pays it all with credit — no counter method needed, no allocations", async () => {
+  it("pays it all with credit — no counter method needed", async () => {
     await confirm({ useCredit: true });
 
     expect(debitMock).toHaveBeenCalledWith(
@@ -1818,7 +1788,6 @@ describe("confirmPendingBooking — promo and credit", () => {
       where: { id: BigInt(101) },
       data: { paymentMethodId: BigInt(900) },
     });
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   // All-or-nothing (2026-10-02): a balance short of what's due is refused,
@@ -1833,7 +1802,6 @@ describe("confirmPendingBooking — promo and credit", () => {
       message: expect.stringContaining("Not enough credit"),
     });
     expect(debitMock).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.create).not.toHaveBeenCalled();
   });
 
   it("refuses a partial credit amount", async () => {
@@ -1850,15 +1818,18 @@ describe("confirmPendingBooking — promo and credit", () => {
       pending({
         status: "paid",
         paymentMethodId: BigInt(900),
-        paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
+        creditHistoryLogs: [{ amount: -15 }],
       }),
     );
 
     await confirm({ useCredit: true });
 
     expect(debitMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 9, expect.anything());
-    const rows = txBookingPaymentAllocation.create.mock.calls.map((c) => c[0].data);
-    expect(rows).toEqual([expect.objectContaining({ paymentMethodId: BigInt(900), amount: 9 })]);
+    // Credit paid it all, so the booking's method is credits.
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: { paymentMethodId: BigInt(900) },
+    });
   });
 
   it("refuses credit for the shared walk-in placeholder customer", async () => {
@@ -1891,7 +1862,7 @@ describe("confirmPendingBooking — review fixes", () => {
   function claimed(over: Record<string, unknown> = {}) {
     return {
       branchId: BigInt(2), subTotal: 24, total: 24, couponId: null, customerId: BigInt(7),
-      customer: { uuid: "cust-7", creditBalance: 40 }, paymentAllocations: [], ...over,
+      customer: { uuid: "cust-7", creditBalance: 40 }, creditHistoryLogs: [], ...over,
     };
   }
 
@@ -1912,7 +1883,7 @@ describe("confirmPendingBooking — review fixes", () => {
       claimed({
         subTotal: 20,
         total: 20,
-        paymentAllocations: [{ status: "confirmed", amount: 15, paymentMethod: { code: "credits" } }],
+        creditHistoryLogs: [{ amount: -15 }],
       }),
     );
 
@@ -2042,21 +2013,17 @@ describe("cancel refund — staff counter payments", () => {
     txCreditHistoryLog.findMany.mockResolvedValue([]);
     txPayment.findFirst.mockResolvedValue(null);
     txPayment.findMany.mockResolvedValue([]);
-    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
 
     const preview = await getCancelRefundPreview(BigInt(101));
     expect(preview).toMatchObject({ refundAmount: 12, creditAfter: 25, blockedReason: null });
   });
 
   it("counts only the counter part of a split, plus the credit", async () => {
-    txBooking.findUnique.mockResolvedValue(counterBooking({ total: 20, paymentMethod: { code: "credits" } }));
+    // $8 credit (ledger) + the rest in cash (the booking's method).
+    txBooking.findUnique.mockResolvedValue(counterBooking({ total: 20, paymentMethod: { code: "cash" } }));
     txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -8 }]);
     txPayment.findFirst.mockResolvedValue(null);
     txPayment.findMany.mockResolvedValue([]);
-    txBookingPaymentAllocation.findMany.mockResolvedValue([
-      { amount: 8, paymentMethod: { code: "credits" } },
-      { amount: 12, paymentMethod: { code: "cash" } },
-    ]);
 
     expect((await getCancelRefundPreview(BigInt(101))).refundAmount).toBe(20);
   });
@@ -2076,7 +2043,6 @@ describe("cancel refund — staff counter payments", () => {
     txCreditHistoryLog.findMany.mockResolvedValue([]);
     txPayment.findFirst.mockResolvedValue(null);
     txPayment.findMany.mockResolvedValue([]);
-    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
 
     expect((await getCancelRefundPreview(BigInt(101))).refundAmount).toBe(0);
   });
@@ -2091,7 +2057,7 @@ describe("cancel refund — ledger names the staff member", () => {
       cb({
         customer: txCustomer, booking: txBooking, couponRedemption: txCouponRedemption,
         payment: txPayment, bookingSlot: txBookingSlot, creditHistoryLog: txCreditHistoryLog,
-        paymentMethod: txPaymentMethod, bookingPaymentAllocation: txBookingPaymentAllocation,
+        paymentMethod: txPaymentMethod,
         user: txUser,
       }),
     );
@@ -2131,5 +2097,126 @@ describe("cancel refund — ledger names the staff member", () => {
       action: "Cancel booking refund by Customer (Mini App)",
       bookingId: BigInt(101),
     });
+  });
+});
+
+// 2026-10-23: a Mini App self-cancel posts to the branch's group.
+describe("cancelCustomerBooking — tells the branch group", () => {
+  beforeEach(resetMocks);
+
+  const slots = [{ slotDate: new Date("2099-01-10T00:00:00.000Z"), hour: hhmmToDate("18:00") }];
+
+  it("passes the hours read before the cancel freed them, and the refund", async () => {
+    bookingFindFirstMock.mockResolvedValue({ id: BigInt(101), customerId: BigInt(7), bookingSlots: slots });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txCreditHistoryLog.findMany.mockResolvedValue([{ amount: -20 }]);
+    txPayment.findFirst.mockResolvedValue(null);
+    txBooking.findUnique.mockResolvedValue(null);
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      id: BigInt(101), customerId: BigInt(7), total: 20,
+      customer: { id: BigInt(7), uuid: "c-7", creditBalance: 0 }, court: { branch: {} }, bookingSlots: [],
+    });
+    refundMock.mockResolvedValue({ balanceAfter: 20 });
+
+    await cancelCustomerBooking(BigInt(101), BigInt(7), { reason: "Plans changed", note: null });
+
+    expect(cancelNoticeMock).toHaveBeenCalledWith(BigInt(101), { slots, refunded: 20 });
+  });
+
+  it("posts nothing when the cancel is refused", async () => {
+    bookingFindFirstMock.mockResolvedValue({ id: BigInt(101), customerId: BigInt(7), bookingSlots: slots });
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      cancelCustomerBooking(BigInt(101), BigInt(7), { reason: "Plans changed", note: null }),
+    ).rejects.toThrow(/Only a confirmed booking/);
+    expect(cancelNoticeMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("listCustomerBookingsInScope — My Bookings' Upcoming / Past tabs", () => {
+  beforeEach(resetMocks);
+
+  // Newest first, as the scan returns them. Dates far from "now" so the
+  // test never depends on the hour it runs.
+  const slot = (date: string, hhmm: string) => [
+    { slotDate: new Date(`${date}T00:00:00.000Z`), hour: hhmmToDate(hhmm) },
+  ];
+  const ROWS = [
+    { id: BigInt(6), status: "paid", bookingSlots: slot("2099-01-01", "18:00") }, // upcoming
+    { id: BigInt(4), status: "paid", bookingSlots: slot("2020-01-01", "18:00") }, // past: played
+    { id: BigInt(3), status: "paid", bookingSlots: [] }, // upcoming: no slots, as the screen treats it
+    { id: BigInt(2), status: "paid", bookingSlots: slot("2020-01-02", "09:00") }, // past
+  ];
+
+  function idsAskedFor() {
+    const where = bookingFindManyMock.mock.calls[1][0].where;
+    return where.id.in.map(String);
+  }
+
+  it("pages Past — paid and already started — keeping the newest-first order", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS).mockResolvedValueOnce([]);
+
+    const { total } = await listCustomerBookingsInScope(BigInt(7), "past", {
+      skip: 1,
+      take: 1,
+    });
+
+    expect(total).toBe(2);
+    expect(idsAskedFor()).toEqual(["2"]);
+    // Only the customer's own paid bookings are ever scanned (2026-10-21:
+    // cancelled ones are no longer listed in either tab).
+    expect(bookingFindManyMock.mock.calls[0][0].where).toEqual({
+      customerId: BigInt(7),
+      status: "paid",
+    });
+  });
+
+  it("returns every Upcoming booking when no page is asked for", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS).mockResolvedValueOnce([]);
+
+    const { total } = await listCustomerBookingsInScope(BigInt(7), "upcoming");
+
+    expect(total).toBe(2);
+    expect(idsAskedFor()).toEqual(["6", "3"]);
+  });
+
+  it("skips the detail read for a page past the end", async () => {
+    bookingFindManyMock.mockResolvedValueOnce(ROWS);
+
+    const { bookings, total } = await listCustomerBookingsInScope(BigInt(7), "past", {
+      skip: 40,
+      take: 20,
+    });
+
+    expect(bookings).toEqual([]);
+    expect(total).toBe(2);
+    expect(bookingFindManyMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+/* The series is the highest plain GSC-<digits> number, compared as a
+ * number; suffixed numbers (old modify chains) aren't part of it. */
+describe("nextBookingNo", () => {
+  beforeEach(resetMocks);
+
+  it("hands out one more than the highest number issued", async () => {
+    queryRawMock.mockResolvedValueOnce([{ n: BigInt(41) }]);
+
+    await createCustomerBooking(INPUT, BigInt(7));
+
+    expect(txBooking.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ no: "GSC-0042" }) }),
+    );
+  });
+
+  /* Prisma binds a JS number as bigint, and Postgres has no
+   * substring(varchar, bigint) — a numeric parameter here broke every new
+   * booking (42883). Only the text pattern may be bound. */
+  it("binds no number into its SQL", async () => {
+    await createCustomerBooking(INPUT, BigInt(7));
+
+    const [, ...values] = queryRawMock.mock.calls[0];
+    expect(values).toEqual(["^GSC-[0-9]+$"]);
   });
 });

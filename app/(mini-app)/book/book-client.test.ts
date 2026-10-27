@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { translate } from "../_i18n/translate";
 import {
   EXPIRED_GRACE_MS,
   POLL_INTERVAL_MS,
@@ -49,29 +50,30 @@ describe("paymentTotalRow", () => {
     // A $24 booking with $15 of credit: the bold row is the $9 actually due
     // now, never the $24 the booking costs before credits. "Total" names that
     // net figure — the card has no gross-total row for it to be confused with.
-    expect(paymentTotalRow(9, 24)).toEqual({ label: "Total", amount: 9 });
+    expect(paymentTotalRow(9, 24)).toEqual({ label: "book.summary.total", amount: 9 });
   });
 
   it("falls back to the whole payable when nothing is owed to the bank", () => {
-    expect(paymentTotalRow(0, 24)).toEqual({ label: "Total", amount: 24 });
+    expect(paymentTotalRow(0, 24)).toEqual({ label: "book.summary.total", amount: 24 });
   });
 
   it("handles a $0 booking — a coupon covering everything", () => {
-    expect(paymentTotalRow(0, 0)).toEqual({ label: "Total", amount: 0 });
+    expect(paymentTotalRow(0, 0)).toEqual({ label: "book.summary.total", amount: 0 });
   });
 
   it("labels the row 'Total' whichever figure it shows", () => {
     // One constant word, by the client's call: the row is the last number the
     // customer reads, and a label that changes shape underneath it makes them
     // re-parse the row. What the credits did is stated on the credits line.
-    expect(paymentTotalRow(9, 24).label).toBe("Total");
-    expect(paymentTotalRow(0, 24).label).toBe("Total");
+    expect(paymentTotalRow(9, 24).label).toBe("book.summary.total");
+    expect(paymentTotalRow(0, 24).label).toBe("book.summary.total");
+    expect(translate("en", paymentTotalRow(9, 24).label)).toBe("Total");
   });
 
   it("treats a one-cent remainder as a bank payment, not as paid with credits", () => {
     // PayWay accepts $0.01 (measured against the sandbox — see
     // lib/core/payment-split.ts), so this really does open a checkout.
-    expect(paymentTotalRow(0.01, 24)).toEqual({ label: "Total", amount: 0.01 });
+    expect(paymentTotalRow(0.01, 24)).toEqual({ label: "book.summary.total", amount: 0.01 });
   });
 });
 
@@ -81,25 +83,26 @@ describe("paymentTotalRow", () => {
 // and not telling them the thing they would most want to know: their credits
 // were never taken.
 describe("creditedScreenCopy", () => {
-  it("says the hold lapsed only when the hold actually lapsed", () => {
-    const copy = creditedScreenCopy("hold-expired");
-    expect(copy.body).toMatch(/lapsed/);
-    expect(copy.detail).toEqual({
-      label: "Reason",
-      value: "Hold expired before payment confirmed",
-    });
+  const en = (key: Parameters<typeof translate>[1]) => translate("en", key);
+  const km = (key: Parameters<typeof translate>[1]) => translate("km", key);
+
+  it("hold-expired copy says it lapsed (EN)", () => {
+    const c = creditedScreenCopy("hold-expired");
+    expect(en(c.body)).toMatch(/lapsed/);
+    expect(en(c.detail!.label)).toBe("Reason");
+    expect(en(c.detail!.value)).toBe("Hold expired before payment confirmed");
   });
 
   it("never claims a hold expired when the balance was spent elsewhere", () => {
     const copy = creditedScreenCopy("balance-spent");
-    expect(copy.body).not.toMatch(/laps|expir/i);
-    expect(copy.detail?.value ?? "").not.toMatch(/laps|expir/i);
+    expect(en(copy.body)).not.toMatch(/laps|expir/i);
+    expect(copy.detail ? en(copy.detail.value) : "").not.toMatch(/laps|expir/i);
   });
 
   it("tells the balance-spent customer their credits were not taken", () => {
     const copy = creditedScreenCopy("balance-spent");
-    expect(`${copy.body} ${copy.detail?.label} ${copy.detail?.value}`).toMatch(/credits/i);
-    expect(copy.body).toMatch(/didn't take|weren't taken|not taken|still/i);
+    expect(`${en(copy.body)} ${en(copy.detail!.label)} ${en(copy.detail!.value)}`).toMatch(/credits/i);
+    expect(en(copy.body)).toMatch(/didn't take|weren't taken|not taken|still/i);
   });
 
   it("asserts no cause at all when the reason is unknown", () => {
@@ -107,14 +110,32 @@ describe("creditedScreenCopy", () => {
     // action written by a future path, or by staff. Still the right screen;
     // still no invented explanation.
     const copy = creditedScreenCopy(null);
-    expect(copy.body).not.toMatch(/laps|expir|spent/i);
+    expect(en(copy.body)).not.toMatch(/laps|expir|spent/i);
     expect(copy.detail).toBeNull();
   });
 
   it("gives every case a non-empty body", () => {
     for (const reason of ["hold-expired", "balance-spent", null] as const) {
-      expect(creditedScreenCopy(reason).body.length).toBeGreaterThan(0);
+      expect(en(creditedScreenCopy(reason).body).length).toBeGreaterThan(0);
     }
+  });
+
+  it("every reason has Khmer copy, different per reason", () => {
+    const bodies = (["hold-expired", "balance-spent", null] as const).map((r) =>
+      translate("km", creditedScreenCopy(r).body),
+    );
+    bodies.forEach((b) => expect(b).not.toMatch(/[A-Za-z]{3}/));
+    expect(new Set(bodies).size).toBe(3);
+  });
+
+  it("in Khmer too, only the hold-expired copy says anything expired", () => {
+    // ផុតកំណត់ is the glossary's "expired".
+    expect(km(creditedScreenCopy("hold-expired").body)).toMatch(/ផុតកំណត់/);
+    expect(km(creditedScreenCopy("balance-spent").body)).not.toMatch(/ផុតកំណត់/);
+    expect(km(creditedScreenCopy("balance-spent").detail!.value)).not.toMatch(/ផុតកំណត់/);
+    expect(km(creditedScreenCopy(null).body)).not.toMatch(/ផុតកំណត់/);
+    // ...and the balance-spent customer still hears about their credit (ក្រេឌីត).
+    expect(km(creditedScreenCopy("balance-spent").body)).toMatch(/ក្រេឌីត/);
   });
 });
 

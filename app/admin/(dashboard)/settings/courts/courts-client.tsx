@@ -64,7 +64,7 @@ type Court = {
   courtType: { id: string; name: string };
   /** Earliest and latest open hour of this court's type, as "HH:MM". */
   availableHours: { from: string; to: string } | null;
-  games: { game: { id: string; name: string } }[];
+  sports: { sport: { id: string; name: string } }[];
   internalNote: string | null;
   deletedAt: string | null;
   createdByName: string | null;
@@ -86,7 +86,7 @@ const EMPTY_FORM = {
   code: "",
   status: "active" as (typeof COURT_STATUSES)[number],
   isActive: true,
-  gameId: "",
+  sportId: "",
 };
 
 export function CourtsClient() {
@@ -101,13 +101,13 @@ export function CourtsClient() {
     "/api/admin/court-types",
     fetcher,
   );
-  const { data: gameData, isLoading: gamesLoading } = useSWR<{ games: Option[] }>("/api/admin/games", fetcher);
+  const { data: sportData, isLoading: sportsLoading } = useSWR<{ sports: Option[] }>("/api/admin/sports", fetcher);
   const branches = branchData?.branches ?? [];
   const courtTypes = courtTypeData?.courtTypes ?? [];
-  const games = gameData?.games ?? [];
+  const sports = sportData?.sports ?? [];
   // The prerequisite notice below must not fire on an empty list that simply
   // hasn't arrived yet — that reads as "you have no branches" mid-load.
-  const optionsLoading = branchesLoading || courtTypesLoading || gamesLoading;
+  const optionsLoading = branchesLoading || courtTypesLoading || sportsLoading;
   const allCourts = data?.courts ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
@@ -144,9 +144,9 @@ export function CourtsClient() {
       code: court.code,
       status: court.status,
       isActive: court.isActive,
-      // A court maps to one game now; older courts may still carry several, so the
+      // A court maps to one sport now; older courts may still carry several, so the
       // first is what the picker shows.
-      gameId: court.games[0]?.game.id ?? "",
+      sportId: court.sports[0]?.sport.id ?? "",
     });
     setDrawerOpen(true);
   }
@@ -165,7 +165,7 @@ export function CourtsClient() {
         code: form.code,
         status: form.status,
         isActive: form.isActive,
-        gameId: form.gameId,
+        sportId: form.sportId,
       }),
     });
     setSaving(false);
@@ -195,8 +195,8 @@ export function CourtsClient() {
     mutate();
   }
 
-  const canSave = form.branchId && form.courtTypeId && form.code.trim() && form.gameId;
-  const readyToCreate = branches.length > 0 && courtTypes.length > 0 && games.length > 0;
+  const canSave = form.branchId && form.courtTypeId && form.code.trim() && form.sportId;
+  const readyToCreate = branches.length > 0 && courtTypes.length > 0 && sports.length > 0;
 
   return (
     <div>
@@ -262,7 +262,7 @@ export function CourtsClient() {
                 <SortableHead sort={sort} sortKey="branch">Branch</SortableHead>
                 <SortableHead sort={sort} sortKey="type">Type</SortableHead>
                 <SortableHead sort={sort} sortKey="availableHours">Available Hours</SortableHead>
-                <SortableHead sort={sort} sortKey="game">Sport</SortableHead>
+                <SortableHead sort={sort} sortKey="sport">Sport</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
@@ -286,9 +286,9 @@ export function CourtsClient() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      {map(c.games, (g) => (
-                        <Badge key={g.game.id} variant="secondary">
-                          {g.game.name}
+                      {map(c.sports, (g) => (
+                        <Badge key={g.sport.id} variant="secondary">
+                          {g.sport.name}
                         </Badge>
                       ))}
                     </div>
@@ -396,21 +396,21 @@ export function CourtsClient() {
             </div>
             <div className="space-y-1.5">
               <Label required>Sport</Label>
-              {games.length === 0 ? (
+              {sports.length === 0 ? (
                 <p className="rounded-lg border border-[#E4E1DA] p-3 text-[12px] text-[#8A8598]">
                   Add at least one Sport first.
                 </p>
               ) : (
                 <Select
-                  value={form.gameId}
-                  onValueChange={(v) => v && setForm({ ...form, gameId: v })}
-                  items={Object.fromEntries(map(games, (g) => [g.id, g.name]))}
+                  value={form.sportId}
+                  onValueChange={(v) => v && setForm({ ...form, sportId: v })}
+                  items={Object.fromEntries(map(sports, (g) => [g.id, g.name]))}
                 >
                   <SelectTrigger className="w-full">
                     <SelectValue placeholder="Select a sport" />
                   </SelectTrigger>
                   <SelectContent>
-                    {map(games, (g) => (
+                    {map(sports, (g) => (
                       <SelectItem key={g.id} value={g.id}>
                         {g.name}
                       </SelectItem>
@@ -466,7 +466,7 @@ export function CourtsClient() {
 function courtFields(c: Court): ViewField[] {
   return [
     { label: "Code", value: c.code },
-    { label: "Sport", value: map(c.games, (g) => g.game.name).join(", ") },
+    { label: "Sport", value: map(c.sports, (g) => g.sport.name).join(", ") },
     { label: "Branch", value: c.branch.name },
     { label: "Court type", value: c.courtType.name },
     {
@@ -499,8 +499,8 @@ function courtSortValue(c: Court, key: string): SortValue {
       return c.courtType.name;
     case "availableHours":
       return c.availableHours?.from;
-    case "game":
-      return c.games[0]?.game.name;
+    case "sport":
+      return c.sports[0]?.sport.name;
     case "status":
       return c.status;
     case "createdAt":

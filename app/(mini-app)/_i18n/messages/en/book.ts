@@ -1,0 +1,64 @@
+export const book = {
+  durationHeading: { before: "DURATION &", accent: "COURTS", after: "" },
+  summaryHeading: { before: "BOOKING", accent: "SUMMARY", after: "" },
+  court: {
+    step: "BOOK A COURT",
+    courtType: "Court type",
+    pickDate: "Pick a date",
+    chooseTime: "Choose a time",
+    startTime: "Start time",
+    continue: "Continue",
+  },
+  duration: {
+    step: "STEP {n} OF {total}",
+    select: "Select duration",
+    decrease: "Decrease duration by 30 minutes",
+    increase: "Increase duration by 30 minutes",
+    endsAt: "Ends at {time} — courts below show availability for the full block.",
+    chooseCourt: "Choose a court",
+    noneSelected: "None selected",
+    noneFit: "No courts fit that duration — try a shorter block.",
+    notAvailable: "Not available",
+    continueToPayment: "Continue to payment",
+  },
+  summary: {
+    enterCode: "Enter code (optional)",
+    apply: "Apply",
+    remove: "Remove",
+    branch: "Branch",
+    dateTime: "Date & time",
+    promoCodeWithCode: "Promo code ({code})",
+    total: "Total",
+    paymentReceived: "Payment received — booking {no} is confirmed.",
+  },
+  receipt: {
+    lineItem: "1x Court · {duration}",
+    promo: "Promo",
+    promoWithCode: "Promo · {code}",
+    total: "Total",
+    home: "Home",
+  },
+  credited: {
+    heading: { before: "YOU'VE BEEN", accent: "CREDITED", after: "" },
+    creditedToBalance: "Credited to your balance",
+    bookAgain: "Book again",
+    holdExpiredBody:
+      "That hold on the court lapsed before your payment was confirmed, so we released it and credited your account instead.",
+    reasonLabel: "Reason",
+    holdExpiredReason: "Hold expired before payment confirmed",
+    balanceSpentBody:
+      "Your credits went to another booking that finished paying first, so we didn't take them for this one — and the money you paid is back in your balance as credit. This court wasn't booked.",
+    yourCreditsLabel: "Your credits",
+    creditsNotTaken: "Not taken — still in your balance",
+    unknownBody:
+      "We couldn't put this payment towards that booking, so we credited your account instead. This court wasn't booked.",
+  },
+  errors: {
+    timedOut:
+      "Payment time ran out and the court was released. If you already paid, it will arrive as credit.",
+    paymentFailed: "That payment didn't go through. Try again?",
+    promoFailed: "Couldn't apply that code.",
+    courtTaken: "That court was just taken — go back and pick another.",
+    createFailed: "Failed to create booking.",
+  },
+} as const;

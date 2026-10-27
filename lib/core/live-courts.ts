@@ -11,21 +11,21 @@ const HALF_HOUR_MINUTES = 30;
 export type LiveCourtsFilters = {
   branchId?: bigint;
   courtTypeId?: bigint;
-  gameId?: bigint;
+  sportId?: bigint;
 };
 
 /**
  * Polling snapshot for the admin Live Courts grid (T13) — replaces the
  * dropped SSE/WebSocket plan per ARCHITECTURE.md ("polling is sufficient for
  * a single venue's booking volume"). Scoped to one date across every active
- * court, narrowed by any of branch / court type / game.
+ * court, narrowed by any of branch / court type / sport.
  */
 export async function getLiveCourtsSnapshot(
   date: Date,
   filters: LiveCourtsFilters = {},
   rateTierOverride?: RateTier,
 ) {
-  const { branchId, courtTypeId, gameId } = filters;
+  const { branchId, courtTypeId, sportId } = filters;
 
   // I2: opportunistic sweep. Both the admin Live Courts board and the Mini
   // App's own availability read (/api/customer/availability, which calls
@@ -50,18 +50,18 @@ export async function getLiveCourtsSnapshot(
   // otherwise the board shows the weekday/weekend rate for this date.
   const rateTier = rateTierOverride ?? defaultRateTierForDate(date);
 
-  // A court supports exactly one game, stored through the CourtGame join table
-  // (see lib/core/courts.ts) — so the game filter matches on `some`, and the
-  // snapshot reports the first active link as *the* game.
+  // A court supports exactly one sport, stored through the CourtSport join table
+  // (see lib/core/courts.ts) — so the sport filter matches on `some`, and the
+  // snapshot reports the first active link as *the* sport.
   const [courts, filterOptions] = await Promise.all([
     prisma.court.findMany({
       where: {
         isActive: true,
         branchId,
         courtTypeId,
-        ...(gameId ? { games: { some: { gameId, isActive: true } } } : {}),
+        ...(sportId ? { sports: { some: { sportId, isActive: true } } } : {}),
       },
-      include: { branch: true, courtType: true, games: { where: { isActive: true }, include: { game: true } } },
+      include: { branch: true, courtType: true, sports: { where: { isActive: true }, include: { sport: true } } },
       orderBy: [{ branch: { name: "asc" } }, { code: "asc" }],
     }),
     getLiveCourtsFilterOptions(),
@@ -152,7 +152,7 @@ export async function getLiveCourtsSnapshot(
       status: court.status,
       branch: { id: court.branch.id.toString(), name: court.branch.name },
       courtType: { id: court.courtType.id.toString(), name: court.courtType.name },
-      game: court.games[0] ? { id: court.games[0].game.id.toString(), name: court.games[0].game.name } : null,
+      sport: court.sports[0] ? { id: court.sports[0].sport.id.toString(), name: court.sports[0].sport.name } : null,
       hours,
     };
   });
@@ -208,7 +208,7 @@ export async function getLiveCourtsSnapshot(
 }
 
 /**
- * The court type / game choices for the board's filter bar. Deliberately taken
+ * The court type / sport choices for the board's filter bar. Deliberately taken
  * from every active court rather than from the filtered snapshot, so narrowing
  * the board never removes the option you would need to widen it again.
  */
@@ -217,24 +217,24 @@ async function getLiveCourtsFilterOptions() {
     where: { isActive: true },
     select: {
       courtType: { select: { id: true, name: true } },
-      games: { where: { isActive: true }, select: { game: { select: { id: true, name: true } } } },
+      sports: { where: { isActive: true }, select: { sport: { select: { id: true, name: true } } } },
     },
   });
 
   const courtTypes = new Map<string, { id: string; name: string }>();
-  const games = new Map<string, { id: string; name: string }>();
+  const sports = new Map<string, { id: string; name: string }>();
   for (const court of courts) {
     courtTypes.set(court.courtType.id.toString(), {
       id: court.courtType.id.toString(),
       name: court.courtType.name,
     });
-    for (const { game } of court.games) {
-      games.set(game.id.toString(), { id: game.id.toString(), name: game.name });
+    for (const { sport } of court.sports) {
+      sports.set(sport.id.toString(), { id: sport.id.toString(), name: sport.name });
     }
   }
 
   return {
     courtTypes: sortBy([...courtTypes.values()], "name"),
-    games: sortBy([...games.values()], "name"),
+    sports: sortBy([...sports.values()], "name"),
   };
 }

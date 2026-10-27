@@ -1,3 +1,7 @@
+"use client";
+
+import { useI18n } from "../_i18n/provider";
+
 /** A label/amount line of a summary card. `hint` rides inline after the
  *  amount — for the consequence of a figure rather than the figure itself
  *  ("$5.00 left" after a credits deduction). Same line, so the row keeps its
@@ -32,8 +36,12 @@ export function SummaryRow({
   hint?: string;
   struck?: boolean;
 }) {
+  const { t } = useI18n();
   return (
-    <div className="flex items-baseline justify-between gap-3 text-[13px]">
+    // Khmer: a grid, so the label gets its full width before the value wraps.
+    // In the flex row both shrink, and Khmer's dictionary line-breaking split
+    // short labels like មូលហេតុ mid-word beside a long value.
+    <div className="flex items-baseline justify-between gap-3 text-[13px] km:grid km:grid-cols-[auto_1fr]">
       <span className="text-[#6B685F]">{label}</span>
       <span className="text-right font-bold text-[#16151F] tabular-nums">
         {struck ? (
@@ -41,7 +49,7 @@ export function SummaryRow({
             <span aria-hidden="true" className="line-through decoration-1">
               {value}
             </span>
-            <span className="sr-only">minus {value}</span>
+            <span className="sr-only">{t("home.minus", { value })}</span>
           </>
         ) : (
           value

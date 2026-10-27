@@ -26,7 +26,7 @@ const PERMISSIONS = [
   { code: "coupons.manage", name: "Manage Coupons", groupName: "Operations" },
   {
     code: "settings.manage",
-    name: "Manage Settings (Branches, Court Types, Courts, Trainers, Games, Credit Packages, News)",
+    name: "Manage Settings (Branches, Court Types, Courts, Trainers, Sports, Credit Packages, News)",
     groupName: "Settings",
   },
   {
@@ -156,9 +156,8 @@ async function main() {
     { name: "Card", code: "card", channel: "staff" },
     { name: "KHQR", code: "khqr", channel: "system" },
     { name: "Bank Transfer", code: "bank", channel: "system" },
-    // The credit half of a split booking is allocated against this. Not a
-    // gateway — it is the customer's own balance — but an allocation needs a
-    // method to point at, and reports group by it.
+    // A booking paid wholly from the customer's balance. Not a gateway, but a
+    // booking's method needs something to point at, and reports group by it.
     { name: "Credits", code: "credits", channel: "system" },
   ];
   for (const pm of PAYMENT_METHODS) {

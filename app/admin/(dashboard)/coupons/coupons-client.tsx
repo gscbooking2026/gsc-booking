@@ -306,7 +306,7 @@ export function CouponsClient() {
               <TableRow>
                 <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
                 <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-                <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+                <SortableHead sort={sort} sortKey="discount" defaultDir="desc" align="right">Discount</SortableHead>
                 <SortableHead sort={sort} sortKey="validTo" defaultDir="desc">Valid Through</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
@@ -320,7 +320,7 @@ export function CouponsClient() {
                 <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                   <TableCell className="font-medium">{c.redeemCode}</TableCell>
                   <TableCell>{c.name}</TableCell>
-                  <TableCell className="text-[#6B685F]">
+                  <TableCell className="text-right text-[#6B685F] tabular-nums">
                     {c.discountType === "percent" ? `${c.discountValue}%` : formatCurrency(c.discountValue)}
                   </TableCell>
                   <TableCell className="text-[#6B685F]">{toDateInputValue(c.validTo)}</TableCell>

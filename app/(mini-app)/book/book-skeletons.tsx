@@ -1,5 +1,8 @@
+"use client";
+
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScreenHeader } from "../_components/screen-header";
+import { useI18n } from "../_i18n/provider";
 
 /**
  * Loading placeholders for the /book wizard's first two steps. Each one has
@@ -75,19 +78,20 @@ export function CourtListSkeleton({ rows = 3 }: { rows?: number }) {
  * mount. Keeps the real header (back still works) so only the content pulses.
  */
 export function BookCourtStepSkeleton({ onBack }: { onBack: () => void }) {
+  const { t } = useI18n();
   return (
-    <div role="status" aria-label="Loading">
-      <ScreenHeader step="BOOK A COURT" onBack={onBack} />
+    <div role="status" aria-label={t("common.loading")}>
+      <ScreenHeader step={t("book.court.step")} onBack={onBack} />
       <section className="px-5">
-        <p className={sectionLabel}>Court type</p>
+        <p className={sectionLabel}>{t("book.court.courtType")}</p>
         <CourtTypeSkeleton />
       </section>
       <section className="mt-4 px-5">
-        <p className={sectionLabel}>Pick a date</p>
+        <p className={sectionLabel}>{t("book.court.pickDate")}</p>
         <DateStripSkeleton />
       </section>
       <section className="mt-4 px-5">
-        <p className={sectionLabel}>Choose a time</p>
+        <p className={sectionLabel}>{t("book.court.chooseTime")}</p>
         <TimeGridSkeleton />
       </section>
     </div>

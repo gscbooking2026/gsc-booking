@@ -3,33 +3,42 @@
 import { Calendar, ChevronRight, MapPin } from "lucide-react";
 import { StatusPill } from "./status-pill";
 import { hhmmTo12Hour } from "@/lib/time";
-import { modifyButtonLabel } from "../_lib/modify-booking";
+import { formatMonthDay } from "../_i18n/dates";
+import { useI18n } from "../_i18n/provider";
+import { translate } from "../_i18n/translate";
+import type { Lang } from "../_i18n/types";
 import type { CustomerBooking } from "../_lib/types";
 
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
  *  (docs/screens/GSC Mini App - Booking Flow.html, screens 01 & 07). */
-export function relativeOrShortDate(startsAt: string | null): string {
+export function relativeOrShortDate(
+  startsAt: string | null,
+  lang: Lang,
+  now: Date = new Date(),
+): string {
   if (!startsAt) return "—";
   const date = new Date(startsAt);
   const startOfDay = (d: Date) =>
     new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const diffDays = Math.round(
-    (startOfDay(date) - startOfDay(new Date())) / 86_400_000,
+    (startOfDay(date) - startOfDay(now)) / 86_400_000,
   );
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Tomorrow";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (diffDays === 0) return translate(lang, "bookings.today");
+  if (diffDays === 1) return translate(lang, "bookings.tomorrow");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  return formatMonthDay(`${date.getFullYear()}-${mm}-${dd}`, lang);
 }
 
 /** "7:00 PM · 1 hour" / "6:00 PM · 2 hours" — the reference's spelled-out
  *  duration, distinct from the receipt's abbreviated "1h" (formatDurationMinutes).
  *  A booking that holds no hours reads as "—", the same as the admin table's
  *  slotless row (app/admin/(dashboard)/bookings/bookings-client.tsx). */
-export function formatStartAndDuration(hours: string[]): string {
+export function formatStartAndDuration(hours: string[], lang: Lang): string {
   if (hours.length === 0) return "—";
   const sorted = [...hours].sort();
   const totalHours = sorted.length / 2;
-  const label = `${totalHours} hour${totalHours === 1 ? "" : "s"}`;
+  const label = translate(lang, "bookings.hoursCount", { count: totalHours });
   return `${hhmmTo12Hour(sorted[0])} · ${label}`;
 }
 
@@ -38,9 +47,13 @@ export function formatStartAndDuration(hours: string[]): string {
  *  SLOTLESS_BOOKING_STATUSES), which leaves them with no date or hours to show —
  *  the status pill carries the meaning instead, so the whole line collapses to "—"
  *  rather than reading "—, —". */
-export function formatBookingWhen(booking: CustomerBooking): string {
+export function formatBookingWhen(
+  booking: CustomerBooking,
+  lang: Lang,
+  now?: Date,
+): string {
   if (booking.hours.length === 0) return "—";
-  return `${relativeOrShortDate(booking.startsAt)}, ${formatStartAndDuration(booking.hours)}`;
+  return `${relativeOrShortDate(booking.startsAt, lang, now)}, ${formatStartAndDuration(booking.hours, lang)}`;
 }
 
 /**
@@ -51,7 +64,6 @@ export function formatBookingWhen(booking: CustomerBooking): string {
 export function BookingCard({
   booking,
   onCancel,
-  onModify,
   onOpen,
   compact,
 }: {
@@ -61,10 +73,9 @@ export function BookingCard({
   onOpen?: (booking: CustomerBooking) => void;
   /** Asks to cancel — the caller opens CancelBookingSheet to confirm it. */
   onCancel?: (booking: CustomerBooking) => void;
-  /** Opens the Modify screen; the button shows only with this set. */
-  onModify?: (booking: CustomerBooking) => void;
   compact?: boolean;
 }) {
+  const { t, lang } = useI18n();
   if (compact) {
     return (
       <div className="card-shadow flex items-center gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -78,7 +89,7 @@ export function BookingCard({
             {booking.courtType} {booking.courtCode}
           </p>
           <p className="mt-0.5 text-[12px] text-[#6B685F]">
-            {formatBookingWhen(booking)}
+            {formatBookingWhen(booking, lang)}
           </p>
           <p className="mt-0.5 flex items-center gap-1 text-[12px] text-[#6B685F]">
             <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -100,7 +111,7 @@ export function BookingCard({
         </span>
 
         <span className="mt-0.5 block text-[12.5px] text-[#6B685F]">
-          {formatBookingWhen(booking)}
+          {formatBookingWhen(booking, lang)}
         </span>
         <span className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6B685F]">
           <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -125,7 +136,7 @@ export function BookingCard({
         <button
           type="button"
           onClick={() => onOpen(booking)}
-          aria-label={`View ticket for ${booking.no}`}
+          aria-label={t("bookings.card.viewTicket", { no: booking.no })}
           className="flex w-full items-start justify-between gap-3 text-left"
         >
           {summary}
@@ -137,45 +148,28 @@ export function BookingCard({
       {onCancel ? (
         booking.status === "pending" ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Waiting for payment confirmation
+            {t("bookings.card.waiting")}
           </p>
         ) : booking.status === "unpaid" ? (
           // Booked by staff, to be paid at the counter (2026-10-01) —
           // nothing for the customer to do here.
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Pay at the counter when you arrive
+            {t("bookings.card.payAtCounter")}
           </p>
         ) : booking.status === "paid" && booking.locked ? (
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            Starts in less than 2h —{" "}
-            {onModify ? "changes and cancel" : "cancel"} locked
+            {t("bookings.card.locked")}
           </p>
         ) : booking.status === "paid" ? (
           // Cancel asks first in a bottom sheet (2026-10-02) — the caller's
           // CancelBookingSheet — instead of unfolding a confirm in the card.
-          <div className="mt-3">
-            <div className="flex gap-2">
-              {onModify ? (
-                <button
-                  onClick={() => onModify(booking)}
-                  disabled={!booking.canModify}
-                  className="min-h-11 flex-1 rounded-full border border-brand-blue/40 text-[12.5px] font-bold text-brand-blue disabled:border-[#E1DDD3] disabled:text-[#8A8598]"
-                >
-                  {modifyButtonLabel(booking.modificationCount)}
-                </button>
-              ) : null}
-              <button
-                onClick={() => onCancel(booking)}
-                className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
-              >
-                Cancel
-              </button>
-            </div>
-            {onModify && !booking.canModify && booking.modifyReason ? (
-              <p className="mt-2 text-center text-[11.5px] text-[#6B685F]">
-                {booking.modifyReason}
-              </p>
-            ) : null}
+          <div className="mt-3 flex gap-2">
+            <button
+              onClick={() => onCancel(booking)}
+              className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
+            >
+              {t("common.cancel")}
+            </button>
           </div>
         ) : null
       ) : null}

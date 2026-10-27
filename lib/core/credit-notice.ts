@@ -38,16 +38,14 @@ function reasonLine(reason: CreditedReason): string {
       return "Your payment arrived after the court hold ran out, so the court was released and the amount was added to your GSC balance.";
     case "balance-spent":
       return "Your credit balance was used by another booking first, so this booking was released and your payment was added to your GSC balance.";
-    case "change-unavailable":
-      return "That change couldn't be made any more, so your booking stays as it was and your payment was added to your GSC balance.";
     default:
       return "Your payment was added to your GSC balance.";
   }
 }
 
 /**
- * The message a Mini App customer receives when an ABA booking (or change)
- * payment settles as credit instead of a court (2026-10-12). The Mini App's
+ * The message a Mini App customer receives when an ABA booking payment
+ * settles as credit instead of a court (2026-10-12). The Mini App's
  * "Couldn't confirm" screen used to be the only place that said a late
  * payment would arrive as credit; with that screen gone, this is how the
  * customer hears it did. Same layout and tone as the top-up message
@@ -81,7 +79,7 @@ export function formatPaymentCredited(
 }
 
 /**
- * Sends PAYMENT ADDED AS CREDIT for a booking or change payment that has
+ * Sends PAYMENT ADDED AS CREDIT for a booking payment that has
  * just settled as credit. Best-effort and never throws, like
  * notifyTopUpSucceeded: it runs after the credit has committed, so a failed
  * lookup or Telegram refusing is logged and nothing else changes. Skips
@@ -110,7 +108,6 @@ export async function notifyPaymentCredited(
           },
         },
         booking: { select: { no: true } },
-        modification: { select: { booking: { select: { no: true } } } },
       },
     });
     if (
@@ -127,8 +124,7 @@ export async function notifyPaymentCredited(
       formatPaymentCredited(
         {
           ...payment,
-          bookingNo:
-            payment.booking?.no ?? payment.modification?.booking.no ?? null,
+          bookingNo: payment.booking?.no ?? null,
         },
         reason,
       ),

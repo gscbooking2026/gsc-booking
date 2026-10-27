@@ -36,3 +36,20 @@ describe("Payment's ABA hand-off columns", () => {
     },
   );
 });
+
+/**
+ * Booking modification was removed for go-live (2026-10-22): one booking per
+ * number again, and no modification or allocation tables.
+ */
+describe("Booking number uniqueness", () => {
+  it("is unique on its own", () => {
+    expect(fieldLine("Booking", "no")).toContain("@unique");
+  });
+
+  it("has no modification or allocation models left", () => {
+    expect(schema).not.toMatch(/model BookingModification\b/);
+    expect(schema).not.toMatch(/model BookingPaymentAllocation\b/);
+    expect(schema).not.toContain("modificationCount");
+    expect(schema).not.toContain("modifiedFromId");
+  });
+});

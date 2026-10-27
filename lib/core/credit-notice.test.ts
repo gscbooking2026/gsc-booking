@@ -26,7 +26,6 @@ function row(over: Record<string, unknown> = {}) {
       creditBalance: "44.70",
     },
     booking: { no: "BK-0042" },
-    modification: null,
     ...over,
   };
 }
@@ -71,9 +70,6 @@ describe("formatPaymentCredited", () => {
     expect(formatPaymentCredited(base, "balance-spent")).toContain(
       "used by another booking first",
     );
-    expect(formatPaymentCredited(base, "change-unavailable")).toContain(
-      "your booking stays as it was",
-    );
     const unknown = formatPaymentCredited(base, null);
     expect(unknown).toContain("Your payment was added to your GSC balance.");
     expect(unknown).not.toContain("🎫 Booking");
@@ -103,17 +99,6 @@ describe("notifyPaymentCredited", () => {
     expect(sendMock).toHaveBeenCalledWith(
       "28120972",
       expect.stringContaining("🎫 Booking: BK-0042"),
-    );
-  });
-
-  it("finds the booking number through a change payment", async () => {
-    paymentDb.findUnique.mockResolvedValue(
-      row({ purpose: "modification", booking: null, modification: { booking: { no: "BK-0099" } } }),
-    );
-    await notifyPaymentCredited(BigInt(1), "change-unavailable");
-    expect(sendMock).toHaveBeenCalledWith(
-      "28120972",
-      expect.stringContaining("🎫 Booking: BK-0099"),
     );
   });
 

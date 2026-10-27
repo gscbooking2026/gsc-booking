@@ -8,8 +8,7 @@ import { roundToCents } from "./money";
  * balance that covers the amount left after the voucher pays it all
  * ("Voucher + Credit"); one that falls short is left untouched and the bank
  * takes the full amount ("Voucher + Pay") — never $10 of credit plus $5 by
- * ABA or cash. The same rule holds in the Mini App and at the counter;
- * Modify booking is separate and still spends credit first.
+ * ABA or cash. The same rule holds in the Mini App and at the counter.
  *
  * The whole payment model in one function, deliberately: the quote endpoints,
  * booking creation and the API response all read their numbers from here, so

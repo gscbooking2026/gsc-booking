@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+const { db } = vi.hoisted(() => ({
+  db: {
+    booking: {
+      count: vi.fn(),
+      groupBy: vi.fn(),
+      findMany: vi.fn(),
+    },
+    branch: { findMany: vi.fn() },
+    sport: { findMany: vi.fn() },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
 const {
   bookingChipWhere,
   bookingListBaseWhere,
   bookingListOrderBy,
   bookingListQuerySchema,
+  listBookingsPage,
 } = await import("./booking-list");
 const { venueTodayISO } = await import("@/lib/time");
 
@@ -28,7 +40,7 @@ describe("bookingListQuerySchema", () => {
     { limit: "25", offset: "-1" },
     { limit: "25", createdFrom: "13/10/2026" },
     { limit: "25", sort: "password" },
-    { limit: "25", gameId: "badminton" },
+    { limit: "25", sportId: "badminton" },
     { limit: "25", branchId: "1; drop" },
   ])("refuses %o", (params) => {
     expect(bookingListQuerySchema.safeParse(params).success).toBe(false);
@@ -71,8 +83,8 @@ describe("bookingListBaseWhere — created range", () => {
   });
 
   it("filters by the court's sport", () => {
-    expect(bookingListBaseWhere({ q: "", gameId: "2" }).court).toEqual({
-      games: { some: { gameId: BigInt(2), isActive: true } },
+    expect(bookingListBaseWhere({ q: "", sportId: "2" }).court).toEqual({
+      sports: { some: { sportId: BigInt(2), isActive: true } },
     });
   });
 
@@ -98,5 +110,27 @@ describe("bookingListOrderBy", () => {
       { id: "desc" },
     ]);
     expect(bookingListOrderBy("id", "asc")).toEqual([{ id: "asc" }]);
+  });
+});
+
+describe("listBookingsPage", () => {
+  it("reads the page with its customer, court and slots", async () => {
+    db.booking.count.mockResolvedValue(0);
+    db.booking.groupBy.mockResolvedValue([]);
+    db.booking.findMany.mockResolvedValue([]);
+    db.branch.findMany.mockResolvedValue([]);
+    db.sport.findMany.mockResolvedValue([]);
+
+    await listBookingsPage(bookingListQuerySchema.parse({ limit: "25" }));
+
+    expect(db.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: {
+          customer: true,
+          court: { include: { branch: true } },
+          bookingSlots: { orderBy: { hour: "asc" } },
+        },
+      }),
+    );
   });
 });

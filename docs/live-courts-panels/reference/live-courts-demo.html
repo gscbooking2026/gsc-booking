@@ -1,0 +1,943 @@
+<title>GSC Live Courts Panels</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap">
+<style>
+/* Layout: GSC admin shell — icon rail + working area. Live view = one fixed, non-scrolling stage (compact header + board); the board packs every panel into columns sized from the viewport. Panels view = scrollable management page. Single light theme, matching the GSC admin. */
+:root {
+  --bg: #F7F7F8; --surface: #FFFFFF; --ink: #18181B; --ink-2: #3F3F46; --muted: #52525B; --faint: #71717A;
+  --line: #E4E4E7; --line-2: #F0F0F2;
+  --indigo: #4F46E5; --indigo-ink: #3730A3; --indigo-label: #4338CA; --indigo-soft: #EEF2FF; --indigo-line: #C7D2FE;
+  --tag-bg: #EEEAFE; --tag-ink: #5B3FD6;
+  --open-bg: #E7F3EA; --open-line: #9CCFA9; --open-ink: #14532D;
+  --booked-bg: #FBE4E4; --booked-line: #EFA3A3; --booked-ink: #B42318;
+  --maint-bg: #FDEFD9; --maint-line: #F3C27A; --maint-ink: #8A5206;
+  --passed-bg: #F4F4F5; --passed-ink: #71717A;
+  --green: #16A34A; --green-ink: #166534; --green-soft: #DCFCE7;
+  --font-display: 'Oswald', 'Arial Narrow', 'Roboto Condensed', sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box }
+html, body { background: var(--bg); color: var(--ink) }
+body { margin: 0; font-family: var(--font-body); font-size: 14px; font-variant-numeric: tabular-nums; }
+html.lock, html.lock body { height: 100%; overflow: hidden }
+button, input, select { font: inherit; color: inherit }
+button { cursor: pointer }
+button:disabled { cursor: not-allowed; opacity: .45 }
+:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px }
+a { color: var(--indigo-label) }
+
+.app { display: flex; min-height: 100vh }
+html.lock .app { height: 100%; min-height: 0 }
+.rail { flex: 0 0 64px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding-block: 16px; position: sticky; top: 0; height: 100vh }
+html.lock .rail { position: static; height: auto }
+.logo { width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #4F46E5, #7C3AED); color: #fff; display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; font-size: 18px; margin-bottom: 18px }
+.rail-btn { width: 44px; height: 44px; border-radius: 10px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center }
+.rail-btn:hover { background: var(--passed-bg) }
+.rail-btn[aria-current="page"] { background: var(--indigo); color: #fff }
+.rail-btn svg { width: 20px; height: 20px }
+
+main { flex: 1 1 auto; min-width: 0; padding-block: 28px 48px; padding-left: max(16px, min(2.5vw, 32px), env(safe-area-inset-left, 0px)); padding-right: max(16px, min(2.5vw, 32px), env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 22px }
+main.live { min-height: 0; overflow: hidden; padding-block: 12px; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); gap: 0 }
+
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px }
+h1 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 26px; line-height: 1.1; text-transform: uppercase; letter-spacing: -0.01em; text-wrap: balance }
+.sub { margin: 6px 0 0; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline }
+.caps { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--faint) }
+.section-label { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--indigo-label) }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+
+.btn { min-height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--ink) }
+.btn:hover { border-color: #D4D4D8 }
+.btn.primary { background: var(--indigo); border-color: var(--indigo); color: #fff; font-weight: 600 }
+.btn.primary:hover { background: #4338CA }
+.btn.link { border-color: transparent; background: transparent; color: var(--indigo-label); padding: 0 6px; min-height: 32px; font-weight: 600 }
+.icon-btn { width: 40px; padding: 0; justify-content: center }
+.btn svg { width: 16px; height: 16px; flex: 0 0 auto }
+select.btn { padding-right: 32px }
+
+.stat-label { font-size: 12px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2) }
+.stat-num { font-family: var(--font-display); font-weight: 700; font-size: 34px; line-height: 1; color: var(--num) }
+.tag { align-self: flex-start; font-size: 10px; font-weight: 600; color: var(--tag-ink); background: var(--tag-bg); padding: 2px 7px; border-radius: 999px; white-space: nowrap }
+.sw { width: 12px; height: 12px; border-radius: 3px; border: 1px solid; flex: 0 0 auto }
+.s-open { background: var(--open-bg); border-color: var(--open-line); color: var(--open-ink) }
+.s-booked { background: var(--booked-bg); border-color: var(--booked-line); color: var(--booked-ink) }
+.s-maint { background: var(--maint-bg); border-color: var(--maint-line); color: var(--maint-ink) }
+.s-passed { background: var(--passed-bg); border-color: var(--line); color: var(--passed-ink) }
+.s-passed-booked { background: repeating-linear-gradient(135deg, #E4E4E7 0 6px, #F4F4F5 6px 12px); border-color: #D4D4D8; color: var(--muted) }
+.empty { padding: 56px 24px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: var(--muted) }
+.empty strong { color: var(--ink); text-transform: uppercase; font-size: 15px }
+
+/* ---------- Live screen (non-scrolling) ---------- */
+.live-host { flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden }
+.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: flex; flex-direction: column; gap: 10px; overflow: hidden }
+.stage.framed { background: var(--bg); outline: 1px dashed #A1A1AA; outline-offset: 0 }
+.live-head { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px }
+.live-head h1 { font-size: 22px }
+.lh-left { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0 }
+.lh-meta { font-size: 12px; color: var(--muted) }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 12px; color: var(--ink-2); white-space: nowrap }
+.chip b { font-family: var(--font-display); font-size: 16px; font-weight: 700; color: var(--chip, var(--indigo-ink)) }
+.live-head .btn { min-height: 36px; font-size: 13px; padding: 0 10px }
+.live-head .icon-btn { width: 36px; padding: 0 }
+.live-head select.btn { padding-right: 28px; max-width: 220px }
+.legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted) }
+.legend li { display: flex; align-items: center; gap: 5px; white-space: nowrap }
+.pager { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--indigo-ink); background: var(--indigo-soft); border: 1px solid var(--indigo-line); border-radius: 999px; padding: 2px 4px 2px 12px }
+.pager .icon-btn, .pager .btn { min-height: 28px; height: 28px; border-radius: 999px; font-size: 12px }
+.pager .icon-btn { width: 28px }
+
+.board { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; overflow: hidden }
+.board-empty { flex: 1 1 auto; display: grid; place-items: center }
+.lcol { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow: hidden }
+.lpanel { flex: 0 0 auto; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--edge); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow: hidden }
+.lp-title { height: 22px; display: flex; align-items: center; justify-content: space-between; gap: 10px; white-space: nowrap; overflow: hidden; min-width: 0 }
+.lp-name { flex: 0 0 auto; max-width: 75%; font-family: var(--font-display); font-weight: 700; font-size: 16px; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis }
+.lp-meta { flex: 1 1 0; min-width: 0; text-align: right; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis }
+.lp-meta b { color: var(--indigo-label); font-weight: 700; letter-spacing: .04em; text-transform: uppercase }
+.lp-empty { height: 44px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px }
+.lblock { display: grid; gap: 3px }
+.lh { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; font-weight: 700; text-transform: uppercase }
+.lh .nm { overflow: hidden; text-overflow: ellipsis }
+.lg { display: flex; align-items: center; font-size: 11px; font-weight: 500; color: var(--faint); white-space: nowrap; overflow: hidden }
+.now-pill { font-size: 9px; font-weight: 700; letter-spacing: .05em; color: #fff; background: var(--indigo); padding: 2px 5px; border-radius: 999px; line-height: 1.2 }
+.lt { border-radius: 6px; border: 1px solid; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; min-width: 0; line-height: 1.1; padding: 0 4px; white-space: nowrap; text-align: center }
+.lt b { font-size: 12px }
+.lt span { font-size: 10px; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+.lt.wide { flex-direction: row; justify-content: space-between; padding: 0 10px }
+.lt.wide span { font-size: 12px }
+.lt.now { box-shadow: inset 0 0 0 2px var(--indigo-line) }
+.lt.bk { align-items: stretch; justify-content: center; text-align: left; gap: 3px; padding: 4px 8px; border-radius: 8px }
+.lt.bk.s-booked { background: #FCE8E8; border-color: #F2B8B8; color: #7F1D1D }
+.lt.bk span, .lt.bk b { max-width: none; opacity: 1; font-size: var(--fs) }
+.bk-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; white-space: nowrap; line-height: 1.3 }
+.bk-row > *, .bk-clip { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.lt.bk .bk-ref { flex: 0 0 auto; overflow: visible }
+.bk-clip { flex: 1 1 auto }
+.lt.bk .bk-price { flex: 0 0 auto }
+.lt.bk .bk-ref { font-weight: 500; color: #9F3A30 }
+.lt.bk .bk-cust { font-weight: 700 }
+.lt.bk.s-passed-booked .bk-ref { color: var(--muted) }
+.lt.bk .bk-price { font-weight: 700; flex: 0 0 auto }
+.lt:not(.bk) span { color: inherit; opacity: .75 }
+.t-compact .lt span { font-size: 11px; font-weight: 600 }
+.t-dense .lt { border-radius: 3px; padding: 0 2px }
+.t-dense .lt span { font-size: 9px; font-weight: 600 }
+.t-dense .lg { font-size: 9px }
+.t-dense .lh { font-size: 10px }
+
+/* ---------- Panels view ---------- */
+.panel-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 16px }
+.panel-card { text-align: left; display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--edge); box-shadow: 0 1px 2px rgba(24,24,27,.06) }
+.panel-card[aria-pressed="true"] { border-color: var(--indigo); border-left-color: var(--edge); outline: 1px solid var(--indigo) }
+.panel-card .meta { font-size: 13px; color: var(--muted) }
+.add-card { border: 2px dashed #D4D4D8; border-radius: 10px; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 112px; color: var(--indigo-label); font-weight: 600 }
+.add-card:hover { border-color: var(--indigo); background: var(--indigo-soft) }
+.add-card svg { width: 22px; height: 22px }
+.live-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--green-ink); background: var(--green-soft); padding: 3px 8px; border-radius: 999px }
+.live-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green) }
+.new-chip { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--indigo-ink); background: var(--indigo-soft); padding: 3px 8px; border-radius: 999px }
+
+.cols { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px }
+.order-card { flex: 2 1 520px; min-width: 0; display: flex; flex-direction: column }
+.side { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px }
+.card-head { padding: 16px 20px; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line-2) }
+.card h2 { margin: 0; font-size: 15px; font-weight: 700; text-transform: uppercase }
+.card p.help { margin: 4px 0 0; font-size: 13px; color: var(--muted) }
+.pad { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px }
+
+.order { list-style: none; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px }
+.order li { display: flex; align-items: center; gap: 8px; padding: 2px 6px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); transition: box-shadow .12s, opacity .12s }
+.order li.dragging { opacity: .5; background: var(--indigo-soft); border: 1px dashed var(--indigo) }
+.order li.drop-before { box-shadow: 0 -3px 0 var(--indigo) }
+.order li.drop-after { box-shadow: 0 3px 0 var(--indigo) }
+.grip { width: 28px; height: 44px; display: grid; place-items: center; color: #A1A1AA; cursor: grab }
+.pos { font-family: var(--font-display); font-weight: 600; font-size: 18px; width: 30px; color: var(--faint) }
+.order .name { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px }
+.order .name b { font-size: 14px; text-transform: uppercase }
+.order .name span { font-size: 12px; color: var(--muted) }
+.mini { width: 40px; height: 40px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); display: grid; place-items: center }
+.mini.ghost { border-color: transparent; background: transparent; color: var(--faint) }
+.mini svg { width: 16px; height: 16px }
+
+.bar { margin: 2px 12px 12px; padding: 10px 14px; border-radius: 10px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13px }
+.bar.dirty { background: var(--indigo-soft); border: 1px solid var(--indigo-line); color: var(--indigo-ink); font-weight: 600 }
+.bar.clean { background: var(--bg); color: var(--ink-2) }
+.bar.error { background: var(--booked-bg); border: 1px solid var(--booked-line); color: #5C1A12; align-items: flex-start }
+.bar.error strong { color: #8A1C12; display: block; margin-bottom: 2px }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; animation: spin .8s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none } .order li { transition: none } }
+
+.field { display: flex; flex-direction: column; gap: 6px }
+.field label, .field legend { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); padding: 0 }
+.field input[type="text"], .field input[type="number"], .field select { min-height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; width: 100% }
+.field input[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--booked-ink); box-shadow: 0 0 0 1px var(--booked-ink) }
+.field select:disabled { background: var(--bg); opacity: 1; color: var(--ink-2) }
+.field small { font-size: 12px; line-height: 1.45; color: var(--muted) }
+.field .err { font-size: 12px; font-weight: 600; color: var(--booked-ink) }
+.stepper { display: flex; gap: 6px; align-items: center }
+.stepper input { width: 90px !important; text-align: center }
+.avail { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px }
+.avail li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 12px; border: 1px dashed #D4D4D8; border-radius: 10px; font-size: 13px; font-weight: 700; text-transform: uppercase }
+.preview { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px }
+.preview li { height: 36px; border-radius: 6px; background: var(--open-bg); border: 1px solid var(--open-line); color: var(--open-ink); display: grid; place-items: center; font-size: 12px; font-weight: 700; min-width: 0 }
+.demo-box { border: 1px dashed #D4D4D8; border-radius: 10px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--ink-2) }
+.demo-box input { width: 18px; height: 18px; margin: 1px 0 0 }
+
+
+/* ---------- Panel list ---------- */
+.plist-card { overflow: hidden }
+.plist-head, .plist-row { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) 72px 20px; gap: 12px; align-items: center; padding: 0 20px }
+.plist-head { height: 40px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); background: var(--bg); border-bottom: 1px solid var(--line) }
+.plist { list-style: none; margin: 0; padding: 0 }
+.plist li + li .plist-row { border-top: 1px solid var(--line-2) }
+.plist-row { width: 100%; min-height: 60px; border: 0; background: var(--surface); text-align: left }
+.plist-row:hover { background: #FAFAFB }
+.pl-name { font-size: 14px; font-weight: 700; text-transform: uppercase; display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere }
+.pl-sub { display: none; font-size: 12px; font-weight: 400; text-transform: none; color: var(--muted) }
+.pl-cell { font-size: 13px; color: var(--muted) }
+.pl-cell b { color: var(--ink); font-weight: 700 }
+.pl-chev { color: var(--faint); display: grid; place-items: center }
+.pl-chev svg { width: 16px; height: 16px }
+.plist-add { width: 100%; min-height: 48px; border: 0; border-top: 1px dashed var(--line); background: transparent; color: var(--indigo-label); font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px }
+.plist-add:hover { background: var(--indigo-soft) }
+.plist-add svg { width: 16px; height: 16px }
+@media (max-width: 640px) {
+  .plist-head { display: none }
+  .plist-row { grid-template-columns: minmax(0, 1fr) auto 20px; padding: 10px 16px }
+  .pl-cell { display: none }
+  .pl-sub { display: block }
+}
+
+/* ---------- Panel detail (full screen) ---------- */
+.detail { position: fixed; inset: 0; z-index: 25; background: var(--bg); display: flex; flex-direction: column }
+.d-top { flex: 0 0 auto; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding-block: calc(12px + env(safe-area-inset-top, 0px)) 12px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)) }
+.d-title { flex: 1 1 260px; display: flex; align-items: center; gap: 10px; min-width: 0 }
+.d-name { flex: 0 1 auto; min-width: 0; width: auto; max-width: 100%; font-family: var(--font-display); font-size: 22px; font-weight: 700; text-transform: uppercase; border: 1px solid transparent; border-radius: 8px; padding: 2px 8px; background: transparent }
+.d-name:hover { border-color: var(--line) }
+.d-name:focus { border-color: var(--indigo); background: var(--surface) }
+.d-branch { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: var(--tag-ink); background: var(--tag-bg); padding: 3px 10px; border-radius: 999px }
+.d-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.d-cols { display: flex; align-items: center; gap: 6px; padding-right: 8px; margin-right: 4px; border-right: 1px solid var(--line) }
+.d-cols label { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); margin-right: 2px }
+.d-cols input { width: 56px; min-height: 40px; text-align: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+.d-cols input[aria-invalid="true"] { border-color: var(--booked-ink); box-shadow: 0 0 0 1px var(--booked-ink) }
+.d-scroll { flex: 1 1 auto; overflow-y: auto }
+.d-body { max-width: 1040px; margin: 0 auto; padding-block: 20px calc(32px + env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 16px }
+.d-banner { margin: 0 }
+.d-hint { margin: 0; font-size: 13px; color: var(--muted) }
+.shared { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; align-items: start }
+.sl-box { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-width: 0 }
+.sl-box h2 { margin: 0; padding: 14px 16px; font-size: 13px; font-weight: 700; text-transform: uppercase; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line-2) }
+.sl-box.on h2 { color: var(--indigo-ink) }
+.count { font-size: 12px; font-weight: 700; color: var(--ink-2); background: var(--passed-bg); border-radius: 999px; padding: 2px 8px }
+.sl-box.on .count { color: #fff; background: var(--indigo) }
+.d-sum { font-size: 12px; font-weight: 500; text-transform: none; color: var(--muted) }
+.sl { list-style: none; margin: 0; padding: 10px; display: flex; flex-direction: column; gap: 6px; min-height: 132px }
+.sl:empty::after { content: attr(data-empty); display: grid; place-items: center; min-height: 110px; border: 2px dashed #D4D4D8; border-radius: 10px; color: var(--faint); font-size: 13px; text-align: center; padding: 0 12px }
+.sl-item { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: grab; user-select: none; -webkit-user-select: none; touch-action: manipulation }
+#sl-avail .sl-item { background: var(--bg); border-style: dashed }
+.sl-item .grip { height: 40px }
+.sl-item .pos { font-size: 16px; width: 26px }
+.sl-name { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 700; text-transform: uppercase }
+.sl-ghost { opacity: .45; background: var(--indigo-soft) !important; border: 1px dashed var(--indigo) !important }
+.sl-chosen { box-shadow: 0 8px 20px rgba(24,24,27,.14) }
+.sl-drag { transform: rotate(-1deg) }
+
+/* Add panel dialog */
+.scrim { position: fixed; inset: 0; background: rgba(24,24,27,.45); display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; z-index: 30; padding-block: calc(40px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)) }
+.dialog { width: 100%; max-width: 560px; background: var(--surface); border-radius: 14px; box-shadow: 0 24px 60px rgba(24,24,27,.3); display: flex; flex-direction: column }
+.dialog-head { padding: 18px 20px; border-bottom: 1px solid var(--line-2); display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.dialog-head h2 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 22px; text-transform: uppercase }
+.dialog-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 16px }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 16px }
+fieldset.field { border: 0; margin: 0; padding: 0; min-width: 0 }
+.court-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 6px; margin-top: 6px }
+.court-pick { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 700; text-transform: uppercase; cursor: pointer }
+.court-pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--indigo) }
+.court-pick:has(input:checked) { background: var(--indigo-soft); border-color: var(--indigo-line); color: var(--indigo-ink) }
+.dialog-foot { padding: 14px 20px; border-top: 1px solid var(--line-2); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px }
+
+.toast { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 10px; display: flex; align-items: center; gap: 10px; font-size: 13px; box-shadow: 0 10px 30px rgba(24,24,27,.25); z-index: 40 }
+.toast .ok { width: 22px; height: 22px; border-radius: 50%; background: var(--green); display: grid; place-items: center }
+
+@media (max-width: 760px) {
+  .app { flex-direction: column }
+  .rail { position: static; height: auto; flex: 0 0 auto; flex-direction: row; justify-content: flex-start; padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); padding-block: 8px; border-right: 0; border-bottom: 1px solid var(--line) }
+  .rail-btn { width: 40px; height: 40px }
+  .logo { margin: 0 10px 0 0; width: 32px; height: 32px }
+  .order .tag { display: none }
+}
+</style>
+
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <span class="logo" aria-hidden="true">G</span>
+    <button class="rail-btn" type="button" data-view="live" aria-label="Live courts">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button class="rail-btn" type="button" data-view="panels" aria-label="Live panel settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+    </button>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="detail-root"></div>
+<div id="modal-root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+<div id="toast-root" aria-live="polite"></div>
+
+<script>
+(function () {
+  const START = 6, END = 24, HOURS = END - START, NOW = 9; // demo clock: Fri 23 Oct 2026, 09:xx
+  const STORE_KEY = 'gsc-live-panels-demo-v2', OLD_KEY = 'gsc-live-panels-demo-v1';
+  const MAX_COLS = 12;
+  const ROTATE_MS = 15000;
+  const PRESETS = { fit: null, '1920x1080': [1920, 1080], '1366x768': [1366, 768], '1280x720': [1280, 720], '1024x768': [1024, 768] };
+
+  // Courts belong to a branch; bookings move with the court, never with its position or the layout.
+  const COURTS = {};
+  const CUSTOMERS = ['Ly Sovannarith', 'Chan Sopheak', 'General Customer', 'Sok Dara', 'Kim Sreyneang', 'Heng Visal', 'Chea Rithy', 'Mean Pisey', 'Ouk Sokha', 'Nhem Dalin'];
+  let custIdx = 0;
+  function court(id, branch, n, bookings, maint) { COURTS[id] = { id, branch, n, name: 'Badminton Court ' + n, short: 'C' + n, bookings: bookings.map(b => b.concat([CUSTOMERS[custIdx++ % CUSTOMERS.length]])), maint: maint || [] }; }
+  court('a1','A',1,[[7,8,'GSC-0700'],[9,11,'GSC-0701'],[16,18,'GSC-0702']]);
+  court('a2','A',2,[[9,11,'GSC-0703'],[18,20,'GSC-0708']]);
+  court('a3','A',3,[[12,14,'GSC-0709'],[20,21,'GSC-0710']]);
+  court('a4','A',4,[[8,9,'GSC-0711'],[11,12,'GSC-0712'],[17,19,'GSC-0713']],[14,15]);
+  court('a5','A',5,[[10,11,'GSC-0714'],[19,22,'GSC-0715']]);
+  court('a6','A',6,[[6,7,'GSC-0716'],[9,10,'GSC-0717'],[15,16,'GSC-0718']]);
+  court('a7','A',7,[[13,15,'GSC-0719']],[9,10]);
+  court('a8','A',8,[[17,20,'GSC-0720']]);
+  court('a9','A',9,[[11,12,'GSC-0721'],[20,22,'GSC-0722']]);
+  court('a10','A',10,[[8,9,'GSC-0723'],[16,17,'GSC-0724'],[22,23,'GSC-0725']]);
+  court('b1','B',1,[[7,8,'GSC-0704'],[9,11,'GSC-0705'],[16,18,'GSC-0707']]);
+  court('b2','B',2,[[9,12,'GSC-0706']],[13]);
+  const BRANCHES = ['A', 'B'];
+  const BRANCH_NAME = { A: 'Branch A', B: 'Branch B' };
+  const BRANCH_COURTS = {};
+  BRANCHES.forEach(b => { BRANCH_COURTS[b] = Object.keys(COURTS).filter(k => COURTS[k].branch === b); });
+  const EDGES = [['#4F46E5','#3730A3'], ['#16A34A','#166534'], ['#7C3AED','#5B21B6'], ['#0E7490','#155E75'], ['#C2410C','#9A3412']];
+
+  // Existing panels keep their current display: a column count equal to their court count.
+  function defaults() {
+    return [
+      { id: 'pA', name: 'Panel A', branch: 'A', columns: 10, courts: BRANCH_COURTS.A.slice() },
+      { id: 'pB', name: 'Panel B', branch: 'B', columns: 2, courts: BRANCH_COURTS.B.slice() }
+    ];
+  }
+  function validCols(v) { const n = Number(v); return Number.isInteger(n) && n >= 1 && n <= MAX_COLS; }
+  function clean(list) {
+    const out = [];
+    (Array.isArray(list) ? list : []).forEach(p => {
+      if (!p || !BRANCH_NAME[p.branch] || typeof p.id !== 'string') return;
+      const seen = {};
+      const courts = (p.courts || []).filter(id => COURTS[id] && COURTS[id].branch === p.branch && !seen[id] && (seen[id] = true));
+      out.push({ id: p.id, name: String(p.name || 'Panel').slice(0, 40), branch: p.branch, columns: validCols(p.columns) ? Number(p.columns) : Math.max(1, Math.min(MAX_COLS, courts.length || 1)), courts, isNew: !!p.isNew });
+    });
+    return out.length ? out : defaults();
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) return clean(JSON.parse(raw));
+      const old = localStorage.getItem(OLD_KEY);
+      if (old) {
+        const o = JSON.parse(old), d = defaults();
+        if (o.A) { d[0].name = o.A.name || d[0].name; d[0].courts = o.A.courts || d[0].courts; d[0].columns = Math.min(MAX_COLS, Math.max(1, d[0].courts.length)); }
+        if (o.B) { d[1].name = o.B.name || d[1].name; d[1].courts = o.B.courts || d[1].courts; d[1].columns = Math.min(MAX_COLS, Math.max(1, d[1].courts.length)); }
+        return clean(d);
+      }
+    } catch (e) {}
+    return defaults();
+  }
+  function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state.saved)); } catch (e) {} }
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  const state = {
+    view: 'live', liveFilter: 'all', preset: 'fit', livePage: 0, rotatePaused: false, editId: null,
+    saved: load(), draft: null, saving: false, saveError: false, failNext: false,
+    detailId: null, confirmLeave: false, toast: null, modal: null
+  };
+  state.draft = clone(state.saved);
+  state.editId = state.saved[0].id;
+
+  const byId = (list, id) => list.find(p => p.id === id) || list[0];
+  const panelIndex = id => Math.max(0, state.saved.findIndex(p => p.id === id));
+  const edgeOf = id => EDGES[panelIndex(id) % EDGES.length];
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const hh = h => String(h).padStart(2, '0') + ':00';
+  const price = h => h >= 17 ? 18 : 12;
+  const cost = (s, e) => { let t = 0; for (let h = s; h < e; h++) t += price(h); return t; };
+  const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  function chunk(arr, size) { const out = []; for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size)); return out; }
+  function rowsSummary(count, cols) {
+    if (!count) return 'No courts yet.';
+    const sizes = chunk(new Array(count).fill(0), cols).map(r => r.length);
+    return sizes.length === 1 ? `All ${count} on one row.` : `${sizes.length} rows: ${sizes.join(', ')}.`;
+  }
+
+  const ICON = {
+    left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+    right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+    up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
+    down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>',
+    list: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/></svg>',
+    tv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+    pause: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+    play: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>',
+    grip: '<svg width="12" height="18" viewBox="0 0 14 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg>',
+    check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>'
+  };
+
+  const main = document.getElementById('main');
+
+  // =====================================================================
+  // Live screen: fit every panel into the stage without scrolling.
+  // A panel is a stack of "blocks" (rows of up to `columns` courts); each block is a resource grid:
+  // a time gutter + one column per court, one row per hour (06:00–24:00).
+  // Fixed pixel costs below mirror the CSS (.lpanel padding/borders, .lblock gaps, .lp-title).
+  // =====================================================================
+  const L = { GAP: 10, COL_FIX_W: 60, CELL_GAP: 3, PANEL_FIX_H: 40, BLOCK_FIX_H: 60, EMPTY_H: 50, MIN_SLOT: 9, MIN_CELL: 36, MAX_SLOT: 64, GUTTER: 40 };
+
+  function visiblePanels() { return state.liveFilter === 'all' ? state.saved : state.saved.filter(p => p.id === state.liveFilter); }
+  function itemsFor(panels) { return panels.map(p => ({ p, c: p.courts.length ? p.columns : 1, groups: p.courts.length ? chunk(p.courts, p.columns) : [], label: '' })); }
+
+  function evalLayout(cols, W, H, headH) {
+    const k = cols.length;
+    const weights = cols.map(col => Math.max(1, ...col.map(it => it.groups.length ? it.c : 1)));
+    const avail = W - (k - 1) * L.GAP - k * L.COL_FIX_W;
+    const u = avail / weights.reduce((a, b) => a + b, 0);
+    let slot = Infinity, any = false;
+    cols.forEach(col => {
+      let fixed = (col.length - 1) * L.GAP, units = 0;
+      col.forEach(it => {
+        if (it.groups.length) { any = true; fixed += L.PANEL_FIX_H + it.groups.length * (L.BLOCK_FIX_H + headH); units += it.groups.length * HOURS; }
+        else fixed += L.PANEL_FIX_H + L.EMPTY_H;
+      });
+      const s = units ? (H - fixed) / units : (H - fixed >= 0 ? Infinity : -1);
+      slot = Math.min(slot, s);
+    });
+    if (!any) slot = slot < 0 ? -1 : L.MAX_SLOT;
+    const cell = u - L.CELL_GAP;
+    return { cols, weights, u, rawSlot: slot, slot: Math.floor(Math.min(slot, L.MAX_SLOT)), cell, headH, score: Math.min(slot / 26, cell / 100) };
+  }
+  function partitions(n, k) {
+    const res = [];
+    (function rec(start, left, acc) {
+      if (left === 1) { res.push(acc.concat([[start, n]])); return; }
+      for (let e = start + 1; e <= n - (left - 1); e++) rec(e, left - 1, acc.concat([[start, e]]));
+    })(0, k, []);
+    return res;
+  }
+  function bestLayout(items, W, H) {
+    let best = null;
+    for (let k = 1; k <= items.length; k++) {
+      partitions(items.length, k).forEach(parts => {
+        const cols = parts.map(([a, b]) => items.slice(a, b));
+        let r = evalLayout(cols, W, H, 30);
+        if (r.rawSlot < 20) r = evalLayout(cols, W, H, 22);
+        if (!best || r.score > best.score + 1e-9) best = r;
+      });
+    }
+    return best;
+  }
+  const fits = r => !!r && r.slot >= L.MIN_SLOT && r.cell >= L.MIN_CELL;
+
+  // Fallback when everything can't stay readable: split oversized panels by rows, then page through.
+  function paginate(items, W, H) {
+    const all = bestLayout(items, W, H);
+    if (fits(all)) return [all];
+    const pieces = [];
+    items.forEach(it => {
+      if (!it.groups.length || fits(bestLayout([it], W, H))) { pieces.push(it); return; }
+      let per = it.groups.length;
+      while (per > 1 && !fits(bestLayout([Object.assign({}, it, { groups: it.groups.slice(0, per) })], W, H))) per--;
+      for (let i = 0; i < it.groups.length; i += per) {
+        const g = it.groups.slice(i, i + per);
+        const label = g.length === 1 ? `row ${i + 1} of ${it.groups.length}` : `rows ${i + 1}–${i + g.length} of ${it.groups.length}`;
+        pieces.push(Object.assign({}, it, { groups: g, label, firstRow: i }));
+      }
+    });
+    const pages = []; let cur = [];
+    pieces.forEach(pc => {
+      const trial = cur.concat([pc]);
+      if (!cur.length || fits(bestLayout(trial, W, H))) cur = trial;
+      else { pages.push(cur); cur = [pc]; }
+    });
+    if (cur.length) pages.push(cur);
+    return pages.map(pg => bestLayout(pg, W, H));
+  }
+
+  function tileHTML(c, h, tier, cw, pos) {
+    const past = h < NOW, maint = c.maint.indexOf(h) >= 0, isNow = h === NOW;
+    let cls = 's-open', sub = '$' + price(h) + (tier === 'full' ? '.00' : ''), label = 'Open · $' + price(h) + '.00';
+    if (maint) { cls = past ? 's-passed' : 's-maint'; sub = cw >= 80 ? 'Maintenance' : 'Maint.'; label = 'Maintenance'; }
+    else if (past) { cls = 's-passed'; label = 'Hour passed'; }
+    let inner = '', extra = '';
+    if (tier === 'full' || tier === 'compact') inner = `<span>${sub}</span>`;
+    return `<div class="lt ${cls}${extra}${isNow ? ' now' : ''}" style="${pos}" title="${c.name} · ${hh(h)} · ${label}">${inner}</div>`;
+  }
+  // One block per booking, spanning its hours: customer name on top, booking no. and total below.
+  function bookingHTML(c, b, tier, cw, slot, pos) {
+    const span = b[1] - b[0], height = span * slot + (span - 1) * L.CELL_GAP;
+    const done = b[1] <= NOW, live = b[0] <= NOW && NOW < b[1];
+    const total = '$' + cost(b[0], b[1]).toFixed(2);
+    const fs = tier === 'dense' ? 9 : tier === 'compact' ? 11 : 12;
+    const lines = Math.max(1, Math.floor((height - 6) / (fs + 5)));
+    // Same order and weights everywhere: booking no. (regular) → customer (bold), price (bold) on the right.
+    // Tall enough for two lines: no. + price on top, customer below. One line: no. · customer … price.
+    const ref = `<span class="bk-ref">${b[2]}</span>`, cust = `<b class="bk-cust">${esc(b[3])}</b>`, price = `<b class="bk-price">${total}</b>`;
+    let inner;
+    const roomy = cw >= 118; // the booking no. never gets cut; in narrow cells the price moves to its own line
+    if (roomy) {
+      if (lines >= 2) inner = `<span class="bk-row">${ref}${price}</span><span class="bk-row">${cust}</span>`;
+      else inner = `<span class="bk-row">${ref}<span class="bk-clip"> · ${cust}</span>${price}</span>`;
+    } else {
+      inner = [ref, cust, price].slice(0, Math.min(lines, 3)).map(x => `<span class="bk-row">${x}</span>`).join('');
+    }
+    return `<div class="lt bk ${done ? 's-passed-booked' : 's-booked'}${live ? ' now' : ''}" style="${pos};--fs:${fs}px" title="${c.name} · ${b[2]} · ${esc(b[3])} · ${hh(b[0])}–${hh(b[1])} · ${total}">${inner}</div>`;
+  }
+  function courtLabel(c, cw, headH) {
+    if (cw >= 150) return `<span class="nm">${c.name}</span>${headH >= 30 ? '<span class="tag">BADMINTON-L</span>' : ''}`;
+    if (cw >= 80) return `<span class="nm">Court ${c.n}</span>`;
+    return `<span class="nm">C${c.n}</span>`;
+  }
+  function lpanelHTML(it, colW, r, tier) {
+    const p = it.p, [edge] = edgeOf(p.id);
+    const meta = `${BRANCH_NAME[p.branch]} · ${plural(p.courts.length, 'court')} · ${p.columns} per row${it.label ? ' · <b>' + it.label + '</b>' : ''}`;
+    let body;
+    if (!it.groups.length) body = `<div class="lp-empty">No courts assigned yet</div>`;
+    else {
+      const cw = (colW - L.COL_FIX_W - it.c * L.CELL_GAP) / it.c;
+      const showEvery = r.slot < 12 ? 2 : 1;
+      body = it.groups.map(g => {
+        const pad = it.c - g.length;
+        let html = `<div class="lblock" style="grid-template-columns:${L.GUTTER}px repeat(${it.c}, minmax(0, 1fr));grid-template-rows:${r.headH}px repeat(${HOURS}, ${r.slot}px)">`;
+        html += g.map((id, ci) => `<div class="lh" style="grid-column:${ci + 2};grid-row:1" title="${COURTS[id].name}">${courtLabel(COURTS[id], cw, r.headH)}</div>`).join('');
+        for (let h = START; h < END; h++) {
+          const row = h - START + 2;
+          const lab = h === NOW ? '<span class="now-pill">NOW</span>' : ((h - START) % showEvery === 0 ? hh(h) : '');
+          html += `<span class="lg" style="grid-column:1;grid-row:${row}">${lab}</span>`;
+          g.forEach((id, ci) => {
+            const c = COURTS[id], col = ci + 2;
+            const b = c.bookings.find(x => x[0] <= h && h < x[1]);
+            if (b && (b[0] === h || h === START)) {
+              const sb = [Math.max(b[0], START), Math.min(b[1], END), b[2], b[3]];
+              html += bookingHTML(c, sb, tier, cw, r.slot, `grid-column:${col};grid-row:${row} / span ${sb[1] - sb[0]}`);
+            } else if (!b) html += tileHTML(c, h, tier, cw, `grid-column:${col};grid-row:${row}`);
+          });
+        }
+        return html + '</div>';
+      }).join('');
+    }
+    return `<section class="lpanel" style="--edge:${edge}" aria-label="${esc(p.name)}"><div class="lp-title"><span class="lp-name">${esc(p.name)}</span><span class="lp-meta">${meta}</span></div>${body}</section>`;
+  }
+  function boardHTML(r) {
+    const tier = r.slot >= 34 ? 'full' : r.slot >= 20 ? 'compact' : 'dense';
+    const html = r.cols.map((col, j) => {
+      const colW = Math.floor(L.COL_FIX_W + r.weights[j] * r.u);
+      return `<div class="lcol" style="width:${colW}px">${col.map(it => lpanelHTML(it, colW, r, tier)).join('')}</div>`;
+    }).join('');
+    return { html, tier };
+  }
+
+  function liveHeadHTML() {
+    const panels = visiblePanels();
+    const seen = {}; let total = 0, passed = 0, revenue = 0;
+    panels.forEach(p => p.courts.forEach(id => {
+      if (seen[id]) return; seen[id] = true;
+      COURTS[id].bookings.forEach(b => { total++; revenue += cost(b[0], b[1]); if (b[1] <= NOW) passed++; });
+    }));
+    return `<header class="live-head">
+      <div class="lh-left">
+        <h1>Live courts</h1>
+        <span class="lh-meta">Fri, Oct 23 · NOW 09:00–10:00 · auto-refreshes every 30s · demo data</span>
+      </div>
+      <div class="chips" aria-label="Today">
+        <span class="chip" style="--chip:#3730A3"><b>${total}</b>bookings today</span>
+        <span class="chip" style="--chip:#52525B"><b>${passed}</b>passed</span>
+        <span class="chip" style="--chip:#166534"><b>${total - passed}</b>remaining</span>
+        <span class="chip" style="--chip:#3730A3"><b>$${revenue.toFixed(2)}</b>revenue</span>
+      </div>
+      <div class="row" style="gap:6px">
+        <label for="live-filter" class="sr">Panels to show</label>
+        <select id="live-filter" class="btn">
+          <option value="all"${state.liveFilter === 'all' ? ' selected' : ''}>All panels (${state.saved.length})</option>
+          ${state.saved.map(p => `<option value="${p.id}"${state.liveFilter === p.id ? ' selected' : ''}>${esc(p.name)} — ${BRANCH_NAME[p.branch]}</option>`).join('')}
+        </select>
+        <label for="live-preset" class="sr">Screen size</label>
+        <select id="live-preset" class="btn" title="Preview the layout at a fixed screen size">
+          <option value="fit"${state.preset === 'fit' ? ' selected' : ''}>Fit this window</option>
+          ${Object.keys(PRESETS).filter(k => k !== 'fit').map(k => `<option value="${k}"${state.preset === k ? ' selected' : ''}>${k.replace('x', ' × ')}${k === '1920x1080' ? ' (TV)' : ''}</option>`).join('')}
+        </select>
+        <button class="btn icon-btn" type="button" aria-label="Previous day">${ICON.left}</button>
+        <button class="btn icon-btn" type="button" aria-label="Next day">${ICON.right}</button>
+        <button class="btn icon-btn" type="button" aria-label="Refresh" data-refresh>${ICON.refresh}</button>
+        <button class="btn" type="button" data-go="panels" data-panel="${state.liveFilter === 'all' ? state.saved[0].id : state.liveFilter}">${ICON.list}Edit panels</button>
+      </div>
+      <ul class="legend" aria-label="Legend">
+        <li><span class="sw s-open"></span>Open</li>
+        <li><span class="sw s-booked"></span>Booked</li>
+        <li><span class="sw s-maint"></span>Maintenance</li>
+        <li><span class="sw s-passed"></span>Hour passed</li>
+        <li><span class="sw s-passed-booked"></span>Passed · booked</li>
+      </ul>
+      <div class="pager" id="pager" style="display:none" role="status">
+        <span id="pager-text">Page 1 of 1</span>
+        <button class="btn icon-btn" type="button" data-page="-1" aria-label="Previous page">${ICON.left}</button>
+        <button class="btn icon-btn" type="button" data-page="1" aria-label="Next page">${ICON.right}</button>
+        <button class="btn icon-btn" type="button" data-rotate aria-label="${state.rotatePaused ? 'Resume rotation' : 'Pause rotation'}">${state.rotatePaused ? ICON.play : ICON.pause}</button>
+      </div>
+    </header>`;
+  }
+
+  let rotateTimer = null;
+  function renderLive() {
+    const host = document.getElementById('live-host'); if (!host) return;
+    const ae = document.activeElement, focusId = ae && ae.id, focusData = ae && ae.dataset ? Object.keys(ae.dataset)[0] : null, focusVal = focusData ? ae.dataset[focusData] : null;
+    const hw = host.clientWidth, hH = host.clientHeight;
+    if (!hw || !hH) return;
+    const preset = PRESETS[state.preset];
+    const W = preset ? preset[0] : hw, H = preset ? preset[1] : hH;
+    const s = preset ? Math.min(hw / W, hH / H) : 1;
+    const tx = Math.max(0, (hw - W * s) / 2), ty = Math.max(0, (hH - H * s) / 2);
+    host.innerHTML = `<div class="stage${preset ? ' framed' : ''}" id="stage" style="width:${W}px;height:${H}px;transform:translate(${tx}px, ${ty}px) scale(${s})">${liveHeadHTML()}<div class="board" id="board"></div></div>`;
+    const board = document.getElementById('board');
+    const bw = board.clientWidth, bh = board.clientHeight;
+    const items = itemsFor(visiblePanels());
+    clearInterval(rotateTimer); rotateTimer = null;
+    if (!items.length) { board.innerHTML = '<div class="board-empty"><div class="empty"><strong>No panels yet</strong><span>Create a panel in panel settings.</span></div></div>'; return; }
+    let pages = paginate(items, bw, bh);
+    const pager = document.getElementById('pager');
+    if (pages.length > 1) { pager.style.display = 'flex'; pages = paginate(items, board.clientWidth, board.clientHeight); }
+    state.pageCount = pages.length;
+    state.livePage = Math.min(state.livePage, pages.length - 1);
+    const out = boardHTML(pages[state.livePage]);
+    board.className = 'board t-' + out.tier;
+    board.innerHTML = out.html;
+    if (pages.length > 1) {
+      document.getElementById('pager-text').textContent = `Screen too small for everything · page ${state.livePage + 1} of ${pages.length}${state.rotatePaused ? ' · paused' : ' · next in 15s'}`;
+      if (!state.rotatePaused) rotateTimer = setInterval(() => { state.livePage = (state.livePage + 1) % pages.length; renderLive(); }, ROTATE_MS);
+    }
+    if (focusId) { const el = document.getElementById(focusId); if (el) el.focus(); }
+    else if (focusData) { const el = host.querySelector(`[data-${focusData.replace(/[A-Z]/g, m => '-' + m.toLowerCase())}="${focusVal}"]`); if (el) el.focus(); }
+  }
+
+  // =====================================================================
+  // Panels: a list, and a full-screen detail on the same page (Back returns to the list).
+  // =====================================================================
+  function isDirty(id) {
+    const a = byId(state.draft, id), b = byId(state.saved, id);
+    return a.name !== b.name || String(a.columns) !== String(b.columns) || a.courts.join() !== b.courts.join();
+  }
+  function panelsListHTML() {
+    const rows = state.saved.map(s => {
+      const [edge] = edgeOf(s.id);
+      const status = s.isNew ? '<span class="new-chip">NEW</span>' : '<span class="live-chip">LIVE</span>';
+      return `<li><button class="plist-row" type="button" data-open="${s.id}" style="--edge:${edge}" aria-label="Open ${esc(s.name)}">
+        <span class="pl-name">${esc(s.name)}<span class="pl-sub">${BRANCH_NAME[s.branch]} · ${plural(s.courts.length, 'court')} · ${s.columns} per row</span></span>
+        <span class="pl-cell">${BRANCH_NAME[s.branch]}</span>
+        <span class="pl-cell"><b>${s.courts.length}</b> ${s.courts.length === 1 ? 'court' : 'courts'}</span>
+        <span class="pl-cell"><b>${s.columns}</b> per row</span>
+        <span class="pl-status">${status}</span>
+        <span class="pl-chev">${ICON.right}</span>
+      </button></li>`;
+    }).join('');
+    return `
+      <header class="page-head">
+        <div>
+          <h1>Live panels</h1>
+          <p class="sub">Each panel is one display. Open a panel to choose its courts and their order. <span class="caps">Bookings are never changed</span></p>
+        </div>
+        <div class="row">
+          <button class="btn" type="button" data-open-add>${ICON.plus}Add panel</button>
+          <button class="btn primary" type="button" data-go="live" data-panel="all">${ICON.tv}Open live screen</button>
+        </div>
+      </header>
+      <div class="card plist-card">
+        <div class="plist-head" aria-hidden="true"><span>Panel</span><span>Branch</span><span>Courts</span><span>Layout</span><span>Status</span><span></span></div>
+        <ul class="plist" aria-label="Panels">${rows}</ul>
+      </div>`;
+  }
+
+  function detailHTML() {
+    const d = draftPanel(), sv = byId(state.saved, d.id), branch = BRANCH_NAME[d.branch], dirty = isDirty(d.id);
+    const colsOk = validCols(d.columns), cols = colsOk ? Number(d.columns) : sv.columns;
+    const avail = BRANCH_COURTS[d.branch].filter(id => d.courts.indexOf(id) < 0);
+    const item = (id, i, on) => {
+      const c = COURTS[id];
+      return `<li class="sl-item" data-id="${id}"><span class="grip" aria-hidden="true">${ICON.grip}</span>${on ? `<span class="pos">${String(i + 1).padStart(2, '0')}</span>` : ''}<span class="sl-name">${c.name}</span>` +
+        (on ? `<button class="mini ghost no-drag" type="button" data-remove="${id}" aria-label="Remove ${c.name} from this panel">${ICON.x}</button>`
+            : `<button class="mini ghost no-drag" type="button" data-add="${id}" aria-label="Add ${c.name} to this panel">${ICON.plus}</button>`) + '</li>';
+    };
+    let banner = '';
+    if (state.confirmLeave) banner = `<div class="bar dirty d-banner" role="alert"><span>You have unsaved changes to ${esc(sv.name)}.</span><div class="row"><button class="btn" type="button" data-leave-keep>Keep editing</button><button class="btn primary" type="button" data-leave-discard>Discard and go back</button></div></div>`;
+    else if (state.saveError) banner = `<div class="bar error d-banner" role="alert"><div><strong>Couldn’t save ${esc(sv.name)}</strong>The live screen still shows the last saved layout. Your changes are kept here.</div><div class="row"><button class="btn primary" type="button" data-save>${ICON.refresh}Retry save</button></div></div>`;
+    else if (!colsOk) banner = `<div class="bar error d-banner" role="alert"><span id="cols-help">Columns per row must be a whole number from 1 to ${MAX_COLS}.</span></div>`;
+
+    return `<div class="detail" role="dialog" aria-modal="true" aria-label="${esc(sv.name)} settings">
+      <header class="d-top">
+        <button class="btn" type="button" data-back>${ICON.left}Panels</button>
+        <div class="d-title">
+          <label for="panel-name" class="sr">Panel name</label>
+          <input id="panel-name" class="d-name" type="text" maxlength="40" size="${Math.max(6, d.name.length + 1)}" value="${esc(d.name)}">
+          <span class="d-branch">${branch}</span>
+        </div>
+        <div class="d-actions">
+          <div class="d-cols">
+            <label for="panel-columns">Columns per row</label>
+            <button class="mini" type="button" data-step="-1" aria-label="Fewer columns"${!colsOk || Number(d.columns) <= 1 ? ' disabled' : ''}>${ICON.minus}</button>
+            <input id="panel-columns" type="number" inputmode="numeric" min="1" max="${MAX_COLS}" step="1" value="${esc(d.columns)}" aria-invalid="${!colsOk}"${!colsOk ? ' aria-describedby="cols-help"' : ''}>
+            <button class="mini" type="button" data-step="1" aria-label="More columns"${!colsOk || Number(d.columns) >= MAX_COLS ? ' disabled' : ''}>${ICON.plus}</button>
+          </div>
+          ${dirty ? '<button class="btn" type="button" data-discard' + (state.saving ? ' disabled' : '') + '>Discard</button>' : ''}
+          <button class="btn primary" type="button" data-save${!dirty || !colsOk || state.saving ? ' disabled' : ''}>${state.saving ? '<span class="spinner" aria-hidden="true"></span>Saving…' : (dirty ? 'Save changes' : 'Saved')}</button>
+        </div>
+      </header>
+      <div class="d-scroll">
+        <div class="d-body">
+          ${banner}
+          <p class="d-hint">Drag courts between the two lists, or use + and ×. The order on the right is the order on the live screen, ${plural(cols, 'court')} per row.</p>
+          <div class="shared">
+            <section class="sl-box" aria-labelledby="sl-av-h">
+              <h2 id="sl-av-h">Available · ${branch} <span class="count">${avail.length}</span></h2>
+              <ul class="sl" id="sl-avail" data-empty="Every ${branch} court is on this panel">${avail.map(id => item(id, 0, false)).join('')}</ul>
+            </section>
+            <section class="sl-box on" aria-labelledby="sl-on-h">
+              <h2 id="sl-on-h">On this panel <span class="count">${d.courts.length}</span></h2>
+              <ol class="sl" id="sl-on" data-empty="Drag courts here">${d.courts.map((id, i) => item(id, i, true)).join('')}</ol>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // Shared lists (SortableJS): drag within "On this panel" to reorder, or across to add/remove.
+  let sortables = [];
+  function destroySortables() { sortables.forEach(s => { try { s.destroy(); } catch (_) {} }); sortables = []; }
+  function initSortable() {
+    destroySortables();
+    if (!window.Sortable) return;
+    const on = document.getElementById('sl-on'), av = document.getElementById('sl-avail');
+    if (!on || !av) return;
+    const opts = { group: 'courts', animation: 150, ghostClass: 'sl-ghost', chosenClass: 'sl-chosen', dragClass: 'sl-drag', filter: '.no-drag', preventOnFilter: false, onEnd: () => setTimeout(syncFromDom, 0) };
+    sortables.push(window.Sortable.create(on, opts), window.Sortable.create(av, Object.assign({}, opts, { sort: false })));
+  }
+  function syncFromDom() {
+    const on = document.getElementById('sl-on'); if (!on) return;
+    const d = draftPanel(), seen = {};
+    d.courts = Array.from(on.querySelectorAll('.sl-item')).map(li => li.dataset.id)
+      .filter(id => COURTS[id] && COURTS[id].branch === d.branch && !seen[id] && (seen[id] = true));
+    state.saveError = false;
+    render();
+  }
+
+  function openDetail(id) {
+    state.editId = id; state.detailId = id;
+    const i = state.draft.findIndex(p => p.id === id);
+    state.draft[i] = clone(byId(state.saved, id));
+    state.saveError = false; state.confirmLeave = false;
+    render();
+    const b = document.querySelector('[data-back]'); if (b) b.focus();
+  }
+  function tryBack() {
+    if (state.saving) return;
+    if (isDirty(state.detailId)) { state.confirmLeave = true; render(); const k = document.querySelector('[data-leave-keep]'); if (k) k.focus(); }
+    else closeDetail(false);
+  }
+  function closeDetail(discard) {
+    const id = state.detailId;
+    if (discard) { const i = state.draft.findIndex(p => p.id === id); state.draft[i] = clone(byId(state.saved, id)); }
+    state.detailId = null; state.confirmLeave = false; state.saveError = false;
+    render();
+    const r = main.querySelector(`[data-open="${id}"]`); if (r) r.focus();
+  }
+
+  // ---------- Add panel dialog ----------
+  function newModal() { return { name: '', branch: '', columns: '', courts: [], errors: {}, tried: false }; }
+  function validateModal(m) {
+    const e = {};
+    if (!m.name.trim()) e.name = 'Enter a panel name.';
+    else if (m.name.trim().length > 40) e.name = 'Keep the name to 40 characters or fewer.';
+    if (!BRANCH_NAME[m.branch]) e.branch = 'Choose a branch.';
+    if (String(m.columns).trim() === '') e.columns = 'Enter how many columns each row shows.';
+    else if (!validCols(m.columns)) e.columns = `Enter a whole number from 1 to ${MAX_COLS}.`;
+    return e;
+  }
+  function modalHTML() {
+    const m = state.modal; if (!m) return '';
+    const e = m.tried ? m.errors : {};
+    const courts = m.branch ? BRANCH_COURTS[m.branch] : [];
+    const colsN = validCols(m.columns) ? Number(m.columns) : null;
+    const err = (k, id) => e[k] ? `<span class="err" id="${id}">${e[k]}</span>` : '';
+    return `<div class="scrim" data-scrim>
+      <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="add-title" id="add-form" novalidate>
+        <div class="dialog-head"><h2 id="add-title">Add panel</h2><button class="mini ghost" type="button" data-close aria-label="Close">${ICON.x}</button></div>
+        <div class="dialog-body">
+          <div class="field"><label for="new-name">Panel name</label><input id="new-name" type="text" maxlength="40" placeholder="e.g. Panel C" value="${esc(m.name)}" aria-invalid="${!!e.name}" ${e.name ? 'aria-describedby="new-name-err"' : ''}>${err('name', 'new-name-err')}</div>
+          <div class="two">
+            <div class="field"><label for="new-branch">Branch</label>
+              <select id="new-branch" aria-invalid="${!!e.branch}" ${e.branch ? 'aria-describedby="new-branch-err"' : ''}>
+                <option value=""${!m.branch ? ' selected' : ''}>Choose a branch</option>
+                ${BRANCHES.map(b => `<option value="${b}"${m.branch === b ? ' selected' : ''}>${BRANCH_NAME[b]} · ${plural(BRANCH_COURTS[b].length, 'court')}</option>`).join('')}
+              </select>${err('branch', 'new-branch-err')}</div>
+            <div class="field"><label for="new-columns">Columns per row</label><input id="new-columns" type="number" inputmode="numeric" min="1" max="${MAX_COLS}" step="1" placeholder="e.g. 2" value="${esc(m.columns)}" aria-invalid="${!!e.columns}" aria-describedby="${e.columns ? 'new-columns-err' : 'new-columns-help'}">${e.columns ? err('columns', 'new-columns-err') : `<small id="new-columns-help">${colsN ? 'Each row of the live screen shows ' + plural(colsN, 'court') + '.' : 'Whole number, 1 to ' + MAX_COLS + '.'}</small>`}</div>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <small style="color:var(--muted);font-size:12px">Next, you’ll add this branch’s courts to the panel.</small>
+          <div class="row"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Create panel</button></div>
+        </div>
+      </form>
+    </div>`;
+  }
+
+  // ---------- Render ----------
+  function render() {
+    const live = state.view === 'live';
+    if (live) state.detailId = null;
+    document.documentElement.classList.toggle('lock', live || !!state.detailId);
+    if (!state.detailId) { document.getElementById('detail-root').innerHTML = ''; destroySortables(); }
+    main.className = live ? 'live' : '';
+    document.querySelectorAll('.rail-btn').forEach(b => b.setAttribute('aria-current', b.dataset.view === state.view ? 'page' : 'false'));
+    const t = document.getElementById('toast-root');
+    t.innerHTML = state.toast ? `<div class="toast" role="status"><span class="ok">${ICON.check}</span>${esc(state.toast)}</div>` : '';
+    document.getElementById('modal-root').innerHTML = modalHTML();
+    if (live) {
+      if (!document.getElementById('live-host')) main.innerHTML = '<div class="live-host" id="live-host"></div>';
+      renderLive();
+      return;
+    }
+    clearInterval(rotateTimer); rotateTimer = null;
+    const ae = document.activeElement;
+    const focusId = ae && ae.id;
+    let sel = null; try { if (ae && ae.type === 'text') sel = [ae.selectionStart, ae.selectionEnd]; } catch (_) {}
+    const fk = ae && ae.dataset ? ['add', 'remove', 'step'].find(k => k in ae.dataset) : null, fv = fk ? ae.dataset[fk] : null;
+    main.innerHTML = panelsListHTML();
+    if (state.detailId) { document.getElementById('detail-root').innerHTML = detailHTML(); initSortable(); }
+    if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel) { try { el.setSelectionRange(sel[0], sel[1]); } catch (_) {} } } }
+    else if (fk) {
+      let el = document.querySelector(`[data-${fk}="${fv}"]`);
+      if (!el && (fk === 'add' || fk === 'remove')) el = document.querySelector(`[data-${fk === 'add' ? 'remove' : 'add'}="${fv}"]`);
+      if (!el || el.disabled) el = document.querySelector('[data-back]');
+      if (el) el.focus();
+    }
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    state.toast = msg; clearTimeout(toastTimer);
+    document.getElementById('toast-root').innerHTML = `<div class="toast" role="status"><span class="ok">${ICON.check}</span>${esc(msg)}</div>`;
+    toastTimer = setTimeout(() => { state.toast = null; document.getElementById('toast-root').innerHTML = ''; }, 2600);
+  }
+
+  const draftPanel = () => byId(state.draft, state.editId);
+  function save() {
+    const d = draftPanel();
+    if (!validCols(d.columns)) { const el = document.getElementById('panel-columns'); if (el) el.focus(); return; }
+    if (!d.name.trim()) d.name = byId(state.saved, d.id).name;
+    state.saving = true; state.saveError = false; render();
+    setTimeout(() => {
+      state.saving = false;
+      if (state.failNext) { state.failNext = false; state.saveError = true; render(); return; }
+      d.columns = Number(d.columns); d.isNew = false;
+      const i = state.saved.findIndex(p => p.id === d.id);
+      state.saved[i] = clone(d);
+      persist();
+      render();
+      toast(d.name + ' saved');
+    }, 700);
+  }
+  function openModal() { state.modal = newModal(); render(); const el = document.getElementById('new-name'); if (el) el.focus(); }
+  function closeModal() { state.modal = null; render(); const el = main.querySelector('[data-open-add]'); if (el) el.focus(); }
+  function createPanel() {
+    const m = state.modal;
+    m.tried = true; m.errors = validateModal(m);
+    if (Object.keys(m.errors).length) {
+      render();
+      const first = ['name', 'branch', 'columns'].find(k => m.errors[k]);
+      const el = first ? document.getElementById('new-' + first) : null;
+      if (el) el.focus();
+      return;
+    }
+    const order = [];
+    const p = { id: 'p' + Date.now().toString(36), name: m.name.trim(), branch: m.branch, columns: Number(m.columns), courts: order, isNew: true };
+    state.saved.push(clone(p)); state.draft.push(clone(p));
+    persist();
+    state.modal = null; state.editId = p.id; state.detailId = p.id; state.view = 'panels';
+    render();
+    toast(p.name + ' created · now add its courts');
+  }
+
+  // ---------- Events ----------
+  document.addEventListener('click', e => {
+    const t = e.target.closest('button, [data-scrim]');
+    if (!t) return;
+    if ('scrim' in t.dataset) { if (e.target === t) closeModal(); return; }
+    if ('close' in t.dataset) { closeModal(); return; }
+    if ('openAdd' in t.dataset) { openModal(); return; }
+    if (t.dataset.open) { openDetail(t.dataset.open); return; }
+    if ('back' in t.dataset) { tryBack(); return; }
+    if ('leaveKeep' in t.dataset) { state.confirmLeave = false; render(); const b = document.querySelector('[data-back]'); if (b) b.focus(); return; }
+    if ('leaveDiscard' in t.dataset) { closeDetail(true); return; }
+    if ('pickAll' in t.dataset) { state.modal.courts = BRANCH_COURTS[state.modal.branch].slice(); if (state.modal.tried) state.modal.errors = validateModal(state.modal); render(); return; }
+    if ('pickNone' in t.dataset) { state.modal.courts = []; if (state.modal.tried) state.modal.errors = validateModal(state.modal); render(); return; }
+    if (t.classList.contains('rail-btn')) { state.view = t.dataset.view; state.livePage = 0; render(); return; }
+    if (t.dataset.go) {
+      state.view = t.dataset.go; state.livePage = 0;
+      if (state.view === 'live') state.liveFilter = t.dataset.panel || 'all';
+      else state.detailId = null;
+      render(); window.scrollTo(0, 0); return;
+    }
+    if (t.dataset.page) { const n = state.pageCount || 1; state.livePage = (state.livePage + Number(t.dataset.page) + n) % n; renderLive(); return; }
+    if ('rotate' in t.dataset) { state.rotatePaused = !state.rotatePaused; renderLive(); return; }
+    if (t.dataset.step) { const d = draftPanel(); const n = Number(d.columns) + Number(t.dataset.step); if (validCols(n)) d.columns = n; render(); return; }
+    if (t.dataset.remove) { const d = draftPanel(); d.courts = d.courts.filter(x => x !== t.dataset.remove); state.saveError = false; render(); return; }
+    if (t.dataset.add) { const d = draftPanel(); if (d.courts.indexOf(t.dataset.add) < 0 && COURTS[t.dataset.add].branch === d.branch) d.courts.push(t.dataset.add); state.saveError = false; render(); return; }
+    if ('save' in t.dataset) { save(); return; }
+    if ('discard' in t.dataset) { const i = state.draft.findIndex(p => p.id === state.editId); state.draft[i] = clone(byId(state.saved, state.editId)); state.saveError = false; state.confirmLeave = false; render(); return; }
+    if ('refresh' in t.dataset) { renderLive(); toast('Live screen refreshed'); return; }
+  });
+  document.addEventListener('submit', e => { if (e.target.id === 'add-form') { e.preventDefault(); createPanel(); } });
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (state.modal) closeModal(); else if (state.detailId) tryBack(); });
+  document.addEventListener('change', e => {
+    const id = e.target.id;
+    if (id === 'live-filter') { state.liveFilter = e.target.value; state.livePage = 0; renderLive(); }
+    else if (id === 'live-preset') { state.preset = e.target.value; state.livePage = 0; renderLive(); }
+    else if (id === 'fail-next') { state.failNext = e.target.checked; }
+    else if (id === 'new-branch') { state.modal.branch = e.target.value; state.modal.courts = []; if (state.modal.tried) state.modal.errors = validateModal(state.modal); render(); }
+    else if (e.target.dataset && e.target.dataset.pick) {
+      const m = state.modal, cid = e.target.dataset.pick;
+      m.courts = e.target.checked ? m.courts.concat([cid]) : m.courts.filter(x => x !== cid);
+      if (m.tried) m.errors = validateModal(m);
+      render();
+    }
+  });
+  document.addEventListener('input', e => {
+    const id = e.target.id;
+    if (id === 'panel-name') { draftPanel().name = e.target.value.slice(0, 40); render(); }
+    else if (id === 'panel-columns') { draftPanel().columns = e.target.value.trim() === '' ? '' : (validCols(e.target.value) ? Number(e.target.value) : e.target.value); render(); }
+    else if (id === 'new-name') { state.modal.name = e.target.value; }
+    else if (id === 'new-columns') { state.modal.columns = e.target.value; }
+  });
+
+  // Re-fit the live screen whenever the viewport changes.
+  let raf = 0;
+  const refit = () => { if (state.view !== 'live') return; cancelAnimationFrame(raf); raf = requestAnimationFrame(renderLive); };
+  if (window.ResizeObserver) new ResizeObserver(refit).observe(main);
+  window.addEventListener('resize', refit);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+
+  render();
+})();
+</script>

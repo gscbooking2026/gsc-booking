@@ -4,7 +4,8 @@ import { PaymentError, abandonCheckout } from "@/lib/core/payments";
 
 /**
  * The customer backed out of a checkout (2026-10-06) — a booking (court
- * released now, not at the hold's expiry) or a top-up — unless ABA says it
+ * released now, not at the hold's expiry), a booking change (2026-10-19) or
+ * a top-up — unless ABA says it
  * was paid. `outcome`: "paid" (stay on the confirming screen; the poll shows
  * the result), "released" or "unchanged" (already settled or ended).
  */

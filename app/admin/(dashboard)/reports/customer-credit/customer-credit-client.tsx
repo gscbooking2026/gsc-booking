@@ -74,9 +74,9 @@ export function CustomerCreditReportClient() {
           <TableHeader>
             <TableRow>
               <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
-              <SortableHead sort={sort} sortKey="currentBalance" defaultDir="desc">Current Balance</SortableHead>
-              <SortableHead sort={sort} sortKey="totalIn" defaultDir="desc">Total In</SortableHead>
-              <SortableHead sort={sort} sortKey="totalOut" defaultDir="desc">Total Out</SortableHead>
+              <SortableHead sort={sort} sortKey="currentBalance" defaultDir="desc" align="right">Current Balance</SortableHead>
+              <SortableHead sort={sort} sortKey="totalIn" defaultDir="desc" align="right">Total In</SortableHead>
+              <SortableHead sort={sort} sortKey="totalOut" defaultDir="desc" align="right">Total Out</SortableHead>
               <SortableHead sort={sort} sortKey="entryCount" defaultDir="desc">Entries</SortableHead>
               <SortableHead sort={sort} sortKey="lastActivityAt" defaultDir="desc">Last Activity</SortableHead>
             </TableRow>
@@ -86,9 +86,9 @@ export function CustomerCreditReportClient() {
             {map(pagination.rows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.name}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(r.currentBalance)}</TableCell>
-                <TableCell className="text-[#2E6B4F]">+{formatCurrency(r.totalIn)}</TableCell>
-                <TableCell className="text-[#C0392B]">-{formatCurrency(r.totalOut)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(r.currentBalance)}</TableCell>
+                <TableCell className="text-right text-[#2E6B4F] tabular-nums">+{formatCurrency(r.totalIn)}</TableCell>
+                <TableCell className="text-right text-[#C0392B] tabular-nums">-{formatCurrency(r.totalOut)}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.entryCount}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {r.lastActivityAt ? new Date(r.lastActivityAt).toLocaleDateString() : "—"}

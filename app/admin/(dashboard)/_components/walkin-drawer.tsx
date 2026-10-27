@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import {
   ChevronDown,
   ChevronsUpDown,
-  History,
   Plus,
   QrCode,
   Wallet,
@@ -58,10 +57,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BookingStatusBadge } from "./booking-status-badge";
-import {
-  ChangeHistoryDialog,
-  type BookingModificationRow,
-} from "./change-history-dialog";
 import { fetcher } from "@/lib/fetcher";
 import {
   STAFF_BOOKING_SOURCES,
@@ -135,6 +130,9 @@ export function isClosedBooking(status: string | undefined): boolean {
 /** The "Payment records" fold in the Edit Booking summary column. Hidden
  *  (client, 2026-10-02); the code is kept so it can be switched back on. */
 const SHOW_PAYMENT_RECORDS = false;
+
+/** The Duration buttons shown before "More" — the lengths staff book most. */
+const COMMON_SESSION_DURATIONS_MINUTES = [60, 90, 120, 180] as const;
 
 /**
  * What a NEW booking sends for payment (2026-09-29). Payment Method is
@@ -339,16 +337,8 @@ type EditableBooking = {
     status: string;
   }[];
   creditHistoryLogs: { id: string; action: string; amount: string }[];
-  paymentAllocations: {
-    id: string;
-    amount: string;
-    status: string;
-    paymentMethod: { code: string; name: string };
-  }[];
   court: { id: string; branch: { id: string } };
   bookingSlots: { slotDate: string; hour: string }[];
-  /** Mini App changes, newest first (getBooking). */
-  modifications: BookingModificationRow[];
 };
 type RateTier = "weekday" | "weekend" | "holiday";
 /** "" is "not recorded" — only reachable in edit mode, for a booking made
@@ -678,7 +668,7 @@ export function WalkInDrawer({
   const [creditError, setCreditError] = useState(false);
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [allDurationsOpen, setAllDurationsOpen] = useState(false);
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
@@ -725,7 +715,7 @@ export function WalkInDrawer({
       setConfirmingPayLater(false);
       setCreditError(false);
       setEditing(false);
-      setHistoryOpen(false);
+      setAllDurationsOpen(false);
     }
   }
 
@@ -931,13 +921,8 @@ export function WalkInDrawer({
    * money is owed on a booking that was paid at the desk. */
   const settledPayments = editBooking?.payments ?? [];
   const creditLogs = editBooking?.creditHistoryLogs ?? [];
-  const allocations = editBooking?.paymentAllocations ?? [];
-  const modifications = editBooking?.modifications ?? [];
   const hasSettlementHistory =
-    !!editBookingId &&
-    (settledPayments.length > 0 ||
-      creditLogs.length > 0 ||
-      allocations.length > 0);
+    !!editBookingId && (settledPayments.length > 0 || creditLogs.length > 0);
   // Only a confirmed payment is money in hand — pending/failed/expired ABA
   // checkouts are listed for context but never reduce what's owed.
   // Net of the ledger: debits are negative and refunds positive, so a refunded
@@ -1130,6 +1115,18 @@ export function WalkInDrawer({
   // one place a session's time lives.
   const sessionStart = form.hours[0] ?? null;
   const sessionDuration = form.hours.length * 30;
+  // Duration buttons (2026-10-21): the common lengths up front, "More" for the
+  // full 1h–8h list. Opened on its own when the session is already a length
+  // the short list lacks (editing a 4h booking), so the pick stays visible.
+  const durationsExpanded =
+    allDurationsOpen ||
+    (sessionDuration > 0 &&
+      !(COMMON_SESSION_DURATIONS_MINUTES as readonly number[]).includes(
+        sessionDuration,
+      ));
+  const durationOptions = durationsExpanded
+    ? SESSION_DURATIONS_MINUTES
+    : COMMON_SESSION_DURATIONS_MINUTES;
 
   /** Whether every half-hour block a start+duration combination would occupy is
    *  actually open, priced for the current pricing mode, and not already taken —
@@ -1529,28 +1526,6 @@ export function WalkInDrawer({
               // is no status coming.
               <Skeleton className="h-5 w-20 rounded-full" />
             ) : null}
-            {/* Mini App changes (2026-09-29): an icon with the count, only when
-                there is something to show. Outside the read-only fieldset, so
-                it opens without pressing Edit. */}
-            {modifications.length > 0 ? (
-              // Bordered and labelled: a bare ghost icon read as decoration
-              // and was easy to miss (2026-09-29).
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setHistoryOpen(true)}
-                aria-label={`Change history, ${modifications.length} change${modifications.length === 1 ? "" : "s"}`}
-                title="Change history"
-                className="h-8 gap-1.5 border-[#E4E1DA] px-2.5 text-[12.5px] font-semibold text-[#16151F] [&_svg:not([class*='size-'])]:size-4"
-              >
-                <History />
-                History
-                <span className="rounded-full bg-[#6B4CE0] px-1.5 text-[11px] leading-[18px] text-white tabular-nums">
-                  {modifications.length}
-                </span>
-              </Button>
-            ) : null}
           </div>
           {/* When it was created and by whom (2026-09-25) — quiet metadata under
               the title. A placeholder holds the line while it loads so the
@@ -1567,14 +1542,6 @@ export function WalkInDrawer({
             ) : null
           ) : null}
         </DialogHeader>
-        {editBooking ? (
-          <ChangeHistoryDialog
-            bookingNo={editBooking.no}
-            modifications={modifications}
-            open={historyOpen}
-            onOpenChange={setHistoryOpen}
-          />
-        ) : null}
         {/* Three states, and the order matters: a failed load has to win over
             "not seeded yet", or the skeleton would pulse forever on a booking
             that is never going to arrive.
@@ -1846,7 +1813,8 @@ export function WalkInDrawer({
                       options={[
                         { value: "weekday" as const, label: "Weekday" },
                         { value: "weekend" as const, label: "Weekend" },
-                        { value: "holiday" as const, label: "Holiday" },
+                        // Holiday tier hidden for now (2026-10-22).
+                        // { value: "holiday" as const, label: "Holiday" },
                       ]}
                     />
                   </div>
@@ -1949,7 +1917,7 @@ export function WalkInDrawer({
                   <div className="space-y-1.5 sm:col-span-3">
                     <Label required>Duration</Label>
                     <div className="flex flex-wrap gap-1.5">
-                      {map(SESSION_DURATIONS_MINUTES, (duration) => {
+                      {map(durationOptions, (duration) => {
                         const fits =
                           !!sessionStart && sessionFits(sessionStart, duration);
                         const selected = sessionDuration === duration;
@@ -1981,6 +1949,17 @@ export function WalkInDrawer({
                           </button>
                         );
                       })}
+                      {!durationsExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => setAllDurationsOpen(true)}
+                          aria-label="Show all durations, up to 8 hours"
+                          className="flex h-8 shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-dashed border-[#E4E1DA] px-2.5 text-[12px] font-semibold text-[#1E3FBF] enabled:hover:bg-[#F5F6F8] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          More
+                          <ChevronDown className="size-3.5" />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
 
@@ -2278,9 +2257,7 @@ export function WalkInDrawer({
                       <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[12px] font-semibold text-[#6B685F] hover:text-[#16151F] [&::-webkit-details-marker]:hidden">
                         <span>
                           Payment records (
-                          {settledPayments.length +
-                            allocations.length +
-                            creditLogs.length}
+                          {settledPayments.length + creditLogs.length}
                           )
                         </span>
                         <ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" />
@@ -2308,33 +2285,6 @@ export function WalkInDrawer({
                                 >
                                   {formatCurrency(p.amount)} ·{" "}
                                   {formatEnum(p.status)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                        {allocations.length > 0 ? (
-                          <div className="space-y-1">
-                            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[#8A8598]">
-                              Split
-                            </div>
-                            {map(allocations, (a) => (
-                              <div
-                                key={a.id}
-                                className="flex items-center justify-between gap-2"
-                              >
-                                <span className="truncate text-[#6B685F]">
-                                  {a.paymentMethod.name}
-                                </span>
-                                <span
-                                  className={`shrink-0 ${
-                                    a.status === "confirmed"
-                                      ? "text-[#16151F]"
-                                      : "text-[#8A8598]"
-                                  }`}
-                                >
-                                  {formatCurrency(a.amount)} ·{" "}
-                                  {formatEnum(a.status)}
                                 </span>
                               </div>
                             ))}

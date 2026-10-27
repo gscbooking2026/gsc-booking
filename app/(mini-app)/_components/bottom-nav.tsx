@@ -3,18 +3,21 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Calendar, Home } from "lucide-react";
+import { useI18n } from "../_i18n/provider";
+import type { TextKey } from "../_i18n/types";
 import { haptic } from "../_lib/telegram";
 
 /** Home / Bookings — booking is reached via Home's branch cards instead of
  *  a nav item (docs/DESIGN.md → Layout & Components describes a 3-item bar
  *  with an elevated Book FAB; dropped here per explicit direction). */
 const ITEMS = [
-  { href: "/", label: "Home", icon: Home },
-  { href: "/bookings", label: "Bookings", icon: Calendar },
+  { href: "/", labelKey: "nav.home" satisfies TextKey, icon: Home },
+  { href: "/bookings", labelKey: "nav.bookings" satisfies TextKey, icon: Calendar },
 ] as const;
 
 export function BottomNav() {
   const pathname = usePathname();
+  const { t } = useI18n();
 
   // Only Home and My Bookings show the bar (docs/screens/GSC Mini App -
   // Booking Flow.html) — every Book-flow screen (2-6) hides it.
@@ -30,12 +33,12 @@ export function BottomNav() {
               <Link
                 href={item.href}
                 onClick={() => haptic()}
-                className={`flex min-h-11 flex-col items-center justify-center gap-0.5 text-[10.5px] font-bold uppercase tracking-wide ${
+                className={`flex min-h-11 flex-col items-center justify-center gap-0.5 text-[10.5px] font-bold uppercase tracking-wide km:leading-normal ${
                   isActive ? "text-brand-blue" : "text-[#6B685F]"
                 }`}
               >
                 <item.icon className="h-4.5 w-4.5" strokeWidth={2.25} />
-                {item.label}
+                {t(item.labelKey)}
               </Link>
             </li>
           );

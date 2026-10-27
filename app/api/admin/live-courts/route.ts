@@ -14,12 +14,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid date" }, { status: 400 });
   }
 
-  const ids: Record<"branchId" | "courtTypeId" | "gameId", bigint | undefined> = {
+  const ids: Record<"branchId" | "courtTypeId" | "sportId", bigint | undefined> = {
     branchId: undefined,
     courtTypeId: undefined,
-    gameId: undefined,
+    sportId: undefined,
   };
-  for (const key of ["branchId", "courtTypeId", "gameId"] as const) {
+  for (const key of ["branchId", "courtTypeId", "sportId"] as const) {
     const raw = params.get(key);
     if (!raw) continue;
     const parsed = parseIdParam(raw);

@@ -1,4 +1,9 @@
+"use client";
+
 import { ChevronLeft } from "lucide-react";
+import { HeadingText } from "../_i18n/heading-text";
+import { useI18n } from "../_i18n/provider";
+import type { Heading } from "../_i18n/types";
 
 /**
  * Round 7 header pattern (docs/DESIGN.md): flat page background, Anton
@@ -12,20 +17,21 @@ import { ChevronLeft } from "lucide-react";
  * nothing there (e.g. My Bookings). `step` is the small caption inline with
  * the back button ("BOOK A COURT", "STEP 2 OF 3") — `eyebrow` is the
  * secondary line under the headline instead (the date/time/branch context).
+ * `heading` comes from `useI18n().heading(key)`, so the accent word sits
+ * wherever each language's word order puts it.
  */
 export function ScreenHeader({
   eyebrow,
-  title,
-  accent,
+  heading,
   onBack,
   step,
 }: {
   eyebrow?: string;
-  title?: string;
-  accent?: string;
+  heading?: Heading;
   onBack?: () => void;
   step?: string;
 }) {
+  const { t } = useI18n();
   const hasTopRow = Boolean(onBack || step);
 
   return (
@@ -35,7 +41,7 @@ export function ScreenHeader({
           {onBack ? (
             <button
               onClick={onBack}
-              aria-label="Back"
+              aria-label={t("nav.back")}
               className="card-shadow flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
             >
               <ChevronLeft className="h-4 w-4 text-[#16151F]" />
@@ -49,15 +55,11 @@ export function ScreenHeader({
         </div>
       ) : null}
 
-      {title ? (
+      {heading ? (
         <h1
-          className={`inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F] ${hasTopRow ? "mt-4" : ""}`}
-          style={{ fontFamily: "var(--font-display)" }}
+          className={`font-headline inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F] ${hasTopRow ? "mt-4" : ""}`}
         >
-          {title}
-          {accent ? (
-            <span className="brand-gradient-text"> {accent}</span>
-          ) : null}
+          <HeadingText heading={heading} gapInsideAccent />
         </h1>
       ) : null}
       {eyebrow ? (

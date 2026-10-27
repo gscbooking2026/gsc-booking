@@ -15,7 +15,6 @@ const {
   txPayment,
   txBooking,
   txBookingSlot,
-  txBookingPaymentAllocation,
   txCreditHistoryLog,
   txCouponRedemption,
   txCustomer,
@@ -43,10 +42,6 @@ const {
     const txPayment = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
     const txBooking = { updateMany: vi.fn() };
     const txBookingSlot = { deleteMany: vi.fn() };
-    // Task 5: the two allocation rows Task 4 wrote for a split booking
-    // (findMany to read them, updateMany to close them out once the credit
-    // half is actually spent).
-    const txBookingPaymentAllocation = { findMany: vi.fn(), updateMany: vi.fn() };
     const txCreditHistoryLog = { findFirst: vi.fn(), create: vi.fn() };
     const txCouponRedemption = { updateMany: vi.fn() };
     // Backs the REAL debitCustomerCreditTx (see the customers mock below) —
@@ -57,7 +52,6 @@ const {
         payment: txPayment,
         booking: txBooking,
         bookingSlot: txBookingSlot,
-        bookingPaymentAllocation: txBookingPaymentAllocation,
         creditHistoryLog: txCreditHistoryLog,
         couponRedemption: txCouponRedemption,
         customer: txCustomer,
@@ -80,7 +74,6 @@ const {
       txPayment,
       txBooking,
       txBookingSlot,
-      txBookingPaymentAllocation,
       txCreditHistoryLog,
       txCouponRedemption,
       txCustomer,
@@ -134,7 +127,6 @@ const {
   createTopupPayment,
   expireStaleBookingHolds,
   listOpenBookingPaymentForCustomer,
-  listOpenModificationPaymentForCustomer,
   listOpenTopupForCustomer,
   RESUMABLE_TOPUP_GRACE_MS,
   settlePayment,
@@ -154,7 +146,6 @@ function resetMocks() {
       payment: txPayment,
       booking: txBooking,
       bookingSlot: txBookingSlot,
-      bookingPaymentAllocation: txBookingPaymentAllocation,
       creditHistoryLog: txCreditHistoryLog,
       couponRedemption: txCouponRedemption,
       customer: txCustomer,
@@ -168,10 +159,6 @@ function resetMocks() {
   // bare vi.fn() returns undefined, which would make every checkout in here
   // blow up on a TypeError the production code never sees.
   paymentDb.update.mockResolvedValue({});
-  // Default: an ordinary ABA booking has no pending allocations at all, so
-  // every existing test that doesn't set this up stays exactly on today's
-  // path.
-  txBookingPaymentAllocation.findMany.mockResolvedValue([]);
   // Defaults so the REAL debitCustomerCreditTx (see the customers mock
   // above) doesn't blow up on tests that don't care about the credit path.
   txCustomer.updateMany.mockResolvedValue({ count: 1 });
@@ -185,6 +172,10 @@ function basePayment(overrides: Record<string, unknown> = {}) {
     purpose: "topup",
     status: "pending",
     amount: 20,
+    // The checkout-time snapshot: a booking payment of the whole total, so no
+    // credit was promised on top of it.
+    courtTotal: 20,
+    discountTotal: 0,
     creditsGranted: 100,
     customerId: BigInt(7),
     ...overrides,
@@ -575,17 +566,19 @@ describe("settlePayment — settledAs discriminator (C2)", () => {
   });
 });
 
-// Task 5: a split booking (Task 4) leaves two `pending` BookingPaymentAllocation
-// rows — one `credits`, one `khqr` — when it's created. This is where the
-// credit half is actually spent: in the SAME transaction that confirms the
+// Task 5: a split booking (Task 4) bills ABA only for what credit doesn't
+// cover, so its credit half is the checkout's total (courtTotal less the
+// promo, snapshotted on the Payment row) less the payment. This is
+// where that half is actually spent: in the SAME transaction that confirms the
 // booking, so either the customer gets the court and pays both halves, or
 // neither happens.
 describe("settlePayment — a split booking", () => {
   beforeEach(resetMocks);
 
-  function mockApprovedBooking(amount: number) {
+  function mockApprovedBooking(amount: number, courtTotal = 24, discountTotal = 0) {
+    // $24 checkout, $9 by ABA — $15 promised from credit.
     paymentDb.findUnique.mockResolvedValue(
-      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9), amount }),
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9), amount, courtTotal, discountTotal }),
     );
     paywayMocks.checkTransaction.mockResolvedValue({
       paymentStatusCode: 0,
@@ -597,10 +590,6 @@ describe("settlePayment — a split booking", () => {
     paywayMocks.getTransactionDetail.mockResolvedValue(null);
     txPayment.updateMany.mockResolvedValue({ count: 1 });
     txBooking.updateMany.mockResolvedValue({ count: 1 });
-    txBookingPaymentAllocation.findMany.mockResolvedValue([
-      { id: BigInt(1), amount: 15, paymentMethod: { code: "credits" } },
-      { id: BigInt(2), amount: 9, paymentMethod: { code: "khqr" } },
-    ]);
   }
 
   /* The credit half is spent here and nowhere else, in the same transaction
@@ -619,16 +608,11 @@ describe("settlePayment — a split booking", () => {
       creditedReason: null,
     });
     // The real debitCustomerCreditTx's balance guard — proves the credit
-    // *allocation's* amount (15) was debited, not the payment's bank amount
-    // (9) and not the booking total.
+    // half (24 − 9 = 15) was debited, not the payment's bank amount (9) and
+    // not the booking total.
     expect(txCustomer.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(7), creditBalance: { gte: 15 } },
       data: { creditBalance: { decrement: 15 } },
-    });
-    // Both allocation rows — credits and khqr — are closed out together.
-    expect(txBookingPaymentAllocation.updateMany).toHaveBeenCalledWith({
-      where: { bookingId: BigInt(9), status: "pending" },
-      data: { status: "confirmed" },
     });
     // The booking is never reverted on the happy path — only ever claimed
     // once.
@@ -677,8 +661,7 @@ describe("settlePayment — a split booking", () => {
       data: { isActive: false },
     });
     // Credited for what the bank actually took, which is Payment.amount
-    // (the bank-due half), not the booking total and not the credit
-    // allocation's amount.
+    // (the bank-due half), not the booking total and not the credit half.
     expect(topUpMock).toHaveBeenCalledWith(
       expect.anything(),
       BigInt(7),
@@ -687,21 +670,42 @@ describe("settlePayment — a split booking", () => {
         action: expect.stringContaining("credit balance spent elsewhere"),
       }),
     );
-    // Never confirmed — the allocations stay pending, untouched.
-    expect(txBookingPaymentAllocation.updateMany).not.toHaveBeenCalled();
   });
 
-  /* A booking with no allocations is a plain ABA booking. Nothing about its
-   * settlement may change. */
-  it("leaves a booking with no allocations exactly as it was", async () => {
-    mockApprovedBooking(35);
-    txBookingPaymentAllocation.findMany.mockResolvedValue([]);
+  /* A booking whose payment is its whole total is a plain ABA booking.
+   * Nothing about its settlement may change. */
+  it("leaves a plain ABA booking exactly as it was", async () => {
+    mockApprovedBooking(35, 35);
 
     const result = await settlePayment("TP-1");
 
     expect(result.settledAs).toBe("booking");
     expect(txCustomer.updateMany).not.toHaveBeenCalled();
     expect(topUpMock).not.toHaveBeenCalled();
+  });
+
+  /* Workflow finding (2026-10-23): the credit half comes from the checkout's
+   * own snapshot, never the booking's live total. Staff extending a pending
+   * KHQR booking must not turn into a credit debit the customer never agreed
+   * to — settlement reads no booking total at all. */
+  it("takes no credit for a KHQR checkout of the whole total, whatever the booking says now", async () => {
+    mockApprovedBooking(24, 24);
+
+    const result = await settlePayment("TP-1");
+
+    expect(result.settledAs).toBe("booking");
+    expect(txCustomer.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("nets the promo off the snapshot: $30 less $6 promo, $9 by ABA → $15 credit", async () => {
+    mockApprovedBooking(9, 30, 6);
+
+    await settlePayment("TP-1");
+
+    expect(txCustomer.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(7), creditBalance: { gte: 15 } },
+      data: { creditBalance: { decrement: 15 } },
+    });
   });
 
   /* F1 (review fix): only the balance guard losing (InsufficientCreditError)
@@ -723,7 +727,50 @@ describe("settlePayment — a split booking", () => {
     await expect(settlePayment("TP-1")).rejects.toThrow("Record not found (P2025)");
 
     expect(topUpMock).not.toHaveBeenCalled();
-    expect(txBookingPaymentAllocation.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+/* Workflow finding (2026-10-23): a payment whose purpose has no handler — a
+ * change payment left over from the removed Modify flow — used to be marked
+ * confirmed with nothing recorded. The money arrived, so it becomes credit. */
+describe("settlePayment — a purpose with nothing to apply it to", () => {
+  beforeEach(resetMocks);
+
+  function mockApproved(purpose: string) {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose, creditsGranted: null, bookingId: BigInt(55), amount: 12, courtTotal: 12 }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 12, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+  }
+
+  it("credits what was paid instead of confirming it into nothing", async () => {
+    mockApproved("modification");
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toMatchObject({ settled: true, status: "confirmed", settledAs: "credit", creditedReason: null });
+    expect(topUpMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 12, {
+      action: "Payment credited — nothing left to apply it to",
+      paymentId: BigInt(1),
+    });
+    expect(txBooking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("reads back as credit when another caller already settled it", async () => {
+    mockApproved("modification");
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    txPayment.findUniqueOrThrow.mockResolvedValue(
+      basePayment({ purpose: "modification", status: "confirmed", creditsGranted: null }),
+    );
+    txCreditHistoryLog.findFirst.mockResolvedValue({ action: "Payment credited — nothing left to apply it to" });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toMatchObject({ settled: false, reason: "already-settled", settledAs: "credit" });
+    expect(topUpMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1297,29 +1344,6 @@ describe("expireStaleBookingHolds — a per-booking conditional claim", () => {
   });
 });
 
-describe("listOpenModificationPaymentForCustomer", () => {
-  beforeEach(resetMocks);
-
-  it("offers only this customer's still-payable, recent change payment", async () => {
-    paymentDb.findFirst.mockResolvedValue(null);
-
-    await listOpenModificationPaymentForCustomer(BigInt(7));
-
-    expect(paymentDb.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          customerId: BigInt(7),
-          purpose: "modification",
-          status: "pending",
-          expiresAt: { gt: expect.any(Date) },
-          createdAt: { gte: expect.any(Date) },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-    );
-  });
-});
-
 describe("listOpenBookingPaymentForCustomer — scoped to customerId", () => {
   beforeEach(resetMocks);
 
@@ -1644,8 +1668,12 @@ describe("abandonCheckout", () => {
     expect(txBooking.updateMany).not.toHaveBeenCalled();
   });
 
-  it("refuses a booking-change payment", async () => {
-    paymentDb.findUnique.mockResolvedValue(basePayment({ purpose: "modification" }));
+  it("refuses a left-over payment of any other purpose", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "modification", bookingId: BigInt(55), creditsGranted: null }),
+    );
+
     await expect(abandonCheckout("TP-1", BigInt(7))).rejects.toMatchObject({ status: 404 });
+    expect(transactionMock).not.toHaveBeenCalled();
   });
 });

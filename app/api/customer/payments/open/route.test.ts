@@ -12,35 +12,27 @@ const {
   requireCustomerMock,
   listOpenTopupMock,
   listOpenBookingMock,
-  listOpenModificationMock,
-  findFirstAllocationMock,
 } = vi.hoisted(() => ({
   requireCustomerMock: vi.fn(),
   listOpenTopupMock: vi.fn(),
   listOpenBookingMock: vi.fn(),
-  listOpenModificationMock: vi.fn(),
-  findFirstAllocationMock: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/customer-auth", () => ({
   requireCustomer: requireCustomerMock,
 }));
 
-vi.mock("@/lib/core/payments", () => ({
-  listOpenTopupForCustomer: listOpenTopupMock,
-  listOpenBookingPaymentForCustomer: listOpenBookingMock,
-  listOpenModificationPaymentForCustomer: listOpenModificationMock,
-}));
-
-// Task 8: the route's own direct query for the split's credit half — see the
-// route's comment on why this is read from the allocation row rather than
-// inferred. Only `bookingPaymentAllocation.findFirst` is exercised here, so
-// that's the only model this mock needs.
-vi.mock("@/lib/prisma", () => ({
-  prisma: {
-    bookingPaymentAllocation: { findFirst: findFirstAllocationMock },
-  },
-}));
+// payments.ts pulls in the real Prisma client at module scope; the real
+// promisedCredit (pure) is kept so the route's figure is the one settlement uses.
+vi.mock("@/lib/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/core/payments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/core/payments")>();
+  return {
+    promisedCredit: actual.promisedCredit,
+    listOpenTopupForCustomer: listOpenTopupMock,
+    listOpenBookingPaymentForCustomer: listOpenBookingMock,
+  };
+});
 
 const { GET } = await import("./route");
 
@@ -51,13 +43,9 @@ const SESSION = { customerId: "42", telegramId: "1", name: "Test", creditBalance
 beforeEach(() => {
   vi.clearAllMocks();
   // Default: nothing open on either side, so a test exercising one doesn't
-  // have to know about the other. Default to "no pending credits allocation"
-  // too, so a test about the top-up side (or an ABA-only booking payment)
-  // doesn't have to know about the split lookup either.
+  // have to know about the other.
   listOpenTopupMock.mockResolvedValue(null);
   listOpenBookingMock.mockResolvedValue(null);
-  listOpenModificationMock.mockResolvedValue(null);
-  findFirstAllocationMock.mockResolvedValue(null);
 });
 
 describe("GET /api/customer/payments/open", () => {
@@ -96,7 +84,7 @@ describe("GET /api/customer/payments/open", () => {
     const body = await res.json();
 
     expect(res.status).toBe(200);
-    expect(body).toEqual({ payment: null, bookingPayment: null, modificationPayment: null });
+    expect(body).toEqual({ payment: null, bookingPayment: null });
   });
 
   it("returns tranId, amount and credits for an open top-up, coerced to number", async () => {
@@ -118,7 +106,6 @@ describe("GET /api/customer/payments/open", () => {
     expect(body).toEqual({
       payment: { tranId: "TP-260915-ABCDEFGH", amount: 25, credits: 150 },
       bookingPayment: null,
-      modificationPayment: null,
     });
   });
 
@@ -145,14 +132,14 @@ describe("GET /api/customer/payments/open", () => {
     listOpenBookingMock.mockResolvedValue({
       tranId: "GSC-260915-ABCDEFGH",
       amount: { valueOf: () => 35 },
+      // Checkout-time snapshot: a $35 booking.
+      courtTotal: 35,
+      discountTotal: 0,
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
       expiresAt: new Date("2026-09-17T12:03:00.000Z"),
     });
-    // A pure-ABA booking never gets a BookingPaymentAllocation row (see
-    // lib/core/bookings.ts — it's only written when the booking split), so
-    // the allocation lookup finds nothing.
-    findFirstAllocationMock.mockResolvedValue(null);
+    // A pure-ABA booking's checkout is its whole total — no credit half.
 
     const res = await GET();
     const body = await res.json();
@@ -168,42 +155,20 @@ describe("GET /api/customer/payments/open", () => {
     });
   });
 
-  it("looks up the pending credits allocation scoped to the booking, filtered to pending + the credits method", async () => {
+  it("returns creditApplied as the checkout total less the ABA amount for a split booking payment", async () => {
+    // The checkout was for $35, $20 of it credits, $15 left as this open
+    // ABA payment — the same figure settlePayment debits when it lands.
     requireCustomerMock.mockResolvedValue({ session: SESSION });
     listOpenBookingMock.mockResolvedValue({
       tranId: "GSC-260915-ABCDEFGH",
       amount: { valueOf: () => 15 },
-      bookingId: BigInt(101),
-      booking: { id: BigInt(101), no: "GSC-0001" },
-    });
-    findFirstAllocationMock.mockResolvedValue({ amount: { valueOf: () => 20 } });
-
-    await GET();
-
-    expect(findFirstAllocationMock).toHaveBeenCalledWith({
-      where: {
-        bookingId: BigInt(101),
-        status: "pending",
-        paymentMethod: { code: "credits" },
-      },
-      select: { amount: true },
-    });
-  });
-
-  it("returns creditApplied from the allocation's amount for a split booking payment, coerced to number", async () => {
-    // Task 4's split write: the booking's total was $35, $20 of it credits,
-    // $15 left as this open ABA payment — creditApplied must come from the
-    // allocation row, not from `booking.total - payment.amount` (this test
-    // doesn't even give the route a booking total to infer from).
-    requireCustomerMock.mockResolvedValue({ session: SESSION });
-    listOpenBookingMock.mockResolvedValue({
-      tranId: "GSC-260915-ABCDEFGH",
-      amount: { valueOf: () => 15 },
+      // Checkout-time snapshot: a $35 booking.
+      courtTotal: 35,
+      discountTotal: 0,
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
       expiresAt: new Date("2026-09-17T12:03:00.000Z"),
     });
-    findFirstAllocationMock.mockResolvedValue({ amount: { valueOf: () => 20 } });
 
     const res = await GET();
     const body = await res.json();
@@ -218,14 +183,6 @@ describe("GET /api/customer/payments/open", () => {
     });
   });
 
-  it("never queries the allocation table when there is no open booking payment to resume", async () => {
-    requireCustomerMock.mockResolvedValue({ session: SESSION });
-    listOpenBookingMock.mockResolvedValue(null);
-
-    await GET();
-
-    expect(findFirstAllocationMock).not.toHaveBeenCalled();
-  });
 });
 
 // `Payment.expiresAt` is nullable in the schema, though createBookingPayment
@@ -239,6 +196,9 @@ describe("GET /api/customer/payments/open — expiresAt", () => {
     listOpenBookingMock.mockResolvedValue({
       tranId: "GSC-260915-ABCDEFGH",
       amount: { valueOf: () => 35 },
+      // Checkout-time snapshot: a $35 booking.
+      courtTotal: 35,
+      discountTotal: 0,
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
       expiresAt: new Date("2026-09-17T12:03:00.000Z"),
@@ -254,6 +214,9 @@ describe("GET /api/customer/payments/open — expiresAt", () => {
     listOpenBookingMock.mockResolvedValue({
       tranId: "GSC-260915-ABCDEFGH",
       amount: { valueOf: () => 35 },
+      // Checkout-time snapshot: a $35 booking.
+      courtTotal: 35,
+      discountTotal: 0,
       bookingId: BigInt(101),
       booking: { id: BigInt(101), no: "GSC-0001" },
       expiresAt: null,
@@ -265,34 +228,3 @@ describe("GET /api/customer/payments/open — expiresAt", () => {
   });
 });
 
-describe("GET /api/customer/payments/open — modificationPayment", () => {
-  it("scopes the change-payment lookup to the authenticated customer's id", async () => {
-    requireCustomerMock.mockResolvedValue({ session: SESSION });
-
-    await GET();
-
-    expect(listOpenModificationMock).toHaveBeenCalledWith(BigInt(42));
-  });
-
-  it("returns an open change payment apart from bookingPayment, coerced to strings/numbers", async () => {
-    requireCustomerMock.mockResolvedValue({ session: SESSION });
-    listOpenModificationMock.mockResolvedValue({
-      tranId: "GSC-260929-MODIFYAA",
-      amount: { valueOf: () => 18 },
-      bookingId: BigInt(323),
-      booking: { id: BigInt(323), no: "GSC-0295" },
-      expiresAt: new Date("2026-09-29T03:00:00.000Z"),
-    });
-
-    const body = await (await GET()).json();
-
-    expect(body.bookingPayment).toBeNull();
-    expect(body.modificationPayment).toEqual({
-      tranId: "GSC-260929-MODIFYAA",
-      amount: 18,
-      bookingId: "323",
-      bookingNo: "GSC-0295",
-      expiresAt: "2026-09-29T03:00:00.000Z",
-    });
-  });
-});

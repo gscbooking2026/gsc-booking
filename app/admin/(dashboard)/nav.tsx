@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
   LayoutGrid,
+  MonitorPlay,
   Ticket,
   Users,
   Settings,
@@ -30,6 +31,7 @@ import {
 
 export const NAV_ITEMS = [
   { href: "/admin/live-courts", label: "Live Courts", icon: LayoutGrid, permissions: ["bookings.manage"] },
+  { href: "/admin/panel", label: "Panels", icon: MonitorPlay, permissions: ["settings.manage"] },
   { href: "/admin/bookings", label: "Bookings", icon: CalendarDays, permissions: ["bookings.manage"] },
   { href: "/admin/customers", label: "Customers", icon: Users, permissions: ["customers.manage"] },
   { href: "/admin/coupons", label: "Coupons", icon: Ticket, permissions: ["coupons.manage"] },

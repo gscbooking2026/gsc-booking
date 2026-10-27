@@ -16,9 +16,16 @@ const anton = Anton({
   subsets: ["latin"],
 });
 
+// Both skip next/font's preload: on a phone those font files otherwise compete
+// with the page's own JS and images for bandwidth on every open, then go
+// unused. --font-khmer is used only under html[lang="km"] (the Mini App's
+// Khmer rules in globals.css), and its files carry a unicode-range, so the
+// browser fetches them on demand once Khmer text renders. --font-editorial is
+// not referenced by any style yet.
 const kantumruyPro = Kantumruy_Pro({
   variable: "--font-khmer",
   subsets: ["khmer", "latin"],
+  preload: false,
 });
 
 // Editorial/promo register only — News and promotional banners, never
@@ -27,6 +34,7 @@ const fraunces = Fraunces({
   variable: "--font-editorial",
   style: ["italic"],
   subsets: ["latin"],
+  preload: false,
 });
 
 export const metadata: Metadata = {

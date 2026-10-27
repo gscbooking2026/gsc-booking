@@ -101,7 +101,7 @@ type BookingPage = {
   overall: number;
   /** The Branch and Sport filters' options. */
   branches: { id: string; name: string }[];
-  games: { id: string; name: string }[];
+  sports: { id: string; name: string }[];
 };
 
 /** Waits for typing to pause before the value moves on, so search asks the
@@ -133,7 +133,7 @@ export function BookingsClient() {
   /** Row click and the eye both land here: the edit drawer, or the read-only
    *  detail dialog if the status can't be edited. */
   const openBooking = (b: Booking) => {
-    if (isEditable(b.status)) setEditId(b.id);
+    if (isEditable(b)) setEditId(b.id);
     else setDetailId(b.id);
   };
 
@@ -156,7 +156,7 @@ export function BookingsClient() {
     status: statusFilter,
     q: query,
     ...(branch !== "all" ? { branchId: branch } : {}),
-    ...(sport !== "all" ? { gameId: sport } : {}),
+    ...(sport !== "all" ? { sportId: sport } : {}),
     ...(from ? { createdFrom: from } : {}),
     ...(to ? { createdTo: to } : {}),
     sort: sort.sort.key,
@@ -234,7 +234,7 @@ export function BookingsClient() {
               allValue="all"
               allLabel="All sports"
               icon={Trophy}
-              options={data?.games ?? []}
+              options={data?.sports ?? []}
             />
             <DateRangeFilter
               label="Created"
@@ -276,7 +276,7 @@ export function BookingsClient() {
               <SortableHead sort={sort} sortKey="slot" defaultDir="desc">
                 Date / Time
               </SortableHead>
-              <SortableHead sort={sort} sortKey="total" defaultDir="desc">
+              <SortableHead sort={sort} sortKey="total" defaultDir="desc" align="right">
                 Total
               </SortableHead>
               <SortableHead sort={sort} sortKey="status">
@@ -313,7 +313,7 @@ export function BookingsClient() {
                       ? `${b.bookingSlots[0].slotDate.slice(0, 10)} · ${formatHourRanges(map(b.bookingSlots, (s) => dateToHHMM(s.hour)))}`
                       : "—"}
                 </TableCell>
-                <TableCell className="text-[#6B685F]">
+                <TableCell className="text-right text-[#6B685F] tabular-nums">
                   {formatCurrency(b.total)}
                 </TableCell>
                 <TableCell>
@@ -392,8 +392,7 @@ export function BookingsClient() {
   );
 }
 
-/** Mirrors the server rule in `updateBooking`. Every status is editable today; the
- *  indirection stays so the list and the detail dialog can't disagree if it narrows. */
-function isEditable(status: string) {
-  return includes(EDITABLE_BOOKING_STATUSES, status);
+/** Mirrors the server rule in `updateBooking`: every status. */
+function isEditable(b: { status: string }) {
+  return includes(EDITABLE_BOOKING_STATUSES, b.status);
 }

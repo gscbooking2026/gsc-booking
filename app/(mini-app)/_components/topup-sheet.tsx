@@ -11,6 +11,10 @@ import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
+import { HeadingText } from "../_i18n/heading-text";
+import { useI18n } from "../_i18n/provider";
+import { languageStore, translateNow } from "../_i18n/store";
+import { messageFromError, messageText } from "../_i18n/ui-message";
 
 type CreditPackage = {
   id: string;
@@ -72,6 +76,7 @@ function PackageRow({
   onPick: () => void;
   ref?: Ref<HTMLButtonElement>;
 }) {
+  const { t } = useI18n();
   const bonus = bonusOf(pkg);
   return (
     <button
@@ -80,7 +85,13 @@ function PackageRow({
       aria-checked={selected}
       disabled={disabled}
       onClick={onPick}
-      aria-label={`${pkg.name}${pkg.badge ? `, ${pkg.badge}` : ""}: get ${formatCurrency(pkg.credits)} credits${bonus > 0 ? `, save ${formatBonus(bonus)}` : ""}, for ${formatCurrency(pkg.price)}`}
+      aria-label={t("topup.packageLabel", {
+        name: pkg.name,
+        badge: pkg.badge ? t("topup.packageBadge", { badge: pkg.badge }) : "",
+        credits: formatCurrency(pkg.credits),
+        save: bonus > 0 ? t("topup.packageSave", { bonus: formatBonus(bonus) }) : "",
+        price: formatCurrency(pkg.price),
+      })}
       className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl p-4 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:transition-none ${
         // No focus ring on the selected row (2026-10-13): the sheet focuses
         // it on open, and its blue border already marks it.
@@ -116,12 +127,12 @@ function PackageRow({
             </span>
           ) : null}
         </span>
-        <span className="mt-1 block text-[12.5px] leading-snug text-[#6B685F] tabular-nums">
+        <span className="mt-1 block text-[12.5px] leading-snug km:leading-normal text-[#6B685F] tabular-nums">
           {/* Two unbreakable halves: a narrow phone wraps between them —
            *  never inside "Get … credits", and the dot travels with the
            *  saving. */}
           <span className="whitespace-nowrap">
-            Get {formatCurrency(pkg.credits)} credits
+            {t("topup.packageGet", { credits: formatCurrency(pkg.credits) })}
           </span>
           {bonus > 0 ? (
             <>
@@ -129,7 +140,7 @@ function PackageRow({
               <span className="whitespace-nowrap">
                 {"· "}
                 <span className="font-bold text-[#1F8A4C]">
-                  save {formatBonus(bonus)}
+                  {t("topup.packageSaveShort", { bonus: formatBonus(bonus) })}
                 </span>
               </span>
             </>
@@ -178,6 +189,7 @@ export function TopUpSheet({
   /** Owned by BalanceCard, which outlives this sheet. */
   abaPopup: AbaPopupCheckout;
 }) {
+  const { t, heading } = useI18n();
   const { data } = useSWR<{ creditPackages: CreditPackage[] }>(
     open ? "/api/customer/credit-packages" : null,
     customerFetcher,
@@ -274,8 +286,10 @@ export function TopUpSheet({
       });
       closeSheet();
     } catch (e) {
+      // A server message shows as-is; our own fallback is translated at the
+      // moment it is shown.
       toast.error(
-        e instanceof Error ? e.message : "Could not start the payment",
+        messageText(messageFromError(e, "topup.startFailed"), languageStore.get(), translateNow),
       );
     } finally {
       setSubmittingId(null);
@@ -312,15 +326,14 @@ export function TopUpSheet({
           <div>
             <h2
               id="topup-sheet-heading"
-              className="mt-1 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
-              style={{ fontFamily: "var(--font-display)" }}
+              className="font-headline mt-1 inline-block -skew-x-3 text-[22px] leading-none uppercase text-[#16151F]"
             >
-              Top up <span className="brand-gradient-text">credits</span>
+              <HeadingText heading={heading("topup.heading")} />
             </h2>
           </div>
           <button
             onClick={closeSheet}
-            aria-label="Close"
+            aria-label={t("common.close")}
             className="card-shadow flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white"
           >
             <X className="h-4 w-4 text-[#16151F]" />
@@ -333,12 +346,12 @@ export function TopUpSheet({
             <LoadingSpinner />
           ) : data.creditPackages.length === 0 ? (
             <p className="py-6 text-center text-[13px] text-[#6B685F]">
-              No top-up packages are available right now.
+              {t("topup.noPackages")}
             </p>
           ) : (
             <div
               role="radiogroup"
-              aria-label="Top-up package"
+              aria-label={t("topup.packageGroup")}
               className="flex flex-col gap-2.5"
             >
               {data.creditPackages.map((pkg) => (
@@ -363,11 +376,11 @@ export function TopUpSheet({
             <button
               onClick={() => startCheckout(selected)}
               disabled={submittingId !== null}
-              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white transition-transform duration-150 active:scale-95 disabled:opacity-50 motion-reduce:transition-none"
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide km:leading-normal text-white transition-transform duration-150 active:scale-95 disabled:opacity-50 motion-reduce:transition-none"
             >
               {/* Just the verb (2026-10-13) — the selected row above shows
                *  the price. */}
-              {submittingId !== null ? "Processing…" : "Pay"}
+              {submittingId !== null ? t("common.processing") : t("common.pay")}
             </button>
           </div>
         ) : null}

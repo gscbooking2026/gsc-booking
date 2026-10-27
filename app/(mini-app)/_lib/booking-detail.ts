@@ -1,25 +1,26 @@
-import { formatDurationMinutes, hhmmTo12Hour, hhmmToMinutes, minutesToHHMM } from "@/lib/time";
+import { hhmmTo12Hour, hhmmToMinutes, minutesToHHMM } from "@/lib/time";
+import { formatDuration } from "../_i18n/dates";
+import { paymentMethodLabel } from "../_i18n/labels";
+import { translate } from "../_i18n/translate";
+import type { Lang } from "../_i18n/types";
 import type { CustomerBooking } from "./types";
 
 /** Only a paid booking has a ticket worth showing (user, 2026-09-30) —
  *  pending/cancelled/expired/failed cards stay untappable. */
-export function canPreviewBooking(booking: Pick<CustomerBooking, "status">): boolean {
+export function canPreviewBooking(
+  booking: Pick<CustomerBooking, "status">,
+): boolean {
   return booking.status === "paid" || booking.status === "completed";
 }
 
-const METHOD_NAMES: Record<string, string> = {
-  credits: "credit",
-  khqr: "KHQR",
-  cash: "cash",
-};
-
 /** The ticket footer, in place of a Credit row (2026-10-14): "Paid by
- *  credit", "Paid by KHQR", or "Paid by credit + KHQR" for an older split.
+ *  credit", "Paid by KHQR", or "Paid by credit & KHQR" for an older split.
  *  Null when nothing recorded how it was paid, so the footer is left off
  *  rather than guessed. */
-export function paidWithLabel(codes: string[]): string | null {
+export function paidWithLabel(codes: string[], lang: Lang): string | null {
   if (codes.length === 0) return null;
-  return `Paid by ${codes.map((c) => METHOD_NAMES[c] ?? c).join(" + ")}`;
+  const methods = codes.map((c) => paymentMethodLabel(lang, c)).join(translate(lang, "common.listAnd"));
+  return translate(lang, "common.paidBy", { methods });
 }
 
 /** "06:00 PM - 07:30 PM" from the booking's half-hour marks; "—" if slotless. */
@@ -31,6 +32,6 @@ export function bookingTimeRange(hours: string[]): string {
 }
 
 /** "1h 30m" — each mark is one 30-minute unit. */
-export function bookingDuration(hours: string[]): string {
-  return formatDurationMinutes(hours.length * 30);
+export function bookingDuration(hours: string[], lang: Lang): string {
+  return formatDuration(hours.length * 30, lang);
 }

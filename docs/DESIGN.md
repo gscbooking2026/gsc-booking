@@ -43,7 +43,7 @@ Bold, confident, sport-forward, information-dense — a real, already-built venu
 The client's own marketing material ships bilingual (English + Khmer), with English terms code-switched inline inside Khmer sentences — this is normal for Cambodia and the product must support it natively.
 
 - **UI/body text (Khmer):** **Kantumruy Pro** — a modern Khmer+Latin unified sans (Cadson Demak) purpose-built so Khmer and Latin text share consistent weight, x-height, and rhythm at UI sizes. Primary bilingual body font, pairs directly with Inter.
-- **Display/headline text (Khmer):** no confirmed pairing yet for Anton specifically (Anton has no Khmer glyphs, and most Khmer display faces don't match its condensed-blocky character) — treat Khmer headline treatment as an open question (see below) rather than defaulting to Moul without checking it actually pairs visually.
+- **Display/headline text (Khmer):** **Kantumruy Pro 700** (decided 2026-10-23, user's mockup pick "A"). Anton has no Khmer glyphs, so Khmer headings keep the English treatment, the same −3° skew (`-skew-x-3`) and the same gradient accent word, set in Kantumruy Pro bold with line-height 1.35 so stacked vowels and subscripts aren't clipped. It's applied through the `.font-headline` class (Anton in English, Kantumruy Pro under `html[lang="km"]`). Numerals (prices, balances, date-strip days) stay Anton in both languages.
 - **Never** rely on a Latin-only font stack (Inter, system-ui) for Khmer text — every font-family declaration touching user-facing text needs an explicit Khmer-capable fallback.
 - **Numbers/stats:** Anton, large scale — the visual hero of stat cards and credit balance displays, gradient-text treatment for the one "hero number" per screen.
 
@@ -63,7 +63,7 @@ Use the client's actual venue photos (`refferences/GSC/`) — real blue/green in
 ## Layout & Components
 
 - **Bottom navigation:** 3 items — Home / **Book** (elevated, dominant, primary-action treatment) / My Bookings.
-- **Header pattern:** flat page background (no hero band/photo), brand logo badge + icon buttons at top, Anton headline with gradient-text accent word directly below — confirmed across Home and Book-a-Court.
+- **Header pattern:** flat page background (no hero band/photo), brand logo badge + icon buttons at top, Anton headline with gradient-text accent word directly below — confirmed across Home and Book-a-Court. *2026-10-21: the Mini App Home header drops the logo badge — only the language pill and the customer's avatar (their Telegram profile photo, person icon when none) sit top-right.*
 - **Booking flow density (from Padel Pro):** court-type segmented chips, horizontal date strip with a bold active state, horizontal time-slot pill row, and an **order-summary panel** (line items + gradient-text total) directly above the CTA — this whole pattern is the confirmed booking-screen structure.
 - **Cards:**
   - *Brand card* — the credit-balance card (anchors My Bookings, not Home — see Customer Design System below), solid `brand-gradient` fill, white text, Anton number.
@@ -174,7 +174,7 @@ Snappy (150-200ms) transitions on tab switches and booking-flow steps, no linger
 ## Open Questions (design)
 
 - ~~Exact hex values for the brand gradient~~ — resolved for the neutral/surface/status tokens (now sourced directly from `docs/screens/gsc-system.css`, the shared CSS behind both the admin and customer mockups). The three `brand-*` gradient stops themselves are still visually approximated from photos/renders, not sampled — confirm against the client's logo source file if pixel-perfect accuracy matters before launch.
-- Khmer display/headline typeface — Anton has no Khmer glyphs; need a Khmer display face that pairs visually (bold, blocky/condensed) rather than defaulting to an unconfirmed choice. Worth a quick pairing test before build.
+- ~~Khmer display/headline typeface~~ — resolved 2026-10-23: Kantumruy Pro 700, the same −3° skew and gradient accent as English, line-height 1.35, via `.font-headline`. Numerals stay Anton. See *Bilingual English/Khmer typography* above.
 - Whether the Fraunces editorial-serif register should extend beyond News/promo moments into any other customer-facing UI, or stay strictly promotional — client input needed.
 - Additional venue photography beyond the single available court photo (tracked in `TODOS.md`).
 - Telegram dark-theme adaptation (tracked in `TODOS.md`) — this document only specifies a light theme; dark-theme token variants are a separate, deferred decision.

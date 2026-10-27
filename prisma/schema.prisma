@@ -13,19 +13,22 @@ datasource db {
 // ─────────────────────────────────────────────────────────────
 
 model Branch {
-  id           BigInt    @id @default(autoincrement())
-  uuid         String    @unique @default(uuid()) @db.Uuid
-  name         String    @db.VarChar(255)
-  address      String?   @db.VarChar(255)
-  openHour     DateTime  @map("open_hour") @db.Time
-  closeHour    DateTime  @map("close_hour") @db.Time
-  isActive     Boolean   @map("is_active")
-  internalNote String?   @map("internal_note") // staff-only, never shown to the customer
-  createdBy    BigInt?   @map("created_by")
-  updatedBy    BigInt?   @map("updated_by")
-  createdAt    DateTime? @default(now()) @map("created_at")
-  updatedAt    DateTime? @updatedAt @map("updated_at")
-  deletedAt    DateTime? @map("deleted_at")
+  id                  BigInt    @id @default(autoincrement())
+  uuid                String    @unique @default(uuid()) @db.Uuid
+  name                String    @db.VarChar(255)
+  address             String?   @db.VarChar(255)
+  openHour            DateTime  @map("open_hour") @db.Time
+  closeHour           DateTime  @map("close_hour") @db.Time
+  isActive            Boolean   @map("is_active")
+  internalNote        String?   @map("internal_note") // staff-only, never shown to the customer
+  // Telegram chat (group/channel id like -100…, or @username) that gets this
+  // branch's booking updates. Staff-only, never shown to the customer.
+  bookingUpdateChatId String?   @map("booking_update_chat_id") @db.VarChar(64)
+  createdBy           BigInt?   @map("created_by")
+  updatedBy           BigInt?   @map("updated_by")
+  createdAt           DateTime? @default(now()) @map("created_at")
+  updatedAt           DateTime? @updatedAt @map("updated_at")
+  deletedAt           DateTime? @map("deleted_at")
 
   newsBanners    NewsBanner[]
   userBranches   UserBranch[]
@@ -33,6 +36,7 @@ model Branch {
   trainers       Trainer[]
   couponBranches CouponBranch[]
   bookings       Booking[]
+  panels         Panel[]
 
   @@map("branches")
 }
@@ -205,9 +209,10 @@ model Court {
   deletedAt    DateTime? @map("deleted_at")
 
   slotBlocks   CourtSlotBlock[]
-  games        CourtGame[]
+  sports       CourtSport[]
   bookings     Booking[]
   bookingSlots BookingSlot[]
+  panelCourts  PanelCourt[]
 
   @@map("courts")
 }
@@ -264,7 +269,56 @@ model CourtSlot {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Trainers / games
+// Panels (2026-10-24)
+// ─────────────────────────────────────────────────────────────
+
+// One live display (usually a venue TV) showing a chosen, ordered set of one
+// branch's courts at /admin/panel/{id}/live. Display-only configuration: it never
+// changes bookings, payments or prices. branchId is fixed after create — to show
+// another branch, make another panel. See docs/live-courts-panels/PLAN.md.
+model Panel {
+  id        BigInt    @id @default(autoincrement())
+  uuid      String    @unique @default(uuid()) @db.Uuid
+  branchId  BigInt    @map("branch_id")
+  branch    Branch    @relation(fields: [branchId], references: [id])
+  name      String    @db.VarChar(40)
+  // How many court columns the live screen shows at once (1 or more); more courts than
+  // that rotate a page at a time. CHECK-constrained in the migration; see PANEL_COLUMNS_MIN.
+  columns   Int
+  isActive  Boolean   @default(true) @map("is_active")
+  createdBy BigInt?   @map("created_by")
+  updatedBy BigInt?   @map("updated_by")
+  createdAt DateTime? @default(now()) @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  courts PanelCourt[]
+
+  @@index([branchId])
+  @@map("panels")
+}
+
+// A court's place on a panel. Saving a panel replaces all of its rows in one
+// transaction, so position never needs a deferred unique. The court must belong
+// to the panel's branch — checked in the service, not here. A court that is later
+// deleted, deactivated or moved is skipped when read, not cleaned up.
+model PanelCourt {
+  id        BigInt    @id @default(autoincrement())
+  panelId   BigInt    @map("panel_id")
+  panel     Panel     @relation(fields: [panelId], references: [id], onDelete: Cascade)
+  courtId   BigInt    @map("court_id")
+  court     Court     @relation(fields: [courtId], references: [id])
+  position  Int // 0-based display order
+  createdAt DateTime? @default(now()) @map("created_at")
+
+  @@unique([panelId, courtId], map: "panel_courts_pair")
+  @@unique([panelId, position], map: "panel_courts_position")
+  @@index([courtId])
+  @@map("panel_courts")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Trainers / sports
 // ─────────────────────────────────────────────────────────────
 
 model Trainer {
@@ -286,12 +340,12 @@ model Trainer {
 
   bookings     Booking[]
   bookingSlots BookingSlot[]
-  games        TrainerGame[]
+  sports       TrainerSport[]
 
   @@map("trainers")
 }
 
-model Game {
+model Sport {
   id           BigInt    @id @default(autoincrement())
   uuid         String    @unique @default(uuid()) @db.Uuid
   name         String    @db.VarChar(255)
@@ -304,38 +358,38 @@ model Game {
   updatedAt    DateTime? @updatedAt @map("updated_at")
   deletedAt    DateTime? @map("deleted_at")
 
-  courts   CourtGame[]
-  trainers TrainerGame[]
+  courts   CourtSport[]
+  trainers TrainerSport[]
 
-  @@map("games")
+  @@map("sports")
 }
 
-model CourtGame {
+model CourtSport {
   id        BigInt    @id @default(autoincrement())
   courtId   BigInt    @map("court_id")
   court     Court     @relation(fields: [courtId], references: [id])
-  gameId    BigInt    @map("game_id")
-  game      Game      @relation(fields: [gameId], references: [id])
+  sportId   BigInt    @map("sport_id")
+  sport     Sport     @relation(fields: [sportId], references: [id])
   isActive  Boolean   @map("is_active")
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
 
-  @@unique([courtId, gameId], map: "court_games_pair")
-  @@map("court_games")
+  @@unique([courtId, sportId], map: "court_sports_pair")
+  @@map("court_sports")
 }
 
-model TrainerGame {
+model TrainerSport {
   id        BigInt    @id @default(autoincrement())
   trainerId BigInt    @map("trainer_id")
   trainer   Trainer   @relation(fields: [trainerId], references: [id])
-  gameId    BigInt    @map("game_id")
-  game      Game      @relation(fields: [gameId], references: [id])
+  sportId   BigInt    @map("sport_id")
+  sport     Sport     @relation(fields: [sportId], references: [id])
   isActive  Boolean   @map("is_active")
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
 
-  @@unique([trainerId, gameId], map: "trainer_games_pair")
-  @@map("trainer_games")
+  @@unique([trainerId, sportId], map: "trainer_sports_pair")
+  @@map("trainer_sports")
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -354,9 +408,8 @@ model PaymentMethod {
   createdAt DateTime? @default(now()) @map("created_at")
   updatedAt DateTime? @updatedAt @map("updated_at")
 
-  payments    Payment[]
-  allocations BookingPaymentAllocation[]
-  bookings    Booking[]
+  payments Payment[]
+  bookings Booking[]
 
   @@map("payment_methods")
 }
@@ -463,10 +516,9 @@ model Coupon {
   updatedAt     DateTime? @updatedAt @map("updated_at")
   deletedAt     DateTime? @map("deleted_at")
 
-  branches           CouponBranch[]
-  bookings           Booking[]
-  redemptions        CouponRedemption[]
-  paymentAllocations BookingPaymentAllocation[]
+  branches    CouponBranch[]
+  bookings    Booking[]
+  redemptions CouponRedemption[]
 
   @@map("coupons")
 }
@@ -505,9 +557,12 @@ model Booking {
   coupon           Coupon?        @relation(fields: [couponId], references: [id])
   // How the booking was paid — cash or KHQR at the counter, or for a Mini App
   // booking `khqr` (any bank remainder) / `credits` (balance covered it all).
-  // A note about how money changed hands, not a transaction: the Mini App's
-  // Payment/CreditHistoryLog rows remain the evidence. Null for walk-ins made
-  // before this column existed.
+  // A split (part credit) names the method of the non-credit rest; the credit
+  // part is the booking's CreditHistoryLog debits. `credits` only when credit
+  // paid it all. A note about how money changed hands, not a transaction: the
+  // Mini App's Payment/CreditHistoryLog rows remain the evidence. Null for
+  // walk-ins made before this column existed, and for a Pay later booking
+  // until Mark as Paid.
   paymentMethodId  BigInt?        @map("payment_method_id")
   paymentMethod    PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
   // The transaction id staff copy off a KHQR/bank terminal receipt, so a
@@ -539,15 +594,10 @@ model Booking {
   createdAt        DateTime?      @default(now()) @map("created_at")
   updatedAt        DateTime?      @updatedAt @map("updated_at")
 
-  bookingSlots       BookingSlot[]
-  payments           Payment[]
-  // Customer modifications (Mini App, 2026-09-26): how many were applied —
-  // capped at 2 — and the request history behind them.
-  modificationCount  Int                        @default(0) @map("modification_count") @db.SmallInt
-  modifications      BookingModification[]
-  paymentAllocations BookingPaymentAllocation[]
-  couponRedemptions  CouponRedemption[]
-  creditHistoryLogs  CreditHistoryLog[]
+  bookingSlots      BookingSlot[]
+  payments          Payment[]
+  couponRedemptions CouponRedemption[]
+  creditHistoryLogs CreditHistoryLog[]
 
   @@map("bookings")
 }
@@ -577,7 +627,7 @@ model BookingSlot {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Payments / allocations / redemptions / credit ledger
+// Payments / redemptions / credit ledger
 // ─────────────────────────────────────────────────────────────
 
 // courtTotal stays non-null because existing rows would otherwise need a
@@ -635,28 +685,8 @@ model Payment {
   updatedAt        DateTime?      @updatedAt @map("updated_at")
 
   creditHistoryLogs CreditHistoryLog[]
-  // The modification this payment pays the difference for (purpose
-  // "modification"), if any.
-  modification      BookingModification?
 
   @@map("payments")
-}
-
-model BookingPaymentAllocation {
-  id              BigInt        @id @default(autoincrement())
-  bookingId       BigInt        @map("booking_id")
-  booking         Booking       @relation(fields: [bookingId], references: [id])
-  paymentMethodId BigInt        @map("payment_method_id")
-  paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
-  couponId        BigInt?       @map("coupon_id")
-  coupon          Coupon?       @relation(fields: [couponId], references: [id])
-  amount          Decimal       @db.Decimal(8, 2)
-  status          String        @db.VarChar(255)
-  isActive        Boolean       @map("is_active")
-  createdAt       DateTime?     @default(now()) @map("created_at")
-  updatedAt       DateTime?     @updatedAt @map("updated_at")
-
-  @@map("booking_payment_allocations")
 }
 
 model CouponRedemption {
@@ -691,39 +721,4 @@ model CreditHistoryLog {
   updatedAt    DateTime? @updatedAt @map("updated_at")
 
   @@map("credit_history_logs")
-}
-
-/// A customer's request to change a confirmed Mini App booking's date/time,
-/// duration or court (2026-09-26). Applied at once when it costs the same or
-/// less (refund to credit) or when credit covers the difference; otherwise it
-/// waits on an ABA payment (`paymentId`) and is applied when that settles —
-/// or credited if the new slot was taken meanwhile. Kept as history.
-model BookingModification {
-  id               BigInt    @id @default(autoincrement())
-  bookingId        BigInt    @map("booking_id")
-  booking          Booking   @relation(fields: [bookingId], references: [id])
-  customerId       BigInt    @map("customer_id")
-  /// The requested session.
-  courtId          BigInt    @map("court_id")
-  slotDate         DateTime  @map("slot_date") @db.Date
-  /// Sorted "HH:MM" half-hour marks.
-  hours            Json
-  oldTotal         Decimal   @map("old_total") @db.Decimal(8, 2)
-  newSubTotal      Decimal   @map("new_sub_total") @db.Decimal(8, 2)
-  newDiscountTotal Decimal   @map("new_discount_total") @db.Decimal(8, 2)
-  newTotal         Decimal   @map("new_total") @db.Decimal(8, 2)
-  /// newTotal − oldTotal: positive = pay more, negative = refund to credit.
-  difference       Decimal   @db.Decimal(8, 2)
-  creditApplied    Decimal   @map("credit_applied") @db.Decimal(8, 2)
-  bankDue          Decimal   @map("bank_due") @db.Decimal(8, 2)
-  paymentId        BigInt?   @unique @map("payment_id")
-  payment          Payment?  @relation(fields: [paymentId], references: [id])
-  /// pending | applied | credited | failed
-  status           String    @db.VarChar(255)
-  reason           String?   @db.VarChar(255)
-  createdAt        DateTime  @default(now()) @map("created_at")
-  appliedAt        DateTime? @map("applied_at")
-
-  @@index([bookingId])
-  @@map("booking_modifications")
 }
