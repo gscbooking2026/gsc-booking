@@ -103,7 +103,7 @@ export function PanelsClient() {
               <TableHead>Panel</TableHead>
               <TableHead>Branch</TableHead>
               <TableHead>Courts</TableHead>
-              <TableHead>Columns</TableHead>
+              <TableHead>Layout Columns</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="w-[140px]" />
             </TableRow>
@@ -312,7 +312,7 @@ function AddPanelDialog({ onClose }: { onClose: () => void }) {
 
             <div className="space-y-1.5">
               <Label htmlFor="panel-columns" required>
-                Columns
+                Layout Columns
               </Label>
               <Input
                 id="panel-columns"

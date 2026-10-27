@@ -289,7 +289,7 @@ export function PanelEditor({ id }: { id: string }) {
             </div>
 
             <Label htmlFor="panel-columns" required>
-              Columns
+              Layout Columns
             </Label>
             <div className="space-y-1">
               <Input

@@ -29,7 +29,7 @@ export type BranchCourt = {
 
 /** "4 columns" — how the count reads in the list. */
 export function columnsLabel(count: number) {
-  return `${count} ${count === 1 ? "column" : "columns"}`;
+  return `${count} ${count === 1 ? "layout column" : "layout columns"}`;
 }
 
 /** LIVE once it has something to show; NEW until its first court is added. */
@@ -56,7 +56,8 @@ export function PanelStatusBadge({ panel }: { panel: Pick<Panel, "courts"> }) {
  *  it the way panelCreateSchema / panelUpdateSchema will. */
 export function columnsError(value: string) {
   const columns = Number(value);
-  if (!value.trim() || !Number.isInteger(columns)) return "Enter how many columns";
+  if (!value.trim() || !Number.isInteger(columns))
+    return "Enter how many columns";
   if (columns < COLUMNS_MIN) return `Columns must be at least ${COLUMNS_MIN}`;
   return null;
 }
