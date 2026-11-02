@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { includes, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
@@ -35,6 +35,7 @@ import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingDetailDialog } from "./booking-detail-dialog";
 import { CancelBookingDialog } from "../_components/cancel-booking-dialog";
 import { RefreshBar } from "../_components/refresh-bar";
+import { useDebouncedValue } from "../_components/use-debounced-value";
 import { cn } from "@/lib/utils";
 
 type Booking = {
@@ -103,17 +104,6 @@ type BookingPage = {
   branches: { id: string; name: string }[];
   sports: { id: string; name: string }[];
 };
-
-/** Waits for typing to pause before the value moves on, so search asks the
- *  server once per word rather than once per keystroke. */
-function useDebouncedValue<T>(value: T, delayMs = 300): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(t);
-  }, [value, delayMs]);
-  return debounced;
-}
 
 /**
  * The Bookings list, paged by the server (2026-10-13): filters, sort and

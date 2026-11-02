@@ -57,6 +57,7 @@ export async function getLiveCourtsSnapshot(
     prisma.court.findMany({
       where: {
         isActive: true,
+        deletedAt: null,
         branchId,
         courtTypeId,
         ...(sportId ? { sports: { some: { sportId, isActive: true } } } : {}),
@@ -214,7 +215,7 @@ export async function getLiveCourtsSnapshot(
  */
 async function getLiveCourtsFilterOptions() {
   const courts = await prisma.court.findMany({
-    where: { isActive: true },
+    where: { isActive: true, deletedAt: null },
     select: {
       courtType: { select: { id: true, name: true } },
       sports: { where: { isActive: true }, select: { sport: { select: { id: true, name: true } } } },

@@ -58,4 +58,22 @@ describe("GET /api/customer/availability", () => {
 
     expect(body.courts[0].hours.map((h: { available: boolean }) => h.available)).toEqual([false, false, true]);
   });
+
+  it("lists only the court types of the courts returned, not every branch's", async () => {
+    mocks.snapshotMock.mockResolvedValueOnce({
+      courts: [
+        { id: "5", code: "C1", status: "active", branch: { id: "1", name: "Main" }, courtType: { id: "8", name: "Pickleball" }, sport: null, hours: [] },
+        { id: "6", code: "C2", status: "active", branch: { id: "1", name: "Main" }, courtType: { id: "8", name: "Pickleball" }, sport: null, hours: [] },
+        { id: "7", code: "B1", status: "active", branch: { id: "1", name: "Main" }, courtType: { id: "2", name: "Badminton" }, sport: null, hours: [] },
+      ],
+      filterOptions: { courtTypes: [{ id: "4", name: "Pickleball - Standard - 88" }] },
+    });
+
+    const body = await (await get("date=2026-09-28&branchId=1")).json();
+
+    expect(body.courtTypes).toEqual([
+      { id: "2", name: "Badminton" },
+      { id: "8", name: "Pickleball" },
+    ]);
+  });
 });

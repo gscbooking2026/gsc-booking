@@ -13,12 +13,12 @@ import { useI18n } from "../_i18n/provider";
 const sectionLabel =
   "mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]";
 
-/** Court type chips — two sports side by side. */
+/** Court type buttons — one row of the 2-column grid. */
 export function CourtTypeSkeleton() {
   return (
-    <div className="flex gap-2" aria-hidden>
-      <Skeleton className="h-11 flex-1 rounded-2xl" />
-      <Skeleton className="h-11 flex-1 rounded-2xl" />
+    <div className="grid grid-cols-2 gap-2" aria-hidden>
+      <Skeleton className="h-11 rounded-2xl" />
+      <Skeleton className="h-11 rounded-2xl" />
     </div>
   );
 }

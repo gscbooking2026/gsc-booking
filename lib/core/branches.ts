@@ -1,7 +1,9 @@
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { hhmmToDate } from "@/lib/time";
 import { withActorNames } from "@/lib/core/actors";
+import { containsInsensitive, listPageQueryFields } from "@/lib/core/list-page";
 
 export const branchInputSchema = z.object({
   name: z.string().trim().min(1, "Name is required").max(255),
@@ -35,13 +37,103 @@ function toData(input: BranchInput) {
   };
 }
 
+/** The Courts column counts every court row on the branch, deleted ones too —
+ *  the same count the delete dialog checks. */
+const branchRowInclude = { _count: { select: { courts: true } } } satisfies Prisma.BranchInclude;
+
+/** Every branch, unpaged — the branch pickers elsewhere (Courts, Coupons, Live
+ *  Courts, the walk-in drawer…). */
 export async function listBranches() {
   const branches = await prisma.branch.findMany({
     where: { deletedAt: null },
     orderBy: { name: "asc" },
-    include: { _count: { select: { courts: true } } },
+    include: branchRowInclude,
   });
   return withActorNames(branches);
+}
+
+/*
+ * Settings › Branches, paged by the database (2026-11-02) — see list-page.ts.
+ * The list has no status chips (the bar only carries All/Deleted) and no search
+ * box; `q` still searches name and address so the query reads like the others.
+ */
+
+export const BRANCH_LIST_SORT_KEYS = [
+  "id",
+  "name",
+  "address",
+  "openHour",
+  "courts",
+  "createdAt",
+  "updatedAt",
+] as const;
+
+export const branchListQuerySchema = z.object({
+  ...listPageQueryFields,
+  sort: z.enum(BRANCH_LIST_SORT_KEYS).default("id"),
+});
+
+export type BranchListQuery = z.infer<typeof branchListQuerySchema>;
+
+export function branchListBaseWhere(q: string): Prisma.BranchWhereInput {
+  const where: Prisma.BranchWhereInput = { deletedAt: null };
+  if (q) {
+    const contains = containsInsensitive(q);
+    where.OR = [{ name: contains }, { address: contains }];
+  }
+  return where;
+}
+
+/** Every key is a column or the courts count, so the database sorts them all.
+ *  Ties fall back to newest id so a page boundary never splits them
+ *  unpredictably. */
+export function branchListOrderBy(
+  sort: BranchListQuery["sort"],
+  dir: BranchListQuery["dir"],
+): Prisma.BranchOrderByWithRelationInput[] {
+  const tieBreak: Prisma.BranchOrderByWithRelationInput = { id: "desc" };
+  switch (sort) {
+    case "name":
+      return [{ name: dir }, tieBreak];
+    // No address goes last both ways, as the browser sort had it.
+    case "address":
+      return [{ address: { sort: dir, nulls: "last" } }, tieBreak];
+    // A time-of-day column, so it sorts as the "HH:MM" the browser compared.
+    case "openHour":
+      return [{ openHour: dir }, tieBreak];
+    case "courts":
+      return [{ courts: { _count: dir } }, tieBreak];
+    case "createdAt":
+      return [{ createdAt: { sort: dir, nulls: "last" } }, tieBreak];
+    case "updatedAt":
+      return [{ updatedAt: { sort: dir, nulls: "last" } }, tieBreak];
+    default:
+      return [{ id: dir }];
+  }
+}
+
+/** One page of branches and how many match in all. */
+export async function listBranchesPage(query: BranchListQuery) {
+  const where = branchListBaseWhere(query.q);
+
+  const [total, overall, branches] = await Promise.all([
+    prisma.branch.count({ where }),
+    prisma.branch.count({ where: { deletedAt: null } }),
+    prisma.branch.findMany({
+      where,
+      orderBy: branchListOrderBy(query.sort, query.dir),
+      skip: query.offset,
+      take: query.limit,
+      include: branchRowInclude,
+    }),
+  ]);
+
+  return {
+    branches: await withActorNames(branches),
+    total,
+    /** Every branch, unfiltered — the "2 of 5" line. */
+    overall,
+  };
 }
 
 export function countBranches() {

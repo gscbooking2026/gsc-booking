@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { filter, map } from "lodash-es";
+import { map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
@@ -47,10 +47,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
-import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { ActorCell } from "../../_components/actor-cell";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useDebouncedValue } from "../../_components/use-debounced-value";
+import { useServerList } from "../../_components/use-server-list";
 import { InternalNoteField } from "../../_components/internal-note-field";
 import { COURT_STATUSES } from "@/lib/core/courts";
 import { dateToShortDate, hhmmTo12Hour } from "@/lib/time";
@@ -75,9 +78,27 @@ type Court = {
 
 type Option = { id: string; name: string };
 
+/** `GET /api/admin/courts?limit=…` — one page plus the counts. */
+type CourtPage = {
+  courts: Court[];
+  /** Every court matching search + chip — what the pager pages through. */
+  total: number;
+  /** Per chip over search alone: "all", "active", "inactive". */
+  counts: Record<string, number>;
+  /** Every court, unfiltered. */
+  overall: number;
+};
+
 const STATUS_CHIPS = [
   { value: "active", label: "Active" },
+  { value: "inactive", label: "Inactive" },
 ];
+
+/** One status for the list: an unlisted court (is_active off) reads Inactive
+ *  whatever its court status, so the column agrees with the Inactive chip. */
+function displayStatus(c: Court) {
+  return c.isActive ? c.status : "inactive";
+}
 
 const EMPTY_FORM = {
   internalNote: "",
@@ -89,10 +110,8 @@ const EMPTY_FORM = {
   sportId: "",
 };
 
+/** Settings › Courts, paged by the server (2026-11-02) — see useServerList. */
 export function CourtsClient() {
-  const { data, isLoading, mutate } = useSWR<{ courts: Court[] }>("/api/admin/courts", fetcher, {
-    onError: () => toast.error("Failed to load courts."),
-  });
   const { data: branchData, isLoading: branchesLoading } = useSWR<{ branches: Option[] }>(
     "/api/admin/branches",
     fetcher,
@@ -108,18 +127,28 @@ export function CourtsClient() {
   // The prerequisite notice below must not fire on an empty list that simply
   // hasn't arrived yet — that reads as "you have no branches" mid-load.
   const optionsLoading = branchesLoading || courtTypesLoading || sportsLoading;
-  const allCourts = data?.courts ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const matchesChip = (c: Court, chip: string) => chip === "all" || c.status === chip;
-  const searched = filter(allCourts, (c) => matchesQuery(search, c.code, c.branch.name, c.courtType.name));
-  const courts = filter(searched, (c) => matchesChip(c, statusFilter));
-  const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
-  const filtered = statusFilter !== "all" || search.trim() !== "";
+  const query = useDebouncedValue(search.trim());
   const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedCourts = sort.apply(courts, courtSortValue);
-  const pagination = useTablePagination(sortedCourts);
+
+  const filters = {
+    // The Deleted chip shows its own panel; the chip counts above it still
+    // come from this request, so it asks for every live court meanwhile.
+    status: statusFilter === "deleted" ? "all" : statusFilter,
+    q: query,
+    sort: sort.sort.key,
+    dir: sort.sort.dir,
+  };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<CourtPage>(
+    "/api/admin/courts",
+    filters,
+    "Failed to load courts.",
+  );
+  const courts = data?.courts ?? [];
+  const total = data?.total ?? 0;
+  const filtered = statusFilter !== "all" || query !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -206,9 +235,9 @@ export function CourtsClient() {
             {isLoading ? (
               <ListCountSkeleton />
             ) : filtered ? (
-              `${courts.length} of ${allCourts.length} courts`
+              `${total} of ${data?.overall ?? 0} courts`
             ) : (
-              `${courts.length} court${courts.length === 1 ? "" : "s"}`
+              `${total} court${total === 1 ? "" : "s"}`
             )}
           </p>
         )}
@@ -237,7 +266,7 @@ export function CourtsClient() {
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
-        counts={counts}
+        counts={data?.counts}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search code, branch, type…"
@@ -253,7 +282,11 @@ export function CourtsClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -269,9 +302,9 @@ export function CourtsClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={10} /> : null}
-              {map(pagination.rows, (c) => (
+              {map(courts, (c) => (
                 <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{c.id}</TableCell>
                   <TableCell className="font-medium">{c.code}</TableCell>
@@ -294,10 +327,12 @@ export function CourtsClient() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    {c.status === "active" ? (
+                    {displayStatus(c) === "active" ? (
                       <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Active</Badge>
-                    ) : (
+                    ) : displayStatus(c) === "maintenance" ? (
                       <Badge className="bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]">Maintenance</Badge>
+                    ) : (
+                      <Badge variant="secondary">Inactive</Badge>
                     )}
                   </TableCell>
                   <ActorCell name={c.createdByName} at={c.createdAt} />
@@ -484,30 +519,8 @@ function courtFields(c: Court): ViewField[] {
 }
 
 function courtStatus(c: Court): ViewStatus {
-  return c.status === "active"
-    ? { label: "Active", tone: "positive" }
-    : { label: "Maintenance", tone: "warning" };
-}
-
-function courtSortValue(c: Court, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(c.id);
-    case "branch":
-      return c.branch.name;
-    case "type":
-      return c.courtType.name;
-    case "availableHours":
-      return c.availableHours?.from;
-    case "sport":
-      return c.sports[0]?.sport.name;
-    case "status":
-      return c.status;
-    case "createdAt":
-      return new Date(c.createdAt);
-    case "updatedAt":
-      return new Date(c.updatedAt);
-    default:
-      return c.code;
-  }
+  const status = displayStatus(c);
+  if (status === "active") return { label: "Active", tone: "positive" };
+  if (status === "maintenance") return { label: "Maintenance", tone: "warning" };
+  return { label: "Inactive", tone: "neutral" };
 }

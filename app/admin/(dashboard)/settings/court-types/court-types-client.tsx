@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
-import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { Eye, Plus, Pencil, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
 import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
@@ -71,16 +71,28 @@ type CourtType = {
   _count: { courts: number };
 };
 
+/** `GET /api/admin/court-types?limit=…` — one page plus the total. */
+type CourtTypePage = {
+  courtTypes: CourtType[];
+  /** Every court type — what the pager pages through. */
+  total: number;
+  /** Every court type, unfiltered. */
+  overall: number;
+};
+
+/** Settings › Court Types, paged by the server (2026-11-02) — see useServerList. */
 export function CourtTypesClient() {
-  const { data, isLoading, mutate } = useSWR<{ courtTypes: CourtType[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  // No chips and no search on this list, so only the sort goes along. The
+  // Deleted chip shows its own panel and never reaches this request.
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<CourtTypePage>(
     "/api/admin/court-types",
-    fetcher,
-    { onError: () => toast.error("Failed to load court types.") },
+    filters,
+    "Failed to load court types.",
   );
   const courtTypes = data?.courtTypes ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedCourtTypes = sort.apply(courtTypes, courtTypeSortValue);
-  const pagination = useTablePagination(sortedCourtTypes);
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CourtType | null>(null);
@@ -149,7 +161,7 @@ export function CourtTypesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} court type${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -172,7 +184,11 @@ export function CourtTypesClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -190,9 +206,9 @@ export function CourtTypesClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={10} /> : null}
-              {map(pagination.rows, (ct) => (
+              {map(courtTypes, (ct) => (
                 <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
                   <TableCell className="font-medium">{ct.name}</TableCell>
@@ -409,37 +425,4 @@ function courtTypeFields(ct: CourtType): ViewField[] {
     { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
     { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
   ];
-}
-
-/** Rate columns show a range; they sort on its floor, which is what "cheapest
- *  first" means to whoever clicked. */
-function rateFloor(rates: TierRates): SortValue {
-  const range = rates.fullCourt ?? rates.perPerson;
-  return range ? Number(range.min) : null;
-}
-
-function courtTypeSortValue(ct: CourtType, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(ct.id);
-    case "availableHours":
-      return ct.availableHours?.from;
-    case "openHours":
-      return ct.openHours;
-    case "weekdayRates":
-      return rateFloor(ct.weekdayRates);
-    case "weekendRates":
-      return rateFloor(ct.weekendRates);
-    // Holiday tier hidden for now (2026-10-22).
-    // case "holidayRates":
-    //   return rateFloor(ct.holidayRates);
-    case "courts":
-      return ct._count.courts;
-    case "createdAt":
-      return new Date(ct.createdAt);
-    case "updatedAt":
-      return new Date(ct.updatedAt);
-    default:
-      return ct.name;
-  }
 }

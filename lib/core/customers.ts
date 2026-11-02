@@ -2,6 +2,7 @@ import { z } from "zod";
 import { find } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
+import { containsInsensitive, listPageQueryFields } from "@/lib/core/list-page";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { phoneDigits } from "@/lib/phone";
 import type { Prisma } from "@prisma/client";
@@ -43,12 +44,106 @@ export async function searchCustomers(query: string) {
   return walkin ? [walkin, ...customers] : customers;
 }
 
+const customerRowInclude = { _count: { select: { bookings: true } } } satisfies Prisma.CustomerInclude;
+
 export async function listCustomers() {
   const customers = await prisma.customer.findMany({
     orderBy: { updatedAt: "desc" },
-    include: { _count: { select: { bookings: true } } },
+    include: customerRowInclude,
   });
   return withActorNames(customers);
+}
+
+/*
+ * The Customers list, paged by the database (2026-11-02) — see list-page.ts.
+ * Search, the status chip, the sort and the chip counts all run here, since a
+ * client can only filter or sort the one page it holds.
+ */
+
+export const CUSTOMER_LIST_SORT_KEYS = ["id", "name", "phone", "telegram", "credit", "bookings", "status"] as const;
+
+export const customerListQuerySchema = z.object({
+  ...listPageQueryFields,
+  status: z.enum(["all", ...CUSTOMER_STATUSES]).default("all"),
+  sort: z.enum(CUSTOMER_LIST_SORT_KEYS).default("id"),
+});
+
+export type CustomerListQuery = z.infer<typeof customerListQuerySchema>;
+
+/** Search over the four fields the browser searched. Every chip count is taken
+ *  over this. */
+export function customerListBaseWhere(q: string): Prisma.CustomerWhereInput {
+  if (!q) return {};
+  const contains = containsInsensitive(q);
+  return {
+    OR: [{ name: contains }, { phone: contains }, { email: contains }, { telegramId: contains }],
+  };
+}
+
+/** Ties fall back to newest id so a page boundary never splits them
+ *  unpredictably. Phone and Telegram are optional: blanks go last both ways. */
+export function customerListOrderBy(
+  sort: CustomerListQuery["sort"],
+  dir: CustomerListQuery["dir"],
+): Prisma.CustomerOrderByWithRelationInput[] {
+  const tieBreak: Prisma.CustomerOrderByWithRelationInput = { id: "desc" };
+  switch (sort) {
+    case "name":
+      return [{ name: dir }, tieBreak];
+    case "phone":
+      return [{ phone: { sort: dir, nulls: "last" } }, tieBreak];
+    case "telegram":
+      return [{ telegramId: { sort: dir, nulls: "last" } }, tieBreak];
+    case "credit":
+      return [{ creditBalance: dir }, tieBreak];
+    case "bookings":
+      return [{ bookings: { _count: dir } }, tieBreak];
+    case "status":
+      return [{ status: dir }, tieBreak];
+    default:
+      return [{ id: dir }];
+  }
+}
+
+/**
+ * One page of customers, how many match in all, and the chip counts.
+ *
+ * Counts are taken over search only, never the picked chip, so every chip's
+ * badge says what clicking it would show.
+ */
+export async function listCustomersPage(query: CustomerListQuery) {
+  const base = customerListBaseWhere(query.q);
+  const where: Prisma.CustomerWhereInput =
+    query.status === "all" ? base : { AND: [base, { status: query.status }] };
+
+  const [total, byStatus, overall, customers] = await Promise.all([
+    prisma.customer.count({ where }),
+    prisma.customer.groupBy({ by: ["status"], where: base, _count: { _all: true } }),
+    prisma.customer.count(),
+    prisma.customer.findMany({
+      where,
+      orderBy: customerListOrderBy(query.sort, query.dir),
+      skip: query.offset,
+      take: query.limit,
+      include: customerRowInclude,
+    }),
+  ]);
+
+  // Every status starts at 0 so an empty chip still reads "0", not blank.
+  const counts: Record<string, number> = { all: 0, ...Object.fromEntries(CUSTOMER_STATUSES.map((s) => [s, 0])) };
+  for (const g of byStatus) {
+    counts[g.status] = g._count._all;
+    counts.all += g._count._all;
+  }
+
+  return {
+    customers: await withActorNames(customers),
+    total,
+    /** Keyed by status, plus "all". */
+    counts,
+    /** Every customer, unfiltered — the "12 of 340" line. */
+    overall,
+  };
 }
 
 /** Blank optional text fields arrive from the form as "" — store null, so

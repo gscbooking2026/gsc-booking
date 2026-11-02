@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil, Send } from "lucide-react";
 import {
@@ -42,22 +41,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { fetcher } from "@/lib/fetcher";
 import {
   TableSkeletonRows,
   ListCountSkeleton,
 } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import {
-  SortableHead,
-  useTableSort,
-  type SortValue,
-} from "../../_components/table-sort";
-import {
-  TablePagination,
-  useTablePagination,
-} from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 
 type Branch = {
@@ -77,6 +70,15 @@ type Branch = {
   _count: { courts: number };
 };
 
+/** `GET /api/admin/branches?limit=…` — one page plus the total. */
+type BranchPage = {
+  branches: Branch[];
+  /** Every branch — what the pager pages through. */
+  total: number;
+  /** Every branch, unfiltered. */
+  overall: number;
+};
+
 const EMPTY_FORM = {
   name: "",
   address: "",
@@ -86,16 +88,19 @@ const EMPTY_FORM = {
   internalNote: "",
 };
 
+/** Settings › Branches, paged by the server (2026-11-02) — see useServerList. */
 export function BranchesClient() {
-  const { data, isLoading, mutate } = useSWR<{ branches: Branch[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  // No chips and no search on this list, so only the sort goes along. The
+  // Deleted chip shows its own panel and never reaches this request.
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<BranchPage>(
     "/api/admin/branches",
-    fetcher,
-    { onError: () => toast.error("Failed to load branches.") },
+    filters,
+    "Failed to load branches.",
   );
   const branches = data?.branches ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedBranches = sort.apply(branches, branchSortValue);
-  const pagination = useTablePagination(sortedBranches);
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Branch | null>(null);
@@ -172,7 +177,7 @@ export function BranchesClient() {
             {isLoading ? (
               <ListCountSkeleton />
             ) : (
-              `${branches.length} branch${branches.length === 1 ? "" : "es"}`
+              `${total} branch${total === 1 ? "" : "es"}`
             )}
           </p>
         )}
@@ -206,7 +211,11 @@ export function BranchesClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -239,9 +248,15 @@ export function BranchesClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody
+              className={
+                refetching
+                  ? "opacity-60 transition-opacity duration-200"
+                  : "transition-opacity duration-200"
+              }
+            >
               {isLoading ? <TableSkeletonRows columns={8} /> : null}
-              {map(pagination.rows, (b) => (
+              {map(branches, (b) => (
                 <TableRow
                   key={b.id}
                   className="cursor-pointer"
@@ -508,23 +523,4 @@ function branchStatus(b: Branch): ViewStatus {
   return b.isActive
     ? { label: "Active", tone: "positive" }
     : { label: "Inactive", tone: "neutral" };
-}
-
-function branchSortValue(b: Branch, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(b.id);
-    case "address":
-      return b.address;
-    case "openHour":
-      return dateToHHMM(b.openHour);
-    case "courts":
-      return b._count.courts;
-    case "createdAt":
-      return new Date(b.createdAt);
-    case "updatedAt":
-      return new Date(b.updatedAt);
-    default:
-      return b.name;
-  }
 }

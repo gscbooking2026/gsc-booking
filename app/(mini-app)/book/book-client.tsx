@@ -15,11 +15,7 @@ import {
   type UiMessage,
 } from "../_i18n/ui-message";
 import type { TextKey } from "../_i18n/types";
-import {
-  formatDuration,
-  formatShortDate,
-  weekdayShort,
-} from "../_i18n/dates";
+import { formatDuration, formatShortDate, weekdayShort } from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
 import { PaymentMethodCard } from "../_components/payment-method-card";
@@ -1148,9 +1144,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <h1 className="font-headline mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]">
             <HeadingText heading={heading("book.credited.heading")} />
           </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            {t(credited.body)}
-          </p>
+          <p className="mt-2 text-[13px] text-[#6B685F]">{t(credited.body)}</p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -1228,20 +1222,25 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             {!availability ? (
               <CourtTypeSkeleton />
             ) : (
-              <div className="flex gap-2">
+              // Two per row, the name free to wrap (2026-11-02): one row of
+              // flex-1 chips squeezed longer names like "Pickleball -
+              // Standard" onto three lines.
+              <div className="grid grid-cols-2 gap-2">
                 {courtTypes.map((type) => {
                   return (
                     <button
                       key={type.id}
                       onClick={() => pickCourtType(type.id)}
-                      className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[12.5px] font-bold uppercase ${
+                      className={`flex min-h-11 items-center gap-2.5 rounded-2xl border px-3 py-2 text-left text-[12.5px] leading-tight font-bold uppercase ${
                         activeCourtTypeId === type.id
                           ? "border-brand-blue bg-brand-blue text-white"
                           : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
                       }`}
                     >
-                      <CourtTypeIcon name={type.name} />
-                      {type.name}
+                      <span className="shrink-0">
+                        <CourtTypeIcon name={type.name} />
+                      </span>
+                      <span className="min-w-0 break-words">{type.name}</span>
                     </button>
                   );
                 })}
