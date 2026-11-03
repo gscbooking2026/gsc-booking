@@ -122,8 +122,9 @@ export function PaymentMethodCard({
 }
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow) —
- *  a copy of book-client's, which its court list still uses. */
-function RadioDot({ selected }: { selected: boolean }) {
+ *  a copy of book-client's, which its court list still uses. Also on the
+ *  top-up sheet's payment row. */
+export function RadioDot({ selected }: { selected: boolean }) {
   return (
     <span
       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${

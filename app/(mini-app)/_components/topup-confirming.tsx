@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import Image from "next/image";
 import useSWR from "swr";
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
 import { customerFetcher, customerPost } from "../_lib/api";
 import { hapticSuccess } from "../_lib/telegram";
 import {
@@ -56,19 +55,18 @@ const POLL_INTERVAL_MS = 1000;
  * The state a top-up sits in between leaving for ABA's checkout and the money
  * landing.
  *
- * A full-screen blocking overlay (2026-09-29): the page behind is blurred and
- * can't be tapped while the top-up is in flight, with the Mini App's loading
- * mark (LoadingSpinner) in the middle. It is still rendered from state this
- * component rebuilds from the server, not from a transient open/close flag:
- * the customer can come back from ABA's checkout after Telegram reloaded the
- * Mini App from scratch, and the resume lookup below brings it back then.
- * ABA's own popup (z-index 99999, see aba-plugin.ts) sits above it. No way to
- * close it (2026-09-29): it lifts only when the payment confirms, fails, or
- * runs out its expired grace window.
+ * Shows nothing while it waits (2026-11-03, was a blurred full-screen
+ * "Confirming payment" overlay): ABA's popup is all the customer sees, over
+ * Home as it is. What stays is the work behind it — polling the payment,
+ * ending the checkout when the customer closes the popup, closing the popup
+ * once the payment settles — and the two sheets it ends on: "Thank you" or
+ * "Top-up failed".
  *
- * Which is why `checkout` is a prop and the resume lookup below is not
- * optional garnish: the parent's state is the fast path, the server is the
- * one that survives.
+ * The wait is rebuilt from the server, not only from the parent's state: the
+ * Mini App can be reloaded from scratch mid-payment, and the resume lookup
+ * below picks the open top-up up again. Which is why `checkout` is a prop and
+ * the resume lookup is not optional garnish: the parent's state is the fast
+ * path, the server is the one that survives.
  */
 export function TopUpConfirming({
   checkout,
@@ -85,17 +83,11 @@ export function TopUpConfirming({
   /** Owned by BalanceCard; the same popup TopUpSheet opened. */
   abaPopup: AbaPopupCheckout;
 }) {
-  const { t, heading, rich } = useI18n();
   // Adopted from GET /api/customer/payments/open when the prop is empty —
   // held separately so a resumed payment is never mistaken for one this
   // session started, and so dismissing it cannot be undone by the lookup
   // firing a second time.
   const [resumed, setResumed] = useState<TopUpCheckout | null>(null);
-  // Set when a poll reads `expired` back — claimable for a top-up (the
-  // customer's money already left their account inside PayWay's lifetime;
-  // see claimableStatesFor in lib/core/payments.ts), so this is a reason to
-  // keep polling more calmly, never a reason to stop.
-  const [stillConfirming, setStillConfirming] = useState(false);
   // The one piece of "already happened" this card keeps. It is what lets the
   // resume effect below be freely re-runnable without resurrecting a card the
   // customer just closed — see shouldAttemptResume for why re-runnable is the
@@ -108,7 +100,6 @@ export function TopUpConfirming({
   const [success, setSuccess] = useState<TopUpSuccess | null>(null);
 
   const active = checkout ?? resumed;
-  const isResumed = checkout == null && resumed != null;
 
   // Resume-on-mount: the server, not React state, is the source of truth for
   // "do I have an unsettled top-up?" The checkout hands off to ABA via
@@ -175,7 +166,6 @@ export function TopUpConfirming({
           clearInterval(timer);
           setSuccess({ credits: res.credits, amount: active.amount, tranId });
           setResumed(null);
-          setStillConfirming(false);
           onSettled();
           onDismiss();
         } else if (res.status === "failed") {
@@ -186,7 +176,6 @@ export function TopUpConfirming({
           clearInterval(timer);
           setFailure({ kind: "failed" });
           setResumed(null);
-          setStillConfirming(false);
           onDismiss();
         } else if (res.status === "expired") {
           // `expired` stays claimable for a top-up: the customer may have
@@ -206,13 +195,11 @@ export function TopUpConfirming({
             clearInterval(timer);
             setFailure({ kind: "expired" });
             setResumed(null);
-            setStillConfirming(false);
             // Keep this mount's resume lookup from adopting it again.
             setDismissed(true);
             onDismiss();
             return;
           }
-          setStillConfirming(true);
         }
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
@@ -230,7 +217,6 @@ export function TopUpConfirming({
           clearInterval(timer);
           setFailure({ kind: "error" });
           setResumed(null);
-          setStillConfirming(false);
           onDismiss();
           return;
         }
@@ -256,7 +242,6 @@ export function TopUpConfirming({
           clearInterval(timer);
           setFailure({ kind: "expired" });
           setResumed(null);
-          setStillConfirming(false);
           // Keep this mount's resume lookup from adopting it again.
           setDismissed(true);
           onDismiss();
@@ -271,12 +256,12 @@ export function TopUpConfirming({
     };
   }, [active, onDismiss, onSettled]);
 
-  // Leaving the top-up (2026-10-06): the ✕ below, or the customer closing
-  // ABA's popup. Either one means they aren't paying this QR, so the
-  // checkout ends — the overlay goes, and no later visit brings the wait
-  // back. The server asks ABA first: paid after all, and the overlay stays
-  // for the next poll to show the credits. If the request fails the overlay
-  // still goes; money that lands later is still credited server-side.
+  // Leaving the top-up (2026-10-06): the customer closing ABA's popup means
+  // they aren't paying this QR, so the checkout ends — the wait stops, and no
+  // later visit brings it back. The server asks ABA first: paid after all,
+  // and the wait goes on for the next poll to show the credits. If the
+  // request fails the wait still ends; money that lands later is still
+  // credited server-side.
   const [leaving, setLeaving] = useState(false);
   const leave = useCallback(async () => {
     if (!active || leaving) return;
@@ -293,7 +278,6 @@ export function TopUpConfirming({
     }
     toast(translateNow("topup.cancelled"));
     setResumed(null);
-    setStillConfirming(false);
     // Keep this mount's resume lookup from adopting it again.
     setDismissed(true);
     onDismiss();
@@ -334,67 +318,9 @@ export function TopUpConfirming({
       />
     );
   }
-  if (!active) return null;
-
-  return (
-    // No tint, just blur: the screen behind stays recognisable but can't be
-    // used. z-40 keeps it under the top-up sheet (z-50) and ABA's popup.
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-live="polite"
-      aria-label={t("topup.confirmingLabel")}
-      className="fixed inset-0 z-40 flex flex-col items-center justify-center px-8 backdrop-blur-xs"
-    >
-      <button
-        type="button"
-        onClick={leave}
-        disabled={leaving}
-        aria-label={t("topup.cancel")}
-        className="card-shadow absolute right-5 top-5 flex h-9 w-9 items-center justify-center rounded-full border border-[#E1DDD3] bg-white disabled:opacity-50"
-      >
-        <X className="h-4 w-4 text-[#16151F]" />
-      </button>
-      {/* The Mini App's loading mark (see LoadingSpinner), at splash size. */}
-      <div className="relative flex h-16 w-16 items-center justify-center">
-        <span className="brand-spinner-ring absolute inset-0 animate-spin rounded-full [mask:radial-gradient(farthest-side,transparent_calc(100%-3px),#000_calc(100%-3px))]" />
-        <div className="relative h-11 w-11 overflow-hidden rounded-[11px] shadow-[0_6px_16px_rgba(0,0,0,0.15)]">
-          <Image
-            src="/brand/logo-mark.png"
-            alt=""
-            width={44}
-            height={44}
-            className="h-full w-full object-cover"
-          />
-        </div>
-      </div>
-
-      <h2
-        className="font-headline mt-5 inline-block -skew-x-3 text-[18px] leading-none uppercase text-[#16151F]"
-      >
-        <HeadingText heading={heading("topup.confirmingHeading")} />
-      </h2>
-
-      {/* Written to read correctly whether or not the checkout opened by
-       *  itself: the automatic `openLink` in TopUpSheet.startCheckout is
-       *  attempted, never relied on. */}
-      <p className="mt-2 max-w-[280px] text-center text-[13px] km:leading-normal text-[#6B685F]">
-        {stillConfirming
-          ? t("topup.stillConfirming")
-          : isResumed
-            ? t("topup.resumed")
-            : abaPopup.inApp && !abaPopup.phone
-              ? t("topup.scanQr", { amount: formatCurrency(active.amount) })
-              : t("topup.finishInAba", { amount: formatCurrency(active.amount) })}
-      </p>
-
-      <p className="mt-3 font-mono text-[11px] text-[#8A8598] km:[font-family:inherit]">
-        {rich("topup.ref", {
-          tranId: <span className="font-mono">{active.tranId}</span>,
-        })}
-      </p>
-    </div>
-  );
+  // Nothing on screen while it waits (2026-11-03): ABA's popup is the whole
+  // checkout, over Home as it is.
+  return null;
 }
 
 // One short line each — kept deliberately plain (2026-09-29).

@@ -150,9 +150,8 @@ tunnelled URL. Locally that address is unreachable from PayWay's side, and
 the webhook simply never arrives.
 
 That's fine: the Mini App also polls `/api/customer/payments/[tranId]`
-(`POLL_INTERVAL_MS` in `topup-confirming.tsx`) while the confirming card is on
-screen,
-and that poll asks ABA directly via `checkTransaction` — a full second
+(`POLL_INTERVAL_MS` in `topup-confirming.tsx`) while a top-up is waiting on
+ABA's popup, and that poll asks ABA directly via `checkTransaction` — a full second
 settlement path, not a fallback shim for the webhook. Either path alone
 settles a payment and writes the ledger row; `settlePayment` is written so
 whichever gets there first wins and the other becomes a no-op. So local

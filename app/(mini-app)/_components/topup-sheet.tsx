@@ -11,6 +11,7 @@ import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
+import { RadioDot } from "./payment-method-card";
 import { HeadingText } from "../_i18n/heading-text";
 import { useI18n } from "../_i18n/provider";
 import { languageStore, translateNow } from "../_i18n/store";
@@ -89,7 +90,10 @@ function PackageRow({
         name: pkg.name,
         badge: pkg.badge ? t("topup.packageBadge", { badge: pkg.badge }) : "",
         credits: formatCurrency(pkg.credits),
-        save: bonus > 0 ? t("topup.packageSave", { bonus: formatBonus(bonus) }) : "",
+        save:
+          bonus > 0
+            ? t("topup.packageSave", { bonus: formatBonus(bonus) })
+            : "",
         price: formatCurrency(pkg.price),
       })}
       className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl p-4 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:transition-none ${
@@ -289,7 +293,11 @@ export function TopUpSheet({
       // A server message shows as-is; our own fallback is translated at the
       // moment it is shown.
       toast.error(
-        messageText(messageFromError(e, "topup.startFailed"), languageStore.get(), translateNow),
+        messageText(
+          messageFromError(e, "topup.startFailed"),
+          languageStore.get(),
+          translateNow,
+        ),
       );
     } finally {
       setSubmittingId(null);
@@ -369,6 +377,42 @@ export function TopUpSheet({
               ))}
             </div>
           )}
+
+          {/* How it will be paid (2026-11-03): ABA KHQR, the only method a
+           *  top-up takes, so it shows already selected — the booking flow's
+           *  Payment Method row, with nothing to pick. */}
+          {selected ? (
+            <section className="mt-5">
+              <h3 className="mb-2.5 text-[16px] font-bold text-[#16151F]">
+                {t("payment.method")}
+              </h3>
+              <div role="radiogroup" aria-label={t("payment.method")}>
+                <div
+                  role="radio"
+                  aria-checked
+                  className="flex w-full items-center gap-3 rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- static 40×40 brand mark */}
+                  <img
+                    src="/ABA%20BANK.svg"
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 shrink-0"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] leading-tight font-bold whitespace-nowrap text-[#16151F]">
+                      ABA KHQR
+                    </span>
+                    <span className="mt-0.5 block text-[13px] leading-snug text-[#6B685F]">
+                      {t("payment.bankAppHint")}
+                    </span>
+                  </span>
+                  <RadioDot selected />
+                </div>
+              </div>
+            </section>
+          ) : null}
         </div>
 
         {selected ? (
