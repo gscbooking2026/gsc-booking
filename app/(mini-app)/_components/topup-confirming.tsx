@@ -47,7 +47,7 @@ type OpenPaymentResult = {
  *
  *  60s (2026-09-29, was 3s): a settled top-up can take up to a minute to show
  *  here. Its own pace, not payment-poll.ts's shared POLL_INTERVAL_MS — the
- *  booking screens still poll every second. Kept ≤ EXPIRED_GRACE_MS so the
+ *  booking screens poll every 3 seconds. Kept ≤ EXPIRED_GRACE_MS so the
  *  expired grace window still ends one poll after it starts. */
 const POLL_INTERVAL_MS = 1000;
 

@@ -30,7 +30,7 @@ export function isDefinitivePollFailure(e: unknown): e is CustomerFetchError {
  *  settlement path; this is the one that works while the customer is still
  *  looking at the screen, and the only one that works against local PayWay
  *  sandboxes that can't reach localhost. Shared so both flows keep one pace. */
-export const POLL_INTERVAL_MS = 1000;
+export const POLL_INTERVAL_MS = 3000;
 
 /** How long the confirming screen keeps polling after a poll first reads
  *  `expired`, before it stops waiting and resolves.
