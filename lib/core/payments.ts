@@ -20,6 +20,28 @@ import {
 import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
 import { roundToCents } from "@/lib/core/money";
 
+/**
+ * The `continue_success_url` and `cancel_url` handed to PayWay: app/pay/return
+ * (cancel 2026-11-10, success 2026-11-11).
+ *
+ * PayWay opens both INSIDE its checkout iframe — its QR page's back arrow
+ * loads the cancel URL (ngrok log: Sec-Fetch-Dest iframe, referer
+ * checkout-sandbox.payway.com.kh), the hosted success screen's button the
+ * continue URL — so neither can be a Mini App page: the whole app booted
+ * inside ABA's sheet. /pay/return is a few lines of HTML that tell the Mini
+ * App the checkout is done or cancelled, and send a top-level visit on to the
+ * old `?tranId=…` (`&cancelled=1`).
+ */
+export function checkoutReturnUrl(
+  appBase: string,
+  to: "book" | "home",
+  tranId: string,
+  outcome: "done" | "cancelled",
+): string {
+  const url = `${appBase}/pay/return?to=${to}&tranId=${encodeURIComponent(tranId)}`;
+  return outcome === "cancelled" ? `${url}&cancelled=1` : url;
+}
+
 /** How long a top-up checkout stays payable. No court is being held, so this
  *  is only about not leaving pending rows around forever. */
 export const TOPUP_LIFETIME_MINUTES = 3;
@@ -153,13 +175,17 @@ export async function createTopupPayment(input: TopupInput, customerId: bigint) 
     // resumes an unsettled top-up — mounts on Home (via BalanceCard, moved
     // off My Bookings 2026-10-07). Any other page would land the customer
     // with a paid top-up and nothing on screen acknowledging it.
-    const returnUrl = `${appUrl.replace(/\/+$/, "")}/?tranId=${tranId}`;
+    const appBase = appUrl.replace(/\/+$/, "");
     const result = await createTransaction({
       tranId,
       amount,
       paymentOption: input.paymentOption,
-      continueSuccessUrl: returnUrl,
-      cancelUrl: `${returnUrl}&cancelled=1`,
+      // Not Home itself (2026-11-10/11): PayWay loads these INSIDE its own
+      // iframe, which booted the whole Mini App in ABA's sheet. /pay/return
+      // tells the Mini App to close the sheet instead, and only sends a
+      // top-level visit on to Home — see checkoutReturnUrl.
+      continueSuccessUrl: checkoutReturnUrl(appBase, "home", tranId, "done"),
+      cancelUrl: checkoutReturnUrl(appBase, "home", tranId, "cancelled"),
       lifetimeMinutes: TOPUP_LIFETIME_MINUTES,
     });
 
@@ -318,13 +344,14 @@ export async function createBookingPayment(
     // return path — and only /book asks GET /api/customer/payments/open for
     // an unfinished payment. Landing on the root would drop the customer on
     // Home with a paid booking and nothing on screen acknowledging it.
-    const returnUrl = `${appUrl.replace(/\/+$/, "")}/book?tranId=${tranId}`;
+    const appBase = appUrl.replace(/\/+$/, "");
     const result = await createTransaction({
       tranId,
       amount,
       paymentOption: input.paymentOption,
-      continueSuccessUrl: returnUrl,
-      cancelUrl: `${returnUrl}&cancelled=1`,
+      // See createTopupPayment: PayWay loads these inside its iframe.
+      continueSuccessUrl: checkoutReturnUrl(appBase, "book", tranId, "done"),
+      cancelUrl: checkoutReturnUrl(appBase, "book", tranId, "cancelled"),
       lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES,
     });
 

@@ -23,6 +23,109 @@
  */
 export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
 
+/** The phone option (2026-11-10): PayWay answers it with `abapay_deeplink`,
+ *  which the "Choose way to pay" page opens straight into the ABA app. */
+export const ABA_DEEPLINK_PAYMENT_OPTION = "abapay_khqr_deeplink" as const;
+
+/**
+ * Which option to ask PayWay for (2026-11-10): phones get the deeplink option
+ * and our own "Choose way to pay" page; desktop/web keeps ABA's popup with
+ * the QR to scan — a deeplink is useless on a computer.
+ */
+export function paymentOptionFor(
+  phone: boolean,
+): typeof ABA_PAYMENT_OPTION | typeof ABA_DEEPLINK_PAYMENT_OPTION {
+  return phone ? ABA_DEEPLINK_PAYMENT_OPTION : ABA_PAYMENT_OPTION;
+}
+
+/** Only ever hand ABA's own scheme to `window.open` — never whatever string a
+ *  response happened to carry. */
+export function isAbaDeeplink(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("abamobilebank://");
+}
+
+/**
+ * Opens the ABA app on the payment (2026-11-10). Must run from the
+ * customer's own tap.
+ *
+ * `window.open(deeplink, "_blank")` is the one method proven inside Telegram
+ * (spike, 2026-10-07): Telegram asks "Open link?" on iOS, then ABA opens on
+ * both iOS and Android. `location.href` and a tapped `<a>` do nothing on iOS
+ * and show an "Oops" page on Android; `WebApp.openLink` throws
+ * `WebAppTgUrlInvalid`. Returns whether it tried.
+ */
+/** How long the Mini App may stay in front after the ABA KHQR tap before the
+ *  ABA app counts as not opened (2026-11-10). Long enough for Telegram's
+ *  "Open link?" on iPhone to be answered by most customers. */
+export const ABA_APP_OPEN_TIMEOUT_MS = 3_000;
+
+/** What `watchAppOpen` listens on — `document` and `window`, faked in tests. */
+type EventSourceLike = {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+};
+
+/**
+ * Calls `onNotOpened` if the Mini App is still in front `timeoutMs` after the
+ * ABA KHQR tap (user decision, 2026-11-10: then show ABA's QR page instead).
+ *
+ * A page can't ask whether another app opened; it can only notice that it
+ * went to the background. ABA opening hides the WebView (`visibilitychange`,
+ * `pagehide`) or at least takes focus from it (`blur`); any of those cancels
+ * the fallback. No ABA app, or the link refused, and none of them fires.
+ * Exactly one of `onOpened` / `onNotOpened` is called, unless cancelled.
+ * Returns a cancel, for unmount or a second tap.
+ */
+export function watchAppOpen({
+  doc,
+  win,
+  onNotOpened,
+  onOpened,
+  timeoutMs = ABA_APP_OPEN_TIMEOUT_MS,
+}: {
+  doc: EventSourceLike;
+  win: EventSourceLike;
+  onNotOpened: () => void;
+  /** ABA took the screen — the page stops its loading (2026-11-10). */
+  onOpened?: () => void;
+  timeoutMs?: number;
+}): () => void {
+  let done = false;
+  // Any of the three means the Mini App lost the screen — ABA opened.
+  const left = () => {
+    if (done) return;
+    stop();
+    onOpened?.();
+  };
+  const stop = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    doc.removeEventListener("visibilitychange", left);
+    win.removeEventListener("pagehide", left);
+    win.removeEventListener("blur", left);
+  };
+  const timer = setTimeout(() => {
+    if (done) return;
+    stop();
+    onNotOpened();
+  }, timeoutMs);
+  doc.addEventListener("visibilitychange", left);
+  win.addEventListener("pagehide", left);
+  win.addEventListener("blur", left);
+  return stop;
+}
+
+export function openAbaApp(
+  deeplink: string,
+  opener: (url: string, target: string) => unknown = (url, target) =>
+    window.open(url, target),
+): boolean {
+  if (!isAbaDeeplink(deeplink)) return false;
+  opener(deeplink, "_blank");
+  return true;
+}
+
 /** Telegram `WebApp.platform` values for its phone clients. */
 const PHONE_PLATFORMS: ReadonlySet<string> = new Set([
   "ios",

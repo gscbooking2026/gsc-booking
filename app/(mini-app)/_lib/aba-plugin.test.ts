@@ -7,6 +7,7 @@ import {
   quietClose,
   watchSheetHidden,
   type AbaPaywayPlugin,
+  checkoutReturnFrom,
 } from "./aba-plugin";
 
 // ABA's popup overlay is `position: fixed; z-index: 99999` over the whole
@@ -131,6 +132,30 @@ describe("interceptOpenApp", () => {
 
     expect(original).toHaveBeenCalledWith(event);
     expect(onOpenApp).not.toHaveBeenCalled();
+  });
+
+  // 2026-11-11: the success screen's button posts merchantUrl, and the plugin
+  // answered by reloading the Mini App at continue_success_url.
+  it("hands PayWay's merchantUrl to us and never to the plugin", () => {
+    const { win, original } = target();
+    const onMerchantUrl = vi.fn();
+
+    interceptOpenApp(win, vi.fn(), undefined, onMerchantUrl);
+    win.onmessage?.({ origin: PAYWAY, data: { merchantUrl: "https://app/book?tranId=1" } });
+
+    expect(onMerchantUrl).toHaveBeenCalledWith("https://app/book?tranId=1");
+    expect(original).not.toHaveBeenCalled();
+  });
+
+  it("drops a merchantUrl from anywhere but PayWay without acting on it", () => {
+    const { win, original } = target();
+    const onMerchantUrl = vi.fn();
+
+    interceptOpenApp(win, vi.fn(), undefined, onMerchantUrl);
+    win.onmessage?.({ origin: "https://evil.example", data: { merchantUrl: "https://evil.example" } });
+
+    expect(onMerchantUrl).not.toHaveBeenCalled();
+    expect(original).not.toHaveBeenCalled();
   });
 
   it("drops an openApp from anywhere but PayWay without acting on it", () => {
@@ -366,5 +391,36 @@ describe("watchSheetHidden", () => {
     stop();
     set("true");
     expect(onHidden).not.toHaveBeenCalled();
+  });
+});
+
+// app/pay/return's message (2026-11-10/11): PayWay loads our cancel_url and
+// continue_success_url inside its iframe, and that page posts the outcome up.
+describe("checkoutReturnFrom", () => {
+  it("reads a cancel", () => {
+    expect(checkoutReturnFrom({ gscCheckoutCancelled: "GSC-1" })).toEqual({
+      tranId: "GSC-1",
+      outcome: "cancelled",
+    });
+  });
+
+  it("reads a success", () => {
+    expect(checkoutReturnFrom({ gscCheckoutDone: "GSC-1" })).toEqual({
+      tranId: "GSC-1",
+      outcome: "done",
+    });
+  });
+
+  it.each([
+    null,
+    undefined,
+    "GSC-1",
+    {},
+    { gscCheckoutCancelled: "" },
+    { gscCheckoutDone: 1 },
+    { cancel_url: "https://x" },
+    { close: true },
+  ])("ignores %j", (data) => {
+    expect(checkoutReturnFrom(data)).toBeNull();
   });
 });

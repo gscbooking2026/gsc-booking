@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
 import { customerPost, customerFetcher } from "../_lib/api";
 import { haptic } from "../_lib/telegram";
-import { ABA_PAYMENT_OPTION } from "./aba-checkout";
+import { isAbaDeeplink, paymentOptionFor } from "./aba-checkout";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
@@ -28,13 +28,14 @@ type CreditPackage = {
 /** What POST /api/customer/topup answers. `qrString`/`checkoutQrUrl` are
  *  still in that response and deliberately unread here: the KHQR is ABA's to
  *  draw on its own checkout page now, not ours to render inside the Mini
- *  App. Only the reference travels on, to `/pay/open` — in a browser or
- *  inside ABA's popup. */
+ *  App. The reference opens ABA's popup on desktop; on phones
+ *  `abapayDeeplink` opens the ABA app (2026-11-10). */
 type CheckoutResponse = {
   tranId: string;
   amount: number;
   credits: number | null;
   expiresAt: string | null;
+  abapayDeeplink?: string | null;
 };
 
 /** Extra credits a package gives over its price, to the cent. */
@@ -264,21 +265,22 @@ export function TopUpSheet({
         "/api/customer/topup",
         {
           creditPackageId: pkg.id,
-          paymentOption: ABA_PAYMENT_OPTION,
+          // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
+          paymentOption: paymentOptionFor(abaPopup.phone),
         },
       );
 
-      // Telegram Desktop/Web: ABA's checkout popup inside the Mini App.
-      // Phones: ABA's checkout in a real browser; this Mini App stays loaded
-      // behind it, so TopUpConfirming's poll keeps running and settles the
-      // balance the moment ABA confirms.
-      //
-      // The phone hand-off is attempted, not relied on: Telegram only
-      // reliably honours `openLink` from a real tap, and this necessarily
-      // runs after an `await` (the tranId doesn't exist until the POST above
-      // returns). When Telegram drops it, nothing is lost: the confirming
-      // card always carries the same hand-off as a button.
-      abaPopup.open(result.tranId);
+      // Phones (2026-11-10): TopUpConfirming shows "Choose way to pay",
+      // whose ABA KHQR row opens the ABA app from the customer's own tap —
+      // this runs after an `await`, where Telegram would refuse to leave.
+      // Telegram Desktop/Web (or a phone PayWay sent no link for): ABA's
+      // checkout popup inside the Mini App. Either way TopUpConfirming's
+      // poll settles the balance the moment ABA confirms.
+      const deeplink =
+        abaPopup.phone && isAbaDeeplink(result.abapayDeeplink)
+          ? result.abapayDeeplink
+          : null;
+      if (!deeplink) abaPopup.open(result.tranId);
 
       onStarted({
         tranId: result.tranId,
@@ -287,6 +289,7 @@ export function TopUpSheet({
         expiresAtMs: result.expiresAt
           ? new Date(result.expiresAt).getTime()
           : null,
+        deeplink,
       });
       closeSheet();
     } catch (e) {

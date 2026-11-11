@@ -11,6 +11,7 @@ import {
 
 import { toast } from "sonner";
 import {
+  checkoutReturnFrom,
   createDeferredCheckout,
   fillCheckoutForm,
   installQuietClose,
@@ -23,6 +24,8 @@ import {
 import { isPhonePlatform, usesInAppCheckout } from "./aba-checkout";
 import { useTelegram } from "./telegram-provider";
 import { translateNow } from "../_i18n/store";
+// ABA's popup full screen, QR and success screens alike (2026-11-11).
+import "./aba-popup-fullscreen.css";
 import type { TextKey } from "../_i18n/types";
 
 /**
@@ -73,6 +76,7 @@ const READY_TIMEOUT_MS = 10_000;
  *  1 s after checkout()), with margin: when PayWay's real height is put back. */
 const SHEET_HEIGHT_FIX_MS = 1_600;
 
+
 /** Toasted from callbacks, intervals and the script's onError, so always
  *  through `translateNow` — none of them can hold a current `t` without
  *  breaking the stable identities promised below. */
@@ -121,6 +125,28 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   /** Stops watching the phone drawer for a background tap / swipe down. */
   const stopSheetWatchRef = useRef<(() => void) | null>(null);
 
+  /** The customer closed it — reported once, however they did it. */
+  const reportClosed = useCallback(() => {
+    if (!openedRef.current) return;
+    openedRef.current = false;
+    stopSheetWatchRef.current?.();
+    stopSheetWatchRef.current = null;
+    const closedTranId = tranIdRef.current;
+    if (closedTranId !== null) closedListenerRef.current?.(closedTranId);
+  }, []);
+
+  const close = useCallback(() => {
+    if (!openedRef.current) return;
+    openedRef.current = false;
+    stopSheetWatchRef.current?.();
+    stopSheetWatchRef.current = null;
+    // NOT closeCheckout(false): despite reading like "close without
+    // asking", its false branch calls location.reload(), which would wipe
+    // the receipt the poll just put on screen. See quietClose.
+    const aba = abaPayway();
+    if (aba) quietClose(aba, document);
+  }, []);
+
   /** Shows ABA's popup for `tranId`. Only ever called once the plugin is
    *  ready (via the deferred checkout below). */
   const showCheckout = useCallback((tranId: string) => {
@@ -134,15 +160,6 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     // Not React-rendered inputs — see fillCheckoutForm for the re-render
     // that wiped the tranId before the plugin submitted.
     fillCheckoutForm<HTMLInputElement>(form, document, tranId);
-    // The customer closed it — reported once, however they did it.
-    const reportClosed = () => {
-      if (!openedRef.current) return;
-      openedRef.current = false;
-      stopSheetWatchRef.current?.();
-      stopSheetWatchRef.current = null;
-      const closedTranId = tranIdRef.current;
-      if (closedTranId !== null) closedListenerRef.current?.(closedTranId);
-    };
     // ABA's own ✕ and close message would otherwise confirm() or reload
     // the Mini App — see installQuietClose.
     installQuietClose(aba, reportClosed, document);
@@ -156,6 +173,10 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
       (height) => {
         frameHeightRef.current = height;
       },
+      // The success screen's button (2026-11-11): close quietly instead of
+      // the plugin reloading the Mini App at continue_success_url. Not a
+      // customer close — the payment poll still shows the receipt.
+      () => close(),
     );
     aba.checkout();
     openedRef.current = true;
@@ -183,7 +204,36 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
         abaCheckoutSetSheetHeight(height);
       }
     }, SHEET_HEIGHT_FIX_MS);
-  }, []);
+  }, [reportClosed, close]);
+
+  // PayWay loads our cancel_url / continue_success_url — app/pay/return —
+  // inside its own iframe (its QR page's back arrow, 2026-11-10; its hosted
+  // success screen's button, 2026-11-11), which posts the outcome up here.
+  // Cancelled: the customer closing the popup — closed quietly (no
+  // navigation, no reload), then reported like ABA's ✕. Done: just closed
+  // quietly; the payment poll shows the receipt. Only from ABA's iframe, and
+  // only for the checkout it is showing.
+  useEffect(() => {
+    if (!inApp) return;
+    const onMessage = (event: MessageEvent) => {
+      const result = checkoutReturnFrom(event.data);
+      if (result === null || result.tranId !== tranIdRef.current) return;
+      const frame = document.querySelector<HTMLIFrameElement>(
+        'iframe[name="aba_webservice"]',
+      );
+      if (!frame || event.source !== frame.contentWindow) return;
+      if (!openedRef.current) return;
+      if (result.outcome === "done") {
+        close();
+        return;
+      }
+      const aba = abaPayway();
+      reportClosed();
+      if (aba) quietClose(aba, document);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [inApp, reportClosed, close]);
 
   // Never out of Telegram (user decision, 2026-09-24): a Pay tap before the
   // plugin is ready is held and shown once it is — see createDeferredCheckout.
@@ -230,18 +280,6 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     },
     [deferred],
   );
-
-  const close = useCallback(() => {
-    if (!openedRef.current) return;
-    openedRef.current = false;
-    stopSheetWatchRef.current?.();
-    stopSheetWatchRef.current = null;
-    // NOT closeCheckout(false): despite reading like "close without
-    // asking", its false branch calls location.reload(), which would wipe
-    // the receipt the poll just put on screen. See quietClose.
-    const aba = abaPayway();
-    if (aba) quietClose(aba, document);
-  }, []);
 
   const element = inApp ? (
     <>
