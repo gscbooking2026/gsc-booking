@@ -15,6 +15,10 @@ export type TopUpCheckout = {
    *  closes itself at this moment. Absent/null falls back to the poll's own
    *  expired-grace close. */
   expiresAtMs?: number | null;
+  /** Phones only (2026-11-10): ABA's `abamobilebank://` link, shown as the
+   *  "Choose way to pay" page. Absent on desktop (ABA's popup) and on a
+   *  resumed top-up, which only waits. */
+  deeplink?: string | null;
 };
 
 /**

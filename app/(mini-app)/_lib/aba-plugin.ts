@@ -103,6 +103,31 @@ export function quietClose(plugin: AbaPaywayPlugin, doc?: ElementLookup): void {
   }
 }
 
+/**
+ * What app/pay/return's message says (2026-11-10/11), or null for any other
+ * message. That page is PayWay's `cancel_url` and `continue_success_url`,
+ * both loaded inside its checkout iframe — its QR page's back arrow, its
+ * hosted success screen's button — so the outcome reaches the Mini App as a
+ * message from ABA's iframe, not as a navigation.
+ */
+export function checkoutReturnFrom(
+  data: unknown,
+): { tranId: string; outcome: "done" | "cancelled" } | null {
+  if (data === null || typeof data !== "object") return null;
+  const message = data as {
+    gscCheckoutCancelled?: unknown;
+    gscCheckoutDone?: unknown;
+  };
+  const valid = (v: unknown): v is string => typeof v === "string" && v !== "";
+  if (valid(message.gscCheckoutCancelled)) {
+    return { tranId: message.gscCheckoutCancelled, outcome: "cancelled" };
+  }
+  if (valid(message.gscCheckoutDone)) {
+    return { tranId: message.gscCheckoutDone, outcome: "done" };
+  }
+  return null;
+}
+
 /** What interceptOpenApp needs of `window`. */
 export type MessageTarget = {
   onmessage: ((event: { origin: string; data: unknown }) => void) | null;
@@ -139,15 +164,24 @@ function isPaywayOrigin(origin: string): boolean {
  * the plugin): on phones the plugin hard-sets the sheet to 400px ~1.3 s after
  * opening, overwriting a real height that arrived sooner and cutting the
  * sheet off — the hook re-applies the latest one afterwards.
+ *
+ * `onMerchantUrl` takes PayWay's `{merchantUrl}` away from the plugin too
+ * (2026-11-11). The popup's success screen sends it from its button (and
+ * straight away when the merchant auto-redirects); the plugin answers by
+ * navigating the whole Mini App to continue_success_url — a reload that
+ * wiped the receipt. The hook closes the popup quietly instead. One from
+ * anywhere but PayWay is dropped.
  */
 export function interceptOpenApp(
   target: MessageTarget,
   onOpenApp: (deeplink: string) => void,
   onFrameHeight: (height: number) => void = () => {},
+  onMerchantUrl: (url: string) => void = () => {},
 ): void {
   type Callbacks = {
     onOpenApp: (deeplink: string) => void;
     onFrameHeight: (height: number) => void;
+    onMerchantUrl: (url: string) => void;
   };
   const current = target.onmessage as
     | (NonNullable<MessageTarget["onmessage"]> & { [INTERCEPT]?: Callbacks })
@@ -155,17 +189,25 @@ export function interceptOpenApp(
   if (current?.[INTERCEPT]) {
     current[INTERCEPT].onOpenApp = onOpenApp;
     current[INTERCEPT].onFrameHeight = onFrameHeight;
+    current[INTERCEPT].onMerchantUrl = onMerchantUrl;
     return;
   }
 
   const original = current;
-  const state: Callbacks = { onOpenApp, onFrameHeight };
+  const state: Callbacks = { onOpenApp, onFrameHeight, onMerchantUrl };
   const wrapper = (event: { origin: string; data: unknown }) => {
     const data = event.data;
     if (data !== null && typeof data === "object" && "openApp" in data) {
       const openApp = (data as { openApp: unknown }).openApp;
       if (isPaywayOrigin(event.origin) && typeof openApp === "string") {
         state.onOpenApp(openApp);
+      }
+      return;
+    }
+    if (data !== null && typeof data === "object" && "merchantUrl" in data) {
+      const url = (data as { merchantUrl: unknown }).merchantUrl;
+      if (isPaywayOrigin(event.origin) && typeof url === "string") {
+        state.onMerchantUrl(url);
       }
       return;
     }

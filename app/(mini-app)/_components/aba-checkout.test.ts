@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ABA_DEEPLINK_PAYMENT_OPTION,
   ABA_PAYMENT_OPTION,
   checkoutBridgeUrl,
+  isAbaDeeplink,
+  openAbaApp,
+  paymentOptionFor,
+  watchAppOpen,
   isPhonePlatform,
   usesInAppCheckout,
 } from "./aba-checkout";
@@ -79,5 +84,127 @@ describe("isPhonePlatform", () => {
 describe("ABA_PAYMENT_OPTION", () => {
   it("is plain KHQR", () => {
     expect(ABA_PAYMENT_OPTION).toBe("abapay_khqr");
+  });
+});
+
+// 2026-11-10: phones ask PayWay for the deeplink option and show our own
+// "Choose way to pay" page; desktop/web keeps ABA's popup (plain KHQR).
+describe("paymentOptionFor", () => {
+  it("asks for the deeplink option on a phone", () => {
+    expect(paymentOptionFor(true)).toBe(ABA_DEEPLINK_PAYMENT_OPTION);
+    expect(ABA_DEEPLINK_PAYMENT_OPTION).toBe("abapay_khqr_deeplink");
+  });
+
+  it("keeps plain KHQR (ABA's popup) everywhere else", () => {
+    expect(paymentOptionFor(false)).toBe(ABA_PAYMENT_OPTION);
+  });
+});
+
+describe("isAbaDeeplink", () => {
+  it("accepts ABA's own scheme", () => {
+    expect(
+      isAbaDeeplink("abamobilebank://ababank.com?type=payway&qrcode=000201"),
+    ).toBe(true);
+  });
+
+  it.each([null, undefined, "", "https://checkout.payway.com.kh/x", "javascript:alert(1)", 42])(
+    "rejects %s",
+    (value) => {
+      expect(isAbaDeeplink(value)).toBe(false);
+    },
+  );
+});
+
+// window.open(deeplink, "_blank") — the one method proven inside Telegram on
+// iOS and Android (spike, 2026-10-07).
+describe("openAbaApp", () => {
+  it("opens the deeplink in a new target", () => {
+    const opened: [string, string][] = [];
+    const link = "abamobilebank://ababank.com?type=payway&qrcode=000201";
+
+    expect(openAbaApp(link, (url, target) => opened.push([url, target]))).toBe(true);
+    expect(opened).toEqual([[link, "_blank"]]);
+  });
+
+  it("opens nothing that isn't ABA's scheme", () => {
+    const opened: string[] = [];
+
+    expect(openAbaApp("https://evil.example", (url) => opened.push(url))).toBe(false);
+    expect(opened).toEqual([]);
+  });
+});
+
+// 2026-11-10: the ABA app counts as not opened — and ABA's QR page is shown —
+// when the Mini App is still in front a few seconds after the tap.
+describe("watchAppOpen", () => {
+  function fakeTarget() {
+    const listeners = new Map<string, Set<() => void>>();
+    return {
+      addEventListener(type: string, fn: () => void) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+      fire(type: string) {
+        for (const fn of [...(listeners.get(type) ?? [])]) fn();
+      },
+      count() {
+        return [...listeners.values()].reduce((n, set) => n + set.size, 0);
+      },
+    };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("falls back once when the Mini App never loses the screen", () => {
+    const doc = fakeTarget();
+    const win = fakeTarget();
+    const onNotOpened = vi.fn();
+    const onOpened = vi.fn();
+
+    watchAppOpen({ doc, win, onNotOpened, onOpened, timeoutMs: 3000 });
+    vi.advanceTimersByTime(2999);
+    expect(onNotOpened).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+
+    expect(onNotOpened).toHaveBeenCalledTimes(1);
+    expect(onOpened).not.toHaveBeenCalled();
+    expect(doc.count() + win.count()).toBe(0);
+  });
+
+  it.each([
+    ["doc", "visibilitychange"],
+    ["win", "pagehide"],
+    ["win", "blur"],
+  ] as const)("does not fall back after %s %s (ABA opened)", (where, type) => {
+    const doc = fakeTarget();
+    const win = fakeTarget();
+    const onNotOpened = vi.fn();
+    const onOpened = vi.fn();
+
+    watchAppOpen({ doc, win, onNotOpened, onOpened, timeoutMs: 3000 });
+    (where === "doc" ? doc : win).fire(type);
+    (where === "doc" ? doc : win).fire(type);
+    vi.advanceTimersByTime(10_000);
+
+    expect(onNotOpened).not.toHaveBeenCalled();
+    expect(onOpened).toHaveBeenCalledTimes(1);
+    expect(doc.count() + win.count()).toBe(0);
+  });
+
+  it("never falls back once cancelled (page gone, or a second tap)", () => {
+    const doc = fakeTarget();
+    const win = fakeTarget();
+    const onNotOpened = vi.fn();
+
+    const stop = watchAppOpen({ doc, win, onNotOpened, timeoutMs: 3000 });
+    stop();
+    vi.advanceTimersByTime(10_000);
+
+    expect(onNotOpened).not.toHaveBeenCalled();
+    expect(doc.count() + win.count()).toBe(0);
   });
 });

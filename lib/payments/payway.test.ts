@@ -10,6 +10,7 @@ import {
   mapStatusCode,
   PaywayError,
   pushBackUrl,
+  viewTypeFor,
   type CreateTransactionInput,
 } from "./payway";
 
@@ -548,5 +549,72 @@ describe("pushBackUrl", () => {
 
   it("leaves the URL alone when no secret is set", () => {
     expect(pushBackUrl("https://app.example/cb", undefined)).toBe("https://app.example/cb");
+  });
+});
+
+// 2026-11-10: the phone path needs `abapay_deeplink` back as JSON, which
+// PayWay only answers with for `hosted_view`; ABA's desktop popup needs
+// `popup`.
+describe("createTransaction — payment_option and view_type", () => {
+  const envVars = {
+    ABA_PAYWAY_BASE_URL: "https://sandbox.payway.example/v1/payments",
+    ABA_PAYWAY_MERCHANT_ID: "test-merchant",
+    ABA_PAYWAY_API_KEY: "test-api-key",
+    ABA_PAYWAY_RETURN_URL: "https://example.com/return",
+    ABA_PAYWAY_CONTINUE_SUCCESS_URL: "https://example.com/continue",
+  };
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries(envVars)) vi.stubEnv(key, value);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function postedFields(
+    paymentOption: CreateTransactionInput["paymentOption"],
+  ): Promise<Record<string, string>> {
+    const fetchMock = vi.fn().mockResolvedValue({
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify({ status: { code: "00" } })),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await createTransaction({
+      tranId: "GSC-261110-TESTMOCK",
+      amount: 12,
+      paymentOption,
+      continueSuccessUrl: "https://example.com/book?tranId=1",
+      cancelUrl: "https://example.com/book?tranId=1&cancelled=1",
+      lifetimeMinutes: 3,
+    });
+    const body = fetchMock.mock.calls[0][1].body as FormData;
+    return Object.fromEntries(
+      [...body.entries()].map(([k, v]) => [k, String(v)]),
+    );
+  }
+
+  it("posts the deeplink option as hosted_view (phones)", async () => {
+    const fields = await postedFields("abapay_khqr_deeplink");
+
+    expect(fields.payment_option).toBe("abapay_khqr_deeplink");
+    expect(fields.view_type).toBe("hosted_view");
+    expect(fields.hash).toBe(
+      hashFields(fields, CREATE_TRANSACTION_HASH_ORDER, envVars.ABA_PAYWAY_API_KEY),
+    );
+  });
+
+  it("posts plain KHQR as popup (desktop)", async () => {
+    const fields = await postedFields("abapay_khqr");
+
+    expect(fields.payment_option).toBe("abapay_khqr");
+    expect(fields.view_type).toBe("popup");
+  });
+
+  it("maps every option through viewTypeFor", () => {
+    expect(viewTypeFor("abapay_khqr_deeplink")).toBe("hosted_view");
+    expect(viewTypeFor("abapay_khqr")).toBe("popup");
+    expect(viewTypeFor("cards")).toBe("popup");
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "../_lib/payment-poll";
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
+import { AbaPayPage } from "./aba-pay-page";
 import { formatCurrency } from "@/lib/format";
 import { HeadingText } from "../_i18n/heading-text";
 import { useI18n } from "../_i18n/provider";
@@ -144,6 +145,9 @@ export function TopUpConfirming({
     };
   }, [checkout, resumed, dismissed]);
 
+  // The poll's own check, run on demand — see the end of the poll effect.
+  const checkNowRef = useRef<(() => Promise<void>) | null>(null);
+
   // Poll only while there is something to poll for.
   useEffect(() => {
     if (!active) return;
@@ -249,10 +253,15 @@ export function TopUpConfirming({
         Math.max(0, active.expiresAtMs - Date.now()),
       );
     }
+    // Back from the ABA app (2026-11-11): "Choose way to pay" asks for a
+    // check at once — iOS pauses timers while ABA is in front — and shows
+    // its loading until it lands.
+    checkNowRef.current = check;
     return () => {
       done = true;
       clearInterval(timer);
       clearTimeout(expiryTimer);
+      if (checkNowRef.current === check) checkNowRef.current = null;
     };
   }, [active, onDismiss, onSettled]);
 
@@ -283,21 +292,30 @@ export function TopUpConfirming({
     onDismiss();
   }, [active, leaving, onDismiss]);
 
+  // Not on a phone's "Choose way to pay" page (2026-11-10): there the sheet
+  // is only the QR fallback, so closing it goes back to that page with the
+  // top-up still open — its back arrow or the expiry ends it.
   const onPopupClosed = abaPopup.onClosed;
   useEffect(
     () =>
       onPopupClosed((tranId) => {
-        if (tranId === active?.tranId) leave();
+        if (tranId !== active?.tranId) return;
+        if (active.deeplink) return;
+        leave();
       }),
     [onPopupClosed, active, leave],
   );
 
-  // ABA's popup shows the QR for `active`. Settled, failed, or dismissed, it
-  // clears — and the QR is stale. A no-op when the popup was never opened.
+  // ABA's popup shows the QR for `active`. Failed or dismissed, it clears —
+  // and the QR is stale. A no-op when the popup was never opened.
+  //
+  // Except paid (2026-11-11): ABA's own success screen stays up until the
+  // customer leaves it (its button closes it quietly — useAbaPopupCheckout);
+  // the thank-you sheet waits underneath. Closing that sheet closes it too.
   const closeAbaPopup = abaPopup.close;
   useEffect(() => {
-    if (!active) closeAbaPopup();
-  }, [active, closeAbaPopup]);
+    if (!active && !success) closeAbaPopup();
+  }, [active, success, closeAbaPopup]);
 
   // Stable, so the sheet's focus/Escape effect doesn't re-run every render.
   const closeFailure = useCallback(() => setFailure(null), []);
@@ -318,8 +336,22 @@ export function TopUpConfirming({
       />
     );
   }
-  // Nothing on screen while it waits (2026-11-03): ABA's popup is the whole
-  // checkout, over Home as it is.
+  // Phones (2026-11-10): "Choose way to pay" while it waits — its row opens
+  // the ABA app, its back ends the top-up like closing ABA's popup does.
+  if (active?.deeplink) {
+    return (
+      <AbaPayPage
+        deeplink={active.deeplink}
+        onBack={leave}
+        // ABA app didn't open: ABA's sheet with the QR page instead.
+        onAppNotOpened={() => abaPopup.open(active.tranId)}
+        // Back from ABA: check now; the page shows its loading meanwhile.
+        onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
+      />
+    );
+  }
+  // Otherwise nothing on screen while it waits (2026-11-03): ABA's popup is
+  // the whole checkout, over Home as it is.
   return null;
 }
 

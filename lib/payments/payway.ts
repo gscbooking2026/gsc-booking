@@ -400,6 +400,21 @@ export type CreateTransactionInput = {
   email?: string;
 };
 
+/**
+ * How PayWay should present the checkout for a payment option (2026-11-10).
+ *
+ * `abapay_khqr_deeplink` is the phone path: the Mini App shows its own
+ * "Choose way to pay" page and opens the ABA app itself, so it needs
+ * `abapay_deeplink` back as JSON — which `hosted_view` answers with (sandbox,
+ * 2026-11-10). Everything else is the desktop path: ABA's own popup, opened
+ * by tranId, which needs `popup`.
+ */
+export function viewTypeFor(
+  paymentOption: CreateTransactionInput["paymentOption"],
+): "hosted_view" | "popup" {
+  return paymentOption === "abapay_khqr_deeplink" ? "hosted_view" : "popup";
+}
+
 export type CreateTransactionResult = {
   statusCode: string;
   message: string;
@@ -436,7 +451,7 @@ export async function createTransaction(
     currency: "USD",
     type: "purchase",
     lifetime: String(input.lifetimeMinutes),
-    view_type: "popup",
+    view_type: viewTypeFor(input.paymentOption),
     firstname: input.firstname ?? "",
     email: input.email ?? "",
   };
