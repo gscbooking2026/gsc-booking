@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { ScreenHeader } from "./screen-header";
 import { BrandSpinner } from "./loading-spinner";
-import { openAbaApp, watchAppOpen } from "./aba-checkout";
+import { openAbaApp } from "./aba-checkout";
 import { haptic } from "../_lib/telegram";
 import { useI18n } from "../_i18n/provider";
 
@@ -20,10 +20,12 @@ import { useI18n } from "../_i18n/provider";
  * receipt / thank-you on its own, and its timeout closes it the same way.
  * Back ends the checkout — the same as closing ABA's popup on desktop.
  *
- * ABA app not opening (not installed, link refused — user, 2026-11-10): if
- * the Mini App is still in front a few seconds after the tap
- * (`watchAppOpen`), `onAppNotOpened` shows ABA's QR page (checkout_qr_url)
- * instead.
+ * No waiting for the QR (user decision, 2026-11-11): the same tap also opens
+ * ABA's QR page (checkout_qr_url, via `onShowQr`) at once, instead of
+ * waiting 3 s to see whether the app opened. No ABA app, or "Cancel" on
+ * iPhone's "Open link?", and the QR is already there; paid in the app, and
+ * the customer comes back to ABA's popup (its success screen) over the
+ * receipt. Closing the QR sheet comes back to this page, checkout still open.
  *
  * Back from the ABA app (2026-11-11): the Mini App only learns the payment
  * landed on its next poll, so the page used to sit there looking stuck. On
@@ -38,6 +40,9 @@ import { useI18n } from "../_i18n/provider";
  *  loading may last whatever the network does. */
 const RECHECK_AFTER_MS = 1_500;
 const CONFIRM_MAX_MS = 8_000;
+/** The row's spinner after a tap: covers ABA's sheet sliding in, and ignores
+ *  a second tap meanwhile. */
+const OPENING_MS = 1_500;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -64,27 +69,34 @@ async function confirmAfterReturn(
 export function AbaPayPage({
   deeplink,
   onBack,
-  onAppNotOpened,
+  onShowQr,
   onReturned,
 }: {
   deeplink: string;
   onBack: () => void;
-  /** The ABA app didn't take over after the tap — show the QR instead. */
-  onAppNotOpened: () => void;
+  /** Shows ABA's QR popup — on every tap, together with the app. */
+  onShowQr: () => void;
   /** Back from the ABA app: check the payment now. Settles when the check
    *  is in (the page unmounts on its own if it was paid). */
   onReturned: () => Promise<void>;
 }) {
   const { t } = useI18n();
-  // The running "did ABA open?" check — one at a time, stopped on unmount
-  // (paid, timed out, back) so it can never fire on a page that's gone.
-  const stopWatchRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopWatchRef.current?.(), []);
-  // The row's spinner (2026-11-10): from the tap until ABA takes the screen
-  // or the QR fallback opens. Further taps are ignored meanwhile.
+  // The row's spinner (2026-11-10), for OPENING_MS after the tap.
   const [opening, setOpening] = useState(false);
-  // Set when ABA took the screen; the next time the Mini App is in front
-  // again, the payment is checked under a full-page loading.
+  const openingTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (openingTimerRef.current !== null)
+        window.clearTimeout(openingTimerRef.current);
+    },
+    [],
+  );
+  // Set on a tap that tried the app; then the Mini App going to the
+  // background means ABA took the screen (leftForAppRef), and the next time
+  // it is in front again the payment is checked under a full-page loading.
+  // Only a real hide counts: `blur` also fires when focus moves into ABA's
+  // QR iframe.
+  const triedAppRef = useRef(false);
   const leftForAppRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const onReturnedRef = useRef(onReturned);
@@ -94,8 +106,15 @@ export function AbaPayPage({
 
   useEffect(() => {
     let mounted = true;
+    const left = () => {
+      if (triedAppRef.current) leftForAppRef.current = true;
+    };
     const back = () => {
-      if (document.hidden || !leftForAppRef.current) return;
+      if (document.hidden) {
+        left();
+        return;
+      }
+      if (!leftForAppRef.current) return;
       leftForAppRef.current = false;
       setConfirming(true);
       void confirmAfterReturn(
@@ -108,10 +127,12 @@ export function AbaPayPage({
       });
     };
     document.addEventListener("visibilitychange", back);
+    window.addEventListener("pagehide", left);
     window.addEventListener("focus", back);
     return () => {
       mounted = false;
       document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("pagehide", left);
       window.removeEventListener("focus", back);
     };
   }, []);
@@ -120,33 +141,17 @@ export function AbaPayPage({
     if (opening) return;
     haptic();
     setOpening(true);
-    stopWatchRef.current?.();
-    let opened = false;
-    try {
-      opened = openAbaApp(deeplink);
-    } catch {
-      // window.open refused outright — same as the app not opening.
-    }
-    if (!opened) {
-      stopWatchRef.current = null;
+    openingTimerRef.current = window.setTimeout(() => {
+      openingTimerRef.current = null;
       setOpening(false);
-      onAppNotOpened();
-      return;
+    }, OPENING_MS);
+    // The app first — window.open has to run inside the tap itself.
+    try {
+      triedAppRef.current = openAbaApp(deeplink);
+    } catch {
+      // window.open refused outright — the QR below is the way to pay.
     }
-    stopWatchRef.current = watchAppOpen({
-      doc: document,
-      win: window,
-      onOpened: () => {
-        stopWatchRef.current = null;
-        setOpening(false);
-        leftForAppRef.current = true;
-      },
-      onNotOpened: () => {
-        stopWatchRef.current = null;
-        setOpening(false);
-        onAppNotOpened();
-      },
-    });
+    onShowQr();
   }
 
   // Opens at the top, whatever was scrolled underneath.

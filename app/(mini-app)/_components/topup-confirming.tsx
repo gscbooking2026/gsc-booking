@@ -343,8 +343,8 @@ export function TopUpConfirming({
       <AbaPayPage
         deeplink={active.deeplink}
         onBack={leave}
-        // ABA app didn't open: ABA's sheet with the QR page instead.
-        onAppNotOpened={() => abaPopup.open(active.tranId)}
+        // With the app, on the same tap (2026-11-11): ABA's sheet with the QR.
+        onShowQr={() => abaPopup.open(active.tranId)}
         // Back from ABA: check now; the page shows its loading meanwhile.
         onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
       />

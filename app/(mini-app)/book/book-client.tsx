@@ -1103,10 +1103,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       <AbaPayPage
         deeplink={bookingCheckout.deeplink}
         onBack={leaveCheckout}
-        // ABA app didn't open: ABA's sheet with this payment's QR page
-        // (checkout_qr_url, via /pay/open). Closing it ends the checkout,
-        // like on desktop.
-        onAppNotOpened={() => abaPopup.open(bookingCheckout.tranId)}
+        // With the app, on the same tap (2026-11-11): ABA's sheet with this
+        // payment's QR page (checkout_qr_url, via /pay/open). Closing it
+        // comes back to this page, the checkout still open.
+        onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
         // Back from ABA: check now; the page shows its loading meanwhile.
         onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
       />

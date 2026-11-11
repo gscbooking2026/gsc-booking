@@ -54,68 +54,6 @@ export function isAbaDeeplink(value: unknown): value is string {
  * and show an "Oops" page on Android; `WebApp.openLink` throws
  * `WebAppTgUrlInvalid`. Returns whether it tried.
  */
-/** How long the Mini App may stay in front after the ABA KHQR tap before the
- *  ABA app counts as not opened (2026-11-10). Long enough for Telegram's
- *  "Open link?" on iPhone to be answered by most customers. */
-export const ABA_APP_OPEN_TIMEOUT_MS = 3_000;
-
-/** What `watchAppOpen` listens on — `document` and `window`, faked in tests. */
-type EventSourceLike = {
-  addEventListener(type: string, listener: () => void): void;
-  removeEventListener(type: string, listener: () => void): void;
-};
-
-/**
- * Calls `onNotOpened` if the Mini App is still in front `timeoutMs` after the
- * ABA KHQR tap (user decision, 2026-11-10: then show ABA's QR page instead).
- *
- * A page can't ask whether another app opened; it can only notice that it
- * went to the background. ABA opening hides the WebView (`visibilitychange`,
- * `pagehide`) or at least takes focus from it (`blur`); any of those cancels
- * the fallback. No ABA app, or the link refused, and none of them fires.
- * Exactly one of `onOpened` / `onNotOpened` is called, unless cancelled.
- * Returns a cancel, for unmount or a second tap.
- */
-export function watchAppOpen({
-  doc,
-  win,
-  onNotOpened,
-  onOpened,
-  timeoutMs = ABA_APP_OPEN_TIMEOUT_MS,
-}: {
-  doc: EventSourceLike;
-  win: EventSourceLike;
-  onNotOpened: () => void;
-  /** ABA took the screen — the page stops its loading (2026-11-10). */
-  onOpened?: () => void;
-  timeoutMs?: number;
-}): () => void {
-  let done = false;
-  // Any of the three means the Mini App lost the screen — ABA opened.
-  const left = () => {
-    if (done) return;
-    stop();
-    onOpened?.();
-  };
-  const stop = () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    doc.removeEventListener("visibilitychange", left);
-    win.removeEventListener("pagehide", left);
-    win.removeEventListener("blur", left);
-  };
-  const timer = setTimeout(() => {
-    if (done) return;
-    stop();
-    onNotOpened();
-  }, timeoutMs);
-  doc.addEventListener("visibilitychange", left);
-  win.addEventListener("pagehide", left);
-  win.addEventListener("blur", left);
-  return stop;
-}
-
 export function openAbaApp(
   deeplink: string,
   opener: (url: string, target: string) => unknown = (url, target) =>

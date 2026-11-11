@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   ABA_DEEPLINK_PAYMENT_OPTION,
   ABA_PAYMENT_OPTION,
@@ -6,7 +6,6 @@ import {
   isAbaDeeplink,
   openAbaApp,
   paymentOptionFor,
-  watchAppOpen,
   isPhonePlatform,
   usesInAppCheckout,
 } from "./aba-checkout";
@@ -20,9 +19,14 @@ import {
 // is a parameter rather than something read off `window` inside.
 describe("checkoutBridgeUrl", () => {
   it("is absolute — openLink refuses a relative URL", () => {
-    const url = checkoutBridgeUrl("https://app.example.com", "GSC-260916-ABCD1234");
+    const url = checkoutBridgeUrl(
+      "https://app.example.com",
+      "GSC-260916-ABCD1234",
+    );
 
-    expect(url).toBe("https://app.example.com/pay/open?tranId=GSC-260916-ABCD1234");
+    expect(url).toBe(
+      "https://app.example.com/pay/open?tranId=GSC-260916-ABCD1234",
+    );
     expect(() => new URL(url)).not.toThrow();
   });
 
@@ -40,12 +44,18 @@ describe("checkoutBridgeUrl", () => {
 // client, or a plain browser tab with no Telegram at all, keeps the external
 // hand-off that works everywhere.
 describe("usesInAppCheckout", () => {
-  it.each(["tdesktop", "macos", "weba", "webk", "unigram", "ios", "android", "android_x"])(
-    "is true for the Telegram client %s",
-    (platform) => {
-      expect(usesInAppCheckout(platform)).toBe(true);
-    },
-  );
+  it.each([
+    "tdesktop",
+    "macos",
+    "weba",
+    "webk",
+    "unigram",
+    "ios",
+    "android",
+    "android_x",
+  ])("is true for the Telegram client %s", (platform) => {
+    expect(usesInAppCheckout(platform)).toBe(true);
+  });
 
   it.each(["unknown", ""])("is false for %s", (platform) => {
     expect(usesInAppCheckout(platform)).toBe(false);
@@ -68,12 +78,18 @@ describe("isPhonePlatform", () => {
     expect(isPhonePlatform(platform)).toBe(true);
   });
 
-  it.each(["tdesktop", "macos", "weba", "webk", "unigram", "unknown", "", undefined])(
-    "is false for %s",
-    (platform) => {
-      expect(isPhonePlatform(platform)).toBe(false);
-    },
-  );
+  it.each([
+    "tdesktop",
+    "macos",
+    "weba",
+    "webk",
+    "unigram",
+    "unknown",
+    "",
+    undefined,
+  ])("is false for %s", (platform) => {
+    expect(isPhonePlatform(platform)).toBe(false);
+  });
 });
 
 // User decision (2026-09-24): plain `abapay_khqr`. Its checkout page is the
@@ -107,12 +123,16 @@ describe("isAbaDeeplink", () => {
     ).toBe(true);
   });
 
-  it.each([null, undefined, "", "https://checkout.payway.com.kh/x", "javascript:alert(1)", 42])(
-    "rejects %s",
-    (value) => {
-      expect(isAbaDeeplink(value)).toBe(false);
-    },
-  );
+  it.each([
+    null,
+    undefined,
+    "",
+    "https://checkout.payway.com.kh/x",
+    "javascript:alert(1)",
+    42,
+  ])("rejects %s", (value) => {
+    expect(isAbaDeeplink(value)).toBe(false);
+  });
 });
 
 // window.open(deeplink, "_blank") — the one method proven inside Telegram on
@@ -122,89 +142,18 @@ describe("openAbaApp", () => {
     const opened: [string, string][] = [];
     const link = "abamobilebank://ababank.com?type=payway&qrcode=000201";
 
-    expect(openAbaApp(link, (url, target) => opened.push([url, target]))).toBe(true);
+    expect(openAbaApp(link, (url, target) => opened.push([url, target]))).toBe(
+      true,
+    );
     expect(opened).toEqual([[link, "_blank"]]);
   });
 
   it("opens nothing that isn't ABA's scheme", () => {
     const opened: string[] = [];
 
-    expect(openAbaApp("https://evil.example", (url) => opened.push(url))).toBe(false);
+    expect(openAbaApp("https://evil.example", (url) => opened.push(url))).toBe(
+      false,
+    );
     expect(opened).toEqual([]);
-  });
-});
-
-// 2026-11-10: the ABA app counts as not opened — and ABA's QR page is shown —
-// when the Mini App is still in front a few seconds after the tap.
-describe("watchAppOpen", () => {
-  function fakeTarget() {
-    const listeners = new Map<string, Set<() => void>>();
-    return {
-      addEventListener(type: string, fn: () => void) {
-        if (!listeners.has(type)) listeners.set(type, new Set());
-        listeners.get(type)!.add(fn);
-      },
-      removeEventListener(type: string, fn: () => void) {
-        listeners.get(type)?.delete(fn);
-      },
-      fire(type: string) {
-        for (const fn of [...(listeners.get(type) ?? [])]) fn();
-      },
-      count() {
-        return [...listeners.values()].reduce((n, set) => n + set.size, 0);
-      },
-    };
-  }
-
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it("falls back once when the Mini App never loses the screen", () => {
-    const doc = fakeTarget();
-    const win = fakeTarget();
-    const onNotOpened = vi.fn();
-    const onOpened = vi.fn();
-
-    watchAppOpen({ doc, win, onNotOpened, onOpened, timeoutMs: 3000 });
-    vi.advanceTimersByTime(2999);
-    expect(onNotOpened).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-
-    expect(onNotOpened).toHaveBeenCalledTimes(1);
-    expect(onOpened).not.toHaveBeenCalled();
-    expect(doc.count() + win.count()).toBe(0);
-  });
-
-  it.each([
-    ["doc", "visibilitychange"],
-    ["win", "pagehide"],
-    ["win", "blur"],
-  ] as const)("does not fall back after %s %s (ABA opened)", (where, type) => {
-    const doc = fakeTarget();
-    const win = fakeTarget();
-    const onNotOpened = vi.fn();
-    const onOpened = vi.fn();
-
-    watchAppOpen({ doc, win, onNotOpened, onOpened, timeoutMs: 3000 });
-    (where === "doc" ? doc : win).fire(type);
-    (where === "doc" ? doc : win).fire(type);
-    vi.advanceTimersByTime(10_000);
-
-    expect(onNotOpened).not.toHaveBeenCalled();
-    expect(onOpened).toHaveBeenCalledTimes(1);
-    expect(doc.count() + win.count()).toBe(0);
-  });
-
-  it("never falls back once cancelled (page gone, or a second tap)", () => {
-    const doc = fakeTarget();
-    const win = fakeTarget();
-    const onNotOpened = vi.fn();
-
-    const stop = watchAppOpen({ doc, win, onNotOpened, timeoutMs: 3000 });
-    stop();
-    vi.advanceTimersByTime(10_000);
-
-    expect(onNotOpened).not.toHaveBeenCalled();
-    expect(doc.count() + win.count()).toBe(0);
   });
 });
