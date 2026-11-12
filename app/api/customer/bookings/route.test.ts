@@ -176,8 +176,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
   });
 
   /* Of ABA's three hand-off values only the app link comes back (2026-11-10):
-   * phones open it from the "Choose way to pay" page with window.open, the
-   * one method proven inside Telegram. The checkout URL stays out — desktop
+   * phones open it with window.open right after Pay (2026-11-12). The checkout URL stays out — desktop
    * opens ABA's popup by tranId, which /pay/open looks up on the Payment row
    * — and `qrString` stays out because nothing on the booking path draws its
    * own QR. */

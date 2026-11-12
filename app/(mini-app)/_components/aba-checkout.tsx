@@ -24,12 +24,12 @@
 export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
 
 /** The phone option (2026-11-10): PayWay answers it with `abapay_deeplink`,
- *  which the "Choose way to pay" page opens straight into the ABA app. */
+ *  which AbaHandoff opens straight into the ABA app. */
 export const ABA_DEEPLINK_PAYMENT_OPTION = "abapay_khqr_deeplink" as const;
 
 /**
  * Which option to ask PayWay for (2026-11-10): phones get the deeplink option
- * and our own "Choose way to pay" page; desktop/web keeps ABA's popup with
+ * and AbaHandoff (ABA app + QR sheet); desktop/web keeps ABA's popup with
  * the QR to scan — a deeplink is useless on a computer.
  */
 export function paymentOptionFor(

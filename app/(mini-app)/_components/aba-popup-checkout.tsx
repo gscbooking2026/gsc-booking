@@ -88,6 +88,9 @@ export type AbaPopupCheckout = {
   /** True on Telegram's phone clients — they can't scan the QR they are
    *  showing, so the "Scan the QR code…" copy is desktop-only. */
   phone: boolean;
+  /** True on Telegram iOS — Pay asks synchronously there so the ABA app
+   *  can open from the tap itself (2026-11-12, `customerPostSync`). */
+  ios: boolean;
   /** Shows ABA's popup for `tranId` — at once, or as soon as the plugin is
    *  ready. Never opens a browser: if the popup can't be shown it says so
    *  with a toast. Stable identity. */
@@ -108,6 +111,7 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
   const { webApp } = useTelegram();
   const inApp = usesInAppCheckout(webApp?.platform);
   const phone = isPhonePlatform(webApp?.platform);
+  const ios = webApp?.platform === "ios";
 
   const [scriptReady, setScriptReady] = useState(false);
   // Refs, not state: `open`/`close` must keep one identity for the effects
@@ -315,5 +319,5 @@ export function useAbaPopupCheckout(): AbaPopupCheckout {
     };
   }, []);
 
-  return { inApp, phone, open, close, onClosed, element };
+  return { inApp, phone, ios, open, close, onClosed, element };
 }

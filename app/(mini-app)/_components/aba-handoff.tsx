@@ -10,8 +10,9 @@ import { useI18n } from "../_i18n/provider";
  * page it used to show is gone (client, 2026-11-12: the method was already
  * picked on the summary) — on mount it tries the ABA app (`openAbaApp`) and
  * opens ABA's QR sheet (checkout_qr_url, via `onShowQr`) at once. The app
- * open now runs after Pay's server call, not inside a tap, so Telegram may
- * drop it (iPhone especially) — the QR sheet is there either way.
+ * open runs after Pay's server call, not inside a tap — fine on Android.
+ * iPhone drops that, so there Pay asks synchronously and opens the app from
+ * its own tap (`appOpened`, 2026-11-12); this then only shows the QR sheet.
  *
  * Whoever renders it keeps polling the payment underneath, so coming back
  * from ABA after paying turns into the receipt / thank-you on its own.
@@ -49,12 +50,15 @@ async function confirmAfterReturn(
   await Promise.race([attempts, sleep(CONFIRM_MAX_MS)]);
 }
 
-export function AbaPayPage({
+export function AbaHandoff({
   deeplink,
+  appOpened = false,
   onShowQr,
   onReturned,
 }: {
   deeplink: string;
+  /** iPhone: Pay already opened the ABA app from its tap — don't again. */
+  appOpened?: boolean;
   /** Shows ABA's QR popup, together with the app. */
   onShowQr: () => void;
   /** Back from the ABA app: check the payment now. Settles when the check
@@ -67,7 +71,7 @@ export function AbaPayPage({
   // it is in front again the payment is checked under a full-page loading.
   // Only a real hide counts: `blur` also fires when focus moves into ABA's
   // QR iframe.
-  const triedAppRef = useRef(false);
+  const triedAppRef = useRef(appOpened);
   const leftForAppRef = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const onReturnedRef = useRef(onReturned);
@@ -118,13 +122,15 @@ export function AbaPayPage({
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    try {
-      triedAppRef.current = openAbaApp(deeplink);
-    } catch {
-      // window.open refused outright — the QR below is the way to pay.
+    if (!appOpened) {
+      try {
+        triedAppRef.current = openAbaApp(deeplink);
+      } catch {
+        // window.open refused outright — the QR below is the way to pay.
+      }
     }
     onShowQrRef.current();
-  }, [deeplink]);
+  }, [deeplink, appOpened]);
 
   if (confirming) {
     return (

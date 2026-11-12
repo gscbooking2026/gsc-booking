@@ -17,7 +17,7 @@ export function LoadingSpinner() {
 }
 
 /** Just the mark in its spinning ring, for screens that lay it out
- *  themselves (e.g. aba-pay-page.tsx's "Confirming your payment…"). */
+ *  themselves (e.g. aba-handoff.tsx's "Confirming your payment…"). */
 export function BrandSpinner() {
   return (
     <div className="relative flex h-12 w-12 items-center justify-center">

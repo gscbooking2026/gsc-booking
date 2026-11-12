@@ -2,8 +2,6 @@ import type { KmMessages } from "../../types";
 
 export const payment: KmMessages["payment"] = {
   method: "វិធីបង់ប្រាក់",
-  title: "ការបង់ប្រាក់",
-  chooseWay: "ជ្រើសរើសវិធីបង់ប្រាក់",
   confirming: "កំពុងបញ្ជាក់ការបង់ប្រាក់របស់អ្នក…",
   balance: "សមតុល្យ {amount}",
   bankAppHint: "ស្គែនដើម្បីទូទាត់តាមកម្មវិធីធនាគារសមាជិក",

@@ -34,9 +34,10 @@ import {
 } from "./book-skeletons";
 import {
   isAbaDeeplink,
+  openAbaApp,
   paymentOptionFor,
 } from "../_components/aba-checkout";
-import { AbaPayPage } from "../_components/aba-pay-page";
+import { AbaHandoff } from "../_components/aba-handoff";
 import {
   useAbaPopupCheckout,
   type AbaPopupCheckout,
@@ -44,7 +45,12 @@ import {
 import { useClientToday } from "../_lib/use-client-today";
 import { paidWithLabel } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
-import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
+import {
+  CustomerFetchError,
+  customerFetcher,
+  customerPost,
+  customerPostInTap,
+} from "../_lib/api";
 import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
@@ -95,12 +101,14 @@ export {
  *  poll and the receipt need (`tranId`, `amount`, `bookingNo`, `court`) is
  *  captured into this one object at the moment the checkout starts. Desktop
  *  needs nothing of ABA's — its popup opens by `tranId`; phones also carry
- *  ABA's app link for the "Choose way to pay" page (2026-11-10). */
+ *  ABA's app link for AbaHandoff (2026-11-12). */
 type BookingCheckout = {
   tranId: string;
-  /** Phones only: the `abamobilebank://` link the "Choose way to pay" page
-   *  opens. Null on desktop, where ABA's popup is the checkout. */
+  /** Phones only: the `abamobilebank://` link AbaHandoff opens. Null on
+   *  desktop, where ABA's popup is the checkout. */
   deeplink: string | null;
+  /** iPhone: Pay already opened the ABA app from its tap (2026-11-12). */
+  appOpened: boolean;
   amount: number;
   bookingNo: string;
   court: string;
@@ -542,7 +550,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       }
     };
     const timer = setInterval(check, POLL_INTERVAL_MS);
-    // Back from the ABA app (2026-11-11): "Choose way to pay" asks for a
+    // Back from the ABA app (2026-11-11): AbaHandoff asks for a
     // check at once instead of waiting up to a whole interval — iOS pauses
     // timers while ABA is in front — and shows its loading until it lands.
     checkNowRef.current = check;
@@ -937,7 +945,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // customer's credits, then prices whatever remains against the bank —
       // and `res.payment` being present (not any arithmetic here) is what
       // says a bank remainder is owed.
-      const res = await customerPost<{
+      type BookingResponse = {
         booking: { id: string; no: string };
         payment?: {
           tranId: string;
@@ -950,18 +958,39 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           creditApplied: number;
           bankDue: number;
         };
-      }>("/api/customer/bookings", {
+      };
+      const request = {
         ...selection,
         ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
         // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
         paymentOption: paymentOptionFor(abaPopup.phone),
         ...(activePayWith ? { payWith: activePayWith } : {}),
-      });
+      };
+      // iPhone (2026-11-12): the loading shows, then the ABA app opens from
+      // this Pay tap — iOS drops it after a normal await. See
+      // customerPostInTap.
+      let appOpened = false;
+      const res = abaPopup.ios
+        ? await customerPostInTap<BookingResponse>(
+            "/api/customer/bookings",
+            request,
+            (r) => {
+              const link = r.payment?.deeplink;
+              if (!isAbaDeeplink(link)) return;
+              try {
+                appOpened = openAbaApp(link);
+              } catch {
+                // Refused — ABA's QR sheet is the way to pay.
+              }
+            },
+          )
+        : await customerPost<BookingResponse>("/api/customer/bookings", request);
 
       if (res.payment) {
-        // Phones: AbaPayPage below tries the ABA app and opens the QR sheet
-        // (2026-11-12). No usable link back — PayWay didn't send one — and
-        // the phone falls back to ABA's popup.
+        // Phones: AbaHandoff below tries the ABA app (unless iPhone's Pay
+        // already did) and opens the QR sheet (2026-11-12). No usable link
+        // back — PayWay didn't send one — and the phone falls back to ABA's
+        // popup.
         const deeplink =
           abaPopup.phone && isAbaDeeplink(res.payment.deeplink)
             ? res.payment.deeplink
@@ -969,6 +998,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         setBookingCheckout({
           tranId: res.payment.tranId,
           deeplink,
+          appOpened,
           amount: res.breakdown.bankDue,
           bookingNo: res.booking.no,
           court: selectedCourt.code,
@@ -980,7 +1010,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // Otherwise ABA's checkout popup, right here in the Mini App — a modal
         // on Telegram Desktop/Web (and ABA's bottom sheet on a phone that got
         // no deeplink). Not a Telegram call, so running after the `await` is
-        // fine. With a deeplink, AbaPayPage does both. The poll above keeps
+        // fine. With a deeplink, AbaHandoff does both. The poll above keeps
         // running underneath and flips this screen to the receipt the moment
         // ABA confirms. (Outside Telegram this falls back to opening the
         // checkout in a new tab — see useAbaPopupCheckout.)
@@ -1233,8 +1263,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {/* Phones, after Pay (2026-11-12): straight to the ABA app + QR sheet
        *  over this summary — no "Choose way to pay" page. */}
       {bookingCheckout?.deeplink ? (
-        <AbaPayPage
+        <AbaHandoff
           deeplink={bookingCheckout.deeplink}
+          appOpened={bookingCheckout.appOpened}
           onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
           // Back from ABA: check now; it shows its loading meanwhile.
           onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}

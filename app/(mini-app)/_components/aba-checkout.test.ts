@@ -103,8 +103,8 @@ describe("ABA_PAYMENT_OPTION", () => {
   });
 });
 
-// 2026-11-10: phones ask PayWay for the deeplink option and show our own
-// "Choose way to pay" page; desktop/web keeps ABA's popup (plain KHQR).
+// 2026-11-10: phones ask PayWay for the deeplink option and open the ABA
+// app themselves; desktop/web keeps ABA's popup (plain KHQR).
 describe("paymentOptionFor", () => {
   it("asks for the deeplink option on a phone", () => {
     expect(paymentOptionFor(true)).toBe(ABA_DEEPLINK_PAYMENT_OPTION);

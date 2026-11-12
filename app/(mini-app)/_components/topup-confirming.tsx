@@ -12,7 +12,7 @@ import {
 } from "../_lib/payment-poll";
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
-import { AbaPayPage } from "./aba-pay-page";
+import { AbaHandoff } from "./aba-handoff";
 import { formatCurrency } from "@/lib/format";
 import { HeadingText } from "../_i18n/heading-text";
 import { useI18n } from "../_i18n/provider";
@@ -253,7 +253,7 @@ export function TopUpConfirming({
         Math.max(0, active.expiresAtMs - Date.now()),
       );
     }
-    // Back from the ABA app (2026-11-11): "Choose way to pay" asks for a
+    // Back from the ABA app (2026-11-11): AbaHandoff asks for a
     // check at once — iOS pauses timers while ABA is in front — and shows
     // its loading until it lands.
     checkNowRef.current = check;
@@ -276,9 +276,9 @@ export function TopUpConfirming({
     if (!active || leaving) return;
     setLeaving(true);
     try {
-      const res = await customerPost<{ outcome: "paid" | "released" | "unchanged" }>(
-        `/api/customer/payments/${active.tranId}/abandon`,
-      );
+      const res = await customerPost<{
+        outcome: "paid" | "released" | "unchanged";
+      }>(`/api/customer/payments/${active.tranId}/abandon`);
       if (res.outcome === "paid") return;
     } catch {
       // Ended locally anyway — see above.
@@ -338,10 +338,11 @@ export function TopUpConfirming({
   // "Choose way to pay" page — closing the sheet ends the top-up.
   if (active?.deeplink) {
     return (
-      <AbaPayPage
+      <AbaHandoff
         deeplink={active.deeplink}
+        appOpened={active.appOpened}
         onShowQr={() => abaPopup.open(active.tranId)}
-        // Back from ABA: check now; the page shows its loading meanwhile.
+        // Back from ABA: check now; it shows its loading meanwhile.
         onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
       />
     );
@@ -405,7 +406,10 @@ function TopUpFailedSheet({
             accentClassName="text-danger-text"
           />
         </h2>
-        <p id="topup-failed-copy" className="mt-3 text-[14px] km:leading-normal text-[#16151F]">
+        <p
+          id="topup-failed-copy"
+          className="mt-3 text-[14px] km:leading-normal text-[#16151F]"
+        >
           {t(FAILURE_COPY[failure.kind])}
         </p>
         <button
@@ -506,7 +510,10 @@ function TopUpSuccessSheet({
         <div className="mx-auto h-1 w-10 rounded-full bg-[#E1DDD3]" />
 
         {/* Decorative only — hidden from screen readers. */}
-        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-3 h-28">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-3 h-28"
+        >
           {CONFETTI.map((c) => (
             <span
               key={c.left}
@@ -536,7 +543,10 @@ function TopUpSuccessSheet({
         >
           <HeadingText heading={heading("topup.successHeading")} />
         </h2>
-        <p id="topup-success-copy" className="mt-2 text-[14px] km:leading-normal text-[#16151F]">
+        <p
+          id="topup-success-copy"
+          className="mt-2 text-[14px] km:leading-normal text-[#16151F]"
+        >
           {rich("topup.added", {
             amount: (
               <span className="font-bold tabular-nums">

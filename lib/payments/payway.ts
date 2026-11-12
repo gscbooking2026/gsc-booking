@@ -404,8 +404,8 @@ export type CreateTransactionInput = {
 /**
  * How PayWay should present the checkout for a payment option (2026-11-10).
  *
- * `abapay_khqr_deeplink` is the phone path: the Mini App shows its own
- * "Choose way to pay" page and opens the ABA app itself, so it needs
+ * `abapay_khqr_deeplink` is the phone path: the Mini App opens the ABA app
+ * itself (with ABA's QR sheet, 2026-11-12), so it needs
  * `abapay_deeplink` back as JSON — which `hosted_view` answers with (sandbox,
  * 2026-11-10). Everything else is the desktop path: ABA's own popup, opened
  * by tranId, which needs `popup`.

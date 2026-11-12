@@ -227,10 +227,9 @@ export async function POST(req: NextRequest) {
             // The reference, the expiry, and — phones only — ABA's app link.
             //
             // `deeplink` (2026-11-10) is only present for
-            // `abapay_khqr_deeplink`, the phone path: the Mini App shows its
-            // "Choose way to pay" page and opens the ABA app with it from the
-            // customer's tap (`window.open`, the one method proven on
-            // Telegram iOS + Android). Desktop asks for plain `abapay_khqr`,
+            // `abapay_khqr_deeplink`, the phone path: right after Pay the
+            // Mini App opens the ABA app with it (`window.open`) together
+            // with ABA's QR sheet (2026-11-12). Desktop asks for plain `abapay_khqr`,
             // gets null here, and opens ABA's popup by `tranId` as before.
             tranId: payment.tranId,
             expiresAt: payment.expiresAt.toISOString(),
