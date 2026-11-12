@@ -96,7 +96,7 @@ export function PaymentMethodCard({
                     <span className="block text-[15px] leading-tight font-bold whitespace-nowrap text-[#16151F]">
                       {label}
                     </span>
-                    <span className="mt-0.5 block text-[13px] leading-snug text-[#6B685F]">
+                    <span className="mt-0.5 block truncate text-[13px] leading-snug text-[#6B685F]">
                       {hint}
                     </span>
                   </span>

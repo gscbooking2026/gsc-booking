@@ -50,7 +50,7 @@ type OpenPaymentResult = {
  *  here. Its own pace, not payment-poll.ts's shared POLL_INTERVAL_MS — the
  *  booking screens poll every 3 seconds. Kept ≤ EXPIRED_GRACE_MS so the
  *  expired grace window still ends one poll after it starts. */
-const POLL_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = 3000;
 
 /**
  * The state a top-up sits in between leaving for ABA's checkout and the money
@@ -292,15 +292,13 @@ export function TopUpConfirming({
     onDismiss();
   }, [active, leaving, onDismiss]);
 
-  // Not on a phone's "Choose way to pay" page (2026-11-10): there the sheet
-  // is only the QR fallback, so closing it goes back to that page with the
-  // top-up still open — its back arrow or the expiry ends it.
+  // Closing ABA's sheet ends the top-up — phones too since the "Choose way
+  // to pay" page went (2026-11-12).
   const onPopupClosed = abaPopup.onClosed;
   useEffect(
     () =>
       onPopupClosed((tranId) => {
         if (tranId !== active?.tranId) return;
-        if (active.deeplink) return;
         leave();
       }),
     [onPopupClosed, active, leave],
@@ -336,14 +334,12 @@ export function TopUpConfirming({
       />
     );
   }
-  // Phones (2026-11-10): "Choose way to pay" while it waits — its row opens
-  // the ABA app, its back ends the top-up like closing ABA's popup does.
+  // Phones (2026-11-12): straight to the ABA app + ABA's QR sheet, no
+  // "Choose way to pay" page — closing the sheet ends the top-up.
   if (active?.deeplink) {
     return (
       <AbaPayPage
         deeplink={active.deeplink}
-        onBack={leave}
-        // With the app, on the same tap (2026-11-11): ABA's sheet with the QR.
         onShowQr={() => abaPopup.open(active.tranId)}
         // Back from ABA: check now; the page shows its loading meanwhile.
         onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
