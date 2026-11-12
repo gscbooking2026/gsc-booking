@@ -321,6 +321,20 @@ async function postForm(
   // silently retarget every call. Joining explicitly removes that trap.
   const url = `${baseUrl.replace(/\/+$/, "")}/${path}`;
 
+  // One log line per call (2026-11-12): which endpoint, which payment, how
+  // it went, how long. Never the fields themselves — they carry the hash.
+  const start = performance.now();
+  const log = (extra: Record<string, unknown>) =>
+    console.log(
+      JSON.stringify({
+        type: "payway",
+        endpoint: path,
+        tranId: fields.tran_id ?? null,
+        ms: Math.round(performance.now() - start),
+        ...extra,
+      }),
+    );
+
   let res: Response;
   try {
     res = await fetch(url, {
@@ -328,6 +342,7 @@ async function postForm(
       body: form,
     });
   } catch {
+    log({ error: "unreachable" });
     throw new PaywayError(`PayWay ${path} was unreachable`, "transport");
   }
 
@@ -340,13 +355,20 @@ async function postForm(
     // The page's HTML is never read — release it rather than leave the
     // connection holding an unconsumed body.
     await res.body?.cancel().catch(() => {});
+    log({ http: res.status, redirect: true });
     return { ...decodeCheckoutPayload(res.url), checkout_qr_url: res.url };
   }
 
   const text = await res.text();
   try {
-    return JSON.parse(text) as Record<string, unknown>;
+    const body = JSON.parse(text) as Record<string, unknown>;
+    // PayWay's own result code (`status.code`, "00" = success) alongside
+    // the HTTP status.
+    const status = body.status as { code?: unknown } | undefined;
+    log({ http: res.status, code: status?.code ?? null });
+    return body;
   } catch {
+    log({ http: res.status, error: "non-json" });
     // PayWay answers a gateway timeout with an HTML error page rather than
     // JSON, so a parse failure here is a real, seen-in-production case, not a
     // defensive branch.
