@@ -19,6 +19,8 @@ export type TopUpCheckout = {
    *  AbaHandoff with ABA's QR sheet (2026-11-12). Absent on desktop (ABA's
    *  popup) and on a resumed top-up, which only waits. */
   deeplink?: string | null;
+  /** iPhone: Pay already opened the ABA app from its tap (2026-11-12). */
+  appOpened?: boolean;
 };
 
 /**

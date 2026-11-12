@@ -34,6 +34,7 @@ import {
 } from "./book-skeletons";
 import {
   isAbaDeeplink,
+  openAbaApp,
   paymentOptionFor,
 } from "../_components/aba-checkout";
 import { AbaHandoff } from "../_components/aba-handoff";
@@ -44,7 +45,12 @@ import {
 import { useClientToday } from "../_lib/use-client-today";
 import { paidWithLabel } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
-import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
+import {
+  CustomerFetchError,
+  customerFetcher,
+  customerPost,
+  customerPostInTap,
+} from "../_lib/api";
 import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
@@ -98,8 +104,11 @@ export {
  *  ABA's app link for AbaHandoff (2026-11-12). */
 type BookingCheckout = {
   tranId: string;
-  /** Phones only: the `abamobilebank://` link AbaHandoff opens. Null on desktop, where ABA's popup is the checkout. */
+  /** Phones only: the `abamobilebank://` link AbaHandoff opens. Null on
+   *  desktop, where ABA's popup is the checkout. */
   deeplink: string | null;
+  /** iPhone: Pay already opened the ABA app from its tap (2026-11-12). */
+  appOpened: boolean;
   amount: number;
   bookingNo: string;
   court: string;
@@ -936,7 +945,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // customer's credits, then prices whatever remains against the bank —
       // and `res.payment` being present (not any arithmetic here) is what
       // says a bank remainder is owed.
-      const res = await customerPost<{
+      type BookingResponse = {
         booking: { id: string; no: string };
         payment?: {
           tranId: string;
@@ -949,18 +958,39 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           creditApplied: number;
           bankDue: number;
         };
-      }>("/api/customer/bookings", {
+      };
+      const request = {
         ...selection,
         ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
         // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
         paymentOption: paymentOptionFor(abaPopup.phone),
         ...(activePayWith ? { payWith: activePayWith } : {}),
-      });
+      };
+      // iPhone (2026-11-12): the loading shows, then the ABA app opens from
+      // this Pay tap — iOS drops it after a normal await. See
+      // customerPostInTap.
+      let appOpened = false;
+      const res = abaPopup.ios
+        ? await customerPostInTap<BookingResponse>(
+            "/api/customer/bookings",
+            request,
+            (r) => {
+              const link = r.payment?.deeplink;
+              if (!isAbaDeeplink(link)) return;
+              try {
+                appOpened = openAbaApp(link);
+              } catch {
+                // Refused — ABA's QR sheet is the way to pay.
+              }
+            },
+          )
+        : await customerPost<BookingResponse>("/api/customer/bookings", request);
 
       if (res.payment) {
-        // Phones: AbaHandoff below tries the ABA app and opens the QR sheet
-        // (2026-11-12). No usable link back — PayWay didn't send one — and
-        // the phone falls back to ABA's popup.
+        // Phones: AbaHandoff below tries the ABA app (unless iPhone's Pay
+        // already did) and opens the QR sheet (2026-11-12). No usable link
+        // back — PayWay didn't send one — and the phone falls back to ABA's
+        // popup.
         const deeplink =
           abaPopup.phone && isAbaDeeplink(res.payment.deeplink)
             ? res.payment.deeplink
@@ -968,6 +998,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         setBookingCheckout({
           tranId: res.payment.tranId,
           deeplink,
+          appOpened,
           amount: res.breakdown.bankDue,
           bookingNo: res.booking.no,
           court: selectedCourt.code,
@@ -1234,6 +1265,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {bookingCheckout?.deeplink ? (
         <AbaHandoff
           deeplink={bookingCheckout.deeplink}
+          appOpened={bookingCheckout.appOpened}
           onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
           // Back from ABA: check now; it shows its loading meanwhile.
           onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}

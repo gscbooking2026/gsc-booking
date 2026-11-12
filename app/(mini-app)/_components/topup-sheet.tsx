@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
-import { customerPost, customerFetcher } from "../_lib/api";
+import { customerPost, customerPostInTap, customerFetcher } from "../_lib/api";
 import { haptic } from "../_lib/telegram";
-import { isAbaDeeplink, paymentOptionFor } from "./aba-checkout";
+import { isAbaDeeplink, openAbaApp, paymentOptionFor } from "./aba-checkout";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
@@ -261,14 +261,29 @@ export function TopUpSheet({
     haptic();
     setSubmittingId(pkg.id);
     try {
-      const result = await customerPost<CheckoutResponse>(
-        "/api/customer/topup",
-        {
-          creditPackageId: pkg.id,
-          // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
-          paymentOption: paymentOptionFor(abaPopup.phone),
-        },
-      );
+      const request = {
+        creditPackageId: pkg.id,
+        // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
+        paymentOption: paymentOptionFor(abaPopup.phone),
+      };
+      // iPhone (2026-11-12): the row's spinner shows, then the ABA app opens
+      // from this Pay tap — iOS drops it after a normal await. See
+      // customerPostInTap.
+      let appOpened = false;
+      const result = abaPopup.ios
+        ? await customerPostInTap<CheckoutResponse>(
+            "/api/customer/topup",
+            request,
+            (r) => {
+              if (!isAbaDeeplink(r.abapayDeeplink)) return;
+              try {
+                appOpened = openAbaApp(r.abapayDeeplink);
+              } catch {
+                // Refused — ABA's QR sheet is the way to pay.
+              }
+            },
+          )
+        : await customerPost<CheckoutResponse>("/api/customer/topup", request);
 
       // Phones (2026-11-12): TopUpConfirming's AbaHandoff tries the ABA app
       // and opens ABA's QR sheet — no "Choose way to pay" page any more.
@@ -289,6 +304,7 @@ export function TopUpSheet({
           ? new Date(result.expiresAt).getTime()
           : null,
         deeplink,
+        appOpened,
       });
       closeSheet();
     } catch (e) {

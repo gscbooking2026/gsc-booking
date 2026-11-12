@@ -75,3 +75,68 @@ export async function customerPost<T>(url: string, body?: unknown): Promise<T> {
     );
   return payload;
 }
+
+/**
+ * `customerPost`, but synchronous — iPhone's Pay only (2026-11-12).
+ *
+ * iOS's WebView lets `window.open` reach another app (Telegram's "Open
+ * link?") only while the tap that asked for it is still being handled. A
+ * normal `await` ends that tap before Pay's answer — and ABA's app link —
+ * comes back, so the open was silently dropped. A synchronous request keeps
+ * the caller inside the tap, so the link it returns can still be opened
+ * from it. The screen is frozen for the request's length (~1.5 s); kept to
+ * iPhone for that reason. No `whenTelegramReady` wait either — an await
+ * would end the tap; by Pay, Telegram is long ready.
+ */
+export function customerPostSync<T>(url: string, body?: unknown): T {
+  const initData = getInitData();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", url, false);
+  xhr.setRequestHeader("Content-Type", "application/json");
+  xhr.setRequestHeader("X-Mini-App-Request", "1");
+  if (initData) xhr.setRequestHeader("X-Telegram-Init-Data", initData);
+  xhr.send(body === undefined ? null : JSON.stringify(body));
+  let payload: { error?: string } & Record<string, unknown> = {};
+  try {
+    payload = JSON.parse(xhr.responseText);
+  } catch {
+    // Not JSON — the fallback message below.
+  }
+  if (xhr.status < 200 || xhr.status >= 300)
+    throw new CustomerFetchError(
+      payload.error ?? `Request to ${url} failed (${xhr.status})`,
+      xhr.status,
+      payload.error != null,
+      url,
+    );
+  return payload as T;
+}
+
+/** Long enough for the screen to show the loading Pay just set, well inside
+ *  the 1 s WebKit carries a tap through a timer. */
+const PAINT_FIRST_MS = 100;
+
+/**
+ * iPhone's Pay (2026-11-12): `customerPostSync` without the dead tap. The
+ * request waits PAINT_FIRST_MS in a timer so the loading shows first —
+ * WebKit still counts a timer that short as part of the tap — then runs
+ * synchronously, and `inTap` gets the answer while the tap is still on
+ * (that is where the ABA app is opened). Resolves with the answer.
+ */
+export function customerPostInTap<T>(
+  url: string,
+  body: unknown,
+  inTap: (res: T) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    window.setTimeout(() => {
+      try {
+        const res = customerPostSync<T>(url, body);
+        inTap(res);
+        resolve(res);
+      } catch (e) {
+        reject(e);
+      }
+    }, PAINT_FIRST_MS);
+  });
+}
