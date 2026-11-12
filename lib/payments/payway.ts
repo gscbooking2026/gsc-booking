@@ -58,6 +58,7 @@ export const CREATE_TRANSACTION_HASH_ORDER = [
   "custom_fields",
   "return_params",
   "lifetime",
+  "skip_success_page",
 ] as const;
 
 /** check-transaction-2 and transaction-detail hash only these three. */
@@ -454,6 +455,7 @@ export async function createTransaction(
     view_type: viewTypeFor(input.paymentOption),
     firstname: input.firstname ?? "",
     email: input.email ?? "",
+    skip_success_page: "1",
   };
 
   fields.hash = hashFields(

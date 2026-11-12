@@ -899,15 +899,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   // ABA's ✕ (or its own close message) on this booking's checkout ends it.
   // `close()` from our side — the poll settling — never fires this.
-  // Except on a phone's "Choose way to pay" page (2026-11-10): there the
-  // sheet is only the QR fallback, and closing it goes back to that page
-  // with the checkout still open — its back arrow or the timeout ends it.
+  // Phones too since the "Choose way to pay" page went (2026-11-12).
   const onPopupClosed = abaPopup.onClosed;
   useEffect(
     () =>
       onPopupClosed((tranId) => {
         if (tranId !== bookingCheckout?.tranId) return;
-        if (bookingCheckout.deeplink) return;
         leaveCheckout();
       }),
     // leaveCheckout is redefined each render; re-subscribing is cheap and
@@ -962,9 +959,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       });
 
       if (res.payment) {
-        // Phones: our "Choose way to pay" page, which opens the ABA app from
-        // the customer's tap (2026-11-10). No usable link back — PayWay
-        // didn't send one — and the phone falls back to ABA's popup.
+        // Phones: AbaPayPage below tries the ABA app and opens the QR sheet
+        // (2026-11-12). No usable link back — PayWay didn't send one — and
+        // the phone falls back to ABA's popup.
         const deeplink =
           abaPopup.phone && isAbaDeeplink(res.payment.deeplink)
             ? res.payment.deeplink
@@ -983,8 +980,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // Otherwise ABA's checkout popup, right here in the Mini App — a modal
         // on Telegram Desktop/Web (and ABA's bottom sheet on a phone that got
         // no deeplink). Not a Telegram call, so running after the `await` is
-        // fine. With a deeplink, rendering the page is all there is to do —
-        // the ABA app opens from the customer's tap on it. The poll above keeps
+        // fine. With a deeplink, AbaPayPage does both. The poll above keeps
         // running underneath and flips this screen to the receipt the moment
         // ABA confirms. (Outside Telegram this falls back to opening the
         // checkout in a new tab — see useAbaPopupCheckout.)
@@ -1093,25 +1089,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // re-read after they closed a KHQR sheet.
   const courtGone =
     courtId != null && (selectedCourt == null || refusedCourtId === courtId);
-
-  // Phones, after Pay (2026-11-10): "Choose way to pay" over the summary.
-  // The poll above keeps running under it — a payment made in ABA turns it
-  // into the receipt, the timeout back into the summary with a toast — and
-  // its back ends the checkout, exactly like closing ABA's popup.
-  if (bookingCheckout?.deeplink) {
-    return (
-      <AbaPayPage
-        deeplink={bookingCheckout.deeplink}
-        onBack={leaveCheckout}
-        // With the app, on the same tap (2026-11-11): ABA's sheet with this
-        // payment's QR page (checkout_qr_url, via /pay/open). Closing it
-        // comes back to this page, the checkout still open.
-        onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
-        // Back from ABA: check now; the page shows its loading meanwhile.
-        onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
-      />
-    );
-  }
 
   if (step === "booked" && receipt) {
     // `receipt.total` is what left the customer's pocket on this path: the
@@ -1253,6 +1230,16 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // the popup expires the booking (leaveCheckout).
   return (
     <div>
+      {/* Phones, after Pay (2026-11-12): straight to the ABA app + QR sheet
+       *  over this summary — no "Choose way to pay" page. */}
+      {bookingCheckout?.deeplink ? (
+        <AbaPayPage
+          deeplink={bookingCheckout.deeplink}
+          onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
+          // Back from ABA: check now; it shows its loading meanwhile.
+          onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
+        />
+      ) : null}
       <ScreenHeader
         heading={
           step === "duration-courts"
