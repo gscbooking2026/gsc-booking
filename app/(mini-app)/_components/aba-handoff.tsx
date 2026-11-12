@@ -49,7 +49,7 @@ async function confirmAfterReturn(
   await Promise.race([attempts, sleep(CONFIRM_MAX_MS)]);
 }
 
-export function AbaPayPage({
+export function AbaHandoff({
   deeplink,
   onShowQr,
   onReturned,

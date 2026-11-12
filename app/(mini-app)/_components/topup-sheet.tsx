@@ -270,9 +270,8 @@ export function TopUpSheet({
         },
       );
 
-      // Phones (2026-11-10): TopUpConfirming shows "Choose way to pay",
-      // whose ABA KHQR row opens the ABA app from the customer's own tap —
-      // this runs after an `await`, where Telegram would refuse to leave.
+      // Phones (2026-11-12): TopUpConfirming's AbaHandoff tries the ABA app
+      // and opens ABA's QR sheet — no "Choose way to pay" page any more.
       // Telegram Desktop/Web (or a phone PayWay sent no link for): ABA's
       // checkout popup inside the Mini App. Either way TopUpConfirming's
       // poll settles the balance the moment ABA confirms.

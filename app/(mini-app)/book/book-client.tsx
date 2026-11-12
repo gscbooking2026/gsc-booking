@@ -36,7 +36,7 @@ import {
   isAbaDeeplink,
   paymentOptionFor,
 } from "../_components/aba-checkout";
-import { AbaPayPage } from "../_components/aba-pay-page";
+import { AbaHandoff } from "../_components/aba-handoff";
 import {
   useAbaPopupCheckout,
   type AbaPopupCheckout,
@@ -95,11 +95,10 @@ export {
  *  poll and the receipt need (`tranId`, `amount`, `bookingNo`, `court`) is
  *  captured into this one object at the moment the checkout starts. Desktop
  *  needs nothing of ABA's — its popup opens by `tranId`; phones also carry
- *  ABA's app link for the "Choose way to pay" page (2026-11-10). */
+ *  ABA's app link for AbaHandoff (2026-11-12). */
 type BookingCheckout = {
   tranId: string;
-  /** Phones only: the `abamobilebank://` link the "Choose way to pay" page
-   *  opens. Null on desktop, where ABA's popup is the checkout. */
+  /** Phones only: the `abamobilebank://` link AbaHandoff opens. Null on desktop, where ABA's popup is the checkout. */
   deeplink: string | null;
   amount: number;
   bookingNo: string;
@@ -542,7 +541,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       }
     };
     const timer = setInterval(check, POLL_INTERVAL_MS);
-    // Back from the ABA app (2026-11-11): "Choose way to pay" asks for a
+    // Back from the ABA app (2026-11-11): AbaHandoff asks for a
     // check at once instead of waiting up to a whole interval — iOS pauses
     // timers while ABA is in front — and shows its loading until it lands.
     checkNowRef.current = check;
@@ -959,7 +958,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       });
 
       if (res.payment) {
-        // Phones: AbaPayPage below tries the ABA app and opens the QR sheet
+        // Phones: AbaHandoff below tries the ABA app and opens the QR sheet
         // (2026-11-12). No usable link back — PayWay didn't send one — and
         // the phone falls back to ABA's popup.
         const deeplink =
@@ -980,7 +979,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // Otherwise ABA's checkout popup, right here in the Mini App — a modal
         // on Telegram Desktop/Web (and ABA's bottom sheet on a phone that got
         // no deeplink). Not a Telegram call, so running after the `await` is
-        // fine. With a deeplink, AbaPayPage does both. The poll above keeps
+        // fine. With a deeplink, AbaHandoff does both. The poll above keeps
         // running underneath and flips this screen to the receipt the moment
         // ABA confirms. (Outside Telegram this falls back to opening the
         // checkout in a new tab — see useAbaPopupCheckout.)
@@ -1233,7 +1232,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {/* Phones, after Pay (2026-11-12): straight to the ABA app + QR sheet
        *  over this summary — no "Choose way to pay" page. */}
       {bookingCheckout?.deeplink ? (
-        <AbaPayPage
+        <AbaHandoff
           deeplink={bookingCheckout.deeplink}
           onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
           // Back from ABA: check now; it shows its loading meanwhile.

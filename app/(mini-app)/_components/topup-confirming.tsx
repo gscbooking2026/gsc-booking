@@ -12,7 +12,7 @@ import {
 } from "../_lib/payment-poll";
 import { shouldAttemptResume, type TopUpCheckout } from "../_lib/resume-topup";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
-import { AbaPayPage } from "./aba-pay-page";
+import { AbaHandoff } from "./aba-handoff";
 import { formatCurrency } from "@/lib/format";
 import { HeadingText } from "../_i18n/heading-text";
 import { useI18n } from "../_i18n/provider";
@@ -253,7 +253,7 @@ export function TopUpConfirming({
         Math.max(0, active.expiresAtMs - Date.now()),
       );
     }
-    // Back from the ABA app (2026-11-11): "Choose way to pay" asks for a
+    // Back from the ABA app (2026-11-11): AbaHandoff asks for a
     // check at once — iOS pauses timers while ABA is in front — and shows
     // its loading until it lands.
     checkNowRef.current = check;
@@ -338,10 +338,10 @@ export function TopUpConfirming({
   // "Choose way to pay" page — closing the sheet ends the top-up.
   if (active?.deeplink) {
     return (
-      <AbaPayPage
+      <AbaHandoff
         deeplink={active.deeplink}
         onShowQr={() => abaPopup.open(active.tranId)}
-        // Back from ABA: check now; the page shows its loading meanwhile.
+        // Back from ABA: check now; it shows its loading meanwhile.
         onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
       />
     );
