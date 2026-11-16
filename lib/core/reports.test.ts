@@ -13,6 +13,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { payment: paymentDb, customer: customerDb, coupon: couponDb },
 }));
 
+const { ACTIVE_BOOKING_WHERE } = await import("./booking-versions");
 const { getCustomerPaymentReport, getCustomerBookingReport, getCouponUsageReport } = await import("./reports");
 
 describe("getCustomerPaymentReport — I4: only confirmed payments count", () => {
@@ -67,6 +68,11 @@ describe("getCustomerBookingReport", () => {
     const [row] = await getCustomerBookingReport();
 
     expect(row).toMatchObject({ totalBookings: 2, confirmed: 1, cancelled: 1, totalSpent: 20 });
+    expect(customerDb.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: { bookings: { where: { AND: [ACTIVE_BOOKING_WHERE] } } },
+      }),
+    );
   });
 });
 

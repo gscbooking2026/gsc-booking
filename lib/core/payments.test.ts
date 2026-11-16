@@ -40,10 +40,10 @@ const {
     // separate mocks from paymentDb/bookingDb, since real Prisma hands the
     // callback a distinct transaction client.
     const txPayment = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
-    const txBooking = { updateMany: vi.fn() };
-    const txBookingSlot = { deleteMany: vi.fn() };
+    const txBooking = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
+    const txBookingSlot = { deleteMany: vi.fn(), findMany: vi.fn(), createMany: vi.fn() };
     const txCreditHistoryLog = { findFirst: vi.fn(), create: vi.fn() };
-    const txCouponRedemption = { updateMany: vi.fn() };
+    const txCouponRedemption = { updateMany: vi.fn(), create: vi.fn() };
     // Backs the REAL debitCustomerCreditTx (see the customers mock below) —
     // its balance guard (updateMany) and re-read (findUniqueOrThrow).
     const txCustomer = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
@@ -115,8 +115,12 @@ vi.mock("@/lib/core/customers", async (importOriginal) => {
   return { ...actual, topUpCustomerCreditTx: topUpMock };
 });
 
-const { notifyMock, topUpNotifyMock } = vi.hoisted(() => ({ notifyMock: vi.fn(), topUpNotifyMock: vi.fn() }));
-vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: vi.fn() }));
+const { notifyMock, notifyModifiedMock, topUpNotifyMock } = vi.hoisted(() => ({
+  notifyMock: vi.fn(),
+  notifyModifiedMock: vi.fn(),
+  topUpNotifyMock: vi.fn(),
+}));
+vi.mock("@/lib/core/booking-notice", () => ({ notifyBookingConfirmed: notifyMock, notifyBookingModified: notifyModifiedMock }));
 vi.mock("@/lib/core/topup-notice", () => ({ notifyTopUpSucceeded: topUpNotifyMock }));
 vi.mock("@/lib/core/credit-notice", () => ({ notifyPaymentCredited: vi.fn() }));
 
@@ -135,7 +139,9 @@ const {
   PaymentError,
   CREDITED_ACTION_HOLD_EXPIRED,
   CREDITED_ACTION_BALANCE_SPENT,
+  CREDITED_ACTION_NOTHING_TO_APPLY,
   abandonCheckout,
+  releaseBookingHold,
 } = await import("./payments");
 const { BOOKING_HOLD_MINUTES } = await import("./bookings");
 
@@ -163,6 +169,8 @@ function resetMocks() {
   // above) doesn't blow up on tests that don't care about the credit path.
   txCustomer.updateMany.mockResolvedValue({ count: 1 });
   txCustomer.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
+  // A claimed booking is an ordinary one (not a change) unless a test says so.
+  txBooking.findUniqueOrThrow.mockResolvedValue({ referenceBookingId: null });
 }
 
 function basePayment(overrides: Record<string, unknown> = {}) {
@@ -1520,6 +1528,7 @@ describe("settlePayment — Telegram booking confirmation", () => {
     expect(result.settledAs).toBe("booking");
     expect(notifyMock).toHaveBeenCalledTimes(1);
     expect(notifyMock).toHaveBeenCalledWith(BigInt(9));
+    expect(notifyModifiedMock).not.toHaveBeenCalled();
   });
 
   it("does not notify when another caller already settled it", async () => {
@@ -1687,5 +1696,290 @@ describe("abandonCheckout", () => {
 
     await expect(abandonCheckout("TP-1", BigInt(7))).rejects.toMatchObject({ status: 404 });
     expect(transactionMock).not.toHaveBeenCalled();
+  });
+});
+
+/* Modify v2, Task 5: a change that costs more, paid by KHQR. The checkout's
+ * booking is the NEW version (pending, holding only the extra hours); the
+ * hours it shares with the old version ride on the payment's attributes
+ * until the money lands. */
+describe("settlePayment — a booking change paid by KHQR", () => {
+  const OLD_ID = BigInt(10);
+  const NEW_ID = BigInt(11);
+  const DAY = new Date("2026-11-15T00:00:00.000Z");
+  const sharedSlots = [
+    { courtSlotId: "50", courtId: "2", slotDate: "2026-11-15", hour: "17:00", rate: 40, amount: 20, trainerId: null },
+    { courtSlotId: "50", courtId: "2", slotDate: "2026-11-15", hour: "17:30", rate: 40, amount: 20, trainerId: null },
+  ];
+
+  function mockApprovedChange(attributes: unknown = { modify: { sharedSlots } }) {
+    // The snapshot a change checkout writes: courtTotal = amount = the
+    // difference, so promisedCredit is 0.
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({
+        purpose: "booking", creditsGranted: null, bookingId: NEW_ID,
+        amount: 50, courtTotal: 50, discountTotal: 0, attributes,
+      }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 50, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    // One row answers every read of the new version: settle's
+    // referenceBookingId check and settleModificationTx's.
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      referenceBookingId: OLD_ID,
+      modifiedCount: 1,
+      discountTotal: 5,
+      couponId: BigInt(3),
+      customerId: BigInt(7),
+    });
+    // The old version's slots (read by the shared-hour check and by finalize,
+    // which keeps them as the old row's previous_session).
+    txBookingSlot.findMany.mockResolvedValue([
+      { courtId: BigInt(2), slotDate: DAY, hour: new Date("1970-01-01T17:00:00.000Z"), court: { code: "A2" } },
+      { courtId: BigInt(2), slotDate: DAY, hour: new Date("1970-01-01T17:30:00.000Z"), court: { code: "A2" } },
+    ]);
+    txBookingSlot.deleteMany.mockResolvedValue({ count: 2 });
+    txBookingSlot.createMany.mockResolvedValue({ count: 2 });
+    txCouponRedemption.updateMany.mockResolvedValue({ count: 1 });
+    txCouponRedemption.create.mockResolvedValue({});
+  }
+
+  beforeEach(() => {
+    resetMocks();
+    notifyMock.mockReset();
+    notifyModifiedMock.mockReset();
+    // Some tests queue one-off claim results; never let one leak into the next.
+    txBooking.updateMany.mockReset();
+  });
+
+  it("settle applies the change: new pending->paid, old -> modified, old slots freed, shared slots in, coupon moved", async () => {
+    mockApprovedChange();
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "booking",
+      creditedReason: null,
+    });
+    // 1. the new version claimed pending -> paid
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { id: NEW_ID, status: "pending" },
+      data: { status: "paid" },
+    });
+    // 2. the old version retired, on the version this change was priced from
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: OLD_ID, status: "paid", modifiedCount: 0 },
+      data: {
+        status: "modified",
+        previousSession: { courtId: "2", courtCode: "A2", date: "2026-11-15", hours: ["17:00", "17:30"] },
+      },
+    });
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(2);
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: OLD_ID } });
+    // 3. the shared hours, at the new price, on the new version
+    expect(txBookingSlot.createMany).toHaveBeenCalledWith({
+      data: [
+        { bookingId: NEW_ID, courtSlotId: BigInt(50), courtId: BigInt(2), slotDate: DAY, hour: new Date("1970-01-01T17:00:00.000Z"), rate: 40, amount: 20, trainerId: null },
+        { bookingId: NEW_ID, courtSlotId: BigInt(50), courtId: BigInt(2), slotDate: DAY, hour: new Date("1970-01-01T17:30:00.000Z"), rate: 40, amount: 20, trainerId: null },
+      ],
+    });
+    // 4. the voucher's active redemption moved (no new use counted)
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: OLD_ID, isActive: true }, data: { bookingId: NEW_ID, discountAmount: 5 },
+    });
+    expect(txCouponRedemption.create).not.toHaveBeenCalled();
+    // A change payment is never a credit split, and no ledger row is written.
+    expect(txCustomer.updateMany).not.toHaveBeenCalled();
+    expect(topUpMock).not.toHaveBeenCalled();
+    // The "booking modified" notice goes out for the new version; the plain confirmation does not.
+    expect(notifyModifiedMock).toHaveBeenCalledTimes(1);
+    expect(notifyModifiedMock).toHaveBeenCalledWith(NEW_ID);
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("never takes the split-credit debit for a change, even with a stale snapshot", async () => {
+    mockApprovedChange();
+    // A snapshot that would look like a $30 credit promise to promisedCredit.
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({
+        purpose: "booking", creditsGranted: null, bookingId: NEW_ID,
+        amount: 50, courtTotal: 80, discountTotal: 0, attributes: { modify: { sharedSlots } },
+      }),
+    );
+    const result = await settlePayment("TP-1");
+    expect(result.settledAs).toBe("booking");
+    expect(txCustomer.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("old booking no longer paid at settle -> new row released, payment to credit", async () => {
+    mockApprovedChange();
+    // The claim on the old version: first call (new pending->paid) wins, the
+    // old version's claim matches nothing, later calls are the revert/release.
+    txBooking.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // new pending -> paid
+      .mockResolvedValueOnce({ count: 0 }) // old paid -> modified: lost
+      .mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+      creditedReason: null,
+    });
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(3, {
+      where: { id: NEW_ID, status: "paid" },
+      data: { status: "pending" },
+    });
+    expect(txBooking.updateMany).toHaveBeenNthCalledWith(4, {
+      where: { id: NEW_ID, status: "pending" },
+      data: { status: "failed" },
+    });
+    // Only the new version's (extra) slots are freed; the shared ones never went in.
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledTimes(1);
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: NEW_ID } });
+    expect(txBookingSlot.createMany).not.toHaveBeenCalled();
+    expect(txCouponRedemption.create).not.toHaveBeenCalled();
+    expect(topUpMock).toHaveBeenCalledWith(expect.anything(), BigInt(7), 50, {
+      action: CREDITED_ACTION_NOTHING_TO_APPLY,
+      paymentId: BigInt(1),
+    });
+    expect(notifyMock).not.toHaveBeenCalled();
+    expect(notifyModifiedMock).not.toHaveBeenCalled();
+  });
+
+  it("a shared hour the old booking lost -> credit, the old version untouched", async () => {
+    mockApprovedChange();
+    txBookingSlot.findMany.mockResolvedValue([]);
+    const result = await settlePayment("TP-1");
+    expect(result.settledAs).toBe("credit");
+    // new claim, revert, release — never a write on the old id
+    for (const [args] of txBooking.updateMany.mock.calls) expect(args.where.id).toBe(NEW_ID);
+    expect(topUpMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("malformed attributes: the whole settlement rolls back (payment stays claimable)", async () => {
+    mockApprovedChange({ modify: { sharedSlots: "nope" } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(settlePayment("TP-1")).rejects.toThrow();
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the change record on the payment when PayWay's detail is stored", async () => {
+    mockApprovedChange();
+    paywayMocks.getTransactionDetail.mockResolvedValue({ apv: "APV1", payer: "x" });
+    await settlePayment("TP-1");
+    expect(txPayment.updateMany.mock.calls[0][0].data.attributes).toEqual({
+      apv: "APV1",
+      payer: "x",
+      modify: { sharedSlots },
+    });
+  });
+
+  it("a plain booking's attributes are still just PayWay's detail", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: BigInt(9) }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue({ apv: "APV1" });
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    await settlePayment("TP-1");
+    expect(txPayment.updateMany.mock.calls[0][0].data.attributes).toEqual({ apv: "APV1" });
+    expect(notifyMock).toHaveBeenCalledWith(BigInt(9));
+  });
+
+  it("a late payment after the hold lapsed: credited, the old version never touched", async () => {
+    mockApprovedChange();
+    txBooking.updateMany.mockResolvedValue({ count: 0 }); // new row already failed
+    const result = await settlePayment("TP-1");
+    expect(result).toMatchObject({ settledAs: "credit", creditedReason: "hold-expired" });
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+    expect(txBooking.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("a booking change's checkout: abandon and timeout", () => {
+  const NEW_ID = BigInt(11);
+  const OLD_ID = BigInt(10);
+  beforeEach(resetMocks);
+
+  it("abandon: new row failed, its extra slots freed, old untouched", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", creditsGranted: null, bookingId: NEW_ID, attributes: { modify: { sharedSlots: [] } } }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 2, total: 20, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "pending", isApproved: false });
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    expect(await abandonCheckout("TP-1", BigInt(7))).toEqual({ outcome: "released" });
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: NEW_ID, status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: NEW_ID } });
+    const touched = [
+      ...txBooking.updateMany.mock.calls,
+      ...txBookingSlot.deleteMany.mock.calls,
+      ...txCouponRedemption.updateMany.mock.calls,
+    ].map(([args]) => args.where.id ?? args.where.bookingId);
+    expect(touched).not.toContainEqual(OLD_ID);
+  });
+
+  it("timeout sweep: same — only the new pending row is released", async () => {
+    bookingDb.findMany.mockResolvedValue([{ id: NEW_ID }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    await expireStaleBookingHolds();
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: NEW_ID, status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: NEW_ID } });
+    expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: NEW_ID }, data: { isActive: false },
+    });
+  });
+});
+
+describe("releaseBookingHold — a checkout that never opened", () => {
+  beforeEach(resetMocks);
+
+  it("expires the booking's pending payment and releases the hold, in one transaction", async () => {
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    expect(await releaseBookingHold(BigInt(11))).toBe(true);
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    // `expired`, not `failed`: still claimable, so money that lands anyway
+    // is settled as credit.
+    expect(txPayment.updateMany).toHaveBeenCalledWith({
+      where: { bookingId: BigInt(11), purpose: "booking", status: "pending" },
+      data: { status: "expired" },
+    });
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: BigInt(11), status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: BigInt(11) } });
+  });
+
+  it("does nothing more when the booking was no longer pending", async () => {
+    txPayment.updateMany.mockResolvedValue({ count: 0 });
+    txBooking.updateMany.mockResolvedValue({ count: 0 });
+    expect(await releaseBookingHold(BigInt(11))).toBe(false);
+    expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
   });
 });

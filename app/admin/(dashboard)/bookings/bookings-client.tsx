@@ -67,6 +67,7 @@ const STATUS_STYLES: Record<string, string> = {
   cancelled: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
+  modified: "bg-[#ECEBE7] text-[#6B685F] hover:bg-[#ECEBE7]",
 };
 
 /** Failed and cancelled bookings show when they were made in Date / Time,

@@ -14,6 +14,8 @@ const {
   formatBookingConfirmation,
   formatBranchBookingNotice,
   formatBranchCancelNotice,
+  formatBookingModified,
+  notifyBookingModified,
   notifyBookingCancelled,
   notifyBookingConfirmed,
   sendBranchTestNotice,
@@ -500,5 +502,111 @@ describe("sendBranchTestNotice", () => {
     await expect(sendBranchTestNotice(BigInt(1))).resolves.toMatchObject({
       error: "Telegram didn't accept the message: Too Many Requests: retry after 5",
     });
+  });
+});
+
+describe("formatBookingModified", () => {
+  const day = new Date("2026-09-26T00:00:00.000Z");
+  const slots = (...t: string[]) =>
+    t.map((x) => ({ slotDate: day, hour: new Date(`1970-01-01T${x}:00.000Z`) }));
+  function modified(newTotal: string, oldTotal: string) {
+    return {
+      no: "GSC-0228",
+      status: "paid",
+      modifiedCount: 1,
+      total: newTotal,
+      customer: { name: "Daemen Tang", username: "daemen", telegramId: "28120972" },
+      court: { code: "Court 2" },
+      bookingSlots: slots("10:00", "10:30"),
+      old: { total: oldTotal, court: { code: "Court 1" }, bookingSlots: slots("09:00", "09:30") },
+    } as Parameters<typeof formatBookingModified>[0];
+  }
+
+  it("pay-more: says what was paid", () => {
+    expect(formatBookingModified(modified("30.00", "20.00"))).toBe(
+      [
+        "🔄 <b>BOOKING MODIFIED!</b>",
+        "",
+        "🆔 Booking ID: GSC-0228",
+        "👤 Customer: Daemen Tang",
+        "📱 Telegram: @daemen",
+        "🔁 Change 1 of 2",
+        "",
+        "⬅️ Was: Court 1, September 26, 2026, 9:00 AM–10:00 AM",
+        "➡️ Now: Court 2, September 26, 2026, 10:00 AM–11:00 AM",
+        "💰 Price: $30.00",
+        "💳 Paid $10.00",
+      ].join("\n"),
+    );
+  });
+
+  it("cheaper: says what went back to credit", () => {
+    const text = formatBookingModified(modified("12.50", "20.00"));
+    expect(text).toContain("💸 $7.50 back to credit");
+    expect(text).not.toContain("Paid");
+  });
+
+  it("same price: no money line", () => {
+    const text = formatBookingModified(modified("20.00", "20.00"));
+    expect(text).not.toContain("Paid");
+    expect(text).not.toContain("back to credit");
+  });
+});
+
+describe("notifyBookingModified", () => {
+  beforeEach(() => {
+    bookingDb.findUnique.mockReset();
+    sendMock.mockReset();
+    sendMock.mockResolvedValue({ ok: true });
+  });
+  const found = (chat: string | null, telegramId: string | null = "28120972") => ({
+    no: "GSC-1",
+    status: "paid",
+    modifiedCount: 1,
+    total: "30.00",
+    customer: { name: "A", username: null, telegramId },
+    court: { code: "C2", courtType: { name: "Pickleball" }, branch: { name: "B", bookingUpdateChatId: chat } },
+    bookingSlots: [{ slotDate: new Date("2026-09-26T00:00:00.000Z"), hour: new Date("1970-01-01T10:00:00.000Z") }],
+    // The replaced row as the DB holds it after the change: no slots left,
+    // its old session kept in previous_session.
+    referenceBooking: {
+      total: "20.00",
+      court: { code: "C1" },
+      bookingSlots: [],
+      previousSession: { courtId: "1", courtCode: "C1", date: "2026-09-26", hours: ["09:00", "09:30"] },
+    },
+  });
+
+  it("sends to the customer and the branch group", async () => {
+    bookingDb.findUnique.mockResolvedValue(found("-100"));
+    await notifyBookingModified(BigInt(2));
+    expect(sendMock.mock.calls.map((c) => c[0]).sort()).toEqual(["-100", "28120972"]);
+    expect(sendMock.mock.calls[0][1]).toContain("BOOKING MODIFIED");
+  });
+
+  it("shows the old session from previous_session (the old row has no slots)", async () => {
+    bookingDb.findUnique.mockResolvedValue(found("-100"));
+    await notifyBookingModified(BigInt(2));
+    const text = sendMock.mock.calls[0][1] as string;
+    expect(text).toContain("Was: C1, September 26, 2026, 9:00 AM–10:00 AM");
+    expect(text).toContain("Now: C2, September 26, 2026, 10:00 AM–10:30 AM");
+    expect(bookingDb.findUnique.mock.calls[0][0].select.referenceBooking.select).toMatchObject({
+      previousSession: true,
+    });
+  });
+
+  it("falls back to the court alone when the old row has neither slots nor previous_session", async () => {
+    const f = found("-100");
+    bookingDb.findUnique.mockResolvedValue({
+      ...f,
+      referenceBooking: { ...f.referenceBooking, previousSession: null },
+    });
+    await notifyBookingModified(BigInt(2));
+    expect(sendMock.mock.calls[0][1]).toContain("Was: C1\n");
+  });
+
+  it("never throws", async () => {
+    bookingDb.findUnique.mockRejectedValue(new Error("db down"));
+    await expect(notifyBookingModified(BigInt(2))).resolves.toBeUndefined();
   });
 });

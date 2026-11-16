@@ -10,7 +10,8 @@ import {
   TicketRow,
   ticketDate,
 } from "../../_components/booking-ticket";
-import { customerFetcher } from "../../_lib/api";
+import { LIVE_BOOKINGS, customerFetcher } from "../../_lib/api";
+import { useActiveBookingRedirect } from "../../_lib/use-active-booking";
 import {
   bookingDuration,
   bookingTimeRange,
@@ -30,10 +31,19 @@ export function BookingDetailClient() {
   const { data } = useSWR<{ bookings: CustomerBooking[] }>(
     "/api/customer/bookings",
     customerFetcher,
+    LIVE_BOOKINGS,
   );
   const { heading, lang, t } = useI18n();
+  // An id the list no longer has — a booking changed since this link was
+  // sent (Telegram notices, Back) — opens its current version.
+  const redirect = useActiveBookingRedirect(
+    id,
+    data?.bookings.map((b) => b.id),
+    true,
+    (activeId) => `/bookings/${activeId}`,
+  );
 
-  if (!data) return <LoadingSpinner />;
+  if (!data || redirect.pending) return <LoadingSpinner />;
   const booking = data.bookings.find((b) => b.id === id) ?? null;
   const back = () => router.push("/bookings");
 

@@ -38,18 +38,31 @@ describe("Payment's ABA hand-off columns", () => {
 });
 
 /**
- * Booking modification was removed for go-live (2026-10-22): one booking per
- * number again, and no modification or allocation tables.
+ * Booking number uniqueness. The first modify (removed 2026-10-22) left no
+ * modification or allocation tables behind. Since modify v2 (2026-11-12) a
+ * number is unique PER VERSION — one row per (no, modified_count), failed
+ * attempts excluded (the partial index bookings_no_version_key, in SQL); see
+ * "Booking modify v2 columns" below.
  */
 describe("Booking number uniqueness", () => {
-  it("is unique on its own", () => {
-    expect(fieldLine("Booking", "no")).toContain("@unique");
-  });
 
   it("has no modification or allocation models left", () => {
     expect(schema).not.toMatch(/model BookingModification\b/);
     expect(schema).not.toMatch(/model BookingPaymentAllocation\b/);
     expect(schema).not.toContain("modificationCount");
     expect(schema).not.toContain("modifiedFromId");
+  });
+});
+
+describe("Booking modify v2 columns", () => {
+  it("has referenceBookingId as nullable BigInt and modifiedCount default 0", () => {
+    expect(fieldLine("Booking", "referenceBookingId")).toMatch(/BigInt\?\s+@map\("reference_booking_id"\)/);
+    expect(fieldLine("Booking", "modifiedCount")).toMatch(/Int\s+@default\(0\)\s+@map\("modified_count"\)/);
+  });
+  it("no is no longer unique on its own (partial index lives in SQL)", () => {
+    expect(fieldLine("Booking", "no")).not.toContain("@unique");
+  });
+  it("has previousSession as nullable Json (a replaced row's old session)", () => {
+    expect(fieldLine("Booking", "previousSession")).toMatch(/Json\?\s+@map\("previous_session"\)/);
   });
 });

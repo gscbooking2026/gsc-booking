@@ -544,7 +544,7 @@ model CouponBranch {
 model Booking {
   id               BigInt         @id @default(autoincrement())
   uuid             String         @unique @default(uuid()) @db.Uuid
-  no               String         @unique @db.VarChar(255)
+  no               String         @db.VarChar(255)
   branchId         BigInt         @map("branch_id")
   branch           Branch         @relation(fields: [branchId], references: [id])
   customerId       BigInt         @map("customer_id")
@@ -599,6 +599,22 @@ model Booking {
   couponRedemptions CouponRedemption[]
   creditHistoryLogs CreditHistoryLog[]
 
+  // Modify v2: a modified booking keeps its number. The old row turns
+  // `modified`; the replacement carries the same `no`, points back at the row
+  // it replaced, and has modifiedCount + 1. Uniqueness of (no, modified_count)
+  // for non-failed rows is a partial index in SQL (bookings_no_version_key).
+  referenceBookingId BigInt?   @map("reference_booking_id")
+  referenceBooking   Booking?  @relation("BookingModifications", fields: [referenceBookingId], references: [id])
+  modifications      Booking[] @relation("BookingModifications")
+  modifiedCount      Int       @default(0) @map("modified_count")
+  // The session a `modified` row held before its slots were freed, so the
+  // version history and the "Was:" line of the change notice can still show
+  // it: { courtId, courtCode, date: "YYYY-MM-DD", hours: ["HH:MM", …] }.
+  // Written by finalizeModificationTx on the OLD row; null on every other row.
+  previousSession    Json?     @map("previous_session")
+
+  @@index([no])
+  @@index([referenceBookingId])
   @@map("bookings")
 }
 

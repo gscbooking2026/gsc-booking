@@ -8,6 +8,7 @@ import {
   bookingSlotStartsAt,
   createCustomerBooking,
   customerBookingInputSchema,
+  listBookingChainMoney,
   listCustomerBookings,
   listCustomerBookingsInScope,
 } from "@/lib/core/bookings";
@@ -18,6 +19,10 @@ import {
   createBookingPayment,
   expireStaleBookingHolds,
 } from "@/lib/core/payments";
+import {
+  MAX_BOOKING_MODIFICATIONS,
+  modifyBlockFor,
+} from "@/lib/core/booking-modify";
 import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
 import { dateToHHMM } from "@/lib/time";
 
@@ -60,21 +65,27 @@ type CustomerBookingRow = Awaited<
 >[number];
 
 /** Payment method codes that paid for a booking: credits first when credit
- *  paid any of it, then the booking's own method for the rest. Empty for a
- *  booking with nothing recorded (e.g. an older walk-in). */
+ *  paid any of it, then the bank methods of a changed booking's other
+ *  versions (e.g. a difference paid by KHQR on a credit-paid booking) and the
+ *  booking's own method for the rest. Empty for a booking with nothing
+ *  recorded (e.g. an older walk-in). */
 function paidWithCodes(
   booking: { paymentMethod: { code: string } | null },
   creditApplied: number,
+  chainBankCodes: string[] = [],
 ): string[] {
   const method = booking.paymentMethod?.code;
-  return [
-    ...(creditApplied > 0 ? ["credits"] : []),
-    ...(method && !(creditApplied > 0 && method === "credits") ? [method] : []),
-  ];
+  const rest = [...new Set([...chainBankCodes, ...(method ? [method] : [])])].filter(
+    (code) => !(creditApplied > 0 && code === "credits"),
+  );
+  return [...(creditApplied > 0 ? ["credits"] : []), ...rest];
 }
 
-/** One booking as the Mini App's list, card and ticket read it. */
-function toCustomerBooking(booking: CustomerBookingRow, now: number) {
+type ChainMoney = Awaited<ReturnType<typeof listBookingChainMoney>>;
+
+/** One booking as the Mini App's list, card and ticket read it. `chains`
+ *  holds the money of every version of a changed booking (by `no`). */
+function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: ChainMoney) {
   const startsAt = booking.bookingSlots[0]
     ? bookingSlotStartsAt(
         booking.bookingSlots[0].slotDate,
@@ -88,7 +99,11 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number) {
     ? startsAt.getTime() - now <
       CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
     : false;
-  const creditApplied = creditSpent(booking);
+  // A changed booking's money sits on all its versions; read them all.
+  const chain = booking.modifiedCount > 0 ? chains.get(booking.no) : undefined;
+  const creditApplied = creditSpent(
+    chain ? { total: booking.total, creditHistoryLogs: chain.ledger } : booking,
+  );
 
   return {
     id: booking.id.toString(),
@@ -113,8 +128,24 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number) {
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,
     // Every method that paid a part, so a split reads "Credits + ABA".
-    paidWith: paidWithCodes(booking, creditApplied),
+    paidWith: paidWithCodes(booking, creditApplied, chain?.bankCodes),
     creditApplied,
+    // Modify (2026-11-12): how often it changed, how many changes are left,
+    // why it can't be changed right now (null = it can), and the row it
+    // replaced.
+    modifiedCount: booking.modifiedCount,
+    changesLeft: Math.max(MAX_BOOKING_MODIFICATIONS - booking.modifiedCount, 0),
+    modifyBlock: modifyBlockFor(
+      {
+        status: booking.status,
+        source: booking.source,
+        modifiedCount: booking.modifiedCount,
+        startsAt,
+        hasOpenAttempt: booking.modifications.length > 0,
+      },
+      new Date(now),
+    ),
+    referenceBookingId: booking.referenceBookingId?.toString() ?? null,
   };
 }
 
@@ -128,6 +159,19 @@ const scopeQuerySchema = z.object({
 export async function GET(req: NextRequest) {
   const { error, session } = await requireCustomer();
   if (error) return error;
+
+  // Opportunistic: ends any lapsed hold — including a booking change whose
+  // KHQR payment ran out — before the list is read, so its `modifyBlock`
+  // doesn't say "A change is being paid" forever. A failure here must never
+  // block the list; the sweep runs again on the next call either way.
+  try {
+    await expireStaleBookingHolds();
+  } catch (e) {
+    console.error(
+      "[bookings] expireStaleBookingHolds failed opportunistically",
+      e,
+    );
+  }
 
   const now = Date.now();
   const customerId = BigInt(session.customerId);
@@ -147,16 +191,18 @@ export async function GET(req: NextRequest) {
       scope,
       scope === "past" ? { skip: offset, take: limit } : undefined,
     );
+    const chains = await listBookingChainMoney(customerId, bookings);
     return NextResponse.json({
-      bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
+      bookings: map(bookings, (booking) => toCustomerBooking(booking, now, chains)),
       total,
     });
   }
 
   const bookings = await listCustomerBookings(customerId);
+  const chains = await listBookingChainMoney(customerId, bookings);
 
   return NextResponse.json({
-    bookings: map(bookings, (booking) => toCustomerBooking(booking, now)),
+    bookings: map(bookings, (booking) => toCustomerBooking(booking, now, chains)),
   });
 }
 
