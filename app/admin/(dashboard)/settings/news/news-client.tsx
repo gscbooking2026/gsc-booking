@@ -51,8 +51,10 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { COLOR_STYLES } from "@/lib/core/news";
 import { dateToShortDate } from "@/lib/time";
 import { formatEnum } from "@/lib/format";
@@ -74,21 +76,30 @@ type NewsBanner = {
 
 type Branch = { id: string; name: string };
 
+/** `GET /api/admin/news?limit=…` — one page plus the total. */
+type NewsPage = {
+  newsBanners: NewsBanner[];
+  /** Every banner — what the pager pages through. */
+  total: number;
+};
+
 const ALL_BRANCHES = "__all__";
 
 const EMPTY_FORM = { title: "", body: "", branchId: ALL_BRANCHES, colorStyle: "plain" as (typeof COLOR_STYLES)[number], isLive: true, internalNote: "" };
 
+/** Settings › News, paged by the server (2026-11-02) — see useServerList. No
+ *  chips or search here, so only the sort is sent. */
 export function NewsClient() {
-  const { data, isLoading, mutate } = useSWR<{ newsBanners: NewsBanner[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<NewsPage>(
     "/api/admin/news",
-    fetcher,
-    { onError: () => toast.error("Failed to load news banners.") },
+    filters,
+    "Failed to load news banners.",
   );
   const { data: branchData } = useSWR<{ branches: Branch[] }>("/api/admin/branches", fetcher);
   const newsBanners = data?.newsBanners ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedBanners = sort.apply(newsBanners, bannerSortValue);
-  const pagination = useTablePagination(sortedBanners);
+  const total = data?.total ?? 0;
   const branches = branchData?.branches ?? [];
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -167,7 +178,7 @@ export function NewsClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${newsBanners.length} banner${newsBanners.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} banner${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -190,7 +201,11 @@ export function NewsClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -203,9 +218,9 @@ export function NewsClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={7} /> : null}
-              {map(pagination.rows, (item) => (
+              {map(newsBanners, (item) => (
                 <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                   <TableCell className="font-medium">{item.title}</TableCell>
@@ -379,21 +394,4 @@ function newsFields(item: NewsBanner): ViewField[] {
 
 function newsStatus(item: NewsBanner): ViewStatus {
   return item.isLive ? { label: "Live", tone: "positive" } : { label: "Draft", tone: "neutral" };
-}
-
-function bannerSortValue(n: NewsBanner, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(n.id);
-    case "branch":
-      return n.branch?.name;
-    case "status":
-      return n.isLive;
-    case "createdAt":
-      return new Date(n.createdAt);
-    case "updatedAt":
-      return new Date(n.updatedAt);
-    default:
-      return n.title;
-  }
 }

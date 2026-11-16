@@ -27,8 +27,10 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 
 type RoleRow = {
   id: string;
@@ -40,19 +42,28 @@ type RoleRow = {
 
 type Permission = { id: string; code: string; name: string; groupName: string | null };
 
+/** `GET /api/admin/roles?limit=…` — one page plus the total. */
+type RolePage = {
+  roles: RoleRow[];
+  /** Every role — what the pager pages through. */
+  total: number;
+};
+
+/** Settings › Roles, paged by the server (2026-11-02) — see useServerList. */
 export function RolesClient() {
-  const { data, isLoading, mutate } = useSWR<{ roles: RoleRow[] }>("/api/admin/roles", fetcher, {
-    onError: () => toast.error("Failed to load roles."),
-  });
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<RolePage>(
+    "/api/admin/roles",
+    { sort: sort.sort.key, dir: sort.sort.dir },
+    "Failed to load roles.",
+  );
   const { data: permissionData, isLoading: permissionsLoading } = useSWR<{ permissions: Permission[] }>(
     "/api/admin/permissions",
     fetcher,
     { onError: () => toast.error("Failed to load permissions.") },
   );
   const roles = data?.roles ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedRoles = sort.apply(roles, roleSortValue);
-  const pagination = useTablePagination(sortedRoles);
+  const total = data?.total ?? 0;
   const permissions = permissionData?.permissions ?? [];
   const groupedPermissions = groupBy(permissions, (p) => p.groupName ?? "Other");
 
@@ -98,11 +109,15 @@ export function RolesClient() {
     <div>
       <div className="mb-4">
         <p className="text-[13px] text-[#6B685F]">
-          {isLoading ? <ListCountSkeleton /> : `${roles.length} role${roles.length === 1 ? "" : "s"}`}
+          {isLoading ? <ListCountSkeleton /> : `${total} role${total === 1 ? "" : "s"}`}
         </p>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+      <div
+        className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+        aria-busy={isLoading || refetching}
+      >
+        <RefreshBar active={refetching} className="absolute top-0 z-10" />
         <Table>
           <TableHeader>
             <TableRow>
@@ -113,9 +128,9 @@ export function RolesClient() {
               <TableHead className="w-[100px]" />
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
             {isLoading ? <TableSkeletonRows columns={5} /> : null}
-            {map(pagination.rows, (r) => (
+            {map(roles, (r) => (
               <TableRow key={r.id} className="cursor-pointer" onClick={() => setViewTarget(r)}>
                 <TableCell className="text-[#6B685F] tabular-nums">{r.id}</TableCell>
                 <TableCell className="font-medium">{r.name}</TableCell>
@@ -238,17 +253,4 @@ function roleFields(r: RoleRow, permissions: Permission[]): ViewField[] {
 
 function roleStatus(r: RoleRow): ViewStatus {
   return r.isSystem ? { label: "System role", tone: "neutral" } : { label: "Custom role", tone: "positive" };
-}
-
-function roleSortValue(r: RoleRow, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(r.id);
-    case "description":
-      return r.description;
-    case "permissions":
-      return r.permissions.length;
-    default:
-      return r.name;
-  }
 }

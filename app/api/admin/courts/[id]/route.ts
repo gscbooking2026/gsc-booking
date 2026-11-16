@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { courtInputSchema, deleteCourt, updateCourt } from "@/lib/core/courts";
+import { CourtError, courtInputSchema, deleteCourt, updateCourt } from "@/lib/core/courts";
 import { parseIdParam } from "@/lib/params";
 
 export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/admin/courts/[id]">) {
@@ -20,6 +20,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
     const court = await updateCourt(id, parsed.data, BigInt(session.userId));
     return NextResponse.json({ court });
   } catch (e) {
+    if (e instanceof CourtError) return NextResponse.json({ error: e.message }, { status: e.status });
     if (isUniqueConstraintError(e)) {
       return NextResponse.json({ error: "A court with that code already exists." }, { status: 409 });
     }
@@ -35,7 +36,12 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext<"/api/a
   const { id, error: idError } = parseIdParam(rawId);
   if (idError) return idError;
 
-  await deleteCourt(id);
+  try {
+    await deleteCourt(id);
+  } catch (e) {
+    if (e instanceof CourtError) return NextResponse.json({ error: e.message }, { status: e.status });
+    throw e;
+  }
   return NextResponse.json({ ok: true });
 }
 

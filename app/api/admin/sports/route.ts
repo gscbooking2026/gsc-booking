@@ -1,12 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { sportInputSchema, createSport, listSports, listDeletedSports } from "@/lib/core/sports";
+import {
+  sportInputSchema,
+  sportListQuerySchema,
+  createSport,
+  listSports,
+  listSportsPage,
+  listDeletedSports,
+} from "@/lib/core/sports";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireApiPermission("settings.manage");
   if (error) return error;
 
-  const deleted = req.nextUrl.searchParams.get("deleted") === "true";
+  const params = req.nextUrl.searchParams;
+
+  // Paged mode — Settings › Sports (2026-11-02): `limit` and `offset`, plus the
+  // sort that has to run here for paging to mean anything. Without `limit` this
+  // stays the full list the Courts and Trainers pickers ask for.
+  if (params.has("limit")) {
+    const parsed = sportListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid query" }, { status: 400 });
+    }
+    return NextResponse.json(await listSportsPage(parsed.data));
+  }
+
+  const deleted = params.get("deleted") === "true";
   const sports = await (deleted ? listDeletedSports() : listSports());
   return NextResponse.json({ sports });
 }

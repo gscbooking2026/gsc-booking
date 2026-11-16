@@ -15,11 +15,7 @@ import {
   type UiMessage,
 } from "../_i18n/ui-message";
 import type { TextKey } from "../_i18n/types";
-import {
-  formatDuration,
-  formatShortDate,
-  weekdayShort,
-} from "../_i18n/dates";
+import { formatDuration, formatShortDate, weekdayShort } from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
 import { PaymentMethodCard } from "../_components/payment-method-card";
@@ -36,7 +32,12 @@ import {
   DurationPriceSkeleton,
   TimeGridSkeleton,
 } from "./book-skeletons";
-import { ABA_PAYMENT_OPTION } from "../_components/aba-checkout";
+import {
+  isAbaDeeplink,
+  openAbaApp,
+  paymentOptionFor,
+} from "../_components/aba-checkout";
+import { AbaHandoff } from "../_components/aba-handoff";
 import {
   useAbaPopupCheckout,
   type AbaPopupCheckout,
@@ -44,7 +45,12 @@ import {
 import { useClientToday } from "../_lib/use-client-today";
 import { paidWithLabel } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
-import { CustomerFetchError, customerFetcher, customerPost } from "../_lib/api";
+import {
+  CustomerFetchError,
+  customerFetcher,
+  customerPost,
+  customerPostInTap,
+} from "../_lib/api";
 import {
   POLL_INTERVAL_MS,
   isCheckoutClosed,
@@ -93,11 +99,16 @@ export {
 /** An ABA booking-payment checkout in flight — the booking counterpart of
  *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
  *  poll and the receipt need (`tranId`, `amount`, `bookingNo`, `court`) is
- *  captured into this one object at the moment the checkout starts. Nothing
- *  of ABA's is in here — no checkout URL, no QR, no deeplink: ABA's popup
- *  opens it by `tranId`. */
+ *  captured into this one object at the moment the checkout starts. Desktop
+ *  needs nothing of ABA's — its popup opens by `tranId`; phones also carry
+ *  ABA's app link for AbaHandoff (2026-11-12). */
 type BookingCheckout = {
   tranId: string;
+  /** Phones only: the `abamobilebank://` link AbaHandoff opens. Null on
+   *  desktop, where ABA's popup is the checkout. */
+  deeplink: string | null;
+  /** iPhone: Pay already opened the ABA app from its tap (2026-11-12). */
+  appOpened: boolean;
   amount: number;
   bookingNo: string;
   court: string;
@@ -420,12 +431,23 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     reason: CreditedReason;
   } | null>(null);
 
+  // The poll's own check, run on demand — see the end of the poll effect.
+  const checkNowRef = useRef<(() => Promise<void>) | null>(null);
+
   // Poll only while an ABA checkout is active. Tied to `bookingCheckout`
   // alone (not `step`) so leaving the confirming screen — the checkout
   // settling, one way or the other — stops the interval immediately, the
   // same guarantee topup-sheet.tsx's poll makes for its sheet's `open` flag.
   useEffect(() => {
     if (!bookingCheckout) return;
+    // Set once this checkout has resolved, so a check run on return from the
+    // ABA app (checkNow below) and an interval tick landing together can't
+    // resolve it twice.
+    let done = false;
+    const finish = () => {
+      done = true;
+      clearInterval(timer);
+    };
     // The checkout closed with the popup still open — the countdown hit
     // 0:00 or a poll read `expired` (user, 2026-09-29: no extra wait). No
     // screen of its own any more (2026-10-12): the popup closes (clearing
@@ -434,7 +456,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     // popup themselves leaves them — with a toast and the banner saying
     // what happened. A payment landing later still becomes credit.
     const resolveTimedOut = () => {
-      clearInterval(timer);
+      finish();
       setBookingCheckout(null);
       haptic("medium");
       // translateNow, not `t`: this closure outlives a language switch.
@@ -451,15 +473,17 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             key === "/api/customer/me"),
       );
     };
-    const timer = setInterval(async () => {
+    const check = async () => {
+      if (done) return;
       try {
         const res = await customerFetcher<{
           status: string;
           settledAs: string | null;
           creditedReason: CreditedReason;
         }>(`/api/customer/payments/${bookingCheckout.tranId}`);
+        if (done) return;
         if (isTerminalBookingPaymentStatus(res.status)) {
-          clearInterval(timer);
+          finish();
           if (res.status === "confirmed" && res.settledAs === "credit") {
             // C2: the customer was credited rather than booked. They do NOT
             // hold the court `bookingCheckout` was opened for; showing the
@@ -502,12 +526,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // Any other status (pending) — and a dropped/errored request below —
         // is not a failed payment. Keep polling.
       } catch (e) {
+        if (done) return;
         if (isDefinitivePollFailure(e)) {
           // The server answered — this was not a dropped request — with a
           // definitive error. Unlike a network hiccup, or PayWay itself
           // blipping (mapped to 503, not 500), retrying this same poll will
           // fail identically forever, so surface it and stop.
-          clearInterval(timer);
+          finish();
           // `e` is a CustomerFetchError here, so this is always its own
           // text (the server's, or our translated fallback), never the
           // book.errors.paymentFailed fallback — unless the server's text
@@ -523,18 +548,34 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           resolveTimedOut();
         }
       }
-    }, POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
+    };
+    const timer = setInterval(check, POLL_INTERVAL_MS);
+    // Back from the ABA app (2026-11-11): AbaHandoff asks for a
+    // check at once instead of waiting up to a whole interval — iOS pauses
+    // timers while ABA is in front — and shows its loading until it lands.
+    checkNowRef.current = check;
+    return () => {
+      done = true;
+      clearInterval(timer);
+      if (checkNowRef.current === check) checkNowRef.current = null;
+    };
   }, [bookingCheckout]);
 
   // ABA's popup shows the QR for `bookingCheckout`. Every way that ends —
-  // settled, failed, the back control, "book another" — clears it, so this
+  // failed, timed out, the back control, "book another" — clears it, so this
   // one effect covers them all. A no-op when the popup was never opened
-  // (phones, credits-only bookings).
+  // (credits-only bookings).
+  //
+  // Except paid (2026-11-11): ABA's own success screen stays up over the
+  // receipt until the customer leaves it — its button closes it quietly
+  // (useAbaPopupCheckout). "Book another" from there (step back to court)
+  // still closes it.
   const closeAbaPopup = abaPopup.close;
   useEffect(() => {
-    if (!bookingCheckout) closeAbaPopup();
-  }, [bookingCheckout, closeAbaPopup]);
+    if (!bookingCheckout && step !== "booked" && step !== "credited") {
+      closeAbaPopup();
+    }
+  }, [bookingCheckout, step, closeAbaPopup]);
 
   const { data: me } = useSWR<{ customer: CustomerProfile }>(
     "/api/customer/me",
@@ -866,11 +907,13 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
   // ABA's ✕ (or its own close message) on this booking's checkout ends it.
   // `close()` from our side — the poll settling — never fires this.
+  // Phones too since the "Choose way to pay" page went (2026-11-12).
   const onPopupClosed = abaPopup.onClosed;
   useEffect(
     () =>
       onPopupClosed((tranId) => {
-        if (tranId === bookingCheckout?.tranId) leaveCheckout();
+        if (tranId !== bookingCheckout?.tranId) return;
+        leaveCheckout();
       }),
     // leaveCheckout is redefined each render; re-subscribing is cheap and
     // keeps the listener on the current checkout.
@@ -902,25 +945,60 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // customer's credits, then prices whatever remains against the bank —
       // and `res.payment` being present (not any arithmetic here) is what
       // says a bank remainder is owed.
-      const res = await customerPost<{
+      type BookingResponse = {
         booking: { id: string; no: string };
-        payment?: { tranId: string; expiresAt: string };
+        payment?: {
+          tranId: string;
+          expiresAt: string;
+          deeplink?: string | null;
+        };
         breakdown: {
           total: number;
           discount: number;
           creditApplied: number;
           bankDue: number;
         };
-      }>("/api/customer/bookings", {
+      };
+      const request = {
         ...selection,
         ...(appliedPromo ? { redeemCode: appliedPromo.code } : {}),
-        paymentOption: ABA_PAYMENT_OPTION,
+        // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
+        paymentOption: paymentOptionFor(abaPopup.phone),
         ...(activePayWith ? { payWith: activePayWith } : {}),
-      });
+      };
+      // iPhone (2026-11-12): the loading shows, then the ABA app opens from
+      // this Pay tap — iOS drops it after a normal await. See
+      // customerPostInTap.
+      let appOpened = false;
+      const res = abaPopup.ios
+        ? await customerPostInTap<BookingResponse>(
+            "/api/customer/bookings",
+            request,
+            (r) => {
+              const link = r.payment?.deeplink;
+              if (!isAbaDeeplink(link)) return;
+              try {
+                appOpened = openAbaApp(link);
+              } catch {
+                // Refused — ABA's QR sheet is the way to pay.
+              }
+            },
+          )
+        : await customerPost<BookingResponse>("/api/customer/bookings", request);
 
       if (res.payment) {
+        // Phones: AbaHandoff below tries the ABA app (unless iPhone's Pay
+        // already did) and opens the QR sheet (2026-11-12). No usable link
+        // back — PayWay didn't send one — and the phone falls back to ABA's
+        // popup.
+        const deeplink =
+          abaPopup.phone && isAbaDeeplink(res.payment.deeplink)
+            ? res.payment.deeplink
+            : null;
         setBookingCheckout({
           tranId: res.payment.tranId,
+          deeplink,
+          appOpened,
           amount: res.breakdown.bankDue,
           bookingNo: res.booking.no,
           court: selectedCourt.code,
@@ -929,13 +1007,14 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           discount: res.breakdown.discount,
           expiresAtMs: new Date(res.payment.expiresAt).getTime(),
         });
-        // ABA's checkout popup, right here in the Mini App — a modal on
-        // Telegram Desktop/Web, ABA's bottom sheet on phones. Not a Telegram
-        // call, so running after the `await` is fine. The poll above keeps
+        // Otherwise ABA's checkout popup, right here in the Mini App — a modal
+        // on Telegram Desktop/Web (and ABA's bottom sheet on a phone that got
+        // no deeplink). Not a Telegram call, so running after the `await` is
+        // fine. With a deeplink, AbaHandoff does both. The poll above keeps
         // running underneath and flips this screen to the receipt the moment
         // ABA confirms. (Outside Telegram this falls back to opening the
         // checkout in a new tab — see useAbaPopupCheckout.)
-        abaPopup.open(res.payment.tranId);
+        if (!deeplink) abaPopup.open(res.payment.tranId);
         return;
       }
 
@@ -1148,9 +1227,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           <h1 className="font-headline mt-5 inline-block -skew-x-3 text-[26px] leading-none uppercase text-[#16151F]">
             <HeadingText heading={heading("book.credited.heading")} />
           </h1>
-          <p className="mt-2 text-[13px] text-[#6B685F]">
-            {t(credited.body)}
-          </p>
+          <p className="mt-2 text-[13px] text-[#6B685F]">{t(credited.body)}</p>
         </div>
 
         <div className="card-shadow mx-5 mt-6 space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -1183,6 +1260,17 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // the popup expires the booking (leaveCheckout).
   return (
     <div>
+      {/* Phones, after Pay (2026-11-12): straight to the ABA app + QR sheet
+       *  over this summary — no "Choose way to pay" page. */}
+      {bookingCheckout?.deeplink ? (
+        <AbaHandoff
+          deeplink={bookingCheckout.deeplink}
+          appOpened={bookingCheckout.appOpened}
+          onShowQr={() => abaPopup.open(bookingCheckout.tranId)}
+          // Back from ABA: check now; it shows its loading meanwhile.
+          onReturned={() => checkNowRef.current?.() ?? Promise.resolve()}
+        />
+      ) : null}
       <ScreenHeader
         heading={
           step === "duration-courts"
@@ -1228,20 +1316,25 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             {!availability ? (
               <CourtTypeSkeleton />
             ) : (
-              <div className="flex gap-2">
+              // Two per row, the name free to wrap (2026-11-02): one row of
+              // flex-1 chips squeezed longer names like "Pickleball -
+              // Standard" onto three lines.
+              <div className="grid grid-cols-2 gap-2">
                 {courtTypes.map((type) => {
                   return (
                     <button
                       key={type.id}
                       onClick={() => pickCourtType(type.id)}
-                      className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-2xl border text-[12.5px] font-bold uppercase ${
+                      className={`flex min-h-11 items-center gap-2.5 rounded-2xl border px-3 py-2 text-left text-[12.5px] leading-tight font-bold uppercase ${
                         activeCourtTypeId === type.id
                           ? "border-brand-blue bg-brand-blue text-white"
                           : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
                       }`}
                     >
-                      <CourtTypeIcon name={type.name} />
-                      {type.name}
+                      <span className="shrink-0">
+                        <CourtTypeIcon name={type.name} />
+                      </span>
+                      <span className="min-w-0 break-words">{type.name}</span>
                     </button>
                   );
                 })}

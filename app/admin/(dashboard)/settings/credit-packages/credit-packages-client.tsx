@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField, type ViewStatus } from "../../_components/record-view-dialog";
@@ -37,12 +36,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { dateToShortDate } from "@/lib/time";
 import { formatCurrency } from "@/lib/format";
 
@@ -61,18 +61,27 @@ type CreditPackage = {
   updatedAt: string;
 };
 
+/** `GET /api/admin/credit-packages?limit=…` — one page plus the total. */
+type CreditPackagePage = {
+  creditPackages: CreditPackage[];
+  /** Every package — what the pager pages through. */
+  total: number;
+};
+
 const EMPTY_FORM = { name: "", credits: "", price: "", badge: "", internalNote: "" };
 
+/** Settings › Credit Packages, paged by the server (2026-11-02) — see
+ *  useServerList. No chips or search here, so only the sort is sent. */
 export function CreditPackagesClient() {
-  const { data, isLoading, mutate } = useSWR<{ creditPackages: CreditPackage[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<CreditPackagePage>(
     "/api/admin/credit-packages",
-    fetcher,
-    { onError: () => toast.error("Failed to load credit packages.") },
+    filters,
+    "Failed to load credit packages.",
   );
   const creditPackages = data?.creditPackages ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedPackages = sort.apply(creditPackages, packageSortValue);
-  const pagination = useTablePagination(sortedPackages);
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditPackage | null>(null);
@@ -141,7 +150,7 @@ export function CreditPackagesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${creditPackages.length} package${creditPackages.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} package${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -164,7 +173,11 @@ export function CreditPackagesClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -178,9 +191,9 @@ export function CreditPackagesClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={8} /> : null}
-              {map(pagination.rows, (p) => (
+              {map(creditPackages, (p) => (
                 <TableRow key={p.id} className="cursor-pointer" onClick={() => setViewTarget(p)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{p.id}</TableCell>
                   <TableCell className="font-medium">{p.name}</TableCell>
@@ -322,23 +335,4 @@ function creditPackageFields(p: CreditPackage): ViewField[] {
 
 function creditPackageStatus(p: CreditPackage): ViewStatus {
   return p.active ? { label: "On sale", tone: "positive" } : { label: "Hidden", tone: "neutral" };
-}
-
-function packageSortValue(p: CreditPackage, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(p.id);
-    case "credits":
-      return Number(p.credits);
-    case "price":
-      return Number(p.price);
-    case "badge":
-      return p.badge;
-    case "createdAt":
-      return new Date(p.createdAt);
-    case "updatedAt":
-      return new Date(p.updatedAt);
-    default:
-      return p.name;
-  }
 }

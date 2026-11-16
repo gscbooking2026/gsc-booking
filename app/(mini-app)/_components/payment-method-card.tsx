@@ -96,7 +96,7 @@ export function PaymentMethodCard({
                     <span className="block text-[15px] leading-tight font-bold whitespace-nowrap text-[#16151F]">
                       {label}
                     </span>
-                    <span className="mt-0.5 block text-[13px] leading-snug text-[#6B685F]">
+                    <span className="mt-0.5 block truncate text-[13px] leading-snug text-[#6B685F]">
                       {hint}
                     </span>
                   </span>
@@ -122,8 +122,9 @@ export function PaymentMethodCard({
 }
 
 /** Round 7's radio-dot selection control (docs/DESIGN.md → Booking flow) —
- *  a copy of book-client's, which its court list still uses. */
-function RadioDot({ selected }: { selected: boolean }) {
+ *  a copy of book-client's, which its court list still uses. Also on the
+ *  top-up sheet's payment row. */
+export function RadioDot({ selected }: { selected: boolean }) {
   return (
     <span
       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${

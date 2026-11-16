@@ -58,6 +58,7 @@ export const CREATE_TRANSACTION_HASH_ORDER = [
   "custom_fields",
   "return_params",
   "lifetime",
+  "skip_success_page",
 ] as const;
 
 /** check-transaction-2 and transaction-detail hash only these three. */
@@ -320,6 +321,20 @@ async function postForm(
   // silently retarget every call. Joining explicitly removes that trap.
   const url = `${baseUrl.replace(/\/+$/, "")}/${path}`;
 
+  // One log line per call (2026-11-12): which endpoint, which payment, how
+  // it went, how long. Never the fields themselves — they carry the hash.
+  const start = performance.now();
+  const log = (extra: Record<string, unknown>) =>
+    console.log(
+      JSON.stringify({
+        type: "payway",
+        endpoint: path,
+        tranId: fields.tran_id ?? null,
+        ms: Math.round(performance.now() - start),
+        ...extra,
+      }),
+    );
+
   let res: Response;
   try {
     res = await fetch(url, {
@@ -327,6 +342,7 @@ async function postForm(
       body: form,
     });
   } catch {
+    log({ error: "unreachable" });
     throw new PaywayError(`PayWay ${path} was unreachable`, "transport");
   }
 
@@ -339,13 +355,20 @@ async function postForm(
     // The page's HTML is never read — release it rather than leave the
     // connection holding an unconsumed body.
     await res.body?.cancel().catch(() => {});
+    log({ http: res.status, redirect: true });
     return { ...decodeCheckoutPayload(res.url), checkout_qr_url: res.url };
   }
 
   const text = await res.text();
   try {
-    return JSON.parse(text) as Record<string, unknown>;
+    const body = JSON.parse(text) as Record<string, unknown>;
+    // PayWay's own result code (`status.code`, "00" = success) alongside
+    // the HTTP status.
+    const status = body.status as { code?: unknown } | undefined;
+    log({ http: res.status, code: status?.code ?? null });
+    return body;
   } catch {
+    log({ http: res.status, error: "non-json" });
     // PayWay answers a gateway timeout with an HTML error page rather than
     // JSON, so a parse failure here is a real, seen-in-production case, not a
     // defensive branch.
@@ -400,6 +423,21 @@ export type CreateTransactionInput = {
   email?: string;
 };
 
+/**
+ * How PayWay should present the checkout for a payment option (2026-11-10).
+ *
+ * `abapay_khqr_deeplink` is the phone path: the Mini App opens the ABA app
+ * itself (with ABA's QR sheet, 2026-11-12), so it needs
+ * `abapay_deeplink` back as JSON — which `hosted_view` answers with (sandbox,
+ * 2026-11-10). Everything else is the desktop path: ABA's own popup, opened
+ * by tranId, which needs `popup`.
+ */
+export function viewTypeFor(
+  paymentOption: CreateTransactionInput["paymentOption"],
+): "hosted_view" | "popup" {
+  return paymentOption === "abapay_khqr_deeplink" ? "hosted_view" : "popup";
+}
+
 export type CreateTransactionResult = {
   statusCode: string;
   message: string;
@@ -436,9 +474,10 @@ export async function createTransaction(
     currency: "USD",
     type: "purchase",
     lifetime: String(input.lifetimeMinutes),
-    view_type: "popup",
+    view_type: viewTypeFor(input.paymentOption),
     firstname: input.firstname ?? "",
     email: input.email ?? "",
+    skip_success_page: "1",
   };
 
   fields.hash = hashFields(

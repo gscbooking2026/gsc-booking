@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
 import {
   creditPackageInputSchema,
+  creditPackageListQuerySchema,
   createCreditPackage,
   listCreditPackages,
+  listCreditPackagesPage,
   listDeletedCreditPackages,
 } from "@/lib/core/credit-packages";
 
@@ -11,7 +13,20 @@ export async function GET(req: NextRequest) {
   const { error } = await requireApiPermission("settings.manage");
   if (error) return error;
 
-  const deleted = req.nextUrl.searchParams.get("deleted") === "true";
+  const params = req.nextUrl.searchParams;
+
+  // Paged mode — Settings › Credit Packages (2026-11-02): `limit` and
+  // `offset`, plus the sort that has to run here for paging to mean anything.
+  // Without `limit` this stays the full list it always was.
+  if (params.has("limit")) {
+    const parsed = creditPackageListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid query" }, { status: 400 });
+    }
+    return NextResponse.json(await listCreditPackagesPage(parsed.data));
+  }
+
+  const deleted = params.get("deleted") === "true";
   const creditPackages = await (deleted ? listDeletedCreditPackages() : listCreditPackages());
   return NextResponse.json({ creditPackages });
 }

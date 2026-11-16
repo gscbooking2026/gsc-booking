@@ -276,7 +276,13 @@ const FALLBACK_HOURS = Array.from({ length: 34 }, (_, i) => {
 });
 
 type Branch = { id: string; name: string };
-type Court = { id: string; code: string; branch: { id: string; name: string } };
+type Court = {
+  id: string;
+  code: string;
+  isActive: boolean;
+  status: string;
+  branch: { id: string; name: string };
+};
 type Customer = {
   id: string;
   uuid: string;
@@ -791,8 +797,17 @@ export function WalkInDrawer({
     setForm((f) => ({ ...f, applyCredit: false }));
   }
 
+  // Only courts that can take a booking — the save refuses an unlisted or
+  // under-maintenance one. The court a booking being edited already sits on
+  // stays, so the picker still names it.
   const courtsInBranch = form.branchId
-    ? filter(allCourts, (c) => c.branch.id === form.branchId)
+    ? filter(
+        allCourts,
+        (c) =>
+          c.branch.id === form.branchId &&
+          ((c.isActive && c.status === "active") ||
+            c.id === editBooking?.court.id),
+      )
     : [];
 
   // Resolved rate + pricing mode (full court vs per person) + booked status for every

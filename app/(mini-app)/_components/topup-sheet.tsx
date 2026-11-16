@@ -4,13 +4,14 @@ import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import useSWR from "swr";
 import { toast } from "sonner";
 import { Coins, X } from "lucide-react";
-import { customerPost, customerFetcher } from "../_lib/api";
+import { customerPost, customerPostInTap, customerFetcher } from "../_lib/api";
 import { haptic } from "../_lib/telegram";
-import { ABA_PAYMENT_OPTION } from "./aba-checkout";
+import { isAbaDeeplink, openAbaApp, paymentOptionFor } from "./aba-checkout";
 import type { AbaPopupCheckout } from "./aba-popup-checkout";
 import type { TopUpCheckout } from "./topup-confirming";
 import { formatCurrency } from "@/lib/format";
 import { LoadingSpinner } from "./loading-spinner";
+import { RadioDot } from "./payment-method-card";
 import { HeadingText } from "../_i18n/heading-text";
 import { useI18n } from "../_i18n/provider";
 import { languageStore, translateNow } from "../_i18n/store";
@@ -27,13 +28,14 @@ type CreditPackage = {
 /** What POST /api/customer/topup answers. `qrString`/`checkoutQrUrl` are
  *  still in that response and deliberately unread here: the KHQR is ABA's to
  *  draw on its own checkout page now, not ours to render inside the Mini
- *  App. Only the reference travels on, to `/pay/open` — in a browser or
- *  inside ABA's popup. */
+ *  App. The reference opens ABA's popup on desktop; on phones
+ *  `abapayDeeplink` opens the ABA app (2026-11-10). */
 type CheckoutResponse = {
   tranId: string;
   amount: number;
   credits: number | null;
   expiresAt: string | null;
+  abapayDeeplink?: string | null;
 };
 
 /** Extra credits a package gives over its price, to the cent. */
@@ -89,7 +91,10 @@ function PackageRow({
         name: pkg.name,
         badge: pkg.badge ? t("topup.packageBadge", { badge: pkg.badge }) : "",
         credits: formatCurrency(pkg.credits),
-        save: bonus > 0 ? t("topup.packageSave", { bonus: formatBonus(bonus) }) : "",
+        save:
+          bonus > 0
+            ? t("topup.packageSave", { bonus: formatBonus(bonus) })
+            : "",
         price: formatCurrency(pkg.price),
       })}
       className={`flex min-h-[72px] w-full items-center gap-3.5 rounded-2xl p-4 text-left transition-transform duration-150 active:scale-[0.98] motion-reduce:transition-none ${
@@ -256,25 +261,40 @@ export function TopUpSheet({
     haptic();
     setSubmittingId(pkg.id);
     try {
-      const result = await customerPost<CheckoutResponse>(
-        "/api/customer/topup",
-        {
-          creditPackageId: pkg.id,
-          paymentOption: ABA_PAYMENT_OPTION,
-        },
-      );
+      const request = {
+        creditPackageId: pkg.id,
+        // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
+        paymentOption: paymentOptionFor(abaPopup.phone),
+      };
+      // iPhone (2026-11-12): the row's spinner shows, then the ABA app opens
+      // from this Pay tap — iOS drops it after a normal await. See
+      // customerPostInTap.
+      let appOpened = false;
+      const result = abaPopup.ios
+        ? await customerPostInTap<CheckoutResponse>(
+            "/api/customer/topup",
+            request,
+            (r) => {
+              if (!isAbaDeeplink(r.abapayDeeplink)) return;
+              try {
+                appOpened = openAbaApp(r.abapayDeeplink);
+              } catch {
+                // Refused — ABA's QR sheet is the way to pay.
+              }
+            },
+          )
+        : await customerPost<CheckoutResponse>("/api/customer/topup", request);
 
-      // Telegram Desktop/Web: ABA's checkout popup inside the Mini App.
-      // Phones: ABA's checkout in a real browser; this Mini App stays loaded
-      // behind it, so TopUpConfirming's poll keeps running and settles the
-      // balance the moment ABA confirms.
-      //
-      // The phone hand-off is attempted, not relied on: Telegram only
-      // reliably honours `openLink` from a real tap, and this necessarily
-      // runs after an `await` (the tranId doesn't exist until the POST above
-      // returns). When Telegram drops it, nothing is lost: the confirming
-      // card always carries the same hand-off as a button.
-      abaPopup.open(result.tranId);
+      // Phones (2026-11-12): TopUpConfirming's AbaHandoff tries the ABA app
+      // and opens ABA's QR sheet — no "Choose way to pay" page any more.
+      // Telegram Desktop/Web (or a phone PayWay sent no link for): ABA's
+      // checkout popup inside the Mini App. Either way TopUpConfirming's
+      // poll settles the balance the moment ABA confirms.
+      const deeplink =
+        abaPopup.phone && isAbaDeeplink(result.abapayDeeplink)
+          ? result.abapayDeeplink
+          : null;
+      if (!deeplink) abaPopup.open(result.tranId);
 
       onStarted({
         tranId: result.tranId,
@@ -283,13 +303,19 @@ export function TopUpSheet({
         expiresAtMs: result.expiresAt
           ? new Date(result.expiresAt).getTime()
           : null,
+        deeplink,
+        appOpened,
       });
       closeSheet();
     } catch (e) {
       // A server message shows as-is; our own fallback is translated at the
       // moment it is shown.
       toast.error(
-        messageText(messageFromError(e, "topup.startFailed"), languageStore.get(), translateNow),
+        messageText(
+          messageFromError(e, "topup.startFailed"),
+          languageStore.get(),
+          translateNow,
+        ),
       );
     } finally {
       setSubmittingId(null);
@@ -369,6 +395,42 @@ export function TopUpSheet({
               ))}
             </div>
           )}
+
+          {/* How it will be paid (2026-11-03): ABA KHQR, the only method a
+           *  top-up takes, so it shows already selected — the booking flow's
+           *  Payment Method row, with nothing to pick. */}
+          {selected ? (
+            <section className="mt-5">
+              <h3 className="mb-2.5 text-[16px] font-bold text-[#16151F]">
+                {t("payment.method")}
+              </h3>
+              <div role="radiogroup" aria-label={t("payment.method")}>
+                <div
+                  role="radio"
+                  aria-checked
+                  className="flex w-full items-center gap-3 rounded-2xl border border-brand-blue bg-[#F3F5FF] p-3.5"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- static 40×40 brand mark */}
+                  <img
+                    src="/ABA%20BANK.svg"
+                    alt=""
+                    width={40}
+                    height={40}
+                    className="h-10 w-10 shrink-0"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] leading-tight font-bold whitespace-nowrap text-[#16151F]">
+                      ABA KHQR
+                    </span>
+                    <span className="mt-0.5 block text-[13px] leading-snug text-[#6B685F]">
+                      {t("payment.bankAppHint")}
+                    </span>
+                  </span>
+                  <RadioDot selected />
+                </div>
+              </div>
+            </section>
+          ) : null}
         </div>
 
         {selected ? (

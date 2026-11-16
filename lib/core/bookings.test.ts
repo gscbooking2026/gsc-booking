@@ -189,6 +189,8 @@ function resetMocks() {
     courtTypeId: BigInt(5),
     branchId: BigInt(2),
     status: "active",
+    isActive: true,
+    deletedAt: null,
   });
   // Rate set on every tier/mode so the booking prices regardless of which
   // weekday the test's date happens to fall on.
@@ -347,6 +349,40 @@ describe("createWalkInBooking — a staff walk-in reports no credit applied", ()
     // One half-hour slot at the weekday full-court rate of $20/hour.
     expect(result.creditApplied).toBe(10);
     expect(result.bankDue).toBe(0);
+  });
+});
+
+describe("createWalkInBooking — a deleted or unlisted court", () => {
+  beforeEach(resetMocks);
+
+  it("refuses a court that was deleted", async () => {
+    courtDb.findUnique.mockResolvedValueOnce({
+      id: BigInt(1),
+      courtTypeId: BigInt(5),
+      branchId: BigInt(2),
+      status: "active",
+      isActive: true,
+      deletedAt: new Date("2026-11-01T00:00:00.000Z"),
+    });
+
+    await expect(
+      createWalkInBooking({ ...INPUT, customerId: "7", internalNote: null }, BigInt(3)),
+    ).rejects.toMatchObject({ message: "Court not found.", status: 404 });
+  });
+
+  it("refuses a court that isn't listed for booking", async () => {
+    courtDb.findUnique.mockResolvedValueOnce({
+      id: BigInt(1),
+      courtTypeId: BigInt(5),
+      branchId: BigInt(2),
+      status: "active",
+      isActive: false,
+      deletedAt: null,
+    });
+
+    await expect(
+      createWalkInBooking({ ...INPUT, customerId: "7", internalNote: null }, BigInt(3)),
+    ).rejects.toMatchObject({ message: "Court not found.", status: 404 });
   });
 });
 

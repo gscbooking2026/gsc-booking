@@ -1,12 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { courtInputSchema, createCourt, listCourts, listDeletedCourts } from "@/lib/core/courts";
+import {
+  courtInputSchema,
+  courtListQuerySchema,
+  createCourt,
+  listCourts,
+  listCourtsPage,
+  listDeletedCourts,
+} from "@/lib/core/courts";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireApiPermission("settings.manage");
   if (error) return error;
 
-  const deleted = req.nextUrl.searchParams.get("deleted") === "true";
+  const params = req.nextUrl.searchParams;
+
+  // Paged mode — Settings › Courts (2026-11-02): `limit` and `offset`, plus the
+  // search, chip and sort that have to run here for paging to mean anything.
+  // Without `limit` this stays the full list the panel editor and walk-in
+  // drawer ask for.
+  if (params.has("limit")) {
+    const parsed = courtListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid query" }, { status: 400 });
+    }
+    return NextResponse.json(await listCourtsPage(parsed.data));
+  }
+
+  const deleted = params.get("deleted") === "true";
   const courts = await (deleted ? listDeletedCourts() : listCourts());
   return NextResponse.json({ courts });
 }

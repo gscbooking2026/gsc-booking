@@ -170,13 +170,15 @@ export function TablePagination({
               …
             </span>
           ) : (
+            // Square for short numbers, wider for long ones — a fixed square
+            // let a four-digit last page spill into its neighbours.
             <Button
               key={item}
               variant={item === page ? "default" : "outline"}
-              size="icon-sm"
+              size="sm"
               onClick={() => goTo(item)}
               aria-current={item === page ? "page" : undefined}
-              className="tabular-nums"
+              className="min-w-7 px-1.5 text-sm tabular-nums"
             >
               {item}
             </Button>

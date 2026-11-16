@@ -169,19 +169,18 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
       payment: {
         tranId: "GSC-260915-TESTMOCK",
         expiresAt: "2026-09-15T12:10:00.000Z",
+        deeplink: "abamobilebank://ababank.com?type=payway&qrcode=0002",
       },
       breakdown: { total: 20, discount: 0, creditApplied: 0, bankDue: 20 },
     });
   });
 
-  /* None of ABA's three hand-off values comes back to the Mini App any more.
-   * The checkout page is reached by leaving the WebView entirely — the app
-   * opens /pay/open?tranId, which looks the URL up on the Payment row — and a
-   * URL sent here as well would be a second copy nothing reads, in the one
-   * place it cannot be used (a custom scheme and an embedded checkout are
-   * both dead inside Telegram's WebView). `qrString` stays out for the same
-   * reason it always was: nothing on the booking path draws its own QR. */
-  it("sends only the reference and the expiry — no checkout URL, deeplink or QR", async () => {
+  /* Of ABA's three hand-off values only the app link comes back (2026-11-10):
+   * phones open it with window.open right after Pay (2026-11-12). The checkout URL stays out — desktop
+   * opens ABA's popup by tranId, which /pay/open looks up on the Payment row
+   * — and `qrString` stays out because nothing on the booking path draws its
+   * own QR. */
+  it("sends the reference, the expiry and the deeplink — no checkout URL or QR", async () => {
     createCustomerBookingMock.mockResolvedValue({
       id: BigInt(101),
       no: "GSC-0001",
@@ -204,7 +203,11 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
     const res = await post(bookingBody({ paymentOption: "abapay_khqr_deeplink" }));
     const body = await res.json();
 
-    expect(Object.keys(body.payment).sort()).toEqual(["expiresAt", "tranId"]);
+    expect(Object.keys(body.payment).sort()).toEqual([
+      "deeplink",
+      "expiresAt",
+      "tranId",
+    ]);
     expect(body.payment).not.toHaveProperty("checkoutUrl");
     expect(body.payment).not.toHaveProperty("checkoutQrUrl");
     expect(body.payment).not.toHaveProperty("qrString");

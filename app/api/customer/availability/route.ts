@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { map, filter } from "lodash-es";
+import { map, filter, sortBy, uniqBy } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
 import { parseIdParam } from "@/lib/params";
@@ -56,5 +56,16 @@ export async function GET(req: NextRequest) {
     }),
   );
 
-  return NextResponse.json({ date: dateParam, courts, courtTypes: snapshot.filterOptions.courtTypes });
+  // Taken from the courts above, not the snapshot's filterOptions: those span
+  // every branch (the admin board's filter bar), so a type with no court at
+  // this branch showed up as a tab with nothing to book.
+  const courtTypes = sortBy(
+    uniqBy(
+      map(courts, (court) => court.courtType),
+      "id",
+    ),
+    "name",
+  );
+
+  return NextResponse.json({ date: dateParam, courts, courtTypes });
 }

@@ -1,12 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { createCustomer, customerInputSchema, listCustomers, searchCustomers } from "@/lib/core/customers";
+import {
+  createCustomer,
+  customerInputSchema,
+  customerListQuerySchema,
+  listCustomers,
+  listCustomersPage,
+  searchCustomers,
+} from "@/lib/core/customers";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireApiPermission("customers.manage");
   if (error) return error;
 
-  if (req.nextUrl.searchParams.has("q")) {
+  const params = req.nextUrl.searchParams;
+
+  // Paged mode — the Customers page (2026-11-02): `limit` and `offset`, plus
+  // the search, chip and sort that have to run here for paging to mean
+  // anything. Checked before `q` alone, which is the walk-in drawer's picker.
+  if (params.has("limit")) {
+    const parsed = customerListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid query" }, { status: 400 });
+    }
+    return NextResponse.json(await listCustomersPage(parsed.data));
+  }
+
+  if (params.has("q")) {
     const customers = await searchCustomers(req.nextUrl.searchParams.get("q") ?? "");
     return NextResponse.json({ customers });
   }

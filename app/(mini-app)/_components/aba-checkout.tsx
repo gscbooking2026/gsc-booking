@@ -23,6 +23,47 @@
  */
 export const ABA_PAYMENT_OPTION = "abapay_khqr" as const;
 
+/** The phone option (2026-11-10): PayWay answers it with `abapay_deeplink`,
+ *  which AbaHandoff opens straight into the ABA app. */
+export const ABA_DEEPLINK_PAYMENT_OPTION = "abapay_khqr_deeplink" as const;
+
+/**
+ * Which option to ask PayWay for (2026-11-10): phones get the deeplink option
+ * and AbaHandoff (ABA app + QR sheet); desktop/web keeps ABA's popup with
+ * the QR to scan — a deeplink is useless on a computer.
+ */
+export function paymentOptionFor(
+  phone: boolean,
+): typeof ABA_PAYMENT_OPTION | typeof ABA_DEEPLINK_PAYMENT_OPTION {
+  return phone ? ABA_DEEPLINK_PAYMENT_OPTION : ABA_PAYMENT_OPTION;
+}
+
+/** Only ever hand ABA's own scheme to `window.open` — never whatever string a
+ *  response happened to carry. */
+export function isAbaDeeplink(value: unknown): value is string {
+  return typeof value === "string" && value.startsWith("abamobilebank://");
+}
+
+/**
+ * Opens the ABA app on the payment (2026-11-10). Must run from the
+ * customer's own tap.
+ *
+ * `window.open(deeplink, "_blank")` is the one method proven inside Telegram
+ * (spike, 2026-10-07): Telegram asks "Open link?" on iOS, then ABA opens on
+ * both iOS and Android. `location.href` and a tapped `<a>` do nothing on iOS
+ * and show an "Oops" page on Android; `WebApp.openLink` throws
+ * `WebAppTgUrlInvalid`. Returns whether it tried.
+ */
+export function openAbaApp(
+  deeplink: string,
+  opener: (url: string, target: string) => unknown = (url, target) =>
+    window.open(url, target),
+): boolean {
+  if (!isAbaDeeplink(deeplink)) return false;
+  opener(deeplink, "_blank");
+  return true;
+}
+
 /** Telegram `WebApp.platform` values for its phone clients. */
 const PHONE_PLATFORMS: ReadonlySet<string> = new Set([
   "ios",

@@ -411,7 +411,10 @@ export async function createWalkInBooking(
     where: { id: BigInt(input.courtId) },
     include: { courtType: true },
   });
-  if (!court) throw new BookingError("Court not found.", 404);
+  // A deleted or unlisted court is gone from every picker; this stops a
+  // request that names one directly.
+  if (!court || court.deletedAt || !court.isActive)
+    throw new BookingError("Court not found.", 404);
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
@@ -752,7 +755,10 @@ async function quoteBooking(
     where: { id: BigInt(input.courtId) },
     include: { courtType: true },
   });
-  if (!court) throw new BookingError("Court not found.", 404);
+  // A deleted or unlisted court is gone from every picker; this stops a
+  // request that names one directly.
+  if (!court || court.deletedAt || !court.isActive)
+    throw new BookingError("Court not found.", 404);
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
@@ -1091,7 +1097,10 @@ export async function updateBooking(
     where: { id: BigInt(input.courtId) },
     include: { courtType: true },
   });
-  if (!court) throw new BookingError("Court not found.", 404);
+  // A deleted or unlisted court is gone from every picker; this stops a
+  // request that names one directly.
+  if (!court || court.deletedAt || !court.isActive)
+    throw new BookingError("Court not found.", 404);
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 

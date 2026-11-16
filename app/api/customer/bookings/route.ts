@@ -224,19 +224,16 @@ export async function POST(req: NextRequest) {
         {
           booking: { id: booking.id.toString(), no: booking.no },
           payment: {
-            // The reference and the expiry, and nothing else.
+            // The reference, the expiry, and — phones only — ABA's app link.
             //
-            // None of ABA's three hand-off values (`checkout_qr_url`,
-            // `qr_string`, `abapay_deeplink`) belongs in this response: every
-            // one of them is unusable in the place it would arrive. Telegram's
-            // WebView drops a custom scheme however it is fired, and an
-            // embedded checkout cannot raise the OS prompt from a cross-origin
-            // subframe either. The Mini App instead leaves the WebView —
-            // `openLink` to /pay/open?tranId — and that route looks the
-            // checkout URL up on the Payment row, which is why `tranId` alone
-            // is all the client needs to carry.
+            // `deeplink` (2026-11-10) is only present for
+            // `abapay_khqr_deeplink`, the phone path: right after Pay the
+            // Mini App opens the ABA app with it (`window.open`) together
+            // with ABA's QR sheet (2026-11-12). Desktop asks for plain `abapay_khqr`,
+            // gets null here, and opens ABA's popup by `tranId` as before.
             tranId: payment.tranId,
             expiresAt: payment.expiresAt.toISOString(),
+            deeplink: payment.abapayDeeplink ?? null,
           },
           breakdown: {
             total: Number(booking.total),

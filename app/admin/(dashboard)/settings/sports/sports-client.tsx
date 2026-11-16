@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
@@ -37,12 +36,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { dateToShortDate } from "@/lib/time";
 
 type Sport = {
@@ -58,16 +58,30 @@ type Sport = {
   _count: { courts: number };
 };
 
+/** `GET /api/admin/sports?limit=…` — one page plus the total. */
+type SportPage = {
+  sports: Sport[];
+  /** Every sport — what the pager pages through. */
+  total: number;
+  /** Every sport, unfiltered. */
+  overall: number;
+};
+
 const EMPTY_FORM = { name: "", code: "", internalNote: "" };
 
+/** Settings › Sports, paged by the server (2026-11-02) — see useServerList. */
 export function SportsClient() {
-  const { data, isLoading, mutate } = useSWR<{ sports: Sport[] }>("/api/admin/sports", fetcher, {
-    onError: () => toast.error("Failed to load sports."),
-  });
-  const sports = data?.sports ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedSports = sort.apply(sports, sportSortValue);
-  const pagination = useTablePagination(sortedSports);
+  // No chips and no search on this list, so only the sort goes along. The
+  // Deleted chip shows its own panel and never reaches this request.
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<SportPage>(
+    "/api/admin/sports",
+    filters,
+    "Failed to load sports.",
+  );
+  const sports = data?.sports ?? [];
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<Sport | null>(null);
@@ -130,7 +144,7 @@ export function SportsClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${sports.length} sport${sports.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} sport${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -153,7 +167,11 @@ export function SportsClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -166,9 +184,9 @@ export function SportsClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={7} /> : null}
-              {map(pagination.rows, (g) => (
+              {map(sports, (g) => (
                 <TableRow key={g.id} className="cursor-pointer" onClick={() => setViewTarget(g)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{g.id}</TableCell>
                   <TableCell className="font-medium">{g.name}</TableCell>
@@ -292,21 +310,4 @@ function sportFields(g: Sport): ViewField[] {
     { label: "Created by", value: `${g.createdByName ?? "—"} · ${dateToShortDate(g.createdAt)}`, meta: true },
     { label: "Updated by", value: `${g.updatedByName ?? "—"} · ${dateToShortDate(g.updatedAt)}`, meta: true },
   ];
-}
-
-function sportSortValue(g: Sport, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(g.id);
-    case "code":
-      return g.code;
-    case "courts":
-      return g._count.courts;
-    case "createdAt":
-      return new Date(g.createdAt);
-    case "updatedAt":
-      return new Date(g.updatedAt);
-    default:
-      return g.name;
-  }
 }

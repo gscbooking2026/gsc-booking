@@ -30,7 +30,7 @@ export function isDefinitivePollFailure(e: unknown): e is CustomerFetchError {
  *  settlement path; this is the one that works while the customer is still
  *  looking at the screen, and the only one that works against local PayWay
  *  sandboxes that can't reach localhost. Shared so both flows keep one pace. */
-export const POLL_INTERVAL_MS = 1000;
+export const POLL_INTERVAL_MS = 3000;
 
 /** How long the confirming screen keeps polling after a poll first reads
  *  `expired`, before it stops waiting and resolves.
@@ -81,7 +81,10 @@ export function hasExhaustedExpiredGrace(
  *  checkout has closed (or with no expiry), so callers can say what happens
  *  next instead of showing "0:00" or a negative time. Rounded up, so "0:01"
  *  is the last second shown and it never reads 0:00 while still payable. */
-export function formatTimeLeft(expiresAtMs: number | null, nowMs: number): string | null {
+export function formatTimeLeft(
+  expiresAtMs: number | null,
+  nowMs: number,
+): string | null {
   if (expiresAtMs == null) return null;
   const left = Math.ceil((expiresAtMs - nowMs) / 1000);
   if (left <= 0) return null;

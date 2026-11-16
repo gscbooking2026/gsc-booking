@@ -982,8 +982,12 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
-    expect(call.continueSuccessUrl).toBe(`https://app.example.com/?tranId=${tranId}`);
-    expect(call.cancelUrl).toBe(`https://app.example.com/?tranId=${tranId}&cancelled=1`);
+    expect(call.continueSuccessUrl).toBe(
+      `https://app.example.com/pay/return?to=home&tranId=${tranId}`,
+    );
+    expect(call.cancelUrl).toBe(
+      `https://app.example.com/pay/return?to=home&tranId=${tranId}&cancelled=1`,
+    );
     vi.unstubAllEnvs();
   });
 
@@ -997,7 +1001,9 @@ describe("createTopupPayment — failed is terminal only on positive proof", () 
     await createTopupPayment({ creditPackageId: "1", paymentOption: "abapay_khqr" }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
-    expect(call.continueSuccessUrl).toContain("https://app.example.com/?tranId=");
+    expect(call.continueSuccessUrl).toContain(
+      "https://app.example.com/pay/return?to=home&tranId=",
+    );
     vi.unstubAllEnvs();
   });
 
@@ -1104,8 +1110,12 @@ describe("createBookingPayment — writes before calling PayWay", () => {
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
-    expect(call.continueSuccessUrl).toBe(`https://app.example.com/book?tranId=${tranId}`);
-    expect(call.cancelUrl).toBe(`https://app.example.com/book?tranId=${tranId}&cancelled=1`);
+    expect(call.continueSuccessUrl).toBe(
+      `https://app.example.com/pay/return?to=book&tranId=${tranId}`,
+    );
+    expect(call.cancelUrl).toBe(
+      `https://app.example.com/pay/return?to=book&tranId=${tranId}&cancelled=1`,
+    );
     vi.unstubAllEnvs();
   });
 
@@ -1122,7 +1132,9 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
-    expect(call.continueSuccessUrl).toContain("https://app.example.com/book?tranId=");
+    expect(call.continueSuccessUrl).toContain(
+      "https://app.example.com/pay/return?to=book&tranId=",
+    );
     vi.unstubAllEnvs();
   });
 

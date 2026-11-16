@@ -47,11 +47,14 @@ import {
 } from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../../_components/table-skeleton";
-import { ManageFilterBar, chipCounts, matchesQuery } from "../../_components/manage-filter-bar";
+import { ManageFilterBar } from "../../_components/manage-filter-bar";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useDebouncedValue } from "../../_components/use-debounced-value";
+import { useServerList } from "../../_components/use-server-list";
 import { TRAINER_STATUSES } from "@/lib/core/trainers";
 import { dateToShortDate } from "@/lib/time";
 import { formatCurrency } from "@/lib/format";
@@ -74,6 +77,17 @@ type Trainer = {
 
 type Option = { id: string; name: string };
 
+/** `GET /api/admin/trainers?limit=…` — one page plus the counts. */
+type TrainerPage = {
+  trainers: Trainer[];
+  /** Every trainer matching search + chip — what the pager pages through. */
+  total: number;
+  /** Per chip over search alone: "all", "available", "on_leave". */
+  counts: Record<string, number>;
+  /** Every trainer, unfiltered. */
+  overall: number;
+};
+
 const STATUS_CHIPS = [
   { value: "available", label: "Available" },
   { value: "on_leave", label: "On Leave" },
@@ -91,28 +105,34 @@ const EMPTY_FORM = {
   status: "available" as (typeof TRAINER_STATUSES)[number],
 };
 
+/** Settings › Trainers, paged by the server (2026-11-02) — see useServerList. */
 export function TrainersClient() {
-  const { data, isLoading, mutate } = useSWR<{ trainers: Trainer[] }>(
-    "/api/admin/trainers",
-    fetcher,
-    { onError: () => toast.error("Failed to load trainers.") },
-  );
   const { data: branchData } = useSWR<{ branches: Option[] }>("/api/admin/branches", fetcher);
   const { data: sportData, isLoading: sportsLoading } = useSWR<{ sports: Option[] }>("/api/admin/sports", fetcher);
-  const allTrainers = data?.trainers ?? [];
   const branches = branchData?.branches ?? [];
   const sports = sportData?.sports ?? [];
 
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const matchesChip = (t: Trainer, chip: string) => chip === "all" || t.status === chip;
-  const searched = filter(allTrainers, (t) => matchesQuery(search, t.name, t.contact, t.branch?.name));
-  const trainers = filter(searched, (t) => matchesChip(t, statusFilter));
-  const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
+  const query = useDebouncedValue(search.trim());
   const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedTrainers = sort.apply(trainers, trainerSortValue);
-  const pagination = useTablePagination(sortedTrainers);
-  const filtered = statusFilter !== "all" || search.trim() !== "";
+
+  const filters = {
+    // The Deleted chip shows its own panel; the chip counts above it still
+    // come from this request, so it asks for every live trainer meanwhile.
+    status: statusFilter === "deleted" ? "all" : statusFilter,
+    q: query,
+    sort: sort.sort.key,
+    dir: sort.sort.dir,
+  };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<TrainerPage>(
+    "/api/admin/trainers",
+    filters,
+    "Failed to load trainers.",
+  );
+  const trainers = data?.trainers ?? [];
+  const total = data?.total ?? 0;
+  const filtered = statusFilter !== "all" || query !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -201,9 +221,9 @@ export function TrainersClient() {
             {isLoading ? (
               <ListCountSkeleton />
             ) : filtered ? (
-              `${trainers.length} of ${allTrainers.length} trainers`
+              `${total} of ${data?.overall ?? 0} trainers`
             ) : (
-              `${trainers.length} trainer${trainers.length === 1 ? "" : "s"}`
+              `${total} trainer${total === 1 ? "" : "s"}`
             )}
           </p>
         )}
@@ -220,7 +240,7 @@ export function TrainersClient() {
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
-        counts={counts}
+        counts={data?.counts}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, contact…"
@@ -236,7 +256,11 @@ export function TrainersClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -251,9 +275,9 @@ export function TrainersClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={9} /> : null}
-              {map(pagination.rows, (t) => (
+              {map(trainers, (t) => (
                 <TableRow key={t.id} className="cursor-pointer" onClick={() => setViewTarget(t)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{t.id}</TableCell>
                   <TableCell className="font-medium">{t.name}</TableCell>
@@ -458,25 +482,4 @@ function trainerStatus(t: Trainer): ViewStatus {
   return t.status === "available"
     ? { label: "Available", tone: "positive" }
     : { label: "On leave", tone: "neutral" };
-}
-
-function trainerSortValue(t: Trainer, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(t.id);
-    case "branch":
-      return t.branch?.name;
-    case "contact":
-      return t.contact;
-    case "sports":
-      return t.sports.length;
-    case "status":
-      return t.status;
-    case "createdAt":
-      return new Date(t.createdAt);
-    case "updatedAt":
-      return new Date(t.updatedAt);
-    default:
-      return t.name;
-  }
 }

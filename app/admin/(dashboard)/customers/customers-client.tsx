@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { filter, map } from "lodash-es";
-import useSWR from "swr";
+import { map } from "lodash-es";
 import { toast } from "sonner";
 import { Eye, Pencil, Plus, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +21,6 @@ import {
   SheetTitle,
   SheetFooter,
 } from "@/components/ui/sheet";
-import { fetcher } from "@/lib/fetcher";
 import { CUSTOMER_STATUSES } from "@/lib/core/customers";
 import { dateToShortDate } from "@/lib/time";
 import { formatCurrency, formatEnum } from "@/lib/format";
@@ -31,20 +29,12 @@ import {
   ListCountSkeleton,
 } from "../_components/table-skeleton";
 import { useConfirmClose } from "../_components/confirm-close";
-import {
-  ManageFilterBar,
-  chipCounts,
-  matchesQuery,
-} from "../_components/manage-filter-bar";
-import {
-  SortableHead,
-  useTableSort,
-  type SortValue,
-} from "../_components/table-sort";
-import {
-  TablePagination,
-  useTablePagination,
-} from "../_components/table-pagination";
+import { ManageFilterBar } from "../_components/manage-filter-bar";
+import { SortableHead, useTableSort } from "../_components/table-sort";
+import { TablePagination } from "../_components/table-pagination";
+import { RefreshBar } from "../_components/refresh-bar";
+import { useDebouncedValue } from "../_components/use-debounced-value";
+import { useServerList } from "../_components/use-server-list";
 import {
   RecordViewDialog,
   type ViewField,
@@ -81,6 +71,17 @@ type Customer = {
   updatedAt: string;
 };
 
+/** `GET /api/admin/customers?limit=…` — one page plus the counts. */
+type CustomerPage = {
+  customers: Customer[];
+  /** Every customer matching search + chip — what the pager pages through. */
+  total: number;
+  /** Per status over search alone, plus "all". */
+  counts: Record<string, number>;
+  /** Every customer, unfiltered. */
+  overall: number;
+};
+
 const STATUS_CHIPS = [
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
@@ -107,26 +108,11 @@ function formatDob(iso: string | null) {
   return `${dob.toISOString().slice(0, 10)} · ${age} yrs`;
 }
 
+/** The Customers list, paged by the server (2026-11-02) — see useServerList. */
 export function CustomersClient() {
-  const { data, isLoading, mutate } = useSWR<{ customers: Customer[] }>(
-    "/api/admin/customers",
-    fetcher,
-    {
-      onError: () => toast.error("Failed to load customers."),
-    },
-  );
-  const allCustomers = data?.customers ?? [];
-
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const matchesChip = (c: Customer, chip: string) =>
-    chip === "all" || c.status === chip;
-  const searched = filter(allCustomers, (c) =>
-    matchesQuery(search, c.name, c.phone, c.email, c.telegramId),
-  );
-  const customers = filter(searched, (c) => matchesChip(c, statusFilter));
-  const counts = chipCounts(searched, STATUS_CHIPS, matchesChip);
-  const filtered = statusFilter !== "all" || search.trim() !== "";
+  const query = useDebouncedValue(search.trim());
   const sort = useTableSort(
     { key: "id", dir: "desc" },
     {
@@ -139,8 +125,16 @@ export function CustomersClient() {
       status: "status",
     },
   );
-  const sortedCustomers = sort.apply(customers, customerSortValue);
-  const pagination = useTablePagination(sortedCustomers);
+
+  const { data, isLoading, mutate, pagination, refetching } =
+    useServerList<CustomerPage>(
+      "/api/admin/customers",
+      { status: statusFilter, q: query, sort: sort.sort.key, dir: sort.sort.dir },
+      "Failed to load customers.",
+    );
+  const customers = data?.customers ?? [];
+  const total = data?.total ?? 0;
+  const filtered = statusFilter !== "all" || query !== "";
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -193,9 +187,9 @@ export function CustomersClient() {
           {isLoading ? (
             <ListCountSkeleton />
           ) : filtered ? (
-            `${customers.length} of ${allCustomers.length} customers`
+            `${total} of ${data?.overall ?? 0} customers`
           ) : (
-            `${customers.length} customer${customers.length === 1 ? "" : "s"} · Sorted by recent activity`
+            `${total} customer${total === 1 ? "" : "s"} · Sorted by recent activity`
           )}
         </p>
         <Button
@@ -213,14 +207,18 @@ export function CustomersClient() {
         chips={STATUS_CHIPS}
         status={statusFilter}
         onStatusChange={setStatusFilter}
-        counts={counts}
+        counts={data?.counts}
         search={search}
         onSearchChange={setSearch}
         searchPlaceholder="Search name, phone, email…"
         meta={sort.summary}
       />
 
-      <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+      <div
+        className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+        aria-busy={isLoading || refetching}
+      >
+        <RefreshBar active={refetching} className="absolute top-0 z-10" />
         <Table>
           <TableHeader>
             <TableRow>
@@ -258,9 +256,15 @@ export function CustomersClient() {
               <TableHead className="w-32.5" />
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody
+            className={
+              refetching
+                ? "opacity-60 transition-opacity duration-200"
+                : "transition-opacity duration-200"
+            }
+          >
             {isLoading ? <TableSkeletonRows columns={8} /> : null}
-            {map(pagination.rows, (c) => (
+            {map(customers, (c) => (
               <TableRow
                 key={c.id}
                 className="cursor-pointer"
@@ -444,23 +448,4 @@ function customerStatus(c: Customer): ViewStatus {
   if (c.status === "blocked") return { label: "Blocked", tone: "warning" };
   if (c.status === "inactive") return { label: "Inactive", tone: "neutral" };
   return { label: "Active", tone: "positive" };
-}
-
-function customerSortValue(c: Customer, key: string): SortValue {
-  switch (key) {
-    case "name":
-      return c.name;
-    case "phone":
-      return c.phone;
-    case "telegram":
-      return c.telegramId;
-    case "credit":
-      return Number(c.creditBalance);
-    case "bookings":
-      return c._count.bookings;
-    case "status":
-      return c.status;
-    default:
-      return Number(c.id);
-  }
 }
