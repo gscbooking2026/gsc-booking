@@ -92,6 +92,7 @@ describe("quoteBookingModification", () => {
       modifiedCount: 0,
       total: 15,
       coupon: null,
+      court: { courtTypeId: BigInt(1) },
       bookingSlots: [
         { slotDate: new Date("2026-11-20T00:00:00Z"), hour: hhmmToDate("17:00") },
       ],
@@ -240,13 +241,30 @@ describe("quoteBookingModification", () => {
     });
   });
 
-  it("refuses a new start under 2h away -> 422", async () => {
-    vi.setSystemTime(new Date("2026-11-15T10:01:00Z")); // 17:01 Phnom Penh; start 18:00
+  it("refuses a court of another court type -> 422", async () => {
+    db.court.findUnique.mockResolvedValue({
+      id: BigInt(2), courtTypeId: BigInt(4), branchId: BigInt(1), status: "active", isActive: true, deletedAt: null,
+    });
+    await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).rejects.toMatchObject({
+      status: 422, message: "The court type can't be changed.",
+    });
+  });
+
+  it("allows a new start under 2h away (only a passed time is refused)", async () => {
+    vi.setSystemTime(new Date("2026-11-15T10:00:00Z")); // 17:00 Phnom Penh; start 18:00
+    mockBooking({
+      bookingSlots: [{ slotDate: new Date("2026-11-20T00:00:00Z"), hour: hhmmToDate("17:00") }],
+    });
+    await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).resolves.toBeDefined();
+  });
+
+  it("refuses a new start that has passed -> 422", async () => {
+    vi.setSystemTime(new Date("2026-11-15T11:01:00Z")); // 18:01 Phnom Penh; start 18:00
     mockBooking({
       bookingSlots: [{ slotDate: new Date("2026-11-20T00:00:00Z"), hour: hhmmToDate("17:00") }],
     });
     await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).rejects.toMatchObject({
-      status: 422, message: "Pick a time at least 2 hours from now.",
+      status: 422, message: "Pick a time that hasn't passed yet.",
     });
   });
 
@@ -326,6 +344,7 @@ describe("modifyCustomerBooking (apply now)", () => {
       trainerId: null,
       couponId: null,
       coupon: null,
+      court: { courtTypeId: BigInt(1) },
       paymentMethodId: CREDITS_METHOD,
       status: "paid",
       source: "mini_app",
@@ -675,6 +694,7 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
       trainerId: null,
       couponId: null,
       coupon: null,
+      court: { courtTypeId: BigInt(1) },
       paymentMethodId: KHQR_METHOD,
       status: "paid",
       source: "mini_app",

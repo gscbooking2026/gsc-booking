@@ -4,10 +4,8 @@ export const modify: KmMessages["modify"] = {
   heading: { before: "", accent: "កែប្រែ", after: "ការកក់" },
   summaryHeading: { before: "", accent: "សង្ខេប", after: "ការកែប្រែ" },
   button: "កែប្រែ",
-  changesLeft: { other: "អាចកែប្រែបាន {count} ដងទៀត" },
   blocked: {
     tooLate: "មិនអាចកែប្រែបានទេ ក្នុងរយៈពេល 2 ម៉ោងមុនពេលចាប់ផ្តើម",
-    limitReached: "បានកែប្រែ 2 ដងរួចហើយ",
     inProgress: "ការកែប្រែមួយកំពុងរង់ចាំការបង់ប្រាក់",
   },
   currentCourt: "ទីលានបច្ចុប្បន្នរបស់អ្នក",
@@ -17,7 +15,6 @@ export const modify: KmMessages["modify"] = {
   continueToSummary: "បន្តទៅសង្ខេប",
   notChangeable: "ការកក់នេះមិនអាចកែប្រែបានទេ។",
   summary: {
-    subtotal: "សរុបរង",
     newTotal: "សរុបថ្មី",
     alreadyPaid: "បានបង់រួច",
     backToCredit: "សងវិញជាក្រេឌីត",

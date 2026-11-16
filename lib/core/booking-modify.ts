@@ -110,6 +110,7 @@ async function priceModification(
     where: { id: bookingId, customerId },
     include: {
       coupon: true,
+      court: { select: { courtTypeId: true } },
       bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] },
     },
   });
@@ -155,13 +156,14 @@ async function priceModification(
     throw new BookingError("This court is under maintenance.", 409);
   if (court.branchId !== booking.branchId)
     throw new BookingError("The branch can't be changed.", 422);
+  if (court.courtTypeId !== booking.court.courtTypeId)
+    throw new BookingError("The court type can't be changed.", 422);
 
+  // The new start only has to be a time that hasn't passed, as on a new
+  // booking (2026-11-16). The 2 h cutoff applies to the current session only.
   const newStart = venueWallClockToInstant(input.date, hours[0]);
-  if (
-    newStart.getTime() <
-    Date.now() + CUSTOMER_CANCELLATION_WINDOW_HOURS * HOUR_MS
-  ) {
-    throw new BookingError("Pick a time at least 2 hours from now.", 422);
+  if (newStart.getTime() < Date.now()) {
+    throw new BookingError("Pick a time that hasn't passed yet.", 422);
   }
 
   // The customer never picks a rate tier; the date implies it.

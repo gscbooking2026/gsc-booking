@@ -2,10 +2,8 @@ export const modify = {
   heading: { before: "MODIFY", accent: "BOOKING", after: "" },
   summaryHeading: { before: "CHANGE", accent: "SUMMARY", after: "" },
   button: "Modify",
-  changesLeft: { one: "{count} change left", other: "{count} changes left" },
   blocked: {
     tooLate: "Changes close 2 hours before the session",
-    limitReached: "Already changed 2 times",
     inProgress: "A change is being paid",
   },
   currentCourt: "Your current court",
@@ -15,7 +13,6 @@ export const modify = {
   continueToSummary: "Continue to summary",
   notChangeable: "This booking can't be changed.",
   summary: {
-    subtotal: "Subtotal",
     newTotal: "New total",
     alreadyPaid: "Already paid",
     backToCredit: "Back to credit",

@@ -105,18 +105,19 @@ describe("withOwnSlotsFree", () => {
 });
 
 describe("startsTooSoon", () => {
-  // 14:00 local = 840 minutes.
-  it("refuses a start less than 2 hours away", () => {
-    expect(startsTooSoon("2026-11-12", "15:30", "2026-11-12", 840)).toBe(true);
+  // 14:00 local = 840 minutes. As on a new booking: only a passed time is refused.
+  it("refuses a start that has passed", () => {
+    expect(startsTooSoon("2026-11-12", "13:30", "2026-11-12", 840)).toBe(true);
   });
 
-  it("allows exactly 2 hours away", () => {
-    expect(startsTooSoon("2026-11-12", "16:00", "2026-11-12", 840)).toBe(false);
+  it("allows the current mark and an hour away (2:00 PM -> 2:00 and 3:00 PM)", () => {
+    expect(startsTooSoon("2026-11-12", "14:00", "2026-11-12", 840)).toBe(false);
+    expect(startsTooSoon("2026-11-12", "15:00", "2026-11-12", 840)).toBe(false);
   });
 
-  it("crosses midnight: at 23:00, tomorrow's 00:30 is too soon, 01:00 is not", () => {
-    expect(startsTooSoon("2026-11-13", "00:30", "2026-11-12", 1380)).toBe(true);
-    expect(startsTooSoon("2026-11-13", "01:00", "2026-11-12", 1380)).toBe(false);
+  it("crosses midnight: at 23:00, today's 22:30 has passed, tomorrow's 00:00 has not", () => {
+    expect(startsTooSoon("2026-11-12", "22:30", "2026-11-12", 1380)).toBe(true);
+    expect(startsTooSoon("2026-11-13", "00:00", "2026-11-12", 1380)).toBe(false);
   });
 
   it("never refuses a later day's hours otherwise", () => {
@@ -149,13 +150,13 @@ describe("modifyAction", () => {
     ).toEqual({ kind: "button", changesLeft: 2 });
   });
 
-  it("says why for too late, the limit, and a change being paid", () => {
+  it("says why for too late and a change being paid; nothing at the limit", () => {
     expect(
       modifyAction({ modifyBlock: "too_late", changesLeft: 2, startsAt: "2026-11-12T09:00:00.000Z" }, now),
     ).toEqual({ kind: "line", key: "modify.blocked.tooLate" });
     expect(
       modifyAction({ modifyBlock: "limit_reached", changesLeft: 0, startsAt: future }, now),
-    ).toEqual({ kind: "line", key: "modify.blocked.limitReached" });
+    ).toBeNull();
     expect(
       modifyAction({ modifyBlock: "change_in_progress", changesLeft: 1, startsAt: future }, now),
     ).toEqual({ kind: "line", key: "modify.blocked.inProgress" });
@@ -178,7 +179,7 @@ describe("isCreditShortError", () => {
   });
 
   it("is not another 422, or the same text with another status", () => {
-    expect(isCreditShortError({ status: 422, message: "Pick a time at least 2 hours from now." })).toBe(false);
+    expect(isCreditShortError({ status: 422, message: "Pick a time that hasn't passed yet." })).toBe(false);
     expect(isCreditShortError({ status: 409, message: "Not enough credits balance" })).toBe(false);
     expect(isCreditShortError(new Error("boom"))).toBe(false);
     expect(isCreditShortError(null)).toBe(false);

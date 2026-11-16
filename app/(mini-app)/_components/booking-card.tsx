@@ -176,9 +176,14 @@ export function BookingCard({
           </p>
         ) : booking.status === "paid" && booking.locked ? (
           <>
-            <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-              {t("bookings.card.locked")}
-            </p>
+            {/* Not once the session started (the Past tab): "Starts in less
+                than 2h" under a game already played is only noise. */}
+            {booking.startsAt &&
+            new Date(booking.startsAt).getTime() <= nowMs() ? null : (
+              <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
+                {t("bookings.card.locked")}
+              </p>
+            )}
             {modifyLine}
           </>
         ) : booking.status === "paid" ? (
@@ -205,13 +210,8 @@ export function BookingCard({
                 {t("common.cancel")}
               </button>
             </div>
-            {modify?.kind === "button" ? (
-              <p className="mt-2 text-center text-[11.5px] text-[#6B685F]">
-                {t("modify.changesLeft", { count: modify.changesLeft })}
-              </p>
-            ) : (
-              modifyLine
-            )}
+            {/* No "n changes left" under the buttons (removed 2026-11-16). */}
+            {modifyLine}
           </div>
         ) : null
       ) : null}

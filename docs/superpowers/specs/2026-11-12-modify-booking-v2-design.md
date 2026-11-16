@@ -20,9 +20,9 @@ are named `reference_booking_id` / `modified_count`.
 | `modified_count` | Carried across the chain: A = 0, B = 1, C = 2. Never resets |
 | Cap | Max **2** modifications per booking (blocked when `modified_count = 2`) |
 | Which bookings | Status `paid` only, made in the Mini App |
-| What can change | Court, date & time, duration. **Branch is fixed.** People count and trainer stay as booked (updated 2026-11-12 during build: Mini App bookings are always full-court and never pick people or a trainer) |
+| What can change | Court (another court of the **same court type**), date & time, duration. **Branch and court type are fixed** (court type fixed 2026-11-16). People count and trainer stay as booked (updated 2026-11-12 during build: Mini App bookings are always full-court and never pick people or a trainer) |
 | Cutoff — current session | At least 2 h before the current start, same boundary as cancel: 5:00 PM session → 3:00 PM OK, 3:01 PM blocked |
-| Cutoff — new session | New start must also be ≥ 2 h from now |
+| Cutoff — new session | Same as a new booking: any start time that hasn't passed (changed 2026-11-16; was ≥ 2 h from now). Changing at 2:00 PM, 3:00 PM is OK. If the new time starts within 2 h, the customer can't cancel or change it again in the Mini App (cancel/modify 2 h rules unchanged, no extra warning) |
 | Voucher | Original voucher always reapplied, even if since expired / paused / used up. Percent → re-worked on the new subtotal; fixed → the booking's stored discount (capped at the subtotal). Not counted as an extra use: the existing redemption moves to the new row |
 | Price higher | Customer pays the difference: **Credit** (only if balance covers all of it, no split) or **KHQR** |
 | Price lower | Difference goes back to credit at once |
@@ -81,12 +81,13 @@ bookings.modified_count        INT NOT NULL DEFAULT 0
 2. Made in the Mini App (`source = mini_app`).
 3. `modified_count < 2`.
 4. `now ≤ currentStart − 2 h` (reuse `CUSTOMER_CANCELLATION_WINDOW_HOURS`).
-5. New session: same branch, `newStart ≥ now + 2 h`, court active, no block,
+5. New session: same branch, same court type, `newStart ≥ now`, court active, no block,
    hours free **ignoring the hours this booking already holds**.
 
 Errors: "This booking was already changed 2 times", "Changes close 2 hours
-before the session — call the front desk", "Pick a time at least 2 hours from
-now", "A change is already being paid".
+before the session — call the front desk", "Pick a time that hasn't passed
+yet", "A change is already being paid", "The court type can't be changed"
+(422, server guard; the Mini App never offers another type).
 
 ## Pricing — `quoteModification`
 
@@ -173,15 +174,18 @@ Booking detail, when the booking can be modified:
 │ Court A2 · 4 people           │
 │                               │
 │ [ ✎ Modify ]   [ ✕ Cancel ]   │
-│ 2 changes left                │
 └───────────────────────────────┘
 ```
 
-Hidden (with a one-line reason) when not allowed: "Changes close 2 hours
-before the session" / "Already changed 2 times".
+Hidden when not allowed, with a one-line reason "Changes close 2 hours
+before the session" (or "A change is already being paid"). No "n changes
+left" line and no "Already changed 2 times" line on the card (removed
+2026-11-16): after the 2nd change the Modify button is simply not shown.
 
 Modify screen = the booking flow (court, date, time, duration) starting from
-the current choices, branch locked. The Modify button sits on the My Bookings
+the current choices, branch and court type locked: the Court type row shows
+only the booking's own type, not tappable, and only courts of that type are
+listed. The Modify button sits on the My Bookings
 card next to Cancel. Summary drawer:
 
 ```
@@ -209,11 +213,12 @@ All new text in English + Khmer.
 
 - Staff/admin modify (next phase).
 - Changing branch.
+- Changing court type.
 - Backfilling old in-place edits.
 
 ## Testing
 
-- Unit: cap (3rd change refused), both 2 h checks (exactly 2 h allowed),
+- Unit: cap (3rd change refused), 2 h cutoff on the current session (exactly 2 h allowed), new start under 2 h allowed and a passed start refused,
   cheaper / same / more-by-Credit / more-by-KHQR, short credit → 422 and
   nothing written, voucher reapplied when expired and not counted as an extra
   use, overlapping hours (5–6 → 5–7) under KHQR, failed attempt then retry,

@@ -701,12 +701,11 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const contextLine = startTime
     ? `${formatShortDate(selection.date, lang)} · ${hhmmTo12Hour(startTime)} · ${booking.branchName}`
     : undefined;
-  // The summary's eyebrow: what the booking becomes — the card below it is
-  // money rows only.
-  const summaryLine =
-    selectedCourt && startTime
-      ? `${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatShortDate(selection.date, lang)} · ${hhmmTo12Hour(startTime)}–${endTime}`
-      : undefined;
+  // The summary card's own when-line, as on a new booking: the card states
+  // the day, start and end of the session the booking becomes.
+  const whenLine = startTime
+    ? `${formatShortDate(selection.date, lang)} · ${hhmmTo12Hour(startTime)}–${endTime}`
+    : undefined;
 
   return (
     <div>
@@ -732,13 +731,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           n: step === "court" ? 1 : step === "duration-courts" ? 2 : 3,
           total: 3,
         })}
-        eyebrow={
-          step === "duration-courts"
-            ? contextLine
-            : step === "summary"
-              ? summaryLine
-              : undefined
-        }
+        // Step 2 only, as on a new booking: on the summary the card states
+        // the court, day and time itself.
+        eyebrow={step === "duration-courts" ? contextLine : undefined}
         onBack={() => {
           haptic();
           if (step === "court") back();
@@ -755,29 +750,22 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             {!availability ? (
               <CourtTypeSkeleton />
             ) : (
+              // The court type can't be changed: only the booking's own
+              // type is shown, and it is not a button.
               <div className="grid grid-cols-2 gap-2">
-                {courtTypes.map((type) => (
-                  <button
-                    key={type.id}
-                    onClick={() =>
-                      pick({
-                        courtTypeId: type.id,
-                        startTime: null,
-                        courtId: null,
-                      })
-                    }
-                    className={`flex min-h-11 items-center gap-2.5 rounded-2xl border px-3 py-2 text-left text-[12.5px] leading-tight font-bold uppercase ${
-                      selection.courtTypeId === type.id
-                        ? "border-brand-blue bg-brand-blue text-white"
-                        : "card-shadow border-[#E1DDD3] bg-white text-[#16151F]"
-                    }`}
-                  >
-                    <span className="shrink-0">
-                      <CourtTypeIcon name={type.name} />
-                    </span>
-                    <span className="min-w-0 break-words">{type.name}</span>
-                  </button>
-                ))}
+                {courtTypes
+                  .filter((type) => type.id === selection.courtTypeId)
+                  .map((type) => (
+                    <div
+                      key={type.id}
+                      className="flex min-h-11 items-center gap-2.5 rounded-2xl border border-brand-blue bg-brand-blue px-3 py-2 text-left text-[12.5px] leading-tight font-bold uppercase text-white"
+                    >
+                      <span className="shrink-0">
+                        <CourtTypeIcon name={type.name} />
+                      </span>
+                      <span className="min-w-0 break-words">{type.name}</span>
+                    </div>
+                  ))}
               </div>
             )}
           </section>
@@ -1038,12 +1026,25 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
               {quote && outcome ? (
                 <>
-                  {/* One sum, top to bottom: the new price, its voucher,
-                   *  the new total, less what was paid — then the answer. */}
+                  {/* The new session first, as on a new booking — branch,
+                   *  court with its price, day and time — then one sum: the
+                   *  voucher, the new total, less what was paid, the answer. */}
                   <SummaryRow
-                    label={t("modify.summary.subtotal")}
-                    value={formatCurrency(quote.subTotal)}
+                    label={t("book.summary.branch")}
+                    value={booking.branchName}
                   />
+                  {selectedCourt ? (
+                    <SummaryRow
+                      label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDuration(duration, lang)}`}
+                      value={formatCurrency(quote.subTotal)}
+                    />
+                  ) : null}
+                  {whenLine ? (
+                    <SummaryRow
+                      label={t("book.summary.dateTime")}
+                      value={whenLine}
+                    />
+                  ) : null}
                   {quote.promoCode ? (
                     <SummaryRow
                       label={t("book.receipt.promoWithCode", {

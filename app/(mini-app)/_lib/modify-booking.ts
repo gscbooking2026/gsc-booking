@@ -5,9 +5,9 @@ import type { AvailableCourt, CustomerBooking, ModifyBlock } from "./types";
 
 /** Pure pieces of the Mini App's Modify booking screen (v2, 2026-11-12). */
 
-/** A change must start at least this far ahead — the server's own rule
- *  (CUSTOMER_CANCELLATION_WINDOW_HOURS, lib/core/booking-modify.ts). */
-export const MODIFY_MIN_LEAD_MINUTES = 120;
+/** How far ahead a change's new start must be — none since 2026-11-16: as
+ *  on a new booking, any time that hasn't passed (lib/core/booking-modify.ts). */
+export const MODIFY_MIN_LEAD_MINUTES = 0;
 
 export type ModifySelection = {
   courtTypeId: string;
@@ -110,10 +110,11 @@ export function withOwnSlotsFree(
 }
 
 /**
- * Whether a start mark is too soon for a change (< now + 2 h). `date` and
+ * Whether a start mark is too soon for a change (< now + MODIFY_MIN_LEAD_MINUTES,
+ * i.e. already passed). `date` and
  * `today` are "YYYY-MM-DD", `nowMinutes` the viewer's clock in minutes since
  * midnight — the same local-time basis the booking wizard greys out past
- * hours with. Crosses midnight: at 23:00 tomorrow's 00:30 is too soon.
+ * hours with. Crosses midnight.
  */
 export function startsTooSoon(
   date: string,
@@ -145,7 +146,7 @@ export function modifyOutcome(due: number): ModifyOutcome {
 
 const BLOCK_LINES: Partial<Record<ModifyBlock, TextKey>> = {
   too_late: "modify.blocked.tooLate",
-  limit_reached: "modify.blocked.limitReached",
+  // limit_reached: no line (removed 2026-11-16) — Modify just isn't offered.
   change_in_progress: "modify.blocked.inProgress",
 };
 
