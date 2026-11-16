@@ -29,11 +29,31 @@ describe("refundAmountForCancellation", () => {
     expect(refundAmountForCancellation(0, -0, null)).toBe(0);
   });
 
-  it("ignores a credit debit recorded with the wrong sign rather than charging again", () => {
-    // Defensive: every booking debit is written negative by
-    // debitCustomerCreditTx. A positive one here would mean a refund row was
-    // matched as if it were the payment, so refund nothing and let staff look.
+  it("refunds nothing when the ledger nets to credit already given back and nothing else paid", () => {
+    // A positive net is money that already went back as credit (2026-11-12:
+    // the ledger is passed netted), not a payment to refund against.
     expect(refundAmountForCancellation(12, 12, null)).toBe(0);
+  });
+
+  // 2026-11-12: the ledger arrives as a signed net. Credit already given back
+  // comes off what the bank half paid, so a cancel never refunds it twice.
+  describe("a ledger that nets to credit given back", () => {
+    it("KHQR $15, cheaper change ($8 back), staff raised the total to $20 -> refunds 7", () => {
+      expect(refundAmountForCancellation(20, 8, 15)).toBe(7);
+    });
+
+    it("an ABA booking cancelled with refund, reopened, cancelled again -> 0", () => {
+      expect(refundAmountForCancellation(20, 20, 20)).toBe(0);
+    });
+
+    it("a credit-paid booking cancelled with refund, reopened, cancelled again -> 0", () => {
+      // -20 debit + 20 refund nets to 0.
+      expect(refundAmountForCancellation(20, 0, null)).toBe(0);
+    });
+
+    it("rounds the net to whole cents", () => {
+      expect(refundAmountForCancellation(50, -0.1, 0.2)).toBe(0.3);
+    });
   });
 
   // C1: an ABA-paid booking writes no credit-ledger row at all (by design —

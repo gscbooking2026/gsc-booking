@@ -42,6 +42,21 @@ function toCents(amount: number): number {
   return Math.round(amount * 100) / 100;
 }
 
+/** What a coupon takes off a subtotal: a percentage or a fixed amount, rounded
+ *  to cents and never more than the subtotal — a discount larger than the
+ *  booking would otherwise pay the customer to book. Pure; no eligibility
+ *  checks (those are `evaluateCoupon`'s). */
+export function couponDiscount(
+  c: { discountType: string; discountValue: number },
+  subTotal: number,
+): number {
+  const raw =
+    c.discountType === "percent"
+      ? (subTotal * c.discountValue) / 100
+      : c.discountValue;
+  return Math.min(toCents(raw), subTotal);
+}
+
 /**
  * Decides whether a coupon may be redeemed against a booking, and for how much.
  *
@@ -76,12 +91,5 @@ export function evaluateCoupon(
     return { ok: false, reason: "You've already used that code." };
   }
 
-  const raw =
-    coupon.discountType === "percent"
-      ? (ctx.subTotal * coupon.discountValue) / 100
-      : coupon.discountValue;
-
-  // A booking can be discounted to zero but never below it — a discount larger
-  // than the booking would otherwise pay the customer to book.
-  return { ok: true, discount: Math.min(toCents(raw), ctx.subTotal) };
+  return { ok: true, discount: couponDiscount(coupon, ctx.subTotal) };
 }

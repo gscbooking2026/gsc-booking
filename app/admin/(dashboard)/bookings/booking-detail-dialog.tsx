@@ -26,6 +26,7 @@ import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { EDITABLE_BOOKING_STATUSES } from "@/lib/core/bookings";
 import { BookingStatusBadge } from "../_components/booking-status-badge";
 import { CancelBookingDialog } from "../_components/cancel-booking-dialog";
+import { versionWhen } from "./version-when";
 
 type BookingDetail = {
   id: string;
@@ -68,6 +69,15 @@ type BookingDetail = {
     amount: string;
     status: string;
     createdAt: string | null;
+  }[];
+  versions: {
+    id: string;
+    status: string;
+    courtCode: string;
+    date: string | null;
+    hours: string[];
+    total: string;
+    modifiedCount: number;
   }[];
   creditHistoryLogs: {
     id: string;
@@ -232,6 +242,20 @@ export function BookingDetailDialog({
                 </div>
               </div>
             </Section>
+
+            {booking.versions.length > 1 ? (
+              <Section title="Versions">
+                <div className="space-y-1.5">
+                  {map(booking.versions, (v, i) => (
+                    <LineItem
+                      key={v.id}
+                      left={`v${i + 1} · ${formatEnum(v.status)} · Court ${v.courtCode} · ${versionWhen(v)}`}
+                      right={`${formatCurrency(v.total)}${v.id === booking.id ? " · Current" : ""}`}
+                    />
+                  ))}
+                </div>
+              </Section>
+            ) : null}
 
             {booking.payments.length > 0 ? (
               <Section title="Payments">

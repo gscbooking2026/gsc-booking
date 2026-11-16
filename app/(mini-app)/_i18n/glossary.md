@@ -53,6 +53,13 @@ Tone: polite everyday shop-to-customer Khmer. Prefer the active voice (យើង
 | cancel (a booking) | បោះបង់ |
 | refund | សងប្រាក់វិញ |
 | refunded to credit | សងវិញជាក្រេឌីត |
+| modify / change (a booking) | កែប្រែ (the change itself: ការកែប្រែ) |
+| {n} changes left | អាចកែប្រែបាន {n} ដងទៀត |
+| times (count of changes) | ដង |
+| current (booking, court) | បច្ចុប្បន្ន |
+| new total | សរុបថ្មី |
+| already paid | បានបង់រួច |
+| to pay (amount still owed) | ត្រូវបង់ |
 | court hold | ពេលរក្សាទីលាន (never bare ការរក្សាទុក, which reads as "Save") |
 | upcoming | នឹងមកដល់ (tab); in a sentence ការកក់ដែលនឹងមកដល់ |
 | past | កន្លងមក |

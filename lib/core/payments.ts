@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPlainObject } from "lodash-es";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
@@ -6,7 +7,7 @@ import {
   InsufficientCreditError,
   topUpCustomerCreditTx,
 } from "@/lib/core/customers";
-import { notifyBookingConfirmed } from "@/lib/core/booking-notice";
+import { notifyBookingConfirmed, notifyBookingModified } from "@/lib/core/booking-notice";
 import { notifyTopUpSucceeded } from "@/lib/core/topup-notice";
 import { notifyPaymentCredited } from "@/lib/core/credit-notice";
 import {
@@ -19,6 +20,10 @@ import {
 } from "@/lib/payments/payway";
 import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
 import { roundToCents } from "@/lib/core/money";
+// A cycle (booking-modify imports createBookingPayment from here): safe, as
+// neither module touches the other's exports at load time — only inside
+// functions, long after both have finished loading.
+import { settleModificationTx } from "@/lib/core/booking-modify";
 
 /**
  * The `continue_success_url` and `cancel_url` handed to PayWay: app/pay/return
@@ -277,6 +282,11 @@ export type BookingPaymentInput = z.infer<typeof bookingPaymentInputSchema> & {
    *  booking pays the rest from credit, and charging the total here would
    *  take that part twice. */
   amount: number;
+  /** Stored on the Payment row as-is. A booking change (modify v2) keeps
+   *  `{ modify: { sharedSlots } }` here — the hours the new version shares
+   *  with the old, which no table holds while the payment is open
+   *  (lib/core/booking-modify.ts). */
+  attributes?: Prisma.InputJsonValue;
 };
 
 type BookingForPayment = {
@@ -333,6 +343,7 @@ export async function createBookingPayment(
       tranId,
       expiresAt,
       status: "pending",
+      ...(input.attributes !== undefined ? { attributes: input.attributes } : {}),
     },
   });
 
@@ -511,6 +522,14 @@ async function resolveSettledAs(
     : { settledAs: "booking", creditedReason: null };
 }
 
+/** The `modify` record a booking change's checkout stored on its Payment
+ *  row (createBookingPayment), or undefined for any other payment. */
+function modifyRecordOf(attributes: unknown): Prisma.InputJsonValue | undefined {
+  if (!isPlainObject(attributes)) return undefined;
+  const record = (attributes as Record<string, unknown>).modify;
+  return record == null ? undefined : (record as Prisma.InputJsonValue);
+}
+
 /**
  * The only function that moves money for an ABA payment.
  *
@@ -627,8 +646,22 @@ export async function settlePayment(tranId: string) {
     });
     detail = null;
   }
+  // A booking change's checkout already holds `{ modify: { sharedSlots } }`
+  // in this column (createBookingPayment). Overwriting it with the detail
+  // would erase the record of which hours the change moved, so that key is
+  // carried over beside PayWay's fields.
+  const changeRecord = modifyRecordOf(payment.attributes);
   const attributesField =
-    detail == null ? {} : { attributes: detail as Prisma.InputJsonValue };
+    detail == null
+      ? {}
+      : {
+          attributes: (changeRecord === undefined
+            ? detail
+            : {
+                ...(isPlainObject(detail) ? (detail as object) : { detail }),
+                modify: changeRecord,
+              }) as Prisma.InputJsonValue,
+        };
 
   const claim = (tx: Prisma.TransactionClient) =>
     tx.payment.updateMany({
@@ -654,6 +687,12 @@ export async function settlePayment(tranId: string) {
       ...(await resolveSettledAs(tx, current)),
     };
   };
+
+  // Set inside the transaction when the booking it confirmed was a change of
+  // an earlier version (modify v2), so the plain "booking confirmed" notice
+  // below isn't sent for it. A holder object, not a `let`: TypeScript would
+  // narrow a `let` to its initial value across the callback.
+  const confirmed = { modification: false };
 
   const result = await prisma.$transaction(async (tx) => {
     const claimed = await claim(tx);
@@ -687,6 +726,57 @@ export async function settlePayment(tranId: string) {
         : { count: 0 };
 
       if (claimedBooking.count > 0) {
+        // A booking change paid by KHQR (modify v2): the booking just claimed
+        // is the NEW version, and what's left is retiring the old one and
+        // moving the shared hours across (settleModificationTx). Never a
+        // credit split — the difference is the whole payment — so the
+        // split-credit debit below is skipped entirely.
+        const claimedRow = await tx.booking.findUniqueOrThrow({
+          where: { id: payment.bookingId! },
+          select: { referenceBookingId: true },
+        });
+        if (claimedRow.referenceBookingId != null) {
+          const outcome = await settleModificationTx(tx, {
+            id: payment.id,
+            bookingId: payment.bookingId!,
+            attributes: payment.attributes,
+            customerId: payment.customerId,
+            amount: Number(payment.amount),
+          });
+          if (outcome === "conflict") {
+            // The old version was changed or cancelled while this payment was
+            // open, so there is nothing left to apply the change to. Undone
+            // exactly as the balance-spent branch below: the claim just made
+            // goes back to `pending` and the hold is released here (its extra
+            // hours freed; the old version is not touched), and the money
+            // becomes credit.
+            await tx.booking.updateMany({
+              where: { id: payment.bookingId!, status: "paid" },
+              data: { status: "pending" },
+            });
+            await expireBookingHoldTx(tx, payment.bookingId!);
+            await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
+              action: CREDITED_ACTION_NOTHING_TO_APPLY,
+              paymentId: payment.id,
+            });
+            return {
+              settled: true,
+              reason: "settled" as SettleReason,
+              status: "confirmed",
+              settledAs: "credit" as SettledAs,
+              creditedReason: null as CreditedReason,
+            };
+          }
+          confirmed.modification = true;
+          return {
+            settled: true,
+            reason: "settled" as SettleReason,
+            status: "confirmed",
+            settledAs: "booking" as SettledAs,
+            creditedReason: null as CreditedReason,
+          };
+        }
+
         // The hold was still valid. A plain ABA payment creates a payments
         // row and does not touch the credit ledger (ARCHITECTURE.md line
         // 102) — the ABA payment is the whole total and this block is a
@@ -813,8 +903,24 @@ export async function settlePayment(tranId: string) {
   // push-back both land here, and the loser reports settledAs "booking" too.
   // notifyBookingConfirmed never throws, so the settlement result is
   // unaffected by Telegram.
-  if (result.settled && result.settledAs === "booking" && payment.bookingId) {
+  if (
+    result.settled &&
+    result.settledAs === "booking" &&
+    payment.bookingId &&
+    !confirmed.modification
+  ) {
     await notifyBookingConfirmed(payment.bookingId);
+  }
+  // BOOKING MODIFIED — a change paid by KHQR that this call applied gets
+  // the modified notice instead of the confirmation above (same winner-only
+  // rule); `payment.bookingId` is the new version. Never throws.
+  if (
+    result.settled &&
+    result.settledAs === "booking" &&
+    payment.bookingId &&
+    confirmed.modification
+  ) {
+    await notifyBookingModified(payment.bookingId);
   }
   // TOP-UP SUCCESSFUL (2026-09-29) — same rule: only the call that won the
   // claim, so the poll and the push-back never both send it.
@@ -1001,6 +1107,25 @@ async function expireBookingHoldTx(
     data: { isActive: false },
   });
   return true;
+}
+
+/**
+ * Releases a booking's hold when its checkout could not be opened at all
+ * (`createBookingPayment` threw) — used by a booking change, whose open
+ * attempt would otherwise block another change until the sweep. Ends it the
+ * way `abandonCheckout` does: its payment row, if one was written, goes
+ * `pending -> expired` (still claimable, so money that lands anyway is
+ * credited), and the booking is released by `expireBookingHoldTx`. Returns
+ * whether the hold was released.
+ */
+export function releaseBookingHold(bookingId: bigint) {
+  return prisma.$transaction(async (tx) => {
+    await tx.payment.updateMany({
+      where: { bookingId, purpose: "booking", status: "pending" },
+      data: { status: "expired" },
+    });
+    return expireBookingHoldTx(tx, bookingId);
+  });
 }
 
 /**

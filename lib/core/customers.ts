@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { find } from "lodash-es";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
 import { withActorNames } from "@/lib/core/actors";
 import { containsInsensitive, listPageQueryFields } from "@/lib/core/list-page";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
@@ -44,7 +45,7 @@ export async function searchCustomers(query: string) {
   return walkin ? [walkin, ...customers] : customers;
 }
 
-const customerRowInclude = { _count: { select: { bookings: true } } } satisfies Prisma.CustomerInclude;
+const customerRowInclude = { _count: { select: { bookings: { where: ACTIVE_BOOKING_WHERE } } } } satisfies Prisma.CustomerInclude;
 
 export async function listCustomers() {
   const customers = await prisma.customer.findMany({
@@ -229,7 +230,7 @@ export async function getCustomerLedger(customerId: bigint) {
   const [customer, rows] = await Promise.all([
     prisma.customer.findUniqueOrThrow({
       where: { id: customerId },
-      include: { _count: { select: { bookings: true } } },
+      include: { _count: { select: { bookings: { where: ACTIVE_BOOKING_WHERE } } } },
     }),
     prisma.creditHistoryLog.findMany({
       where: { customerId },

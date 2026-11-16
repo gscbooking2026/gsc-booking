@@ -1,3 +1,4 @@
+import { MAX_BOOKING_MODIFICATIONS, sessionSlots } from "@/lib/core/booking-versions";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
 import { dateToHHMM, hhmmTo12Hour } from "@/lib/time";
@@ -381,4 +382,120 @@ function telegramErrorHint(error: string): string {
   }
   const description = /"description":"([^"]+)"/.exec(error)?.[1];
   return `Telegram didn't accept the message: ${description ?? error}`;
+}
+
+/** One side of a booking change: where and when the booking was. */
+type ChangeSide = {
+  total: { toString(): string } | number | string;
+  court: { code: string };
+  bookingSlots: { slotDate: Date; hour: Date }[];
+};
+
+/** What the BOOKING MODIFIED message needs: the new version, the one it
+ *  replaced, and which change this is. */
+export type ModifyNoticeData = Pick<
+  BookingNoticeData,
+  "no" | "status" | "customer" | "court"
+> &
+  ChangeSide & { modifiedCount: number; old: ChangeSide };
+
+/** "Court 1, September 26, 2026, 9:00 AM–11:00 AM" from a booking's slots. */
+function whenAndWhere(side: ChangeSide): string {
+  const slots = [...side.bookingSlots].sort(
+    (a, b) =>
+      a.slotDate.getTime() - b.slotDate.getTime() || a.hour.getTime() - b.hour.getTime(),
+  );
+  const first = slots[0];
+  const last = slots[slots.length - 1];
+  if (!first || !last) return escapeHtml(side.court.code);
+  // The slot's start is its hour; the session ends half an hour after the last.
+  const endMinutes = last.hour.getUTCHours() * 60 + last.hour.getUTCMinutes() + 30;
+  const end = `${String(Math.floor(endMinutes / 60) % 24).padStart(2, "0")}:${String(endMinutes % 60).padStart(2, "0")}`;
+  return `${escapeHtml(side.court.code)}, ${longDate(first.slotDate)}, ${hhmmTo12Hour(dateToHHMM(first.hour))}–${hhmmTo12Hour(end)}`;
+}
+
+/**
+ * BOOKING MODIFIED (2026-11-12), for the customer and the branch group: which
+ * change this is, old → new, and the money — `Paid $x` when the new total is
+ * higher, `$x back to credit` when lower, nothing when equal.
+ */
+export function formatBookingModified(booking: ModifyNoticeData): string {
+  const due = Math.round((Number(booking.total) - Number(booking.old.total)) * 100) / 100;
+  const telegram = booking.customer.username
+    ? `@${booking.customer.username}`
+    : (booking.customer.telegramId ?? "—");
+  return [
+    "🔄 <b>BOOKING MODIFIED!</b>",
+    "",
+    `🆔 Booking ID: ${escapeHtml(booking.no)}`,
+    `👤 Customer: ${escapeHtml(booking.customer.name)}`,
+    `📱 Telegram: ${escapeHtml(telegram)}`,
+    `🔁 Change ${booking.modifiedCount} of ${MAX_BOOKING_MODIFICATIONS}`,
+    "",
+    `⬅️ Was: ${whenAndWhere(booking.old)}`,
+    `➡️ Now: ${whenAndWhere(booking)}`,
+    `💰 Price: ${formatCurrency(booking.total.toString())}`,
+    ...(due > 0 ? [`💳 Paid ${formatCurrency(due)}`] : []),
+    ...(due < 0 ? [`💸 ${formatCurrency(-due)} back to credit`] : []),
+  ].join("\n");
+}
+
+/**
+ * Sends BOOKING MODIFIED to the customer (if they have a Telegram account)
+ * and to the branch group (if it has a booking-update chat) once a change has
+ * been applied. Best-effort and never throws, like notifyBookingConfirmed.
+ * `newBookingId` is the new version; the old one is its reference booking.
+ */
+export async function notifyBookingModified(newBookingId: bigint): Promise<void> {
+  try {
+    const slotsAndCourt = {
+      total: true,
+      bookingSlots: { select: { slotDate: true, hour: true } },
+      previousSession: true,
+      court: { select: { code: true } },
+    } as const;
+    const found = await prisma.booking.findUnique({
+      where: { id: newBookingId },
+      select: {
+        no: true,
+        status: true,
+        modifiedCount: true,
+        total: true,
+        customer: { select: { name: true, username: true, telegramId: true } },
+        court: {
+          select: {
+            code: true,
+            courtType: { select: { name: true } },
+            branch: { select: { name: true, bookingUpdateChatId: true } },
+          },
+        },
+        bookingSlots: { select: { slotDate: true, hour: true } },
+        referenceBooking: { select: slotsAndCourt },
+      },
+    });
+    if (!found || !found.referenceBooking) return;
+    const { referenceBooking: old, ...rest } = found;
+    // The replaced row gave up its slots when the change applied; the session
+    // it held is kept on it as `previous_session`.
+    const text = formatBookingModified({
+      ...rest,
+      old: { total: old.total, court: old.court, bookingSlots: sessionSlots(old) },
+    });
+
+    const sends: Promise<void>[] = [];
+    const customerChat = found.customer.telegramId;
+    if (customerChat) {
+      sends.push(send(customerChat, text, { what: "booking modified", bookingNo: found.no }));
+    }
+    const branchChat = found.court.branch.bookingUpdateChatId;
+    if (branchChat) {
+      sends.push(send(branchChat, text, { what: "branch booking modified", bookingNo: found.no }));
+    }
+    await Promise.all(sends);
+  } catch (e) {
+    console.error("[telegram] booking modified notice failed", {
+      bookingId: newBookingId.toString(),
+      error: e instanceof Error ? e.message : e,
+    });
+  }
 }

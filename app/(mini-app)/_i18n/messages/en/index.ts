@@ -9,6 +9,7 @@ import { cancel } from "./cancel";
 import { status } from "./status";
 import { profile } from "./profile";
 import { errors } from "./errors";
+import { modify } from "./modify";
 
 export const en = {
   common,
@@ -22,4 +23,5 @@ export const en = {
   status,
   profile,
   errors,
+  modify,
 } as const;
