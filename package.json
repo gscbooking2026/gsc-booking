@@ -20,8 +20,10 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@amplitude/unified": "^1.2.2",
     "@base-ui/react": "^1.7.0",
     "@prisma/client": "^6.19.3",
+    "@sentry/nextjs": "11.13.0",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
     "class-variance-authority": "^0.7.1",

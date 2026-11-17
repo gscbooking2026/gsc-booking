@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
 import { Coins } from "lucide-react";
+import { track } from "@amplitude/unified";
 import { ScreenHeader } from "../_components/screen-header";
 import { useI18n } from "../_i18n/provider";
 import { translateNow } from "../_i18n/store";
@@ -508,6 +509,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               discount: bookingCheckout.discount,
             });
             setStep("booked");
+            track("Booking Confirmed");
             globalMutate("/api/customer/bookings");
             globalMutate("/api/customer/me");
           } else {
@@ -1031,6 +1033,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         discount: res.breakdown.discount,
       });
       setStep("booked");
+      track("Booking Confirmed");
       globalMutate("/api/customer/bookings");
       globalMutate("/api/customer/me");
     } catch (e) {
