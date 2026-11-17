@@ -10,6 +10,7 @@ import { cancel } from "./cancel";
 import { status } from "./status";
 import { profile } from "./profile";
 import { errors } from "./errors";
+import { modify } from "./modify";
 
 export const km: KmMessages = {
   common,
@@ -23,4 +24,5 @@ export const km: KmMessages = {
   status,
   profile,
   errors,
+  modify,
 };

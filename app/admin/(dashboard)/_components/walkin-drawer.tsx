@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   ChevronDown,
   ChevronsUpDown,
+  History,
   Plus,
   QrCode,
   Wallet,
@@ -57,6 +58,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { BookingStatusBadge } from "./booking-status-badge";
+import {
+  ChangeHistoryDialog,
+  type BookingVersionRow,
+} from "./change-history-dialog";
 import { fetcher } from "@/lib/fetcher";
 import {
   STAFF_BOOKING_SOURCES,
@@ -343,6 +348,9 @@ type EditableBooking = {
     status: string;
   }[];
   creditHistoryLogs: { id: string; action: string; amount: string }[];
+  /** The booking's versions, oldest first (getBooking) — more than one only
+   *  when it was changed in the Mini App. */
+  versions: BookingVersionRow[];
   court: { id: string; branch: { id: string } };
   bookingSlots: { slotDate: string; hour: string }[];
 };
@@ -674,6 +682,7 @@ export function WalkInDrawer({
   const [creditError, setCreditError] = useState(false);
   // Edit Booking opens read-only; this flips once staff press Edit.
   const [editing, setEditing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [allDurationsOpen, setAllDurationsOpen] = useState(false);
   const [promoInput, setPromoInput] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
@@ -721,6 +730,7 @@ export function WalkInDrawer({
       setConfirmingPayLater(false);
       setCreditError(false);
       setEditing(false);
+      setHistoryOpen(false);
       setAllDurationsOpen(false);
     }
   }
@@ -1541,6 +1551,27 @@ export function WalkInDrawer({
               // is no status coming.
               <Skeleton className="h-5 w-20 rounded-full" />
             ) : null}
+            {/* A booking changed in the Mini App (v2, 2026-11-16): History
+                with the number of changes, by the title as the old Modify
+                had it. Outside the read-only fieldset, so it opens without
+                pressing Edit. Bordered and labelled, not a bare icon. */}
+            {editBooking && editBooking.versions.length > 1 ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setHistoryOpen(true)}
+                aria-label={`Change history, ${editBooking.versions.length - 1} change${editBooking.versions.length === 2 ? "" : "s"}`}
+                title="Change history"
+                className="h-8 gap-1.5 border-[#E4E1DA] px-2.5 text-[12.5px] font-semibold text-[#16151F] [&_svg:not([class*='size-'])]:size-4"
+              >
+                <History />
+                History
+                <span className="rounded-full bg-[#6B4CE0] px-1.5 text-[11px] leading-[18px] text-white tabular-nums">
+                  {editBooking.versions.length - 1}
+                </span>
+              </Button>
+            ) : null}
           </div>
           {/* When it was created and by whom (2026-09-25) — quiet metadata under
               the title. A placeholder holds the line while it loads so the
@@ -1557,6 +1588,14 @@ export function WalkInDrawer({
             ) : null
           ) : null}
         </DialogHeader>
+        {editBooking ? (
+          <ChangeHistoryDialog
+            bookingNo={editBooking.no}
+            versions={editBooking.versions}
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+          />
+        ) : null}
         {/* Three states, and the order matters: a failed load has to win over
             "not seeded yet", or the skeleton would pulse forever on a booking
             that is never going to arrive.

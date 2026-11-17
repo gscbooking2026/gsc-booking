@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
+import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
+
+const { customerDb } = vi.hoisted(() => ({
+  customerDb: { findMany: vi.fn(), findUniqueOrThrow: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { customer: customerDb, creditHistoryLog: { findMany: vi.fn().mockResolvedValue([]) } },
+}));
+
 import {
+  listCustomers,
   debitCustomerCreditTx,
   InsufficientCreditError,
   ledgerBookingNo,
@@ -150,5 +160,17 @@ describe("ledgerBookingNo", () => {
   it("is null for a row with no booking (top-up, adjustment)", () => {
     expect(ledgerBookingNo({ booking: null, payment: null })).toBeNull();
     expect(ledgerBookingNo({ booking: null, payment: { booking: null } })).toBeNull();
+  });
+});
+
+describe("customer booking counts — active versions only", () => {
+  it("listCustomers counts only the active version of each booking", async () => {
+    customerDb.findMany.mockResolvedValue([]);
+    await listCustomers();
+    expect(customerDb.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: { _count: { select: { bookings: { where: ACTIVE_BOOKING_WHERE } } } },
+      }),
+    );
   });
 });

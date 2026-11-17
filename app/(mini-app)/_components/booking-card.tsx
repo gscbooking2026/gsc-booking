@@ -1,13 +1,20 @@
 "use client";
 
-import { Calendar, ChevronRight, MapPin } from "lucide-react";
+import { Calendar, ChevronRight, MapPin, Pencil, X } from "lucide-react";
+import { toast } from "sonner";
 import { StatusPill } from "./status-pill";
 import { hhmmTo12Hour } from "@/lib/time";
 import { formatMonthDay } from "../_i18n/dates";
 import { useI18n } from "../_i18n/provider";
 import { translate } from "../_i18n/translate";
 import type { Lang } from "../_i18n/types";
+import { modifyAction } from "../_lib/modify-booking";
 import type { CustomerBooking } from "../_lib/types";
+
+/** The clock, read outside render's pure path. */
+function nowMs(): number {
+  return Date.now();
+}
 
 /** "Today"/"Tomorrow" read better than a bare weekday on the booking rows
  *  (docs/screens/GSC Mini App - Booking Flow.html, screens 01 & 07). */
@@ -64,6 +71,7 @@ export function formatBookingWhen(
 export function BookingCard({
   booking,
   onCancel,
+  onModify,
   onOpen,
   compact,
 }: {
@@ -73,9 +81,30 @@ export function BookingCard({
   onOpen?: (booking: CustomerBooking) => void;
   /** Asks to cancel — the caller opens CancelBookingSheet to confirm it. */
   onCancel?: (booking: CustomerBooking) => void;
+  /** Opens the Modify screen (2026-11-12) — beside Cancel when the booking
+   *  can be changed, else one grey line saying why (or nothing). */
+  onModify?: (booking: CustomerBooking) => void;
   compact?: boolean;
 }) {
   const { t, lang } = useI18n();
+  // Only asked when the card offers Modify at all.
+  const modify = onModify ? modifyAction(booking, nowMs()) : null;
+  // Blocked (2026-11-17): Modify stays, greyed out, and says why on tap.
+  const modifyButton =
+    modify && onModify ? (
+      <button
+        onClick={() =>
+          modify.kind === "button" ? onModify(booking) : toast(t(modify.key))
+        }
+        aria-disabled={modify.kind !== "button"}
+        className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-brand-blue/40 text-[12.5px] font-bold text-brand-blue ${
+          modify.kind === "button" ? "" : "opacity-50"
+        }`}
+      >
+        <Pencil className="h-4 w-4" aria-hidden="true" />
+        {t("modify.button")}
+      </button>
+    ) : null;
   if (compact) {
     return (
       <div className="card-shadow flex items-center gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4">
@@ -86,7 +115,7 @@ export function BookingCard({
           <p className="text-[14px] font-bold text-[#16151F]">{booking.no}</p>
 
           <p className="text-[13.5px] font-bold text-[#16151F]">
-            {booking.courtType} {booking.courtCode}
+            {booking.courtType} · {booking.courtCode}
           </p>
           <p className="mt-0.5 text-[12px] text-[#6B685F]">
             {formatBookingWhen(booking, lang)}
@@ -107,7 +136,7 @@ export function BookingCard({
           {booking.no}
         </span>
         <span className="block text-[14px] font-bold text-[#16151F]">
-          {booking.courtType} {booking.courtCode}
+          {booking.courtType} · {booking.courtCode}
         </span>
 
         <span className="mt-0.5 block text-[12.5px] text-[#6B685F]">
@@ -156,20 +185,36 @@ export function BookingCard({
           <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
             {t("bookings.card.payAtCounter")}
           </p>
-        ) : booking.status === "paid" && booking.locked ? (
-          <p className="mt-3 text-center text-[11.5px] text-[#8A8598]">
-            {t("bookings.card.locked")}
-          </p>
+        ) : booking.status === "paid" &&
+          booking.locked &&
+          booking.startsAt &&
+          new Date(booking.startsAt).getTime() <= nowMs() ? (
+          // Session started (the Past tab): no actions at all.
+          null
         ) : booking.status === "paid" ? (
           // Cancel asks first in a bottom sheet (2026-10-02) — the caller's
           // CancelBookingSheet — instead of unfolding a confirm in the card.
-          <div className="mt-3 flex gap-2">
-            <button
-              onClick={() => onCancel(booking)}
-              className="min-h-11 flex-1 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text"
-            >
-              {t("common.cancel")}
-            </button>
+          // Modify sits beside it (2026-11-12). Locked under 2h (2026-11-17):
+          // Cancel stays, greyed out, and says why on tap.
+          <div className="mt-3">
+            <div className="flex gap-2">
+              {modifyButton}
+              <button
+                onClick={() =>
+                  booking.locked
+                    ? toast(t("bookings.card.locked"))
+                    : onCancel(booking)
+                }
+                aria-disabled={booking.locked}
+                className={`flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-danger-text/40 text-[12.5px] font-bold text-danger-text ${
+                  booking.locked ? "opacity-50" : ""
+                }`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                {t("common.cancel")}
+              </button>
+            </div>
+            {/* No "n changes left" under the buttons (removed 2026-11-16). */}
           </div>
         ) : null
       ) : null}

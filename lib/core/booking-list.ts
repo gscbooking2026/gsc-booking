@@ -2,6 +2,7 @@ import { z } from "zod";
 import { fromPairs, map } from "lodash-es";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ACTIVE_BOOKING_WHERE } from "@/lib/core/booking-versions";
 import { venueTodayISO, venueWallClockToInstant } from "@/lib/time";
 
 /**
@@ -59,7 +60,9 @@ export function bookingListBaseWhere(
     "q" | "branchId" | "sportId" | "createdFrom" | "createdTo"
   >,
 ): Prisma.BookingWhereInput {
-  const where: Prisma.BookingWhereInput = {};
+  // Only the active version of a booking: not a replaced row, nor a change
+  // still being paid for or failed.
+  const where: Prisma.BookingWhereInput = { AND: [ACTIVE_BOOKING_WHERE] };
 
   if (query.branchId) where.branchId = BigInt(query.branchId);
 
@@ -162,7 +165,7 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
     prisma.booking.count({
       where: { AND: [base, bookingChipWhere("today", todayISO)] },
     }),
-    prisma.booking.count(),
+    prisma.booking.count({ where: { AND: [ACTIVE_BOOKING_WHERE] } }),
     // The Branch and Sport filters' options. Sent here rather than read from
     // /api/admin/branches and /sports, which need settings.manage — booking
     // staff may not have it.

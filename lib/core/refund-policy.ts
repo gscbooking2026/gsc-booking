@@ -31,9 +31,14 @@
  * that does not exist.
  *
  * @param total the booking's current total
- * @param creditPaymentAmount the amount of the credit debit taken for this
- *   booking (negative, as the ledger records it), or `null` if the booking
- *   never debited credit at all
+ * Credit already given back for the booking (a cheaper change's difference,
+ * an earlier cancel's refund before staff reopened it) arrives netted into
+ * `creditPaymentAmount`: when the net is positive it is subtracted from the
+ * bank half, so the refund is what is still paid — never more.
+ *
+ * @param creditPaymentAmount the signed net of the booking's credit ledger
+ *   rows (debits negative, credits back positive), or `null` if the booking
+ *   has no ledger row at all
  * @param confirmedPaymentAmount the amount of a `confirmed` ABA `Payment` row
  *   for the booking (positive), or `null` if there isn't one
  */
@@ -42,16 +47,14 @@ export function refundAmountForCancellation(
   creditPaymentAmount: number | null,
   confirmedPaymentAmount: number | null,
 ): number {
-  // A credit debit is only proof of payment when it's genuinely a debit
-  // (negative) — a row recorded with the wrong sign is a data problem, not a
-  // second payment to refund against.
-  const creditPaid =
-    creditPaymentAmount != null && creditPaymentAmount < 0 ? -creditPaymentAmount : 0;
-  // Likewise a confirmed Payment amount only counts when it's genuinely
-  // positive — money actually taken, not a zero or malformed row.
+  // A net debit (negative) is credit that paid; a net credit (positive) is
+  // money already given back, which comes off what the bank half paid.
+  const ledgerNet = creditPaymentAmount ?? 0;
+  // A confirmed Payment amount only counts when it's genuinely positive —
+  // money actually taken, not a zero or malformed row.
   const abaPaid =
     confirmedPaymentAmount != null && confirmedPaymentAmount > 0 ? confirmedPaymentAmount : 0;
-  const paidAmount = creditPaid + abaPaid;
+  const paidAmount = Math.round((abaPaid - ledgerNet) * 100) / 100;
 
   // Nothing was paid through either source, so there is nothing to give back
   // — e.g. a "Pay later" booking. Staff counter payments (cash / KHQR at the
@@ -63,7 +66,7 @@ export function refundAmountForCancellation(
   // every ordinary case, but `updateBooking` re-prices and rewrites `total`
   // without touching the original debit/payment, so the two can drift after a
   // staff price edit. Capping at what was actually taken keeps a rise from
-  // minting the difference. All three values come from Decimal(8,2) columns,
-  // so they are already whole cents and need no rounding.
+  // minting the difference. paidAmount is rounded to whole cents above (it
+  // nets several Decimal(8,2) rows).
   return Math.min(total, paidAmount);
 }

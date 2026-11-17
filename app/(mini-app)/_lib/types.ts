@@ -90,4 +90,19 @@ export type CustomerBooking = {
   /** Net credit this booking cost the customer; `total` minus this is what
    *  the bank took. */
   creditApplied: number;
+  /** Modify (2026-11-12): changes made so far, changes still allowed, why it
+   *  can't be changed right now (null = it can), and the row it replaced. */
+  modifiedCount: number;
+  changesLeft: number;
+  modifyBlock: ModifyBlock | null;
+  referenceBookingId: string | null;
 };
+
+/** Mirrors `ModifyBlock` in lib/core/booking-modify.ts (kept here so the
+ *  Mini App never imports that server module). */
+export type ModifyBlock =
+  | "not_paid"
+  | "not_mini_app"
+  | "limit_reached"
+  | "too_late"
+  | "change_in_progress";

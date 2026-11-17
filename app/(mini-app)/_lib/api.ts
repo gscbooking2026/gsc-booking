@@ -1,6 +1,20 @@
 "use client";
 
+import type { SWRConfiguration } from "swr";
 import { getInitData, whenTelegramReady } from "./telegram";
+
+/**
+ * SWR options for the booking lists (My Bookings, the ticket, Modify): read
+ * again on every mount and whenever the Mini App comes back to the front —
+ * SWR's focus revalidation listens to `visibilitychange` and `focus`. These
+ * are SWR's defaults, set explicitly (2026-11-12) so a booking changed or
+ * paid elsewhere can't leave a stale card or a dead Modify button behind.
+ */
+export const LIVE_BOOKINGS = {
+  revalidateOnMount: true,
+  revalidateOnFocus: true,
+  revalidateOnReconnect: true,
+} satisfies SWRConfiguration;
 
 /** Thrown by `customerFetcher` for a non-2xx response — `status` is what
  *  lets a caller (topup-sheet.tsx's poll, notably) tell "the server answered

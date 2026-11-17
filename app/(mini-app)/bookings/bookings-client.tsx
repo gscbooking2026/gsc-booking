@@ -12,7 +12,7 @@ import { BookingListSkeleton } from "../_components/skeletons";
 import { useI18n } from "../_i18n/provider";
 import { languageStore, translateNow } from "../_i18n/store";
 import { messageFromError, messageText } from "../_i18n/ui-message";
-import { customerFetcher, customerPost } from "../_lib/api";
+import { LIVE_BOOKINGS, customerFetcher, customerPost } from "../_lib/api";
 import { canPreviewBooking } from "../_lib/booking-detail";
 import { haptic } from "../_lib/telegram";
 import { formatCurrency } from "@/lib/format";
@@ -48,7 +48,10 @@ export function BookingsClient() {
   const { data: upcomingData, mutate: mutateUpcoming } = useSWR<BookingsPage>(
     "/api/customer/bookings?scope=upcoming",
     customerFetcher,
-    { onError: () => toast.error(translateNow("bookings.errors.loadFailed")) },
+    {
+      ...LIVE_BOOKINGS,
+      onError: () => toast.error(translateNow("bookings.errors.loadFailed")),
+    },
   );
   // Past only loads once its tab is opened.
   const {
@@ -63,7 +66,10 @@ export function BookingsClient() {
         ? `/api/customer/bookings?scope=past&offset=${index * PAST_PAGE_SIZE}&limit=${PAST_PAGE_SIZE}`
         : null,
     customerFetcher,
-    { onError: () => toast.error(translateNow("bookings.errors.loadFailed")) },
+    {
+      ...LIVE_BOOKINGS,
+      onError: () => toast.error(translateNow("bookings.errors.loadFailed")),
+    },
   );
   const mutateBookings = () => Promise.all([mutateUpcoming(), mutatePast()]);
 
@@ -166,6 +172,11 @@ export function BookingsClient() {
               onCancel={(b) => {
                 haptic();
                 setCancelTarget(b);
+              }}
+              // Modify v2 (2026-11-12): beside Cancel, as in the spec.
+              onModify={(b) => {
+                haptic();
+                router.push(`/bookings/${b.id}/modify`);
               }}
               onOpen={
                 canPreviewBooking(booking)

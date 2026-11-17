@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
+import {
+  ACTIVE_BOOKING_WHERE,
+  MODIFICATIONS_SELECT,
+  REPLACED_BOOKING_WHERE,
+  bookingChainIdsTx,
+  isReplaced,
+  sessionSlots,
+} from "./booking-versions";
 import { hhmmToDate, dateToHHMM, floorToHour, venueWallClockToInstant } from "@/lib/time";
 import {
   PRICING_MODES,
@@ -34,6 +42,7 @@ export const BOOKING_STATUSES = [
   "cancelled",
   "expired",
   "failed",
+  "modified",
 ] as const;
 
 /** Every entry in `hours` is a 30-minute reservation unit, not a full clock hour —
@@ -854,16 +863,57 @@ const CUSTOMER_BOOKING_INCLUDE = {
   paymentMethod: { select: { code: true } },
   // Net credit spent on the booking, summed by the route.
   creditHistoryLogs: { select: { amount: true, action: true } },
+  // A change still being paid for: blocks another change (the list's
+  // `modifyBlock`), without a query per booking.
+  modifications: { where: { status: "pending" as const }, select: { id: true } },
 } satisfies Prisma.BookingInclude;
 
 /** A customer sees their own bookings and nothing else — the id comes from the
  *  session, so there is no filter here a caller could widen. */
 export function listCustomerBookings(customerId: bigint) {
   return prisma.booking.findMany({
-    where: { customerId },
+    where: { customerId, AND: [ACTIVE_BOOKING_WHERE] },
     orderBy: { createdAt: "desc" },
     include: CUSTOMER_BOOKING_INCLUDE,
   });
+}
+
+/**
+ * The money of every version of the listed bookings that were changed (Mini
+ * App modify), by booking `no`: each version's credit ledger rows and the
+ * methods of its confirmed booking payments. A change leaves the money on the
+ * row it was paid on — A's payment stays on A, the difference lands on B —
+ * so the ticket's "paid with" and credit spent read the whole chain. One
+ * query for the whole list; failed attempts are left out. Bookings never
+ * changed aren't looked up (their own row has it all).
+ */
+export async function listBookingChainMoney(
+  customerId: bigint,
+  bookings: { no: string; modifiedCount: number }[],
+): Promise<Map<string, { ledger: { amount: unknown; action: string }[]; bankCodes: string[] }>> {
+  const nos = [...new Set(map(filter(bookings, (b) => b.modifiedCount > 0), (b) => b.no))];
+  const out = new Map<string, { ledger: { amount: unknown; action: string }[]; bankCodes: string[] }>();
+  if (nos.length === 0) return out;
+  const rows = await prisma.booking.findMany({
+    where: { customerId, no: { in: nos }, status: { not: "failed" } },
+    select: {
+      no: true,
+      creditHistoryLogs: { select: { amount: true, action: true } },
+      payments: {
+        where: { purpose: "booking", status: "confirmed" },
+        select: { paymentMethod: { select: { code: true } } },
+      },
+    },
+  });
+  for (const row of rows) {
+    const entry = out.get(row.no) ?? { ledger: [], bankCodes: [] };
+    entry.ledger.push(...row.creditHistoryLogs);
+    for (const p of row.payments) {
+      if (!includes(entry.bankCodes, p.paymentMethod.code)) entry.bankCodes.push(p.paymentMethod.code);
+    }
+    out.set(row.no, entry);
+  }
+  return out;
 }
 
 export type CustomerBookingScope = "upcoming" | "past";
@@ -878,7 +928,7 @@ export type CustomerBookingScope = "upcoming" | "past";
  * Whether a booking has started is a venue-time question, so it is answered
  * the way the list route answers it (`bookingSlotStartsAt`) over a light scan
  * of ids and first slots, and only the requested page is read in full.
- * Newest-booked first, the list's existing order.
+ * Upcoming is soonest session first; Past is most recently played first.
  */
 export async function listCustomerBookingsInScope(
   customerId: bigint,
@@ -886,7 +936,7 @@ export async function listCustomerBookingsInScope(
   page?: { skip: number; take: number },
 ) {
   const rows = await prisma.booking.findMany({
-    where: { customerId, status: "paid" },
+    where: { customerId, status: "paid", AND: [ACTIVE_BOOKING_WHERE] },
     // id breaks ties: offset pages need one fixed order or a booking can
     // repeat or vanish.
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -901,24 +951,32 @@ export async function listCustomerBookingsInScope(
   });
 
   const now = Date.now();
+  // Ordered by session (2026-11-17): Upcoming soonest first, Past most
+  // recently played first. No slots = never "started", so it goes last in
+  // Upcoming. The sort is stable, so ties keep newest-booked first.
   const ids = rows
-    .filter((row) => {
+    .map((row) => {
       const first = row.bookingSlots[0];
-      const upcoming =
-        !first ||
-        bookingSlotStartsAt(first.slotDate, first.hour).getTime() >= now;
-      return upcoming === (scope === "upcoming");
+      const startsAt = first
+        ? bookingSlotStartsAt(first.slotDate, first.hour).getTime()
+        : Infinity;
+      return { id: row.id, startsAt };
     })
-    .map((row) => row.id);
+    .filter(({ startsAt }) => (startsAt >= now) === (scope === "upcoming"))
+    .sort((a, b) =>
+      scope === "upcoming" ? a.startsAt - b.startsAt : b.startsAt - a.startsAt,
+    )
+    .map(({ id }) => id);
 
   const pageIds = page ? ids.slice(page.skip, page.skip + page.take) : ids;
-  const bookings = pageIds.length
+  const rowsById = pageIds.length
     ? await prisma.booking.findMany({
         where: { id: { in: pageIds } },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         include: CUSTOMER_BOOKING_INCLUDE,
       })
     : [];
+  // `in` doesn't keep the order asked for — put the page back in it.
+  const bookings = pageIds.flatMap((id) => rowsById.filter((b) => b.id === id));
 
   return { bookings, total: ids.length };
 }
@@ -968,7 +1026,7 @@ async function withBookingNo<T>(
   }
 }
 
-function isBookingNoConflict(e: unknown) {
+export function isBookingNoConflict(e: unknown) {
   if (!isUniqueConstraintError(e)) return false;
   const target = (e as { meta?: { target?: unknown } }).meta?.target;
   const fields = Array.isArray(target)
@@ -986,6 +1044,7 @@ export function listBookings(filters: {
 }) {
   return prisma.booking.findMany({
     where: {
+      AND: [ACTIVE_BOOKING_WHERE],
       branchId: filters.branchId,
       bookingSlots: filters.dateFrom
         ? {
@@ -1046,27 +1105,62 @@ export async function getBooking(id: bigint) {
   const actorName = (id: bigint | null) =>
     id ? (find(actors, (a) => a.id === id)?.name ?? null) : null;
 
+  // The booking's version history (a Mini App change keeps the replaced row),
+  // oldest first. A booking that was never changed is a one-row chain.
+  const chainIds = await bookingChainIdsTx(prisma as unknown as Prisma.TransactionClient, id);
+  const chainRows = chainIds.length
+    ? await prisma.booking.findMany({
+        where: { id: { in: chainIds } },
+        include: { court: true, bookingSlots: { orderBy: { hour: "asc" } } },
+      })
+    : [];
+  const versions = filter(
+    map(chainIds, (cid) => find(chainRows, (r) => r.id === cid)),
+    (r): r is (typeof chainRows)[number] => r != null,
+  ).map((r) => {
+    // A replaced row has no slots left; its session is in previous_session.
+    const slots = sessionSlots(r);
+    return {
+      id: r.id,
+      no: r.no,
+      status: r.status,
+      courtCode: r.court.code,
+      date: slots[0]?.slotDate.toISOString().slice(0, 10) ?? null,
+      hours: map(slots, (s) => dateToHHMM(s.hour)),
+      total: r.total,
+      createdAt: r.createdAt,
+      modifiedCount: r.modifiedCount,
+    };
+  });
+
   return {
     ...booking,
+    versions,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
   };
 }
 
-/** Every status is editable — staff correct old bookings (wrong customer, wrong
- *  people count, a typo in the note) as a matter of course, and the board is where
- *  they find them. Re-claiming a court someone else has taken since isn't a risk the
- *  status gate was needed for: `booking_slots`' unique (court_slot_id, slot_date)
- *  index rejects the collision, and `updateBooking` turns that into "That slot was
- *  just taken — pick another." Kept as a named constant because both the list and the
- *  detail dialog gate their Edit button on it. */
-export const EDITABLE_BOOKING_STATUSES = BOOKING_STATUSES;
+/** Every status is editable except `modified` — staff correct old bookings
+ *  (wrong customer, wrong people count, a typo in the note) as a matter of
+ *  course, and the board is where they find them. A `modified` row was replaced
+ *  by a newer version and is read-only: editing it would reopen it and
+ *  double-book its replacement (`updateBooking` refuses it too). Re-claiming a
+ *  court someone else has taken since isn't a risk the status gate was needed
+ *  for: `booking_slots`' unique (court_slot_id, slot_date) index rejects the
+ *  collision, and `updateBooking` turns that into "That slot was just taken —
+ *  pick another." Both the list and the detail dialog gate their Edit button on
+ *  this constant. */
+export const EDITABLE_BOOKING_STATUSES = filter(BOOKING_STATUSES, (s) => s !== "modified");
+
+/** A `modified` row was replaced by a newer version of the same booking. */
+const REPLACED_MESSAGE = "This booking was replaced by a change.";
 
 /** Statuses that have given up their slot rows (see `cancelBooking`). Editing one
  *  necessarily re-creates them, so it can't stay in a status that means "holds no
  *  slots" — a cancelled booking sitting on slot rows is a ghost that blocks the hour
  *  while the board draws it as open. */
-const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed"] as const;
+const SLOTLESS_BOOKING_STATUSES = ["cancelled", "expired", "failed", "modified"] as const;
 
 /**
  * Staff edit of an existing booking: customer, court, date, hours, pricing and
@@ -1085,8 +1179,13 @@ export async function updateBooking(
   input: UpdateBookingInput,
   updatedById: bigint,
 ) {
-  const existing = await prisma.booking.findUnique({ where: { id } });
+  const existing = await prisma.booking.findUnique({
+    where: { id },
+    include: MODIFICATIONS_SELECT,
+  });
   if (!existing) throw new BookingError("Booking not found.", 404);
+  // Re-saving it would reopen it (it is slotless) and double-book its replacement.
+  if (isReplaced(existing)) throw new BookingError(REPLACED_MESSAGE, 409);
 
   // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
   // as confirmed rather than staying in a status that claims it holds none. Staff can
@@ -1135,6 +1234,16 @@ export async function updateBooking(
 
   try {
     return await prisma.$transaction(async (tx) => {
+      // Claim the row before anything is written: the pre-read above can be
+      // stale if a Mini App change replaced this booking meanwhile, and an edit
+      // would then reopen it and double-book. The conditional write also takes
+      // the row lock, so a change committing later waits for this edit.
+      const claim = await tx.booking.updateMany({
+        where: { id, NOT: REPLACED_BOOKING_WHERE },
+        data: { updatedBy: updatedById },
+      });
+      if (claim.count === 0) throw new BookingError(REPLACED_MESSAGE, 409);
+
       const customer = await tx.customer.findUniqueOrThrow({
         where: { id: BigInt(input.customerId) },
       });
@@ -1390,9 +1499,10 @@ export async function confirmPendingBooking(
       // Only to answer 404 vs 409 clearly; what to charge is read after the claim.
       const booking = await tx.booking.findUnique({
         where: { id },
-        select: { status: true },
+        select: { status: true, ...MODIFICATIONS_SELECT },
       });
       if (!booking) throw new BookingError("Booking not found.", 404);
+      if (isReplaced(booking)) throw new BookingError(REPLACED_MESSAGE, 409);
       if (!isUnpaidBooking(booking)) {
         throw new BookingError("This booking is no longer unpaid.", 409);
       }
@@ -1553,6 +1663,12 @@ export async function cancelBooking(
   },
 ) {
   return prisma.$transaction(async (tx) => {
+    const current = await tx.booking.findUnique({
+      where: { id },
+      select: { status: true, ...MODIFICATIONS_SELECT },
+    });
+    if (current && isReplaced(current)) throw new BookingError(REPLACED_MESSAGE, 409);
+
     const result = await tx.booking.updateMany({
       where: options?.allowStaffPending
         ? {
@@ -1654,7 +1770,10 @@ export async function cancelBooking(
  * a freak double-payment — it is how a split booking gets refunded in
  * full. Reading only one source would refund half of every split.
  * Every debit, not just the first: a booking can be paid with credit
- * twice — when made (credit + pay later) and again at Mark as Paid.
+ * twice — when made (credit + pay later) and again at Mark as Paid. And
+ * every credit back too (the ledger is netted): a cheaper change's
+ * difference, or the refund of an earlier cancel when staff reopened the
+ * booking — so a later cancel refunds only what is still paid.
  *
  * Shared by the cancel itself and the admin cancel dialog's preview, so the
  * figure staff are shown is the figure the ledger gets.
@@ -1664,32 +1783,44 @@ async function cancelRefundAmountTx(
   id: bigint,
   total: number,
 ): Promise<number> {
-  const creditDebits = await tx.creditHistoryLog.findMany({
-    where: { bookingId: id, amount: { lt: 0 } },
+  // A modified booking's money sits on several rows of one chain (same `no`):
+  // the old row's payment / debit, the new row's difference payment, debit or
+  // difference-refund credit. Read the whole chain.
+  const chainIds = await bookingChainIdsTx(tx, id);
+  const ids = chainIds.length > 0 ? chainIds : [id];
+  const ledger = await tx.creditHistoryLog.findMany({
+    where: { bookingId: { in: ids } },
   });
-  const creditPaid =
-    creditDebits.length > 0
-      ? creditDebits.reduce((sum, d) => sum + Number(d.amount), 0)
-      : null;
-  const confirmedPayment = await tx.payment.findFirst({
-    where: { bookingId: id, purpose: "booking", status: "confirmed" },
-    orderBy: { id: "asc" },
+  // Signed net of the chain's ledger (debits negative): what credit paid,
+  // less what already went back as credit — a cheaper change's difference,
+  // or an earlier cancel's refund of a booking staff since reopened.
+  const ledgerNet =
+    ledger.length > 0 ? roundToCents(ledger.reduce((sum, d) => sum + Number(d.amount), 0)) : null;
+  // Gross credit debits: what credit actually paid, before anything came back.
+  const creditDebited = roundToCents(
+    ledger.reduce((sum, d) => sum + (Number(d.amount) < 0 ? -Number(d.amount) : 0), 0),
+  );
+  const confirmedPayments = await tx.payment.findMany({
+    where: { bookingId: { in: ids }, purpose: "booking", status: "confirmed" },
   });
 
-  const abaPaid = confirmedPayment ? Number(confirmedPayment.amount) : 0;
+  const abaPaid = confirmedPayments.reduce((sum, p) => sum + Number(p.amount), 0);
 
   // Staff counter payments (2026-10-06): cash or KHQR taken at the desk
   // writes no Payment or ledger row — the booking's method is the record.
   // The booking's method is the counter one (a split's credit part is in
-  // the ledger), so the counter took whatever credit and ABA didn't cover. Mini App bookings never take counter money (their
-  // `khqr` method means ABA, counted above).
+  // the ledger), so the counter took whatever credit and ABA didn't cover —
+  // judged on the gross debits, so a refund already in the ledger doesn't
+  // read as money the counter took. Mini App bookings never take counter
+  // money (their `khqr` method means ABA, counted above).
   const counterPaid = await counterPaidTx(tx, id, total, {
-    creditPaid: creditPaid != null ? -creditPaid : 0,
+    creditPaid: creditDebited,
     abaPaid,
   });
-  const bankPaid = abaPaid + counterPaid;
+  const bankPaid = roundToCents(abaPaid + counterPaid);
 
-  return refundAmountForCancellation(total, creditPaid, bankPaid > 0 ? bankPaid : null);
+  // Refund = min(total, max(bank + counter − ledgerNet, 0)).
+  return refundAmountForCancellation(total, ledgerNet, bankPaid > 0 ? bankPaid : null);
 }
 
 /** What a staff booking took at the counter (cash / KHQR) — see above. */
@@ -1812,7 +1943,7 @@ export function bookingSlotStartsAt(slotDate: Date, hour: Date): Date {
   );
 }
 
-function isUniqueConstraintError(e: unknown) {
+export function isUniqueConstraintError(e: unknown) {
   return (
     typeof e === "object" &&
     e !== null &&

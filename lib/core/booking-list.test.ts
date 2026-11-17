@@ -21,6 +21,7 @@ const {
   listBookingsPage,
 } = await import("./booking-list");
 const { venueTodayISO } = await import("@/lib/time");
+const { ACTIVE_BOOKING_WHERE } = await import("./booking-versions");
 
 describe("bookingListQuerySchema", () => {
   it("defaults to the first 25, newest first", () => {
@@ -44,6 +45,28 @@ describe("bookingListQuerySchema", () => {
     { limit: "25", branchId: "1; drop" },
   ])("refuses %o", (params) => {
     expect(bookingListQuerySchema.safeParse(params).success).toBe(false);
+  });
+});
+
+describe("bookingListBaseWhere — active versions only", () => {
+  it("always carries the active-version filter", () => {
+    expect(bookingListBaseWhere({ q: "x", branchId: "3" }).AND).toEqual([ACTIVE_BOOKING_WHERE]);
+  });
+});
+
+describe("listBookingsPage — active versions only", () => {
+  it("applies the filter to the total, the chip counts and the overall count", async () => {
+    db.booking.count.mockResolvedValue(0);
+    db.booking.groupBy.mockResolvedValue([]);
+    db.booking.findMany.mockResolvedValue([]);
+    db.branch.findMany.mockResolvedValue([]);
+    db.sport.findMany.mockResolvedValue([]);
+    await listBookingsPage(bookingListQuerySchema.parse({ limit: "25" }));
+    expect(JSON.stringify(db.booking.groupBy.mock.calls[0][0].where, (_, v) =>
+      typeof v === "bigint" ? v.toString() : v)).toContain("modifications");
+    for (const c of db.booking.count.mock.calls) {
+      expect(JSON.stringify(c[0].where)).toContain("modifications");
+    }
   });
 });
 
@@ -75,7 +98,7 @@ describe("bookingListBaseWhere — created range", () => {
   });
 
   it("leaves createdAt and search off when unset", () => {
-    expect(bookingListBaseWhere({ q: "" })).toEqual({});
+    expect(bookingListBaseWhere({ q: "" })).toEqual({ AND: [ACTIVE_BOOKING_WHERE] });
   });
 
   it("filters by branch", () => {
