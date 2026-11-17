@@ -20,6 +20,7 @@ import {
 } from "./customers";
 import {
   MAX_BOOKING_MODIFICATIONS,
+  MODIFICATIONS_SELECT,
   isActiveVersion,
   type PreviousSession,
 } from "./booking-versions";
@@ -112,6 +113,7 @@ async function priceModification(
       coupon: true,
       court: { select: { courtTypeId: true } },
       bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] },
+      ...MODIFICATIONS_SELECT,
     },
   });
   if (!booking || !isActiveVersion(booking)) {
@@ -287,7 +289,9 @@ export async function finalizeModificationTx(
 
   const claimed = await tx.booking.updateMany({
     where: { id: old.id, status: "paid", modifiedCount: old.modifiedCount },
-    data: { status: "modified", ...(previousSession ? { previousSession } : {}) },
+    // `cancelled`, not `modified` (2026-11-17): the newer row pointing back is
+    // what marks it replaced (REPLACED_BOOKING_WHERE).
+    data: { status: "cancelled", ...(previousSession ? { previousSession } : {}) },
   });
   if (claimed.count === 0) throw new BookingError(CHANGED_MEANWHILE, 409);
 

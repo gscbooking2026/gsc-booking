@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { map, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
-import { ACTIVE_BOOKING_WHERE, bookingChainIdsTx, sessionSlots } from "./booking-versions";
+import {
+  ACTIVE_BOOKING_WHERE,
+  MODIFICATIONS_SELECT,
+  REPLACED_BOOKING_WHERE,
+  bookingChainIdsTx,
+  isReplaced,
+  sessionSlots,
+} from "./booking-versions";
 import { hhmmToDate, dateToHHMM, floorToHour, venueWallClockToInstant } from "@/lib/time";
 import {
   PRICING_MODES,
@@ -921,7 +928,7 @@ export type CustomerBookingScope = "upcoming" | "past";
  * Whether a booking has started is a venue-time question, so it is answered
  * the way the list route answers it (`bookingSlotStartsAt`) over a light scan
  * of ids and first slots, and only the requested page is read in full.
- * Newest-booked first, the list's existing order.
+ * Upcoming is soonest session first; Past is most recently played first.
  */
 export async function listCustomerBookingsInScope(
   customerId: bigint,
@@ -944,24 +951,32 @@ export async function listCustomerBookingsInScope(
   });
 
   const now = Date.now();
+  // Ordered by session (2026-11-17): Upcoming soonest first, Past most
+  // recently played first. No slots = never "started", so it goes last in
+  // Upcoming. The sort is stable, so ties keep newest-booked first.
   const ids = rows
-    .filter((row) => {
+    .map((row) => {
       const first = row.bookingSlots[0];
-      const upcoming =
-        !first ||
-        bookingSlotStartsAt(first.slotDate, first.hour).getTime() >= now;
-      return upcoming === (scope === "upcoming");
+      const startsAt = first
+        ? bookingSlotStartsAt(first.slotDate, first.hour).getTime()
+        : Infinity;
+      return { id: row.id, startsAt };
     })
-    .map((row) => row.id);
+    .filter(({ startsAt }) => (startsAt >= now) === (scope === "upcoming"))
+    .sort((a, b) =>
+      scope === "upcoming" ? a.startsAt - b.startsAt : b.startsAt - a.startsAt,
+    )
+    .map(({ id }) => id);
 
   const pageIds = page ? ids.slice(page.skip, page.skip + page.take) : ids;
-  const bookings = pageIds.length
+  const rowsById = pageIds.length
     ? await prisma.booking.findMany({
         where: { id: { in: pageIds } },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         include: CUSTOMER_BOOKING_INCLUDE,
       })
     : [];
+  // `in` doesn't keep the order asked for — put the page back in it.
+  const bookings = pageIds.flatMap((id) => rowsById.filter((b) => b.id === id));
 
   return { bookings, total: ids.length };
 }
@@ -1164,10 +1179,13 @@ export async function updateBooking(
   input: UpdateBookingInput,
   updatedById: bigint,
 ) {
-  const existing = await prisma.booking.findUnique({ where: { id } });
+  const existing = await prisma.booking.findUnique({
+    where: { id },
+    include: MODIFICATIONS_SELECT,
+  });
   if (!existing) throw new BookingError("Booking not found.", 404);
   // Re-saving it would reopen it (it is slotless) and double-book its replacement.
-  if (existing.status === "modified") throw new BookingError(REPLACED_MESSAGE, 409);
+  if (isReplaced(existing)) throw new BookingError(REPLACED_MESSAGE, 409);
 
   // Saving a cancelled/expired/failed booking hands it its slots back, so it reopens
   // as confirmed rather than staying in a status that claims it holds none. Staff can
@@ -1221,7 +1239,7 @@ export async function updateBooking(
       // would then reopen it and double-book. The conditional write also takes
       // the row lock, so a change committing later waits for this edit.
       const claim = await tx.booking.updateMany({
-        where: { id, status: { not: "modified" } },
+        where: { id, NOT: REPLACED_BOOKING_WHERE },
         data: { updatedBy: updatedById },
       });
       if (claim.count === 0) throw new BookingError(REPLACED_MESSAGE, 409);
@@ -1481,10 +1499,10 @@ export async function confirmPendingBooking(
       // Only to answer 404 vs 409 clearly; what to charge is read after the claim.
       const booking = await tx.booking.findUnique({
         where: { id },
-        select: { status: true },
+        select: { status: true, ...MODIFICATIONS_SELECT },
       });
       if (!booking) throw new BookingError("Booking not found.", 404);
-      if (booking.status === "modified") throw new BookingError(REPLACED_MESSAGE, 409);
+      if (isReplaced(booking)) throw new BookingError(REPLACED_MESSAGE, 409);
       if (!isUnpaidBooking(booking)) {
         throw new BookingError("This booking is no longer unpaid.", 409);
       }
@@ -1645,8 +1663,11 @@ export async function cancelBooking(
   },
 ) {
   return prisma.$transaction(async (tx) => {
-    const current = await tx.booking.findUnique({ where: { id }, select: { status: true } });
-    if (current?.status === "modified") throw new BookingError(REPLACED_MESSAGE, 409);
+    const current = await tx.booking.findUnique({
+      where: { id },
+      select: { status: true, ...MODIFICATIONS_SELECT },
+    });
+    if (current && isReplaced(current)) throw new BookingError(REPLACED_MESSAGE, 409);
 
     const result = await tx.booking.updateMany({
       where: options?.allowStaffPending

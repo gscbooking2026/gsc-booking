@@ -169,7 +169,8 @@ const { WALKIN_CUSTOMER_UUID } = await import("@/lib/walkin");
 
 // The booking under edit, as updateBooking reads it.
 function mockExistingBooking(row: unknown) {
-  bookingFindUniqueMock.mockResolvedValue(row);
+  // Real reads include the booking's changes (MODIFICATIONS_SELECT); none here.
+  bookingFindUniqueMock.mockResolvedValue(row && { modifications: [], ...(row as object) });
 }
 
 function resetMocks() {
@@ -1541,6 +1542,7 @@ describe("confirmPendingBooking — Mark as Paid", () => {
   function pending(over: Record<string, unknown> = {}) {
     return {
       id: BigInt(101),
+      modifications: [],
       status: "unpaid",
       createdBy: BigInt(3),
       branchId: BigInt(2),
@@ -1754,6 +1756,7 @@ describe("confirmPendingBooking — promo and credit", () => {
   function pending(over: Record<string, unknown> = {}) {
     return {
       id: BigInt(101),
+      modifications: [],
       status: "unpaid",
       createdBy: BigInt(3),
       branchId: BigInt(2),
@@ -1898,6 +1901,7 @@ describe("confirmPendingBooking — review fixes", () => {
     resetMocks();
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       status: "unpaid", createdBy: BigInt(3),
     });
   });
@@ -1998,6 +2002,7 @@ describe("admin Cancel and refund", () => {
 
   it("previews the refund with the customer's credit before and after", async () => {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(101), total: 20,
       customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 12 },
     });
@@ -2015,6 +2020,7 @@ describe("admin Cancel and refund", () => {
 
   it("blocks the refund when nothing was paid by credit or KHQR", async () => {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(101), total: 20,
       customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 12 },
     });
@@ -2029,6 +2035,7 @@ describe("admin Cancel and refund", () => {
 
   it("blocks the refund for the walk-in placeholder without reading payments", async () => {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(101), total: 20,
       customer: { name: "Walk-in", uuid: WALKIN_CUSTOMER_UUID, creditBalance: 0 },
     });
@@ -2046,6 +2053,7 @@ describe("cancel refund — modification chain", () => {
 
   function chain(total: number, ledger: number[], bank: number[]) {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(102), no: "B1", customerId: BigInt(7), total,
       customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 0 },
     });
@@ -2099,6 +2107,7 @@ describe("cancel refund — modification chain", () => {
 
   it("an unmodified booking still refunds its own payment", async () => {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(101), no: "B1", customerId: BigInt(7), total: 15,
       customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 0 },
     });
@@ -2115,6 +2124,7 @@ describe("cancel refund — reopened after a refunding cancel", () => {
 
   function booking(total: number) {
     txBooking.findUnique.mockResolvedValue({
+      modifications: [],
       id: BigInt(101), no: "B1", customerId: BigInt(7), total, source: "mini_app",
       customer: { name: "Sok Dara", uuid: "c-7", creditBalance: 20 },
     });
@@ -2143,6 +2153,7 @@ describe("cancel refund — staff counter payments", () => {
 
   const counterBooking = (over: Record<string, unknown> = {}) => ({
     id: BigInt(101), total: 12, source: "walk_in",
+    modifications: [],
     paymentMethod: { code: "khqr" },
     customer: { name: "Chan Sopheak", uuid: "c-9", creditBalance: 13 },
     ...over,
@@ -2312,7 +2323,7 @@ describe("listCustomerBookingsInScope — My Bookings' Upcoming / Past tabs", ()
     return where.id.in.map(String);
   }
 
-  it("pages Past — paid and already started — keeping the newest-first order", async () => {
+  it("pages Past — paid and already started — most recently played first", async () => {
     bookingFindManyMock.mockResolvedValueOnce(ROWS).mockResolvedValueOnce([]);
 
     const { total } = await listCustomerBookingsInScope(BigInt(7), "past", {
@@ -2321,7 +2332,8 @@ describe("listCustomerBookingsInScope — My Bookings' Upcoming / Past tabs", ()
     });
 
     expect(total).toBe(2);
-    expect(idsAskedFor()).toEqual(["2"]);
+    // #2 (2 Jan) was played after #4 (1 Jan), so page 2 is #4.
+    expect(idsAskedFor()).toEqual(["4"]);
     // Only the customer's own paid bookings are ever scanned (2026-10-21:
     // cancelled ones are no longer listed in either tab).
     expect(bookingFindManyMock.mock.calls[0][0].where).toEqual({
@@ -2338,6 +2350,25 @@ describe("listCustomerBookingsInScope — My Bookings' Upcoming / Past tabs", ()
 
     expect(total).toBe(2);
     expect(idsAskedFor()).toEqual(["6", "3"]);
+  });
+
+  it("orders Upcoming soonest session first, whatever order they were booked in", async () => {
+    // Newest-booked first, as the scan returns them: tomorrow, today, tomorrow.
+    const rows = [
+      { id: BigInt(90), status: "paid", bookingSlots: slot("2099-01-02", "17:00") },
+      { id: BigInt(88), status: "paid", bookingSlots: slot("2099-01-01", "18:00") },
+      { id: BigInt(82), status: "paid", bookingSlots: slot("2099-01-02", "17:00") },
+    ];
+    // The detail read answers in its own order; the page keeps the sorted one.
+    bookingFindManyMock
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([{ id: BigInt(82) }, { id: BigInt(88) }, { id: BigInt(90) }]);
+
+    const { bookings } = await listCustomerBookingsInScope(BigInt(7), "upcoming");
+
+    // Same start: newest-booked first.
+    expect(idsAskedFor()).toEqual(["88", "90", "82"]);
+    expect(bookings.map((b) => String(b.id))).toEqual(["88", "90", "82"]);
   });
 
   it("skips the detail read for a page past the end", async () => {
@@ -2433,12 +2464,16 @@ describe("modify v2 — statuses and number retry", () => {
 /* A `modified` row was replaced by a newer version (Mini App change). Staff
  * can neither edit nor cancel it: editing would reopen it (it is "slotless")
  * and double-book the hour its replacement now holds. */
-describe("a replaced (modified) booking is read-only", () => {
+describe("a replaced booking (stored cancelled, its change went through) is read-only", () => {
   beforeEach(resetMocks);
   const replaced = { message: "This booking was replaced by a change.", status: 409 };
 
   it("updateBooking refuses it before any write", async () => {
-    bookingFindUniqueMock.mockResolvedValue({ id: BigInt(101), status: "modified" });
+    bookingFindUniqueMock.mockResolvedValue({
+      id: BigInt(101),
+      status: "cancelled",
+      modifications: [{ status: "paid" }],
+    });
 
     await expect(
       updateBooking(
@@ -2450,7 +2485,7 @@ describe("a replaced (modified) booking is read-only", () => {
     expect(transactionMock).not.toHaveBeenCalled();
   });
 
-  it("updateBooking refuses when the row turns modified after the pre-read", async () => {
+  it("updateBooking refuses when the row is replaced after the pre-read", async () => {
     // The pre-read saw `paid`; a Mini App change replaced it before the
     // transaction's guarded write.
     txBooking.updateMany.mockResolvedValue({ count: 0 });
@@ -2467,7 +2502,7 @@ describe("a replaced (modified) booking is read-only", () => {
   });
 
   it("cancelBooking refuses it before any write", async () => {
-    txBooking.findUnique.mockResolvedValue({ status: "modified" });
+    txBooking.findUnique.mockResolvedValue({ status: "cancelled", modifications: [{ status: "paid" }] });
 
     await expect(
       cancelBooking(BigInt(101), BigInt(3), { allowStaffPending: true }),
@@ -2476,7 +2511,7 @@ describe("a replaced (modified) booking is read-only", () => {
   });
 
   it("confirmPendingBooking refuses it", async () => {
-    txBooking.findUnique.mockResolvedValue({ status: "modified" });
+    txBooking.findUnique.mockResolvedValue({ status: "cancelled", modifications: [{ status: "paid" }] });
 
     await expect(
       confirmPendingBooking(BigInt(101), {} as never, BigInt(3)),

@@ -6,6 +6,7 @@ export const modify: KmMessages["modify"] = {
   button: "កែប្រែ",
   blocked: {
     tooLate: "មិនអាចកែប្រែបានទេ ក្នុងរយៈពេល 2 ម៉ោងមុនពេលចាប់ផ្តើម",
+    limitReached: "បានកែប្រែ 2 ដងហើយ — មិនអាចកែប្រែទៀតបានទេ",
     inProgress: "ការកែប្រែមួយកំពុងរង់ចាំការបង់ប្រាក់",
   },
   currentCourt: "ទីលានបច្ចុប្បន្នរបស់អ្នក",

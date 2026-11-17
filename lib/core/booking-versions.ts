@@ -50,23 +50,45 @@ export function sessionSlots(b: {
 /** A paid Mini App booking can be changed this many times. */
 export const MAX_BOOKING_MODIFICATIONS = 2;
 
+/** A change that went through: not still being paid for, not failed. */
+const SETTLED_CHANGE_WHERE: Prisma.BookingWhereInput = {
+  status: { notIn: ["pending", "failed"] },
+};
+
 /**
- * A modified booking keeps its old row (status `modified`) and gets a new row
- * with the same `no`. Lists, reports and counts show only the active version:
- * not the replaced row, and not a change that is still being paid for or that
- * failed (those have a `referenceBookingId` and are pending / failed). While a
- * KHQR change is in flight the old row stays the visible one.
+ * A modified booking keeps its old row and gets a new row with the same `no`
+ * that points back at it. The old row is stored `cancelled` (2026-11-17; it was
+ * `modified`), so "replaced" is told by that newer row, not by the status: a
+ * row is replaced once a change of it went through.
+ */
+export const REPLACED_BOOKING_WHERE: Prisma.BookingWhereInput = {
+  modifications: { some: SETTLED_CHANGE_WHERE },
+};
+
+/**
+ * Lists, reports and counts show only the active version: not the replaced
+ * row, and not a change that is still being paid for or that failed (those
+ * have a `referenceBookingId` and are pending / failed). While a KHQR change
+ * is in flight the old row stays the visible one.
  */
 export const ACTIVE_BOOKING_WHERE: Prisma.BookingWhereInput = {
-  status: { not: "modified" },
+  modifications: { none: SETTLED_CHANGE_WHERE },
   NOT: { referenceBookingId: { not: null }, status: { in: ["pending", "failed"] } },
 };
+
+/** Select this with a booking to ask `isReplaced` / `isActiveVersion`. */
+export const MODIFICATIONS_SELECT = { modifications: { select: { status: true } } } as const;
+
+export function isReplaced(b: { modifications: { status: string }[] }): boolean {
+  return b.modifications.some((m) => m.status !== "pending" && m.status !== "failed");
+}
 
 export function isActiveVersion(b: {
   status: string;
   referenceBookingId: bigint | null;
+  modifications: { status: string }[];
 }): boolean {
-  if (b.status === "modified") return false;
+  if (isReplaced(b)) return false;
   if (b.referenceBookingId !== null && (b.status === "pending" || b.status === "failed")) {
     return false;
   }
@@ -106,7 +128,7 @@ export async function resolveActiveBookingId(
   const chain = await prisma.booking.findMany({
     where: { no: booking.no, customerId },
     orderBy: [{ modifiedCount: "desc" }, { id: "desc" }],
-    select: { id: true, status: true, referenceBookingId: true },
+    select: { id: true, status: true, referenceBookingId: true, ...MODIFICATIONS_SELECT },
   });
   return chain.find((r) => isActiveVersion(r))?.id ?? bookingId;
 }

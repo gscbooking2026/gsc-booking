@@ -146,7 +146,8 @@ export function modifyOutcome(due: number): ModifyOutcome {
 
 const BLOCK_LINES: Partial<Record<ModifyBlock, TextKey>> = {
   too_late: "modify.blocked.tooLate",
-  // limit_reached: no line (removed 2026-11-16) — Modify just isn't offered.
+  // Back 2026-11-17: Modify shows greyed out and says this on tap.
+  limit_reached: "modify.blocked.limitReached",
   change_in_progress: "modify.blocked.inProgress",
 };
 

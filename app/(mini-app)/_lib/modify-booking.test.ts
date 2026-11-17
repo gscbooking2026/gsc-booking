@@ -150,13 +150,13 @@ describe("modifyAction", () => {
     ).toEqual({ kind: "button", changesLeft: 2 });
   });
 
-  it("says why for too late and a change being paid; nothing at the limit", () => {
+  it("says why for too late, the limit and a change being paid", () => {
     expect(
       modifyAction({ modifyBlock: "too_late", changesLeft: 2, startsAt: "2026-11-12T09:00:00.000Z" }, now),
     ).toEqual({ kind: "line", key: "modify.blocked.tooLate" });
     expect(
       modifyAction({ modifyBlock: "limit_reached", changesLeft: 0, startsAt: future }, now),
-    ).toBeNull();
+    ).toEqual({ kind: "line", key: "modify.blocked.limitReached" });
     expect(
       modifyAction({ modifyBlock: "change_in_progress", changesLeft: 1, startsAt: future }, now),
     ).toEqual({ kind: "line", key: "modify.blocked.inProgress" });

@@ -1776,7 +1776,7 @@ describe("settlePayment — a booking change paid by KHQR", () => {
     expect(txBooking.updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: OLD_ID, status: "paid", modifiedCount: 0 },
       data: {
-        status: "modified",
+        status: "cancelled",
         previousSession: { courtId: "2", courtCode: "A2", date: "2026-11-15", hours: ["17:00", "17:30"] },
       },
     });

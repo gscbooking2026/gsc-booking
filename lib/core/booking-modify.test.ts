@@ -90,6 +90,7 @@ describe("quoteBookingModification", () => {
       source: "mini_app",
       referenceBookingId: null,
       modifiedCount: 0,
+      modifications: [],
       total: 15,
       coupon: null,
       court: { courtTypeId: BigInt(1) },
@@ -298,7 +299,7 @@ describe("quoteBookingModification", () => {
   it("404 when not the customer's or not the active version", async () => {
     db.booking.findFirst.mockResolvedValue(null);
     await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).rejects.toMatchObject({ status: 404 });
-    mockBooking({ status: "modified" });
+    mockBooking({ status: "cancelled", modifications: [{ status: "paid" }] });
     await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).rejects.toMatchObject({ status: 404 });
   });
 
@@ -350,6 +351,7 @@ describe("modifyCustomerBooking (apply now)", () => {
       source: "mini_app",
       referenceBookingId: null,
       modifiedCount: 0,
+      modifications: [],
       total: 30,
       bookingSlots: [{ slotDate: new Date("2026-11-20T00:00:00Z"), hour: hhmmToDate("17:00") }],
       ...over,
@@ -439,7 +441,7 @@ describe("modifyCustomerBooking (apply now)", () => {
     expect(tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: OLD_ID, status: "paid", modifiedCount: 0 },
       data: {
-        status: "modified",
+        status: "cancelled",
         previousSession: { courtId: "5", courtCode: "C5", date: "2026-11-20", hours: ["17:00"] },
       },
     });
@@ -630,7 +632,7 @@ describe("finalizeModificationTx", () => {
     expect(tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(10), status: "paid", modifiedCount: 1 },
       data: {
-        status: "modified",
+        status: "cancelled",
         previousSession: { courtId: "2", courtCode: "A2", date: "2026-11-15", hours: ["17:00", "17:30"] },
       },
     });
@@ -653,7 +655,7 @@ describe("finalizeModificationTx", () => {
     await finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 0 }, BigInt(12), 0);
     expect(tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(10), status: "paid", modifiedCount: 0 },
-      data: { status: "modified" },
+      data: { status: "cancelled" },
     });
   });
 
@@ -700,6 +702,7 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
       source: "mini_app",
       referenceBookingId: null,
       modifiedCount: 0,
+      modifications: [],
       total: 30,
       bookingSlots: [
         { courtId: BigInt(2), slotDate: DAY, hour: hhmmToDate("17:00") },
@@ -1039,7 +1042,7 @@ describe("settleModificationTx", () => {
     expect(tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: OLD_ID, status: "paid", modifiedCount: 0 },
       data: {
-        status: "modified",
+        status: "cancelled",
         previousSession: { courtId: "2", courtCode: "A2", date: "2026-11-15", hours: ["17:00", "17:30"] },
       },
     });

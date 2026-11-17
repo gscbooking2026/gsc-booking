@@ -63,9 +63,9 @@ describe("listBookingsPage — active versions only", () => {
     db.sport.findMany.mockResolvedValue([]);
     await listBookingsPage(bookingListQuerySchema.parse({ limit: "25" }));
     expect(JSON.stringify(db.booking.groupBy.mock.calls[0][0].where, (_, v) =>
-      typeof v === "bigint" ? v.toString() : v)).toContain("modified");
+      typeof v === "bigint" ? v.toString() : v)).toContain("modifications");
     for (const c of db.booking.count.mock.calls) {
-      expect(JSON.stringify(c[0].where)).toContain("modified");
+      expect(JSON.stringify(c[0].where)).toContain("modifications");
     }
   });
 });

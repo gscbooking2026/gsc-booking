@@ -15,22 +15,38 @@ const {
 } = await import("./booking-versions");
 
 describe("isActiveVersion", () => {
+  const none: { status: string }[] = [];
   it("hides replaced, failed-change and in-flight-change rows", () => {
-    expect(isActiveVersion({ status: "modified", referenceBookingId: null })).toBe(false);
-    expect(isActiveVersion({ status: "failed", referenceBookingId: BigInt(1) })).toBe(false);
-    expect(isActiveVersion({ status: "pending", referenceBookingId: BigInt(1) })).toBe(false);
+    // Replaced: stored `cancelled` (2026-11-17), told by the paid change.
+    expect(
+      isActiveVersion({ status: "cancelled", referenceBookingId: null, modifications: [{ status: "paid" }] }),
+    ).toBe(false);
+    // A change that was later cancelled still replaced this row.
+    expect(
+      isActiveVersion({ status: "cancelled", referenceBookingId: null, modifications: [{ status: "cancelled" }] }),
+    ).toBe(false);
+    expect(isActiveVersion({ status: "failed", referenceBookingId: BigInt(1), modifications: none })).toBe(false);
+    expect(isActiveVersion({ status: "pending", referenceBookingId: BigInt(1), modifications: none })).toBe(false);
   });
   it("keeps paid changes and ordinary rows", () => {
-    expect(isActiveVersion({ status: "paid", referenceBookingId: BigInt(1) })).toBe(true);
-    expect(isActiveVersion({ status: "cancelled", referenceBookingId: null })).toBe(true);
-    expect(isActiveVersion({ status: "pending", referenceBookingId: null })).toBe(true);
+    expect(isActiveVersion({ status: "paid", referenceBookingId: BigInt(1), modifications: none })).toBe(true);
+    expect(isActiveVersion({ status: "cancelled", referenceBookingId: null, modifications: none })).toBe(true);
+    expect(isActiveVersion({ status: "pending", referenceBookingId: null, modifications: none })).toBe(true);
+  });
+  it("keeps the old row while its change is still being paid, or after it failed", () => {
+    expect(
+      isActiveVersion({ status: "paid", referenceBookingId: null, modifications: [{ status: "pending" }] }),
+    ).toBe(true);
+    expect(
+      isActiveVersion({ status: "paid", referenceBookingId: null, modifications: [{ status: "failed" }] }),
+    ).toBe(true);
   });
 });
 
 describe("ACTIVE_BOOKING_WHERE", () => {
   it("is the documented shape", () => {
     expect(ACTIVE_BOOKING_WHERE).toEqual({
-      status: { not: "modified" },
+      modifications: { none: { status: { notIn: ["pending", "failed"] } } },
       NOT: { referenceBookingId: { not: null }, status: { in: ["pending", "failed"] } },
     });
   });
@@ -43,8 +59,13 @@ describe("resolveActiveBookingId", () => {
   it("returns the active row of the chain for an old id", async () => {
     bookingDb.findUnique.mockResolvedValue(A);
     bookingDb.findMany.mockResolvedValue([
-      { id: BigInt(2), status: "paid", referenceBookingId: BigInt(1) },
-      { id: BigInt(1), status: "modified", referenceBookingId: null },
+      { id: BigInt(2), status: "paid", referenceBookingId: BigInt(1), modifications: [] },
+      {
+        id: BigInt(1),
+        status: "cancelled",
+        referenceBookingId: null,
+        modifications: [{ status: "paid" }],
+      },
     ]);
     expect(await resolveActiveBookingId(BigInt(1), BigInt(7))).toBe(BigInt(2));
   });
@@ -62,7 +83,7 @@ describe("resolveActiveBookingId", () => {
 
   it("falls back to the original id when no row is active", async () => {
     bookingDb.findUnique.mockResolvedValue(A);
-    bookingDb.findMany.mockResolvedValue([{ id: BigInt(1), status: "modified", referenceBookingId: null }]);
+    bookingDb.findMany.mockResolvedValue([{ id: BigInt(1), status: "cancelled", referenceBookingId: null, modifications: [{ status: "paid" }] }]);
     expect(await resolveActiveBookingId(BigInt(1), BigInt(7))).toBe(BigInt(1));
   });
 });

@@ -4,6 +4,7 @@ export const modify = {
   button: "Modify",
   blocked: {
     tooLate: "Changes close 2 hours before the session",
+    limitReached: "Changed 2 times — no more changes",
     inProgress: "A change is being paid",
   },
   currentCourt: "Your current court",
