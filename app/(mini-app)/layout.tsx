@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Amplitude } from "./_components/amplitude";
 import { BottomNav } from "./_components/bottom-nav";
 import { TelegramProvider } from "./_components/telegram-provider";
 import { LanguageProvider } from "./_i18n/provider";
@@ -25,6 +26,7 @@ export const viewport: Viewport = {
 export default function CustomerLayout({ children }: LayoutProps<"/">) {
   return (
     <TelegramProvider>
+      <Amplitude />
       {/* Inside TelegramProvider: it reads Telegram's language_code. */}
       <LanguageProvider>
         <div className="mx-auto flex min-h-screen w-full max-w-[500px] flex-col bg-[#F1EFEA]">
