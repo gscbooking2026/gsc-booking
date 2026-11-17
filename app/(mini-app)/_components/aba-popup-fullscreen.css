@@ -1,0 +1,45 @@
+/*
+ * ABA's popup full screen (user, 2026-11-11), QR and success screens alike.
+ *
+ * The plugin sizes everything inline — the phone sheet's height
+ * (abaCheckoutSetSheetHeight, from PayWay's `{frameHeight}`), the desktop
+ * modal at 391px, the iframe's height — so these win with `!important`.
+ * Only ABA's own elements are targeted (checkout.prod.js / bs.js DOM, read
+ * 2026-11-10):
+ *  - phone: `#aba_checkout_sheet .aba_checkout_contents` fills the screen;
+ *    `#aba_checkout_app` (the iframe's box) and the iframe fill it. The
+ *    drag handle stays, so a swipe down still closes it.
+ *  - desktop: `.aba-checkout-content` covers the window; ABA's ✕ stays in
+ *    its top-right corner.
+ */
+#aba_checkout_sheet .aba_checkout_contents {
+  height: 100% !important;
+  max-height: none !important;
+  max-width: none !important;
+  border-radius: 0 !important;
+}
+#aba_checkout_sheet #aba_checkout_app {
+  top: 0 !important;
+  bottom: 0 !important;
+  height: 100% !important;
+  border-radius: 0 !important;
+}
+#aba_checkout_sheet #aba_webservice {
+  height: 100% !important;
+  border-radius: 0 !important;
+}
+.aba-checkout-desktop .aba-checkout-modal-container {
+  min-height: 100% !important;
+}
+.aba-checkout-desktop .aba-checkout-content {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  border-radius: 0 !important;
+}
+.aba-checkout-desktop #aba_webservice {
+  height: 100% !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+}

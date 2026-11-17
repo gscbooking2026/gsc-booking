@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetcher } from "@/lib/fetcher";
 import { downloadCsv } from "@/lib/csv";
-import { formatEnum } from "@/lib/format";
+import { formatCurrency, formatEnum } from "@/lib/format";
 import { TableSkeletonRows } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
@@ -26,7 +26,7 @@ import { TablePagination, useTablePagination } from "../../_components/table-pag
 type PaymentRow = {
   id: string;
   customerName: string;
-  bookingNo: string;
+  bookingNo: string | null;
   method: string;
   amount: string;
   status: string;
@@ -41,6 +41,16 @@ const STATUS_STYLES: Record<string, string> = {
   failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
 };
+
+// Venue time, not the browser's — the counter and staff abroad read the same.
+const PAID_AT = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Phnom_Penh",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 
 export function CustomerPaymentsReportClient() {
   const [dateFrom, setDateFrom] = useState("");
@@ -79,9 +89,11 @@ export function CustomerPaymentsReportClient() {
               "customer-payments-report.csv",
               map(payments, (p) => ({
                 customer: p.customerName,
-                booking_no: p.bookingNo,
+                booking_no: p.bookingNo ?? "",
                 method: p.method,
-                amount: p.amount,
+                // Bare number, no "$": the CSV is for spreadsheets, which want
+                // to sum this column.
+                amount: Number(p.amount).toFixed(2),
                 status: p.status,
                 date: p.createdAt ?? "",
               })),
@@ -108,7 +120,7 @@ export function CustomerPaymentsReportClient() {
           {map(byMethod, (m) => (
             <div key={m.method} className="rounded-xl border border-[#E4E1DA] bg-white p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-[#8A8598]">{m.method}</div>
-              <div className="mt-1 text-[18px] font-bold">${m.total.toFixed(2)}</div>
+              <div className="mt-1 text-[18px] font-bold">{formatCurrency(m.total)}</div>
               <div className="text-[11px] text-[#8A8598]">{m.count} transaction{m.count === 1 ? "" : "s"}</div>
             </div>
           ))}
@@ -122,9 +134,9 @@ export function CustomerPaymentsReportClient() {
               <SortableHead sort={sort} sortKey="customer">Customer</SortableHead>
               <SortableHead sort={sort} sortKey="booking">Booking</SortableHead>
               <SortableHead sort={sort} sortKey="method">Method</SortableHead>
-              <SortableHead sort={sort} sortKey="amount" defaultDir="desc">Amount</SortableHead>
+              <SortableHead sort={sort} sortKey="amount" defaultDir="desc" align="right">Amount</SortableHead>
               <SortableHead sort={sort} sortKey="status">Status</SortableHead>
-              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Date</SortableHead>
+              <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Date & Time</SortableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -132,14 +144,14 @@ export function CustomerPaymentsReportClient() {
             {map(pagination.rows, (p) => (
               <TableRow key={p.id}>
                 <TableCell className="font-medium">{p.customerName}</TableCell>
-                <TableCell className="text-[#6B685F]">{p.bookingNo}</TableCell>
+                <TableCell className="text-[#6B685F]">{p.bookingNo ?? "—"}</TableCell>
                 <TableCell className="text-[#6B685F]">{p.method}</TableCell>
-                <TableCell className="font-semibold">${p.amount}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(p.amount)}</TableCell>
                 <TableCell>
                   <Badge className={STATUS_STYLES[p.status] ?? ""}>{formatEnum(p.status)}</Badge>
                 </TableCell>
-                <TableCell className="text-[#6B685F]">
-                  {p.createdAt ? new Date(p.createdAt).toLocaleDateString() : "—"}
+                <TableCell className="text-[#6B685F] tabular-nums">
+                  {p.createdAt ? PAID_AT.format(new Date(p.createdAt)) : "—"}
                 </TableCell>
               </TableRow>
             ))}

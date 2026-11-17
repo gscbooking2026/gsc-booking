@@ -1,7 +1,8 @@
-import Script from "next/script";
 import type { Metadata, Viewport } from "next";
+import { Amplitude } from "./_components/amplitude";
 import { BottomNav } from "./_components/bottom-nav";
-import { TelegramBootstrap } from "./_components/telegram-bootstrap";
+import { TelegramProvider } from "./_components/telegram-provider";
+import { LanguageProvider } from "./_i18n/provider";
 
 export const metadata: Metadata = {
   title: "Book a Court — Grand Sports Center",
@@ -24,13 +25,15 @@ export const viewport: Viewport = {
  */
 export default function CustomerLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-[430px] flex-col bg-[#F5F6F8]">
-      {/* Telegram's SDK is served from their CDN and has to load before the
-          screens read initData — beforeInteractive keeps it ahead of hydration. */}
-      <Script src="https://telegram.org/js/telegram-web-app.js" strategy="beforeInteractive" />
-      <TelegramBootstrap />
-      <main className="flex-1 pb-4">{children}</main>
-      <BottomNav />
-    </div>
+    <TelegramProvider>
+      <Amplitude />
+      {/* Inside TelegramProvider: it reads Telegram's language_code. */}
+      <LanguageProvider>
+        <div className="mx-auto flex min-h-screen w-full max-w-[500px] flex-col bg-[#F1EFEA]">
+          <main className="flex-1">{children}</main>
+          <BottomNav />
+        </div>
+      </LanguageProvider>
+    </TelegramProvider>
   );
 }

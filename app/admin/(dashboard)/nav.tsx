@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   CalendarDays,
   LayoutGrid,
+  MonitorPlay,
   Ticket,
   Users,
   Settings,
@@ -28,8 +29,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
-const NAV_ITEMS = [
+export const NAV_ITEMS = [
   { href: "/admin/live-courts", label: "Live Courts", icon: LayoutGrid, permissions: ["bookings.manage"] },
+  { href: "/admin/panel", label: "Panels", icon: MonitorPlay, permissions: ["settings.manage"] },
   { href: "/admin/bookings", label: "Bookings", icon: CalendarDays, permissions: ["bookings.manage"] },
   { href: "/admin/customers", label: "Customers", icon: Users, permissions: ["customers.manage"] },
   { href: "/admin/coupons", label: "Coupons", icon: Ticket, permissions: ["coupons.manage"] },
@@ -43,7 +45,16 @@ function initials(name: string) {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-export function DashboardNav({ session }: { session: AdminSession }) {
+export function DashboardNav({
+  session,
+  collapsed = false,
+}: {
+  session: AdminSession;
+  /** Forces the icon-only rail at every breakpoint instead of just below
+   *  1024px — for routes (Live Courts) whose content wants the 130px labels
+   *  would otherwise take, even on desktop. */
+  collapsed?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const visibleItems = filter(NAV_ITEMS, (item) => some(item.permissions, (p) => includes(session.permissions, p)));
@@ -68,12 +79,20 @@ export function DashboardNav({ session }: { session: AdminSession }) {
     // Sticky at viewport height, and `self-start` so the flex row doesn't stretch it
     // to the page's full height instead — otherwise a long page (Live Courts runs to
     // several screens) scrolls Sign Out and the profile link off the top.
-    <aside className="sticky top-0 flex h-screen w-[64px] shrink-0 flex-col self-start border-r border-[#E4E1DA] bg-white px-2 py-5 lg:w-[200px] lg:px-4">
-      <div className="mb-7 flex items-center justify-center gap-2.5 lg:justify-start lg:px-1">
+    <aside
+      className={cn(
+        "sticky top-0 flex h-screen w-[64px] shrink-0 flex-col self-start border-r border-[#E4E1DA] bg-white px-2 py-5",
+        !collapsed && "lg:w-[200px] lg:px-4",
+      )}
+    >
+      <div className={cn("mb-7 flex items-center justify-center gap-2.5", !collapsed && "lg:justify-start lg:px-1")}>
         <div className="h-[30px] w-[30px] shrink-0 overflow-hidden rounded-[8px]">
           <Image src="/brand/logo-mark.png" alt="" width={30} height={30} className="h-full w-full object-cover" />
         </div>
-        <span className="hidden text-[13px] uppercase lg:inline" style={{ fontFamily: "var(--font-display)" }}>
+        <span
+          className={cn("hidden text-[13px] uppercase", !collapsed && "lg:inline")}
+          style={{ fontFamily: "var(--font-display)" }}
+        >
           GSC Admin
         </span>
       </div>
@@ -88,12 +107,13 @@ export function DashboardNav({ session }: { session: AdminSession }) {
               href={item.href}
               title={item.label}
               className={cn(
-                "flex items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold uppercase tracking-[0.2px] text-[#6B685F] lg:justify-start lg:px-3",
+                "flex items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold uppercase tracking-[0.2px] text-[#6B685F]",
+                !collapsed && "lg:justify-start lg:px-3",
                 active && "brand-gradient-bg text-white",
               )}
             >
               <Icon className="h-4 w-4 shrink-0" strokeWidth={2.25} />
-              <span className="hidden lg:inline">{item.label}</span>
+              <span className={cn("hidden", !collapsed && "lg:inline")}>{item.label}</span>
             </Link>
           );
         })}
@@ -104,14 +124,20 @@ export function DashboardNav({ session }: { session: AdminSession }) {
           href="/admin/profile"
           title={`${session.displayName} · ${session.roleName}`}
           className={cn(
-            "mb-3 flex items-center justify-center rounded-[10px] px-1 py-1.5 hover:bg-[#F5F6F8] lg:block",
+            "mb-3 flex items-center justify-center rounded-[10px] px-1 py-1.5 hover:bg-[#F5F6F8]",
+            !collapsed && "lg:block",
             profileActive && "bg-[#F5F6F8]",
           )}
         >
-          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EDE8FB] text-[11px] font-bold text-[#1E3FBF] lg:hidden">
+          <span
+            className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-full bg-[#EDE8FB] text-[11px] font-bold text-[#1E3FBF]",
+              !collapsed && "lg:hidden",
+            )}
+          >
             {initials(session.displayName)}
           </span>
-          <span className="hidden min-w-0 lg:block">
+          <span className={cn("hidden min-w-0", !collapsed && "lg:block")}>
             <span className="block truncate text-[12px] font-semibold text-[#16151F]">{session.displayName}</span>
             <span className="block truncate text-[11px] text-[#8A8598]">{session.roleName}</span>
           </span>
@@ -119,10 +145,13 @@ export function DashboardNav({ session }: { session: AdminSession }) {
         <button
           onClick={() => setConfirmingLogout(true)}
           title="Sign Out"
-          className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8] lg:justify-start lg:px-3"
+          className={cn(
+            "flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-[10px] px-2 py-2.5 text-[13px] font-semibold text-[#6B685F] hover:bg-[#F5F6F8]",
+            !collapsed && "lg:justify-start lg:px-3",
+          )}
         >
           <LogOut className="h-4 w-4 shrink-0" strokeWidth={2.25} />
-          <span className="hidden lg:inline">Sign Out</span>
+          <span className={cn("hidden", !collapsed && "lg:inline")}>Sign Out</span>
         </button>
       </div>
 

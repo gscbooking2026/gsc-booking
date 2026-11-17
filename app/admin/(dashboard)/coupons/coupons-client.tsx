@@ -49,6 +49,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../_components/table-skeleton";
 import { ManageFilterBar, chipCounts, matchesQuery } from "../_components/manage-filter-bar";
 import { SortableHead, useTableSort, type SortValue } from "../_components/table-sort";
@@ -305,7 +306,7 @@ export function CouponsClient() {
               <TableRow>
                 <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
                 <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-                <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+                <SortableHead sort={sort} sortKey="discount" defaultDir="desc" align="right">Discount</SortableHead>
                 <SortableHead sort={sort} sortKey="validTo" defaultDir="desc">Valid Through</SortableHead>
                 <SortableHead sort={sort} sortKey="status">Status</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
@@ -319,8 +320,8 @@ export function CouponsClient() {
                 <TableRow key={c.id} className="cursor-pointer" onClick={() => setViewTarget(c)}>
                   <TableCell className="font-medium">{c.redeemCode}</TableCell>
                   <TableCell>{c.name}</TableCell>
-                  <TableCell className="text-[#6B685F]">
-                    {c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`}
+                  <TableCell className="text-right text-[#6B685F] tabular-nums">
+                    {c.discountType === "percent" ? `${c.discountValue}%` : formatCurrency(c.discountValue)}
                   </TableCell>
                   <TableCell className="text-[#6B685F]">{toDateInputValue(c.validTo)}</TableCell>
                   <TableCell>
@@ -587,7 +588,7 @@ function couponFields(c: Coupon): ViewField[] {
     { label: "Description", value: c.description, wide: true },
     {
       label: "Discount",
-      value: c.discountType === "percent" ? `${c.discountValue}%` : `$${c.discountValue}`,
+      value: c.discountType === "percent" ? `${c.discountValue}%` : formatCurrency(c.discountValue),
       section: "Discount",
     },
     { label: "Total uses", value: c.maxUse ?? "Unlimited", section: "Discount" },

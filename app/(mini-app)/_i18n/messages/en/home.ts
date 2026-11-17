@@ -1,0 +1,16 @@
+export const home = {
+  title: { before: "BOOK A", accent: "COURT", after: "" },
+  openUntil: "{branch} · Open until {time}",
+  chooseLanguage: "Choose language",
+  myProfile: "My profile",
+  chooseBranch: "Choose a branch to book",
+  bookCourtAt: "Book a court at {branch}",
+  courts: { one: "{count} court", other: "{count} courts" },
+  yourUpcoming: "Your Upcoming",
+  seeAll: "See all",
+  noUpcoming: "No upcoming sessions. Pick a branch above to grab a court.",
+  welcomeBack: "Welcome back",
+  topUpCredit: "Top up credit",
+  topUpCreditBalance: "Top up credit, balance {amount}",
+  minus: "minus {value}",
+} as const;

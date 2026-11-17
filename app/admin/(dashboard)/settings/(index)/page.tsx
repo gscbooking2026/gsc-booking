@@ -16,7 +16,7 @@ import { AccessDenied } from "../../_components/access-denied";
 import { Badge } from "@/components/ui/badge";
 import { countBranches } from "@/lib/core/branches";
 import { countCourtTypes } from "@/lib/core/court-types";
-import { countGames } from "@/lib/core/games";
+import { countSports } from "@/lib/core/sports";
 import { countCourts } from "@/lib/core/courts";
 import { countTrainers } from "@/lib/core/trainers";
 import { countUsers } from "@/lib/core/users";
@@ -30,7 +30,7 @@ const SETTINGS_GROUPS = [
     items: [
       { href: "/admin/settings/branches", label: "Branches", description: "Locations, addresses, operating hours", icon: MapPin, permission: "settings.manage", countFn: countBranches },
       { href: "/admin/settings/court-types", label: "Court Types", description: "Sizes, pricing tiers, slot times", icon: Ruler, permission: "settings.manage", countFn: countCourtTypes },
-      { href: "/admin/settings/games", label: "Games", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countGames },
+      { href: "/admin/settings/sports", label: "Sports", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countSports },
       { href: "/admin/settings/courts", label: "Courts", description: "Physical courts, branch, type, capacity", icon: Grid3x3, permission: "settings.manage", countFn: countCourts },
     ],
   },

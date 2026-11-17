@@ -13,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
@@ -52,9 +53,11 @@ export function CustomerCreditReportClient() {
               "customer-credit-report.csv",
               map(rows, (r) => ({
                 name: r.name,
-                current_balance: r.currentBalance,
-                total_in: r.totalIn,
-                total_out: r.totalOut,
+                // Bare numbers, no "$": the CSV is for spreadsheets, which
+                // want to sum these columns.
+                current_balance: Number(r.currentBalance).toFixed(2),
+                total_in: r.totalIn.toFixed(2),
+                total_out: r.totalOut.toFixed(2),
                 entries: r.entryCount,
                 last_activity_at: r.lastActivityAt ?? "",
               })),
@@ -71,9 +74,9 @@ export function CustomerCreditReportClient() {
           <TableHeader>
             <TableRow>
               <SortableHead sort={sort} sortKey="name">Customer</SortableHead>
-              <SortableHead sort={sort} sortKey="currentBalance" defaultDir="desc">Current Balance</SortableHead>
-              <SortableHead sort={sort} sortKey="totalIn" defaultDir="desc">Total In</SortableHead>
-              <SortableHead sort={sort} sortKey="totalOut" defaultDir="desc">Total Out</SortableHead>
+              <SortableHead sort={sort} sortKey="currentBalance" defaultDir="desc" align="right">Current Balance</SortableHead>
+              <SortableHead sort={sort} sortKey="totalIn" defaultDir="desc" align="right">Total In</SortableHead>
+              <SortableHead sort={sort} sortKey="totalOut" defaultDir="desc" align="right">Total Out</SortableHead>
               <SortableHead sort={sort} sortKey="entryCount" defaultDir="desc">Entries</SortableHead>
               <SortableHead sort={sort} sortKey="lastActivityAt" defaultDir="desc">Last Activity</SortableHead>
             </TableRow>
@@ -83,9 +86,9 @@ export function CustomerCreditReportClient() {
             {map(pagination.rows, (r) => (
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.name}</TableCell>
-                <TableCell className="font-semibold">${r.currentBalance}</TableCell>
-                <TableCell className="text-[#2E6B4F]">+${r.totalIn.toFixed(2)}</TableCell>
-                <TableCell className="text-[#C0392B]">-${r.totalOut.toFixed(2)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(r.currentBalance)}</TableCell>
+                <TableCell className="text-right text-[#2E6B4F] tabular-nums">+{formatCurrency(r.totalIn)}</TableCell>
+                <TableCell className="text-right text-[#C0392B] tabular-nums">-{formatCurrency(r.totalOut)}</TableCell>
                 <TableCell className="text-[#6B685F]">{r.entryCount}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {r.lastActivityAt ? new Date(r.lastActivityAt).toLocaleDateString() : "—"}

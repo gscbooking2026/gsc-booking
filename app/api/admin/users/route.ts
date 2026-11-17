@@ -1,12 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { createUserInputSchema, createUser, listUsers, listDeletedUsers } from "@/lib/core/users";
+import {
+  createUserInputSchema,
+  userListQuerySchema,
+  createUser,
+  listUsers,
+  listUsersPage,
+  listDeletedUsers,
+} from "@/lib/core/users";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireApiPermission("users.manage");
   if (error) return error;
 
-  const deleted = req.nextUrl.searchParams.get("deleted") === "true";
+  const params = req.nextUrl.searchParams;
+
+  // Paged mode — Settings › Users (2026-11-02): `limit` and `offset` plus the
+  // sort, which has to run here for paging to mean anything. Without `limit`
+  // this stays the full list.
+  if (params.has("limit")) {
+    const parsed = userListQuerySchema.safeParse(Object.fromEntries(params));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid query" }, { status: 400 });
+    }
+    return NextResponse.json(await listUsersPage(parsed.data));
+  }
+
+  const deleted = params.get("deleted") === "true";
   const users = await (deleted ? listDeletedUsers() : listUsers());
   return NextResponse.json({ users });
 }

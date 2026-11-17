@@ -3,17 +3,26 @@ import { requireApiPermission } from "@/lib/auth/admin-auth";
 import {
   BookingError,
   cancelBooking,
+  confirmPendingBooking,
+  confirmPendingInputSchema,
   getBooking,
   updateBooking,
-  walkInBookingInputSchema,
+  updateBookingInputSchema,
 } from "@/lib/core/bookings";
 import { parseIdParam } from "@/lib/params";
 import { z } from "zod";
 
-/** PATCH carries one of two bodies: the cancel command, or a full replacement of
- *  the booking's details. The cancel shape is checked first — it's the narrower
- *  of the two and can't be mistaken for an edit. */
-const cancelSchema = z.object({ status: z.literal("cancelled") });
+/** PATCH carries one of three bodies: the cancel command, Mark as Paid
+ *  (`status: "paid"` + how it was paid), or a full replacement of the
+ *  booking's details. The two command shapes are checked first — each carries
+ *  a `status` literal an edit body never has, so neither can be mistaken for
+ *  an edit. */
+const cancelSchema = z.object({
+  status: z.literal("cancelled"),
+  /** "Cancel and refund" (2026-10-06): hand what was paid back as credit.
+   *  Absent or false is "Cancel, no refund". */
+  refund: z.boolean().optional(),
+});
 
 export async function GET(_req: NextRequest, { params }: RouteContext<"/api/admin/bookings/[id]">) {
   const { error } = await requireApiPermission("bookings.manage");
@@ -39,12 +48,23 @@ export async function PATCH(req: NextRequest, { params }: RouteContext<"/api/adm
   const body = await req.json().catch(() => null);
 
   try {
-    if (cancelSchema.safeParse(body).success) {
-      const booking = await cancelBooking(id, BigInt(session.userId));
+    const cancel = cancelSchema.safeParse(body);
+    if (cancel.success) {
+      // Staff may also cancel a "Pay later" booking (2026-09-25).
+      const { booking, refunded, creditBalance } = await cancelBooking(id, BigInt(session.userId), {
+        allowStaffPending: true,
+        ...(cancel.data.refund ? { refundCreditToCustomer: true } : {}),
+      });
+      return NextResponse.json({ booking, refund: { amount: refunded, creditBalance } });
+    }
+
+    const confirm = confirmPendingInputSchema.safeParse(body);
+    if (confirm.success) {
+      const booking = await confirmPendingBooking(id, confirm.data, BigInt(session.userId));
       return NextResponse.json({ booking });
     }
 
-    const parsed = walkInBookingInputSchema.safeParse(body);
+    const parsed = updateBookingInputSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
     }

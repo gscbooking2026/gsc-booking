@@ -26,13 +26,16 @@ const RATE_FIELDS = [
   { key: "weekdayPerPersonRate", tier: "Weekday", mode: "Per person" },
   { key: "weekendFullCourtRate", tier: "Weekend", mode: "Full court" },
   { key: "weekendPerPersonRate", tier: "Weekend", mode: "Per person" },
-  { key: "holidayFullCourtRate", tier: "Holiday", mode: "Full court" },
-  { key: "holidayPerPersonRate", tier: "Holiday", mode: "Per person" },
+  // Holiday tier hidden for now (2026-10-22).
+  // { key: "holidayFullCourtRate", tier: "Holiday", mode: "Full court" },
+  // { key: "holidayPerPersonRate", tier: "Holiday", mode: "Per person" },
 ] as const;
 
-const TIERS = ["Weekday", "Weekend", "Holiday"] as const;
+const TIERS = ["Weekday", "Weekend" /* , "Holiday" */] as const;
 
-type RateKey = (typeof RATE_FIELDS)[number]["key"];
+/** Holiday rates are off the grid but still carried in row state and sent
+ *  back on save, so saving doesn't wipe the stored holiday rates. */
+type RateKey = (typeof RATE_FIELDS)[number]["key"] | "holidayFullCourtRate" | "holidayPerPersonRate";
 
 type CourtTypeSlot = {
   id: string;
@@ -149,11 +152,11 @@ export function CourtTypeSlotsDialog({
           <DialogTitle>{courtType ? `${courtType.name} — Hours & Pricing` : "Hours & Pricing"}</DialogTitle>
           <DialogDescription>
             Open the hours this court type runs and price each one. Every open hour needs a weekday full-court or
-            per-person rate; weekend and holiday fall back to the weekday rate when blank.
+            per-person rate; weekend falls back to the weekday rate when blank.
           </DialogDescription>
         </DialogHeader>
 
-        {/* Eight rate columns don't compress: below ~820px the dialog is capped by the
+        {/* Four rate columns don't compress: below ~820px the dialog is capped by the
             viewport, so the table scrolls sideways rather than squeezing the inputs
             down to unreadable stubs. */}
         <div className="max-h-[60vh] overflow-auto rounded-lg border border-[#E4E1DA]">
@@ -247,7 +250,7 @@ export function CourtTypeSlotsDialog({
                         </td>
                       ))
                     ) : (
-                      <td colSpan={6} className="border-l border-[#E4E1DA] px-3 py-1.5 text-[11.5px] text-[#8A8598]">
+                      <td colSpan={RATE_FIELDS.length} className="border-l border-[#E4E1DA] px-3 py-1.5 text-[11.5px] text-[#8A8598]">
                         Closed — no pricing
                       </td>
                     )}

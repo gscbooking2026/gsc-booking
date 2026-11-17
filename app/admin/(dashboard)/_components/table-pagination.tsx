@@ -54,7 +54,61 @@ export function useTablePagination<T>(rows: T[], initialPageSize: number = PAGE_
   };
 }
 
-export type TablePaginationState = ReturnType<typeof useTablePagination<unknown>>;
+/**
+ * Paging for a list the server pages (`limit`/`offset`) — the Bookings list,
+ * 2026-10-13. Same shape as {@link useTablePagination} minus `rows`, so the
+ * same footer renders it: the page holds only what the server sent, and
+ * `total` is the server's count of every matching row.
+ *
+ * `resetKey` is the filters and sort, joined into a string: when it changes the
+ * page goes back to 1, since page 4 of a different result set is meaningless.
+ * The page is also clamped to the last one, so a deletion that shrinks the
+ * list never strands the reader past its end.
+ */
+export function useServerPagination(
+  total: number,
+  resetKey: string,
+  initialPageSize: number = PAGE_SIZES[1],
+) {
+  const [pageSize, setPageSize] = useState(initialPageSize);
+  const [storedPage, setStoredPage] = useState(1);
+
+  // "Adjust state during render", as in the walk-in drawer.
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (resetKey !== shownKey) {
+    setShownKey(resetKey);
+    setStoredPage(1);
+  }
+
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const page = Math.min(Math.max(storedPage, 1), pageCount);
+  const start = (page - 1) * pageSize;
+
+  return {
+    page,
+    pageCount,
+    pageSize,
+    total,
+    from: total === 0 ? 0 : start + 1,
+    to: Math.min(start + pageSize, total),
+    /** What to send as `limit` / `offset`. */
+    limit: pageSize,
+    offset: start,
+    goTo(next: number) {
+      setStoredPage(Math.min(Math.max(next, 1), pageCount));
+    },
+    resize(next: number) {
+      setStoredPage(Math.floor(start / next) + 1);
+      setPageSize(next);
+    },
+  };
+}
+
+/** What the footer needs — either hook's result fits. */
+export type TablePaginationState = Omit<
+  ReturnType<typeof useTablePagination<unknown>>,
+  "rows"
+>;
 
 /**
  * Footer bar for a paged table. Render it inside the table's card, right after
@@ -116,13 +170,15 @@ export function TablePagination({
               …
             </span>
           ) : (
+            // Square for short numbers, wider for long ones — a fixed square
+            // let a four-digit last page spill into its neighbours.
             <Button
               key={item}
               variant={item === page ? "default" : "outline"}
-              size="icon-sm"
+              size="sm"
               onClick={() => goTo(item)}
               aria-current={item === page ? "page" : undefined}
-              className="tabular-nums"
+              className="min-w-7 px-1.5 text-sm tabular-nums"
             >
               {item}
             </Button>

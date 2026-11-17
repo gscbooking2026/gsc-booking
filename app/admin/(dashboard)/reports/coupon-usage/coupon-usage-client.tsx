@@ -14,6 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { fetcher } from "@/lib/fetcher";
+import { formatCurrency } from "@/lib/format";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
 import { TablePagination, useTablePagination } from "../../_components/table-pagination";
@@ -58,11 +59,13 @@ export function CouponUsageReportClient() {
               map(rows, (r) => ({
                 redeem_code: r.redeemCode,
                 name: r.name,
-                discount: r.discountType === "percent" ? `${r.discountValue}%` : `$${r.discountValue}`,
+                discount: r.discountType === "percent" ? `${r.discountValue}%` : formatCurrency(r.discountValue),
                 status: r.status,
                 branches: r.branches.join("; "),
                 redemptions: r.redemptionCount,
-                total_discount_given: r.totalDiscountGiven,
+                // No "$" here, unlike the column above: this one stays a bare
+                // number so a spreadsheet can still sum the column.
+                total_discount_given: r.totalDiscountGiven.toFixed(2),
               })),
             )
           }
@@ -78,10 +81,10 @@ export function CouponUsageReportClient() {
             <TableRow>
               <SortableHead sort={sort} sortKey="redeemCode">Redeem Code</SortableHead>
               <SortableHead sort={sort} sortKey="name">Name</SortableHead>
-              <SortableHead sort={sort} sortKey="discount" defaultDir="desc">Discount</SortableHead>
+              <SortableHead sort={sort} sortKey="discount" defaultDir="desc" align="right">Discount</SortableHead>
               <SortableHead sort={sort} sortKey="branches">Branches</SortableHead>
               <SortableHead sort={sort} sortKey="redemptions" defaultDir="desc">Redemptions</SortableHead>
-              <SortableHead sort={sort} sortKey="totalDiscount" defaultDir="desc">Total Discount Given</SortableHead>
+              <SortableHead sort={sort} sortKey="totalDiscount" defaultDir="desc" align="right">Total Discount Given</SortableHead>
               <SortableHead sort={sort} sortKey="status">Status</SortableHead>
             </TableRow>
           </TableHeader>
@@ -91,15 +94,15 @@ export function CouponUsageReportClient() {
               <TableRow key={r.id}>
                 <TableCell className="font-medium">{r.redeemCode}</TableCell>
                 <TableCell>{r.name}</TableCell>
-                <TableCell className="text-[#6B685F]">
-                  {r.discountType === "percent" ? `${r.discountValue}%` : `$${r.discountValue}`}
+                <TableCell className="text-right text-[#6B685F] tabular-nums">
+                  {r.discountType === "percent" ? `${r.discountValue}%` : formatCurrency(r.discountValue)}
                 </TableCell>
                 <TableCell className="text-[#6B685F]">{r.branches.join(", ")}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {r.redemptionCount}
                   {r.maxUse ? ` / ${r.maxUse}` : ""}
                 </TableCell>
-                <TableCell className="font-semibold">${r.totalDiscountGiven.toFixed(2)}</TableCell>
+                <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(r.totalDiscountGiven)}</TableCell>
                 <TableCell>
                   {r.status === "live" ? (
                     <Badge className="bg-[#E4F0E8] text-[#2E6B4F] hover:bg-[#E4F0E8]">Live</Badge>

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { map, filter } from "lodash-es";
+import { map, filter, sortBy, uniqBy } from "lodash-es";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import { getLiveCourtsSnapshot } from "@/lib/core/live-courts";
+import { parseIdParam } from "@/lib/params";
 
 /**
  * What's bookable on one date, for the Mini App's court/time picker.
@@ -20,11 +21,20 @@ export async function GET(req: NextRequest) {
   if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
     return NextResponse.json({ error: "Pass a date as YYYY-MM-DD." }, { status: 400 });
   }
-  const courtTypeId = req.nextUrl.searchParams.get("courtTypeId");
+  const ids: Record<"branchId" | "courtTypeId" | "sportId", bigint | undefined> = {
+    branchId: undefined,
+    courtTypeId: undefined,
+    sportId: undefined,
+  };
+  for (const key of ["branchId", "courtTypeId", "sportId"] as const) {
+    const raw = req.nextUrl.searchParams.get(key);
+    if (!raw) continue;
+    const parsed = parseIdParam(raw);
+    if (parsed.error) return NextResponse.json({ error: `Invalid ${key}` }, { status: 400 });
+    ids[key] = parsed.id;
+  }
 
-  const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), {
-    courtTypeId: courtTypeId ? BigInt(courtTypeId) : undefined,
-  });
+  const snapshot = await getLiveCourtsSnapshot(new Date(`${dateParam}T00:00:00.000Z`), ids);
 
   const courts = map(
     // A court under maintenance still appears on the staff board; there is
@@ -35,9 +45,10 @@ export async function GET(req: NextRequest) {
       code: court.code,
       branch: court.branch,
       courtType: court.courtType,
-      game: court.game,
+      sport: court.sport,
       hours: map(court.hours, (hour) => ({
         hour: hour.hour,
+        durationMinutes: hour.durationMinutes,
         fullCourtRate: hour.fullCourtRate,
         perPersonRate: hour.perPersonRate,
         available: hour.booking == null && hour.block == null,
@@ -45,5 +56,16 @@ export async function GET(req: NextRequest) {
     }),
   );
 
-  return NextResponse.json({ date: dateParam, courts, courtTypes: snapshot.filterOptions.courtTypes });
+  // Taken from the courts above, not the snapshot's filterOptions: those span
+  // every branch (the admin board's filter bar), so a type with no court at
+  // this branch showed up as a tab with nothing to book.
+  const courtTypes = sortBy(
+    uniqBy(
+      map(courts, (court) => court.courtType),
+      "id",
+    ),
+    "name",
+  );
+
+  return NextResponse.json({ date: dateParam, courts, courtTypes });
 }

@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
-import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { useConfirmClose } from "../../_components/confirm-close";
 import { ActorCell } from "../../_components/actor-cell";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { Eye, Plus, Pencil, Clock } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
 import { CourtTypeSlotsDialog } from "./court-type-slots-dialog";
@@ -71,16 +71,28 @@ type CourtType = {
   _count: { courts: number };
 };
 
+/** `GET /api/admin/court-types?limit=…` — one page plus the total. */
+type CourtTypePage = {
+  courtTypes: CourtType[];
+  /** Every court type — what the pager pages through. */
+  total: number;
+  /** Every court type, unfiltered. */
+  overall: number;
+};
+
+/** Settings › Court Types, paged by the server (2026-11-02) — see useServerList. */
 export function CourtTypesClient() {
-  const { data, isLoading, mutate } = useSWR<{ courtTypes: CourtType[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  // No chips and no search on this list, so only the sort goes along. The
+  // Deleted chip shows its own panel and never reaches this request.
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<CourtTypePage>(
     "/api/admin/court-types",
-    fetcher,
-    { onError: () => toast.error("Failed to load court types.") },
+    filters,
+    "Failed to load court types.",
   );
   const courtTypes = data?.courtTypes ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedCourtTypes = sort.apply(courtTypes, courtTypeSortValue);
-  const pagination = useTablePagination(sortedCourtTypes);
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CourtType | null>(null);
@@ -149,7 +161,7 @@ export function CourtTypesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${courtTypes.length} court type${courtTypes.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} court type${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -172,7 +184,11 @@ export function CourtTypesClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -182,16 +198,17 @@ export function CourtTypesClient() {
                 <SortableHead sort={sort} sortKey="openHours" defaultDir="desc">Open Hours</SortableHead>
                 <SortableHead sort={sort} sortKey="weekdayRates" defaultDir="desc">Weekday Rates</SortableHead>
                 <SortableHead sort={sort} sortKey="weekendRates" defaultDir="desc">Weekend Rates</SortableHead>
-                <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead>
+                {/* Holiday tier hidden for now (2026-10-22).
+                <SortableHead sort={sort} sortKey="holidayRates" defaultDir="desc">Holiday Rates</SortableHead> */}
                 <SortableHead sort={sort} sortKey="courts" defaultDir="desc">Courts</SortableHead>
                 <SortableHead sort={sort} sortKey="createdAt" defaultDir="desc">Created By</SortableHead>
                 <SortableHead sort={sort} sortKey="updatedAt" defaultDir="desc">Updated By</SortableHead>
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {isLoading ? <TableSkeletonRows columns={11} /> : null}
-              {map(pagination.rows, (ct) => (
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
+              {isLoading ? <TableSkeletonRows columns={10} /> : null}
+              {map(courtTypes, (ct) => (
                 <TableRow key={ct.id} className="cursor-pointer" onClick={() => setViewTarget(ct)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{ct.id}</TableCell>
                   <TableCell className="font-medium">{ct.name}</TableCell>
@@ -211,9 +228,10 @@ export function CourtTypesClient() {
                   <TableCell className="text-[#6B685F]">
                     <RateCell rates={ct.weekendRates} />
                   </TableCell>
+                  {/* Holiday tier hidden for now (2026-10-22).
                   <TableCell className="text-[#6B685F]">
                     <RateCell rates={ct.holidayRates} />
-                  </TableCell>
+                  </TableCell> */}
                   <TableCell className="text-[#6B685F]">{ct._count.courts}</TableCell>
                   <ActorCell name={ct.createdByName} at={ct.createdAt} />
                   <ActorCell name={ct.updatedByName} at={ct.updatedAt} />
@@ -251,7 +269,7 @@ export function CourtTypesClient() {
               ))}
               {!isLoading && courtTypes.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={11} className="py-10 text-center text-[13px] text-[#8A8598]">
+                  <TableCell colSpan={10} className="py-10 text-center text-[13px] text-[#8A8598]">
                     No court types yet — add the first one.
                   </TableCell>
                 </TableRow>
@@ -400,42 +418,11 @@ function courtTypeFields(ct: CourtType): ViewField[] {
     { label: "Weekday per person", value: formatRange(ct.weekdayRates.perPerson), section: "Hours & Rates" },
     { label: "Weekend full court", value: tierValue(ct.weekendRates, "fullCourt"), section: "Hours & Rates" },
     { label: "Weekend per person", value: tierValue(ct.weekendRates, "perPerson"), section: "Hours & Rates" },
-    { label: "Holiday full court", value: tierValue(ct.holidayRates, "fullCourt"), section: "Hours & Rates" },
-    { label: "Holiday per person", value: tierValue(ct.holidayRates, "perPerson"), section: "Hours & Rates" },
+    // Holiday tier hidden for now (2026-10-22).
+    // { label: "Holiday full court", value: tierValue(ct.holidayRates, "fullCourt"), section: "Hours & Rates" },
+    // { label: "Holiday per person", value: tierValue(ct.holidayRates, "perPerson"), section: "Hours & Rates" },
     { label: "Internal Note", value: ct.internalNote, wide: true },
     { label: "Created by", value: `${ct.createdByName ?? "—"} · ${dateToShortDate(ct.createdAt)}`, meta: true },
     { label: "Updated by", value: `${ct.updatedByName ?? "—"} · ${dateToShortDate(ct.updatedAt)}`, meta: true },
   ];
-}
-
-/** Rate columns show a range; they sort on its floor, which is what "cheapest
- *  first" means to whoever clicked. */
-function rateFloor(rates: TierRates): SortValue {
-  const range = rates.fullCourt ?? rates.perPerson;
-  return range ? Number(range.min) : null;
-}
-
-function courtTypeSortValue(ct: CourtType, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(ct.id);
-    case "availableHours":
-      return ct.availableHours?.from;
-    case "openHours":
-      return ct.openHours;
-    case "weekdayRates":
-      return rateFloor(ct.weekdayRates);
-    case "weekendRates":
-      return rateFloor(ct.weekendRates);
-    case "holidayRates":
-      return rateFloor(ct.holidayRates);
-    case "courts":
-      return ct._count.courts;
-    case "createdAt":
-      return new Date(ct.createdAt);
-    case "updatedAt":
-      return new Date(ct.updatedAt);
-    default:
-      return ct.name;
-  }
 }

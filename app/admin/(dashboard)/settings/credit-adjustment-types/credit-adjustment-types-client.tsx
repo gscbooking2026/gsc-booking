@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { map } from "lodash-es";
-import useSWR from "swr";
 import { toast } from "sonner";
 import { Eye, Plus, Pencil } from "lucide-react";
 import { RecordViewDialog, type ViewField } from "../../_components/record-view-dialog";
@@ -37,12 +36,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { dateToShortDate } from "@/lib/time";
 
 type CreditAdjustmentType = {
@@ -56,16 +56,25 @@ type CreditAdjustmentType = {
   updatedAt: string;
 };
 
+/** `GET /api/admin/credit-adjustment-types?limit=…` — one page plus the total. */
+type CreditAdjustmentTypePage = {
+  creditAdjustmentTypes: CreditAdjustmentType[];
+  /** Every type — what the pager pages through. */
+  total: number;
+};
+
+/** Settings › Credit Adjustment Types, paged by the server (2026-11-02) — see
+ *  useServerList. No chips or search here, so only the sort is sent. */
 export function CreditAdjustmentTypesClient() {
-  const { data, isLoading, mutate } = useSWR<{ creditAdjustmentTypes: CreditAdjustmentType[] }>(
+  const sort = useTableSort({ key: "id", dir: "desc" });
+  const filters = { sort: sort.sort.key, dir: sort.sort.dir };
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<CreditAdjustmentTypePage>(
     "/api/admin/credit-adjustment-types",
-    fetcher,
-    { onError: () => toast.error("Failed to load adjustment types.") },
+    filters,
+    "Failed to load adjustment types.",
   );
   const items = data?.creditAdjustmentTypes ?? [];
-  const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedItems = sort.apply(items, adjustmentTypeSortValue);
-  const pagination = useTablePagination(sortedItems);
+  const total = data?.total ?? 0;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
   const [editing, setEditing] = useState<CreditAdjustmentType | null>(null);
@@ -131,7 +140,7 @@ export function CreditAdjustmentTypesClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${items.length} type${items.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} type${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -153,7 +162,11 @@ export function CreditAdjustmentTypesClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -164,9 +177,9 @@ export function CreditAdjustmentTypesClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={5} /> : null}
-              {map(pagination.rows, (item) => (
+              {map(items, (item) => (
                 <TableRow key={item.id} className="cursor-pointer" onClick={() => setViewTarget(item)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{item.id}</TableCell>
                   <TableCell className="font-medium">{item.name}</TableCell>
@@ -267,17 +280,4 @@ function adjustmentTypeFields(item: CreditAdjustmentType): ViewField[] {
     { label: "Created by", value: `${item.createdByName ?? "—"} · ${dateToShortDate(item.createdAt)}`, meta: true },
     { label: "Updated by", value: `${item.updatedByName ?? "—"} · ${dateToShortDate(item.updatedAt)}`, meta: true },
   ];
-}
-
-function adjustmentTypeSortValue(t: CreditAdjustmentType, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(t.id);
-    case "createdAt":
-      return new Date(t.createdAt);
-    case "updatedAt":
-      return new Date(t.updatedAt);
-    default:
-      return t.name;
-  }
 }

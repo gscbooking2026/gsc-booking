@@ -50,8 +50,10 @@ import { fetcher } from "@/lib/fetcher";
 import { TableSkeletonRows, ListCountSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
-import { SortableHead, useTableSort, type SortValue } from "../../_components/table-sort";
-import { TablePagination, useTablePagination } from "../../_components/table-pagination";
+import { SortableHead, useTableSort } from "../../_components/table-sort";
+import { TablePagination } from "../../_components/table-pagination";
+import { RefreshBar } from "../../_components/refresh-bar";
+import { useServerList } from "../../_components/use-server-list";
 import { dateToShortDate } from "@/lib/time";
 
 type UserRow = {
@@ -71,18 +73,28 @@ type UserRow = {
 
 type Role = { id: string; name: string };
 
+/** `GET /api/admin/users?limit=…` — one page plus the total. */
+type UserPage = {
+  users: UserRow[];
+  /** Every live user — what the pager pages through. */
+  total: number;
+};
+
 const EMPTY_FORM = { name: "", email: "", password: "", roleId: "", internalNote: "", isActive: true };
 
+/** Settings › Users, paged by the server (2026-11-02) — see useServerList. */
 export function UsersClient() {
-  const { data, isLoading, mutate } = useSWR<{ users: UserRow[] }>("/api/admin/users", fetcher, {
-    onError: () => toast.error("Failed to load users."),
-  });
+  // The role picker needs every role, so this is the unpaged list.
   const { data: roleData, isLoading: rolesLoading } = useSWR<{ roles: Role[] }>("/api/admin/roles", fetcher);
-  const users = data?.users ?? [];
   const roles = roleData?.roles ?? [];
   const sort = useTableSort({ key: "id", dir: "desc" });
-  const sortedUsers = sort.apply(users, userSortValue);
-  const pagination = useTablePagination(sortedUsers);
+  const { data, isLoading, mutate, pagination, refetching } = useServerList<UserPage>(
+    "/api/admin/users",
+    { sort: sort.sort.key, dir: sort.sort.dir },
+    "Failed to load users.",
+  );
+  const users = data?.users ?? [];
+  const total = data?.total ?? 0;
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeGuard = useConfirmClose(() => setDrawerOpen(false));
@@ -165,7 +177,7 @@ export function UsersClient() {
       <div className="mb-4 flex items-center gap-3">
         {statusFilter === "deleted" ? null : (
           <p className="text-[13px] text-[#6B685F]">
-            {isLoading ? <ListCountSkeleton /> : `${users.length} user${users.length === 1 ? "" : "s"}`}
+            {isLoading ? <ListCountSkeleton /> : `${total} user${total === 1 ? "" : "s"}`}
           </p>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -194,7 +206,11 @@ export function UsersClient() {
           onRestored={mutate}
         />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
+        <div
+          className="relative overflow-hidden rounded-xl border border-[#E4E1DA] bg-white"
+          aria-busy={isLoading || refetching}
+        >
+          <RefreshBar active={refetching} className="absolute top-0 z-10" />
           <Table>
             <TableHeader>
               <TableRow>
@@ -208,9 +224,9 @@ export function UsersClient() {
                 <TableHead className="w-[100px]" />
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className={refetching ? "opacity-60 transition-opacity duration-200" : "transition-opacity duration-200"}>
               {isLoading ? <TableSkeletonRows columns={8} /> : null}
-              {map(pagination.rows, (u) => (
+              {map(users, (u) => (
                 <TableRow key={u.id} className="cursor-pointer" onClick={() => setViewTarget(u)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{u.id}</TableCell>
                   <TableCell className="font-medium">{u.name}</TableCell>
@@ -378,23 +394,4 @@ function userFields(u: UserRow): ViewField[] {
 
 function userStatus(u: UserRow): ViewStatus {
   return u.isActive ? { label: "Active", tone: "positive" } : { label: "Suspended", tone: "neutral" };
-}
-
-function userSortValue(u: UserRow, key: string): SortValue {
-  switch (key) {
-    case "id":
-      return Number(u.id);
-    case "email":
-      return u.email;
-    case "role":
-      return u.role.name;
-    case "status":
-      return u.isActive;
-    case "createdAt":
-      return new Date(u.createdAt);
-    case "updatedAt":
-      return new Date(u.updatedAt);
-    default:
-      return u.name;
-  }
 }

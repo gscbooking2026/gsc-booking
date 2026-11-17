@@ -3,6 +3,7 @@
 import { Fragment, type ReactNode } from "react";
 import { filter, fromPairs, map, some } from "lodash-es";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 export type FilterChip = { value: string; label: string };
 
@@ -32,6 +33,7 @@ export function ManageFilterBar({
   search,
   onSearchChange,
   searchPlaceholder,
+  searchExtra,
   meta,
   showDeleted = false,
 }: {
@@ -45,6 +47,9 @@ export function ManageFilterBar({
   search?: string;
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
+  /** More filters beside the search box — Bookings' branch, sport and
+   *  created range. */
+  searchExtra?: ReactNode;
   /** Right-hand note — the sort order, or a filtered-count line. */
   meta?: ReactNode;
   /** Appends the Deleted chip, which swaps the list for the restore view. */
@@ -93,13 +98,29 @@ export function ManageFilterBar({
       {searchable || (meta && !inDeletedView) ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E4E1DA] px-3 py-2.5">
           {searchable ? (
-            <Input
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder={searchPlaceholder}
-              aria-label={searchPlaceholder}
-              className="h-9 w-full max-w-[260px]"
-            />
+            <div
+              className={cn(
+                "flex flex-wrap items-center gap-2",
+                searchExtra ? "min-w-0 flex-1" : undefined,
+              )}
+            >
+              <Input
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                // With filters beside it (Bookings), search takes all the room
+                // the filters leave: flex-1 grows it from a 0 basis, so it
+                // fills the line without claiming all of it the way a bare
+                // w-full would, and min-w-80 (320px) wraps it onto its own
+                // line before it gets cramped. Alone, it stays 260px.
+                className={cn(
+                  "h-9",
+                  searchExtra ? "w-full min-w-80 flex-1" : "w-65 max-w-full",
+                )}
+              />
+              {searchExtra}
+            </div>
           ) : null}
           {meta ? <span className="text-[12.5px] text-[#8A8598]">{meta}</span> : null}
         </div>

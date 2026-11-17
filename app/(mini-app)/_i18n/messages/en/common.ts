@@ -1,0 +1,15 @@
+export const common = {
+  done: "Done",
+  back: "Back",
+  cancel: "Cancel",
+  tryAgain: "Try again",
+  loading: "Loading",
+  credit: "Credit",
+  cash: "Cash",
+  promoCode: "Promo code",
+  pay: "Pay",
+  processing: "Processing…",
+  close: "Close",
+  paidBy: "Paid by {methods}",
+  listAnd: " & ",
+} as const;

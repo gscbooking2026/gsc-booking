@@ -1,0 +1,21 @@
+export const cancel = {
+  headingStart: { before: "Cancel", accent: "booking?", after: "" },
+  headingReason: { before: "Why are you", accent: "cancelling?", after: "" },
+  headingConfirm: { before: "Are you", accent: "sure?", after: "" },
+  step: "Step {step} of 3",
+  continue: "Continue",
+  pickOne: "Pick one to continue.",
+  reasonGroup: "Reason for cancelling",
+  tellUs: "Tell us why",
+  optional: "(optional)",
+  placeholder: "Type your reason",
+  refund: "Refund {amount} as credit.",
+  cancelling: "Cancelling…",
+  confirm: "Cancel booking",
+  reasons: {
+    plansChanged: "Plans changed",
+    wrongTime: "Booked the wrong time",
+    weatherOrHealth: "Weather or health",
+    otherReason: "Other",
+  },
+} as const;
