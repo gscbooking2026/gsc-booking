@@ -20,6 +20,8 @@ export type BookingNoticeData = {
   paymentMethod: { code: string } | null;
   /** Credit spent on the booking (its ledger debits), 0 if none. */
   creditPaid: number;
+  /** Add-on lines (2026-11-18); absent or empty = no Add-ons line. */
+  bookingAddOns?: { name: string; quantity: number; hours?: unknown }[];
 };
 
 /** The branch group message (2026-10-22) also says where the booking came
@@ -165,7 +167,10 @@ export function sportEmoji(courtTypeName: string): string {
 
 /** The template's shared body: who, what, when, where, how much. */
 function noticeLines(
-  booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
+  booking: Pick<
+    BookingNoticeData,
+    "no" | "status" | "total" | "customer" | "court" | "bookingSlots" | "bookingAddOns"
+  >,
   parts: { heading: string; sourceLine?: string; priceLines: string[]; footer?: string },
 ): string {
   const slots = [...booking.bookingSlots].sort(
@@ -194,6 +199,18 @@ function noticeLines(
     `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
     `⏱️ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
+    ...(booking.bookingAddOns?.length
+      ? [
+          `➕ Add-ons: ${booking.bookingAddOns
+            // A per-hour line shows the hours charged (2026-11-18).
+            .map((a) =>
+              a.hours == null
+                ? `${escapeHtml(a.name)} ×${a.quantity}`
+                : `${escapeHtml(a.name)} ×${a.quantity} (${Number(a.hours)}h)`,
+            )
+            .join(", ")}`,
+        ]
+      : []),
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
     ...parts.priceLines,
     `📊 Status: ${escapeHtml(booking.status)}`,
@@ -232,6 +249,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
           },
         },
         bookingSlots: { select: { slotDate: true, hour: true } },
+        bookingAddOns: { orderBy: { id: "asc" }, select: { name: true, quantity: true, hours: true } },
         paymentMethod: { select: { code: true } },
         creditHistoryLogs: { where: { amount: { lt: 0 } }, select: { amount: true } },
       },

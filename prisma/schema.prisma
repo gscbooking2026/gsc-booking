@@ -35,6 +35,7 @@ model Branch {
   courts         Court[]
   trainers       Trainer[]
   couponBranches CouponBranch[]
+  addOnBranches  AddOnBranch[]
   bookings       Booking[]
   panels         Panel[]
 
@@ -538,6 +539,51 @@ model CouponBranch {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Add-on services (2026-11-18): extras a customer adds to a booking — ball
+// machine, racket rental… Priced per booking × quantity. Branch-scoped the
+// same way coupons are.
+// ─────────────────────────────────────────────────────────────
+
+model AddOn {
+  id               BigInt    @id @default(autoincrement())
+  uuid             String    @unique @default(uuid()) @db.Uuid
+  name             String    @db.VarChar(255)
+  price            Decimal   @db.Decimal(8, 2) // per unit
+  icon             String?   @db.VarChar(255) // unused for now (preset icons removed 2026-11-18)
+  // Whether a coupon's discount reaches this add-on. Off = it is charged at
+  // full price even when a promo code is applied.
+  couponApplicable Boolean   @default(true) @map("coupon_applicable")
+  // "booking" = price × qty; "hour" = price × qty × booking hours (2026-11-18).
+  priceUnit        String    @default("booking") @map("price_unit") @db.VarChar(16)
+  isActive         Boolean   @map("is_active")
+  internalNote     String?   @map("internal_note") // staff-only, never shown to the customer
+  createdBy        BigInt?   @map("created_by")
+  updatedBy        BigInt?   @map("updated_by")
+  createdAt        DateTime? @default(now()) @map("created_at")
+  updatedAt        DateTime? @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+
+  branches      AddOnBranch[]
+  bookingAddOns BookingAddOn[]
+
+  @@map("add_ons")
+}
+
+model AddOnBranch {
+  id        BigInt    @id @default(autoincrement())
+  addOnId   BigInt    @map("add_on_id")
+  addOn     AddOn     @relation(fields: [addOnId], references: [id])
+  branchId  BigInt    @map("branch_id")
+  branch    Branch    @relation(fields: [branchId], references: [id])
+  isActive  Boolean   @map("is_active")
+  createdAt DateTime? @default(now()) @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+
+  @@unique([addOnId, branchId], map: "add_on_branches_pair")
+  @@map("add_on_branches")
+}
+
+// ─────────────────────────────────────────────────────────────
 // Bookings
 // ─────────────────────────────────────────────────────────────
 
@@ -595,6 +641,7 @@ model Booking {
   updatedAt        DateTime?      @updatedAt @map("updated_at")
 
   bookingSlots      BookingSlot[]
+  bookingAddOns     BookingAddOn[]
   payments          Payment[]
   couponRedemptions CouponRedemption[]
   creditHistoryLogs CreditHistoryLog[]
@@ -640,6 +687,29 @@ model BookingSlot {
   // court_slot's rule is now shared across every court of that court's type.
   @@unique([courtId, slotDate, hour], map: "booking_slots_slot")
   @@map("booking_slots")
+}
+
+// One add-on line on a booking. name/price/couponApplicable are snapshots taken
+// when the booking was made, so editing the add-on in Settings later never
+// changes what a past booking says it charged.
+model BookingAddOn {
+  id               BigInt    @id @default(autoincrement())
+  bookingId        BigInt    @map("booking_id")
+  booking          Booking   @relation(fields: [bookingId], references: [id])
+  addOnId          BigInt    @map("add_on_id")
+  addOn            AddOn     @relation(fields: [addOnId], references: [id])
+  name             String    @db.VarChar(255)
+  price            Decimal   @db.Decimal(8, 2) // unit price at booking time
+  quantity         Int       @db.SmallInt
+  amount           Decimal   @db.Decimal(8, 2) // price × quantity (× hours when per hour)
+  couponApplicable Boolean   @map("coupon_applicable")
+  priceUnit        String    @default("booking") @map("price_unit") @db.VarChar(16) // copied at booking time
+  hours            Decimal?  @db.Decimal(4, 1) // booking hours charged; null for a per-booking line
+  createdAt        DateTime? @default(now()) @map("created_at")
+  updatedAt        DateTime? @updatedAt @map("updated_at")
+
+  @@index([bookingId])
+  @@map("booking_add_ons")
 }
 
 // ─────────────────────────────────────────────────────────────

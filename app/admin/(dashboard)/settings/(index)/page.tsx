@@ -10,6 +10,7 @@ import {
   Wallet,
   SlidersHorizontal,
   Megaphone,
+  PackagePlus,
 } from "lucide-react";
 import { getAdminSession, hasPermission } from "@/lib/auth/admin-auth";
 import { AccessDenied } from "../../_components/access-denied";
@@ -23,6 +24,7 @@ import { countUsers } from "@/lib/core/users";
 import { countCreditPackages } from "@/lib/core/credit-packages";
 import { countCreditAdjustmentTypes } from "@/lib/core/credit-adjustment-types";
 import { countNewsBanners } from "@/lib/core/news";
+import { countAddOns } from "@/lib/core/add-ons";
 
 const SETTINGS_GROUPS = [
   {
@@ -51,6 +53,12 @@ const SETTINGS_GROUPS = [
     items: [
       { href: "/admin/settings/credit-packages", label: "Credit Packages", description: "Tiered top-up bundles", icon: Wallet, permission: "settings.manage", countFn: countCreditPackages },
       { href: "/admin/settings/credit-adjustment-types", label: "Credit Adjustment Types", description: "Reasons for manual +/- adjustments", icon: SlidersHorizontal, permission: "settings.manage", countFn: countCreditAdjustmentTypes },
+    ],
+  },
+  {
+    label: "Add-ons",
+    items: [
+      { href: "/admin/settings/add-ons", label: "Add-ons", description: "Extras on a booking: ball machine, racket rental", icon: PackagePlus, permission: "settings.manage", countFn: countAddOns },
     ],
   },
   {

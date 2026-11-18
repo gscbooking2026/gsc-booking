@@ -33,6 +33,16 @@ export const book: KmMessages["book"] = {
     total: "សរុប",
     paymentReceived: "បានទទួលការបង់ប្រាក់ហើយ — ការកក់លេខ {no} បានបញ្ជាក់រួចរាល់។",
   },
+  addOns: {
+    title: "សេវាបន្ថែម",
+    add: "បន្ថែម",
+    done: "រួចរាល់ · {amount}",
+    decrease: "ដក {name} មួយ",
+    increase: "បន្ថែម {name} មួយទៀត",
+    line: "{name} ×{qty}",
+    lineHours: "{name} ×{qty} · {hours} ម៉ោង",
+    perHour: "{price} / ម៉ោង",
+  },
   receipt: {
     lineItem: "1x ទីលាន · {duration}",
     promo: "បញ្ចុះតម្លៃ",

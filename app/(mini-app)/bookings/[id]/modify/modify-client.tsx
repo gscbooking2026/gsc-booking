@@ -1036,9 +1036,27 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   {selectedCourt ? (
                     <SummaryRow
                       label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDuration(duration, lang)}`}
-                      value={formatCurrency(quote.subTotal)}
+                      // quote.subTotal includes the add-ons carried over
+                      // (2026-11-18); the court line is the court alone.
+                      // quote.addOns has per-hour lines re-priced for the
+                      // new length.
+                      value={formatCurrency(
+                        quote.subTotal -
+                          (quote.addOns ?? []).reduce((sum, l) => sum + l.amount, 0),
+                      )}
                     />
                   ) : null}
+                  {(quote.addOns ?? []).map((line, i) => (
+                    <SummaryRow
+                      key={i}
+                      label={
+                        line.hours != null
+                          ? t("book.addOns.lineHours", { name: line.name, qty: line.quantity, hours: line.hours })
+                          : t("book.addOns.line", { name: line.name, qty: line.quantity })
+                      }
+                      value={formatCurrency(line.amount)}
+                    />
+                  ))}
                   {whenLine ? (
                     <SummaryRow
                       label={t("book.summary.dateTime")}

@@ -125,6 +125,14 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: Cha
       : null,
     sport: booking.court.sports[0]?.sport.name ?? null,
     subTotal: Number(booking.subTotal),
+    // Add-on lines (2026-11-18), as booked.
+    addOns: map(booking.bookingAddOns, (l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      amount: Number(l.amount),
+      priceUnit: l.priceUnit,
+      hours: l.hours === null ? null : Number(l.hours),
+    })),
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,
     // Every method that paid a part, so a split reads "Credits + ABA".

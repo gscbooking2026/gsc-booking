@@ -1,7 +1,7 @@
 import { isEqual } from "lodash-es";
 import { halfHoursFromStart, hhmmToMinutes } from "@/lib/time";
 import type { TextKey } from "../_i18n/types";
-import type { AvailableCourt, CustomerBooking, ModifyBlock } from "./types";
+import type { AvailableCourt, BookingAddOnLine, CustomerBooking, ModifyBlock } from "./types";
 
 /** Pure pieces of the Mini App's Modify booking screen (v2, 2026-11-12). */
 
@@ -38,6 +38,9 @@ export type ModifyQuote = {
   creditBalance: number;
   creditCovers: boolean;
   changesLeft: number;
+  /** The add-ons as the new version carries them: per-hour lines re-priced
+   *  for the new length (2026-11-18). */
+  addOns: BookingAddOnLine[];
 };
 
 /** The booking's current session, as the pickers' starting selection. */

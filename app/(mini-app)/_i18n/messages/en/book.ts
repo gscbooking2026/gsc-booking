@@ -31,6 +31,18 @@ export const book = {
     total: "Total",
     paymentReceived: "Payment received — booking {no} is confirmed.",
   },
+  // Add-on services (2026-11-18): the row under Payment Method and its sheet.
+  addOns: {
+    title: "Add-ons",
+    add: "Add",
+    done: "Done · {amount}",
+    decrease: "Remove one {name}",
+    increase: "Add one more {name}",
+    line: "{name} ×{qty}",
+    // Per-hour add-on (2026-11-18): the hours charged follow the booking.
+    lineHours: "{name} ×{qty} · {hours}h",
+    perHour: "{price} / hour",
+  },
   receipt: {
     lineItem: "1x Court · {duration}",
     promo: "Promo",

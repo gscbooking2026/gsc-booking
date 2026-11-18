@@ -81,8 +81,10 @@ export type CustomerBooking = {
   date: string | null;
   /** The court's sport — the ticket's tag; null if its sport was unlinked. */
   sport: string | null;
-  /** Price before the promo; `total` is after it. */
+  /** Price before the promo — court + add-ons; `total` is after it. */
   subTotal: number;
+  /** Add-on lines as booked (2026-11-18); empty when none. */
+  addOns: BookingAddOnLine[];
   discount: number;
   promoCode: string | null;
   /** Payment method codes that paid ("credits", "khqr", "cash"), in order. */
@@ -96,6 +98,24 @@ export type CustomerBooking = {
   changesLeft: number;
   modifyBlock: ModifyBlock | null;
   referenceBookingId: string | null;
+};
+
+/** An add-on the branch offers (GET /api/customer/add-ons, 2026-11-18). */
+export type CustomerAddOn = {
+  id: string;
+  name: string;
+  price: number;
+  /** "hour" = price × qty × the booking's hours (2026-11-18). */
+  priceUnit: "booking" | "hour";
+};
+
+/** One add-on line on a booking, as the ticket shows it. */
+export type BookingAddOnLine = {
+  name: string;
+  quantity: number;
+  amount: number;
+  /** Booking hours charged; null (or absent) for a per-booking add-on. */
+  hours?: number | null;
 };
 
 /** Mirrors `ModifyBlock` in lib/core/booking-modify.ts (kept here so the

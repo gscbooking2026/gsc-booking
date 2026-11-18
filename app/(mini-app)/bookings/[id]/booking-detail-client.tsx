@@ -76,13 +76,32 @@ export function BookingDetailClient() {
           }),
           value: (
             <span className="font-bold text-[#16151F]">
-              {formatCurrency(booking.subTotal)}
+              {/* The court alone — `subTotal` includes the add-ons, which
+                  are their own rows below (2026-11-18). */}
+              {formatCurrency(
+                Math.round(
+                  (booking.subTotal -
+                    (booking.addOns ?? []).reduce((sum, l) => sum + l.amount, 0)) *
+                    100,
+                ) / 100,
+              )}
             </span>
           ),
         }}
         bookingNo={booking.no}
         footer={paidWithLabel(booking.paidWith, lang)}
       >
+        {(booking.addOns ?? []).map((line) => (
+          <TicketRow
+            key={line.name}
+            label={
+              line.hours != null
+                ? t("book.addOns.lineHours", { name: line.name, qty: line.quantity, hours: line.hours })
+                : t("book.addOns.line", { name: line.name, qty: line.quantity })
+            }
+            value={formatCurrency(line.amount)}
+          />
+        ))}
         {booking.discount > 0 ? (
           <TicketRow
             label={
@@ -100,9 +119,9 @@ export function BookingDetailClient() {
           label={t("book.receipt.total")}
           value={formatCurrency(booking.total)}
           total
-          // Only under a Promo row — straight under the line item, whose own
-          // bottom rule is already there, it drew a double line.
-          divided={booking.discount > 0}
+          // Only under a Promo or add-on row — straight under the line item,
+          // whose own bottom rule is already there, it drew a double line.
+          divided={booking.discount > 0 || (booking.addOns ?? []).length > 0}
         />
       </BookingTicket>
     </div>
