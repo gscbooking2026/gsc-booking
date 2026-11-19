@@ -394,7 +394,7 @@ export async function sendBranchTestNotice(branchId: bigint): Promise<BranchTest
 /** Telegram's refusals as the fix staff need. The bot not being in the group
  *  answers "chat not found" (400) or "bot is not a member"/"bot was kicked"
  *  (403); the raw reason is kept for anything else. */
-function telegramErrorHint(error: string): string {
+export function telegramErrorHint(error: string): string {
   if (/chat not found|not a member|bot was kicked|Forbidden/i.test(error)) {
     return "The bot can't post in this chat. Add the bot to the group, then check the chat ID.";
   }

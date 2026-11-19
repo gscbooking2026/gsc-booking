@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { map, orderBy, sumBy, uniq } from "lodash-es";
 import { prisma } from "@/lib/prisma";
+import { formatCurrency } from "@/lib/format";
 import { venueWallClockToInstant } from "@/lib/time";
+import { sendTelegramPhoto } from "@/lib/telegram/bot";
 import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
+import { escapeHtml, telegramErrorHint } from "./booking-notice";
 
 /*
  * Daily Sales report (2026-11-19) — one branch, one venue day, laid out like
@@ -219,4 +222,113 @@ export async function getDailySalesReport(query: DailySalesQuery) {
     date: query.date,
     ...summarizeDailySales(bookings),
   };
+}
+
+/*
+ * Share to Telegram (2026-11-19): the same receipt drawn as a PNG
+ * (daily-sales-image.tsx) and posted to the branch's Booking Update group.
+ */
+
+export type DailySalesReport = Awaited<ReturnType<typeof getDailySalesReport>>;
+
+/** One printed line of the receipt, top to bottom. */
+export type ReceiptRow =
+  | { kind: "title"; text: string }
+  | { kind: "text"; text: string }
+  | { kind: "rule" }
+  | { kind: "heading"; text: string }
+  | { kind: "row"; label: string; count?: string; amount: string }
+  | { kind: "total"; amount: string };
+
+function lineCount(l: ReportLine): string {
+  if (l.count == null || l.count === 0) return "";
+  return l.unit === "h" ? `${l.count}h` : String(l.count);
+}
+
+function section(title: string, lines: ReportLine[], showCount = true): ReceiptRow[] {
+  const out: ReceiptRow[] = [{ kind: "heading", text: title }];
+  if (lines.length === 0) return [...out, { kind: "text", text: "None" }];
+  for (const l of lines) {
+    out.push({
+      kind: "row",
+      label: l.label,
+      count: showCount ? lineCount(l) : undefined,
+      amount: formatCurrency(l.amount),
+    });
+  }
+  out.push({ kind: "total", amount: formatCurrency(sumBy(lines, "amount")) });
+  return out;
+}
+
+/** Pure — the receipt, line by line. `printedAt` is passed in so tests are
+ *  stable. */
+export function receiptRows(report: DailySalesReport, printedAt: string): ReceiptRow[] {
+  const s = report.summary;
+  const row = (label: string, amount: string): ReceiptRow => ({ kind: "row", label, amount });
+  return [
+    { kind: "title", text: "Grand Sports Center" },
+    { kind: "rule" },
+    { kind: "text", text: `Printed At: ${printedAt}` },
+    { kind: "text", text: `Branch: ${report.branchName ?? "—"}` },
+    { kind: "text", text: `Report From: ${report.date} 12:00 AM` },
+    { kind: "text", text: `Report To: ${report.date} 11:59 PM` },
+    { kind: "rule" },
+    { kind: "heading", text: "Sale Summary" },
+    row("Gross Sale", formatCurrency(s.grossSale)),
+    row("Discount", formatCurrency(s.discount)),
+    row("Net Sale", formatCurrency(s.netSale)),
+    row("Number of Bookings", String(s.bookings)),
+    row("Ave Booking", formatCurrency(s.averageBooking)),
+    row("First Booking", s.firstBookingNo ?? "—"),
+    row("Last Booking", s.lastBookingNo ?? "—"),
+    ...section("Sale Report", report.saleReport),
+    ...section("Discount Report", report.discountReport, false),
+    ...section("Category Report", report.categoryReport),
+    ...section("Product Report", report.productReport),
+  ];
+}
+
+const PRINTED_AT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Phnom_Penh",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: true,
+});
+
+export type ShareResult = { ok: true } | { ok: false; status: number; error: string };
+
+/** Builds the report, draws it and posts the picture to the branch's Booking
+ *  Update group. Unlike the booking notices this reports failure — staff
+ *  pressed a button and need to know why nothing arrived. */
+export async function shareDailySalesReport(query: DailySalesQuery): Promise<ShareResult> {
+  const branch = await prisma.branch.findFirst({
+    where: { id: BigInt(query.branchId), deletedAt: null },
+    select: { bookingUpdateChatId: true },
+  });
+  if (!branch) return { ok: false, status: 404, error: "Branch not found." };
+  if (!branch.bookingUpdateChatId) {
+    return {
+      ok: false,
+      status: 400,
+      error: "This branch has no Booking Update Chat ID. Set it in Settings › Branches.",
+    };
+  }
+
+  const report = await getDailySalesReport(query);
+  const printedAt = PRINTED_AT.format(new Date()).replace(",", "").toUpperCase();
+  // Imported here so the image renderer only loads when a report is shared.
+  const { renderDailySalesPng } = await import("./daily-sales-image");
+  const png = await renderDailySalesPng(receiptRows(report, printedAt));
+  const caption = `📊 <b>DAILY SALES — ${escapeHtml(report.branchName ?? "")}</b>\n${report.date}`;
+  const result = await sendTelegramPhoto(
+    branch.bookingUpdateChatId,
+    png,
+    caption,
+    `daily-sales-${report.date}.png`,
+  );
+  if (result.ok) return result;
+  return { ok: false, status: 502, error: telegramErrorHint(result.error) };
 }

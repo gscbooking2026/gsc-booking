@@ -37,3 +37,41 @@ export async function sendTelegramMessage(
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/**
+ * Sends a PNG as the bot (2026-11-19, Daily Sales "Share to Telegram"). Same
+ * never-throws contract as `sendTelegramMessage`; a longer timeout since the
+ * upload carries the image.
+ */
+const PHOTO_TIMEOUT_MS = 15_000;
+
+export async function sendTelegramPhoto(
+  chatId: string,
+  png: ArrayBuffer,
+  captionHtml: string,
+  filename = "report.png",
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return { ok: false, error: "TELEGRAM_BOT_TOKEN is not set" };
+
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("caption", captionHtml);
+  form.append("parse_mode", "HTML");
+  form.append("photo", new Blob([png], { type: "image/png" }), filename);
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      return { ok: false, error: `HTTP ${res.status}: ${body.slice(0, 200)}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}

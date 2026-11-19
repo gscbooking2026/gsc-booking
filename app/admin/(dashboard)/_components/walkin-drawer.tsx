@@ -2733,6 +2733,22 @@ export function WalkInDrawer({
                     <div key={l.hourlyRate}>{summaryRateLabel(l)}</div>
                   ))}
                 </dd>
+                {/* Add-ons (2026-11-19): one line each, so the rows add up
+                    to the total above. */}
+                {addOnRows.length > 0 ? (
+                  <>
+                    <dt className="text-[#6B685F]">Add-ons</dt>
+                    <dd className="space-y-0.5 font-medium tabular-nums">
+                      {map(addOnRows, (a) => (
+                        <div key={a.id}>
+                          {a.quantity > 1 ? `${a.name} ×${a.quantity}` : a.name}
+                          {" · "}
+                          {formatCurrency(a.amount)}
+                        </div>
+                      ))}
+                    </dd>
+                  </>
+                ) : null}
               </dl>
             </AlertDialogDescription>
             <AlertDialogFooter>
