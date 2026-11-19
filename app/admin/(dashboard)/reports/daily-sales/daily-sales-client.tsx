@@ -35,6 +35,7 @@ type Report = {
   };
   saleReport: Line[];
   discountReport: Line[];
+  sourceReport: Line[];
   categoryReport: Line[];
   productReport: Line[];
 };
@@ -183,6 +184,7 @@ function Receipt({ report }: { report: Report }) {
 
       <Section title="Sale Report" lines={report.saleReport} />
       <Section title="Discount Report" lines={report.discountReport} hideCount />
+      <Section title="Source Report" lines={report.sourceReport} />
       <Section title="Category Report" lines={report.categoryReport} />
       <Section title="Product Report" lines={report.productReport} />
     </div>
