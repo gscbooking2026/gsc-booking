@@ -1750,28 +1750,24 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 className="card-shadow flex w-full items-center gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4 text-left"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[16px] font-bold text-[#16151F]">
-                    {t("book.addOns.title")}
-                  </span>
-                  {addOnLines.length > 0 ? (
-                    <span className="mt-1 flex items-baseline justify-between gap-3 text-[13px] text-[#6B685F]">
-                      <span className="min-w-0 truncate">
-                        {addOnLines
-                          .map((l) =>
-                            l.quantity > 1
-                              ? t("book.addOns.line", {
-                                  name: l.name,
-                                  qty: l.quantity,
-                                })
-                              : l.name,
-                          )
-                          .join(", ")}
-                      </span>
-                      <span className="shrink-0 font-bold text-[#16151F] tabular-nums">
+                  <span className="flex items-baseline justify-between gap-3">
+                    <span className="text-[16px] font-bold text-[#16151F]">
+                      {t("book.addOns.title")}
+                    </span>
+                    {addOnLines.length > 0 ? (
+                      <span className="shrink-0 text-[13px] font-bold text-[#16151F] tabular-nums">
                         {formatCurrency(addOnsTotal)}
                       </span>
+                    ) : null}
+                  </span>
+                  {/* One picked add-on per line (2026-11-19). */}
+                  {addOnLines.map((l) => (
+                    <span key={l.id} className="mt-1 block text-[13px] text-[#6B685F]">
+                      {l.quantity > 1
+                        ? t("book.addOns.line", { name: l.name, qty: l.quantity })
+                        : l.name}
                     </span>
-                  ) : null}
+                  ))}
                 </span>
                 <ChevronRight
                   className="h-5 w-5 shrink-0 text-[#8A8598]"

@@ -75,12 +75,10 @@ export function AddOnsSheet({
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-ons-sheet-heading"
-        className="card-shadow-lg flex max-h-[85vh] w-full max-w-[430px] flex-col rounded-t-3xl border-t border-[#E1DDD3] bg-white"
+        className="flex h-dvh w-full max-w-[430px] flex-col bg-white"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-[#E1DDD3]" />
-
-        <div className="flex items-center justify-between gap-3 px-5 pt-3">
+        <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h2
             id="add-ons-sheet-heading"
             className="text-[16px] font-bold text-[#16151F]"

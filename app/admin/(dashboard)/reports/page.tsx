@@ -4,6 +4,7 @@ import { hasPagePermission } from "@/lib/auth/admin-auth";
 import { AccessDenied } from "../_components/access-denied";
 
 const REPORT_LINKS = [
+  { href: "/admin/reports/daily-sales", label: "Daily Sales", description: "End-of-day sales per branch, printable like a receipt" },
   { href: "/admin/reports/coupon-usage", label: "Coupon Usage", description: "Redemptions and discount totals per coupon" },
   { href: "/admin/reports/customer-credit", label: "Customer Credit", description: "Balance, credits in/out per customer" },
   { href: "/admin/reports/customer-bookings", label: "Customer Bookings", description: "Booking counts and spend per customer" },
