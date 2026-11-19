@@ -431,6 +431,7 @@ describe("modifyCustomerBooking (apply now)", () => {
         cancelNote: null,
         referenceBookingId: OLD_ID,
         modifiedCount: 1,
+        bookingAddOns: { create: [] },
       },
       select: { id: true },
     });
@@ -791,6 +792,7 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
         cancelNote: null,
         referenceBookingId: OLD_ID,
         modifiedCount: 1,
+        bookingAddOns: { create: [] },
       },
       select: { id: true },
     });

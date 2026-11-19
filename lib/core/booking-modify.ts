@@ -25,6 +25,12 @@ import {
   type PreviousSession,
 } from "./booking-versions";
 import { couponDiscount } from "./coupon-rules";
+import {
+  type AddOnPriceUnit,
+  bookingHoursOf,
+  bookingTotalsWithAddOns,
+  repriceAddOnLines,
+} from "./add-on-rules";
 import { roundToCents } from "./money";
 import { creditAllOrNothing } from "./payment-split";
 // A cycle (payments.ts imports settleModificationTx from here): safe, as
@@ -36,7 +42,9 @@ import { createBookingPayment, releaseBookingHold } from "./payments";
 export { MAX_BOOKING_MODIFICATIONS };
 
 export const modifyBookingInputSchema = customerBookingInputSchema
-  .omit({ redeemCode: true })
+  // Add-ons can't be changed on modify (2026-11-18) — the new version copies
+  // the old one's as booked.
+  .omit({ redeemCode: true, addOns: true })
   .extend({
     payWith: z.enum(["credits", "khqr"]).optional(),
     paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
@@ -95,6 +103,15 @@ export type ModifyQuote = {
   creditBalance: number;
   creditCovers: boolean;
   changesLeft: number;
+  /** The booking's add-ons as the new version will carry them: per-hour lines
+   *  re-priced for the new length (2026-11-18), the rest as booked. */
+  addOns: {
+    name: string;
+    quantity: number;
+    amount: number;
+    priceUnit: AddOnPriceUnit;
+    hours: number | null;
+  }[];
 };
 
 /**
@@ -113,6 +130,7 @@ async function priceModification(
       coupon: true,
       court: { select: { courtTypeId: true } },
       bookingSlots: { orderBy: [{ slotDate: "asc" }, { hour: "asc" }] },
+      bookingAddOns: { orderBy: { id: "asc" } },
       ...MODIFICATIONS_SELECT,
     },
   });
@@ -173,7 +191,23 @@ async function priceModification(
     { ...input, hours, rateTier: undefined },
     court,
   );
-  const { subTotal } = pricing;
+  // The booking's add-ons ride along at their booked price (2026-11-18);
+  // per-hour ones follow the new length. A coupon only reaches the
+  // coupon-applicable ones.
+  const addOnLines = repriceAddOnLines(
+    map(booking.bookingAddOns, (l) => ({
+      addOnId: l.addOnId,
+      name: l.name,
+      price: Number(l.price),
+      quantity: l.quantity,
+      amount: Number(l.amount),
+      couponApplicable: l.couponApplicable,
+      priceUnit: l.priceUnit as AddOnPriceUnit,
+      hours: l.hours === null ? null : Number(l.hours),
+    })),
+    bookingHoursOf(hours.length),
+  );
+  const { subTotal, couponBase } = bookingTotalsWithAddOns(pricing.subTotal, addOnLines);
 
   const taken = await prisma.bookingSlot.findFirst({
     where: {
@@ -197,7 +231,7 @@ async function priceModification(
         coupon.discountType === "percent"
           ? { discountType: "percent", discountValue: Number(coupon.discountValue) }
           : { discountType: "fixed", discountValue: Number(booking.discountTotal) },
-        subTotal,
+        couponBase,
       )
     : 0;
   const newTotal = roundToCents(subTotal - discount);
@@ -220,8 +254,15 @@ async function priceModification(
     creditBalance,
     creditCovers: due <= 0 || creditAllOrNothing(due, creditBalance).bankDue === 0,
     changesLeft: MAX_BOOKING_MODIFICATIONS - booking.modifiedCount,
+    addOns: map(addOnLines, (l) => ({
+      name: l.name,
+      quantity: l.quantity,
+      amount: l.amount,
+      priceUnit: l.priceUnit,
+      hours: l.hours,
+    })),
   };
-  return { quote, booking, court, pricing };
+  return { quote, booking, court, pricing, addOnLines };
 }
 
 type PricedModification = Awaited<ReturnType<typeof priceModification>>;
@@ -395,7 +436,7 @@ async function createNewVersionTx(
   input: ModifyBookingInput,
   status: "paid" | "pending",
 ): Promise<{ id: bigint }> {
-  const { booking: old, court, pricing, quote } = priced;
+  const { booking: old, court, pricing, quote, addOnLines } = priced;
   try {
     return await tx.booking.create({
       data: {
@@ -412,7 +453,8 @@ async function createNewVersionTx(
         rateTier: pricing.rateTier,
         peopleCount: input.peopleCount,
         billedPeople: pricing.pricingMode === "per_person" ? input.peopleCount : 1,
-        subTotal: pricing.subTotal,
+        // Court + the add-ons carried over (quote.subTotal), not the court alone.
+        subTotal: quote.subTotal,
         discountTotal: quote.discount,
         total: quote.newTotal,
         status,
@@ -423,6 +465,20 @@ async function createNewVersionTx(
         cancelNote: null,
         referenceBookingId: old.id,
         modifiedCount: old.modifiedCount + 1,
+        // Add-ons are copied as booked — they can't be changed on modify —
+        // except a per-hour line's hours/amount, which follow the new length.
+        bookingAddOns: {
+          create: map(addOnLines, (l) => ({
+            addOnId: l.addOnId,
+            name: l.name,
+            price: l.price,
+            quantity: l.quantity,
+            amount: l.amount,
+            couponApplicable: l.couponApplicable,
+            priceUnit: l.priceUnit,
+            hours: l.hours,
+          })),
+        },
       },
       select: { id: true },
     });

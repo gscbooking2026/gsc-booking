@@ -24,6 +24,7 @@ const {
   txCouponRedemption,
   txPayment,
   txBookingSlot,
+  txBookingAddOn,
   txCreditHistoryLog,
   txPaymentMethod,
   debitMock,
@@ -59,6 +60,7 @@ const {
   const txCouponRedemption = { create: vi.fn(), updateMany: vi.fn() };
   const txPayment = { findFirst: vi.fn(), findMany: vi.fn() };
   const txBookingSlot = { deleteMany: vi.fn() };
+  const txBookingAddOn = { deleteMany: vi.fn() };
   const txCreditHistoryLog = { findFirst: vi.fn(), findMany: vi.fn() };
   const txPaymentMethod = { findUniqueOrThrow: vi.fn() };
   const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
@@ -68,6 +70,7 @@ const {
       couponRedemption: txCouponRedemption,
       payment: txPayment,
       bookingSlot: txBookingSlot,
+      bookingAddOn: txBookingAddOn,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
     }),
@@ -90,6 +93,7 @@ const {
     txCouponRedemption,
     txPayment,
     txBookingSlot,
+    txBookingAddOn,
     txCreditHistoryLog,
     txPaymentMethod,
     debitMock,
@@ -189,6 +193,7 @@ function resetMocks() {
       couponRedemption: txCouponRedemption,
       payment: txPayment,
       bookingSlot: txBookingSlot,
+      bookingAddOn: txBookingAddOn,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
     }),
