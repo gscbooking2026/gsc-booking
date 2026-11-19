@@ -88,6 +88,20 @@ describe("summarizeDailySales", () => {
     ]);
   });
 
+  it("groups net sale by booking source", () => {
+    const r = summarizeDailySales([
+      booking({ total: 20, source: "mini_app" }),
+      booking({ total: 10, source: "walk_in" }),
+      booking({ total: 15, source: "mini_app" }),
+      booking({ total: 8, source: "Facebook" }),
+    ]);
+    expect(r.sourceReport).toEqual([
+      { label: "Mini App", count: 2, amount: 35 },
+      { label: "Walk-in", count: 1, amount: 10 },
+      { label: "Facebook", count: 1, amount: 8 },
+    ]);
+  });
+
   it("splits gross into court hours per court type and add-ons", () => {
     const r = summarizeDailySales([
       booking({
@@ -149,7 +163,7 @@ describe("receiptRows", () => {
       { kind: "text", text: "Branch: Toul Kork" },
     ]);
     const headings = rows.filter((r) => r.kind === "heading").map((r) => (r.kind === "heading" ? r.text : ""));
-    expect(headings).toEqual(["Sale Summary", "Sale Report", "Discount Report", "Category Report", "Product Report"]);
+    expect(headings).toEqual(["Sale Summary", "Sale Report", "Discount Report", "Source Report", "Category Report", "Product Report"]);
   });
 
   it("carries the figures, with counts and a total per section", () => {
@@ -157,6 +171,6 @@ describe("receiptRows", () => {
     expect(rows).toContainEqual({ kind: "row", label: "Net Sale", amount: "$20.00" });
     expect(rows).toContainEqual({ kind: "row", label: "LADY NIGHT", count: undefined, amount: "$2.00" });
     expect(rows).toContainEqual({ kind: "row", label: "Water", count: "2", amount: "$2.00" });
-    expect(rows.filter((r) => r.kind === "total")).toHaveLength(4);
+    expect(rows.filter((r) => r.kind === "total")).toHaveLength(5);
   });
 });

@@ -64,6 +64,14 @@ function methodLabel(b: DailySalesBooking): string {
 
 const CREDIT_LABEL = "Customer Credit";
 
+/** bookings.source stores the Settings › Source name; the fixed codes get a
+ *  readable label. */
+const SOURCE_LABELS: Record<string, string> = {
+  mini_app: "Mini App",
+  walk_in: "Walk-in",
+  phone_call: "Phone call",
+};
+
 /** Pure — builds every section from the day's paid bookings. */
 export function summarizeDailySales(bookings: DailySalesBooking[]) {
   const sorted = orderBy(bookings, [(b) => b.createdAt.getTime(), "no"], ["asc", "asc"]);
@@ -88,6 +96,10 @@ export function summarizeDailySales(bookings: DailySalesBooking[]) {
   for (const b of sorted) {
     if (b.discountTotal > 0) addTo(byDiscount, b.couponName ?? "Other discount", b.discountTotal);
   }
+
+  // Source Report — where each booking came from (2026-11-19).
+  const bySource = new Map<string, ReportLine>();
+  for (const b of sorted) addTo(bySource, SOURCE_LABELS[b.source] ?? b.source, b.total, 1);
 
   // Product Report — court hours per court type, then each add-on.
   const courts = new Map<string, ReportLine>();
@@ -118,6 +130,7 @@ export function summarizeDailySales(bookings: DailySalesBooking[]) {
     },
     saleReport: orderBy([...byMethod.values()], ["amount"], ["desc"]),
     discountReport: orderBy([...byDiscount.values()], ["amount"], ["desc"]),
+    sourceReport: orderBy([...bySource.values()], ["amount"], ["desc"]),
     categoryReport: [
       {
         label: "Court Booking",
@@ -283,6 +296,7 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     row("Last Booking", s.lastBookingNo ?? "—"),
     ...section("Sale Report", report.saleReport),
     ...section("Discount Report", report.discountReport, false),
+    ...section("Source Report", report.sourceReport),
     ...section("Category Report", report.categoryReport),
     ...section("Product Report", report.productReport),
   ];
