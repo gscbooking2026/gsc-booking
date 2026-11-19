@@ -4,7 +4,7 @@ import { useState } from "react";
 import { map, sumBy } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
-import { Printer } from "lucide-react";
+import { Printer, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -68,6 +68,7 @@ function countLabel(line: Line): string {
 export function DailySalesReportClient({ branches }: { branches: Branch[] }) {
   const [branchId, setBranchId] = useState(branches[0]?.id ?? "");
   const [date, setDate] = useState(venueTodayISO());
+  const [sharing, setSharing] = useState(false);
 
   const ready = Boolean(branchId && date);
   const { data, isLoading } = useSWR<Report>(
@@ -75,6 +76,28 @@ export function DailySalesReportClient({ branches }: { branches: Branch[] }) {
     fetcher,
     { onError: () => toast.error("Failed to load report.") },
   );
+
+  /** Posts this report to the branch's Booking Update Telegram group. */
+  async function shareToTelegram() {
+    setSharing(true);
+    try {
+      const res = await fetch("/api/admin/reports/daily-sales/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branchId, date }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        toast.error(body?.error ?? "Couldn't share the report.");
+        return;
+      }
+      toast.success("Report shared to the branch Telegram group.");
+    } catch {
+      toast.error("Couldn't share the report.");
+    } finally {
+      setSharing(false);
+    }
+  }
 
   return (
     <div>
@@ -112,6 +135,10 @@ export function DailySalesReportClient({ branches }: { branches: Branch[] }) {
         <Button size="sm" variant="outline" disabled={!data} onClick={() => window.print()}>
           <Printer className="h-4 w-4" />
           Print
+        </Button>
+        <Button size="sm" variant="outline" disabled={!data || sharing} onClick={shareToTelegram}>
+          <Send className="h-4 w-4" />
+          {sharing ? "Sharing…" : "Share to Telegram"}
         </Button>
       </div>
 

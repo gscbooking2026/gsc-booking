@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-const { summarizeDailySales, dailySalesQuerySchema } = await import("./daily-sales");
+const { summarizeDailySales, dailySalesQuerySchema, receiptRows } = await import("./daily-sales");
 type Booking = Parameters<typeof summarizeDailySales>[0][number];
 
 const CASH = { code: "cash", name: "Cash" };
@@ -121,5 +121,42 @@ describe("dailySalesQuerySchema", () => {
     expect(dailySalesQuerySchema.safeParse({ branchId: "1", date: "2026-11-19" }).success).toBe(true);
     expect(dailySalesQuerySchema.safeParse({ branchId: "", date: "2026-11-19" }).success).toBe(false);
     expect(dailySalesQuerySchema.safeParse({ branchId: "1", date: "19/11/2026" }).success).toBe(false);
+  });
+});
+
+describe("receiptRows", () => {
+  const report = {
+    branchName: "Toul Kork",
+    date: "2026-11-19",
+    ...summarizeDailySales([
+      booking({
+        no: "GSC-1",
+        subTotal: 22,
+        discountTotal: 2,
+        total: 20,
+        couponName: "LADY NIGHT",
+        addOns: [{ name: "Water", priceUnit: "booking", quantity: 2, hours: null, amount: 2 }],
+      }),
+    ]),
+  };
+  const rows = receiptRows(report, "2026-11-19 09:40 PM");
+
+  it("prints the header, then every section in receipt order", () => {
+    expect(rows.slice(0, 4)).toEqual([
+      { kind: "title", text: "Grand Sports Center" },
+      { kind: "rule" },
+      { kind: "text", text: "Printed At: 2026-11-19 09:40 PM" },
+      { kind: "text", text: "Branch: Toul Kork" },
+    ]);
+    const headings = rows.filter((r) => r.kind === "heading").map((r) => (r.kind === "heading" ? r.text : ""));
+    expect(headings).toEqual(["Sale Summary", "Sale Report", "Discount Report", "Category Report", "Product Report"]);
+  });
+
+  it("carries the figures, with counts and a total per section", () => {
+    expect(rows).toContainEqual({ kind: "row", label: "Gross Sale", amount: "$22.00" });
+    expect(rows).toContainEqual({ kind: "row", label: "Net Sale", amount: "$20.00" });
+    expect(rows).toContainEqual({ kind: "row", label: "LADY NIGHT", count: undefined, amount: "$2.00" });
+    expect(rows).toContainEqual({ kind: "row", label: "Water", count: "2", amount: "$2.00" });
+    expect(rows.filter((r) => r.kind === "total")).toHaveLength(4);
   });
 });
