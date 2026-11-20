@@ -10,6 +10,7 @@ import {
   Wallet,
   SlidersHorizontal,
   Megaphone,
+  Images,
 } from "lucide-react";
 import { getAdminSession, hasPermission } from "@/lib/auth/admin-auth";
 import { AccessDenied } from "../../_components/access-denied";
@@ -23,6 +24,7 @@ import { countUsers } from "@/lib/core/users";
 import { countCreditPackages } from "@/lib/core/credit-packages";
 import { countCreditAdjustmentTypes } from "@/lib/core/credit-adjustment-types";
 import { countNewsBanners } from "@/lib/core/news";
+import { countHomeBanners } from "@/lib/core/home-banners";
 
 const SETTINGS_GROUPS = [
   {
@@ -57,6 +59,7 @@ const SETTINGS_GROUPS = [
     label: "Content",
     items: [
       { href: "/admin/settings/news", label: "News & Updates", description: "Announcements shown on the customer home screen", icon: Megaphone, permission: "settings.manage", countFn: countNewsBanners },
+      { href: "/admin/settings/banners", label: "Banners", description: "Photos shown at the top of the customer home screen", icon: Images, permission: "settings.manage", countFn: countHomeBanners },
     ],
   },
 ];

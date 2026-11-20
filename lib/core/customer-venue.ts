@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { dateToHHMM } from "@/lib/time";
+import { readStoredImage } from "@/lib/storage-images";
 
 /**
  * What Home needs to introduce the venue: the branch the Mini App books
@@ -64,5 +65,7 @@ export async function getCustomerBranches() {
     openHour: dateToHHMM(branch.openHour),
     closeHour: dateToHHMM(branch.closeHour),
     courtCount: branch._count.courts,
+    // The branch's banner (Settings › Branches); null → Home keeps its stock photo.
+    bannerUrl: readStoredImage(branch.banner)?.url ?? null,
   }));
 }

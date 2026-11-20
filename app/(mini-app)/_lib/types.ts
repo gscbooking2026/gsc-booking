@@ -59,7 +59,11 @@ export type CustomerBranch = {
   openHour: string; // "HH:MM"
   closeHour: string; // "HH:MM"
   courtCount: number;
+  bannerUrl: string | null;
 };
+
+/** One Home hero photo (Settings › Banners), in display order. */
+export type CustomerHomeBanner = { id: string; url: string };
 
 export type CustomerBooking = {
   id: string;
