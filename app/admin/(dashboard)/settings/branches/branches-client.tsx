@@ -53,9 +53,9 @@ import { RefreshBar } from "../../_components/refresh-bar";
 import { useServerList } from "../../_components/use-server-list";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
 import Image from "next/image";
-import type { BranchImage } from "@/lib/branch-images";
-import { BranchBannerField } from "./branch-banner-field";
-import { createDrawerSession } from "./drawer-session";
+import { BRANCH_BANNER_TARGET, type StoredImage } from "@/lib/storage-images";
+import { ImageUploadField } from "../../_components/image-upload-field";
+import { createDrawerSession } from "../../_components/drawer-session";
 
 type Branch = {
   id: string;
@@ -66,7 +66,7 @@ type Branch = {
   isActive: boolean;
   internalNote: string | null;
   bookingUpdateChatId: string | null;
-  banner: BranchImage | null;
+  banner: StoredImage | null;
   deletedAt: string | null;
   createdByName: string | null;
   updatedByName: string | null;
@@ -91,7 +91,7 @@ const EMPTY_FORM = {
   closeHour: "23:00",
   bookingUpdateChatId: "",
   internalNote: "",
-  banner: null as BranchImage | null,
+  banner: null as StoredImage | null,
 };
 
 /** Settings › Branches, paged by the server (2026-11-02) — see useServerList. */
@@ -402,9 +402,12 @@ export function BranchesClient() {
                 placeholder="-100123456789"
               />
             </div>
-            <BranchBannerField
-              banner={form.banner}
-              setBanner={(banner) =>
+            <ImageUploadField
+              label="Banner"
+              uploadUrl="/api/admin/branches/uploads"
+              bucket={BRANCH_BANNER_TARGET.bucket}
+              image={form.banner}
+              setImage={(banner) =>
                 drawerSession.guard(openSession, () => setForm((f) => ({ ...f, banner })))
               }
               onPendingChange={(delta) =>

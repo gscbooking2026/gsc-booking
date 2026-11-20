@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { branchImageSchema, readBranchBanner, staleBannerPath } from "@/lib/branch-images";
-import { removeBranchImages } from "@/lib/core/branch-image-storage";
+import { BRANCH_BANNER_TARGET, imageSchema, readStoredImage, staleImagePath } from "@/lib/storage-images";
+import { removeImages } from "@/lib/core/image-storage";
 import { hhmmToDate } from "@/lib/time";
 import { withActorNames } from "@/lib/core/actors";
 import { containsInsensitive, listPageQueryFields } from "@/lib/core/list-page";
@@ -24,7 +24,7 @@ export const branchInputSchema = z.object({
     .or(z.literal("")),
   isActive: z.boolean().optional(),
   // Optional: a request that leaves it out keeps the banner; null removes it.
-  banner: branchImageSchema.nullable().optional(),
+  banner: imageSchema(BRANCH_BANNER_TARGET.bucket).nullable().optional(),
 });
 
 type BranchInput = z.infer<typeof branchInputSchema>;
@@ -163,8 +163,9 @@ export function createBranch(input: BranchInput, createdBy: bigint) {
 export async function updateBranch(id: bigint, input: BranchInput, updatedBy: bigint) {
   const before = await prisma.branch.findUnique({ where: { id }, select: { banner: true } });
   const branch = await prisma.branch.update({ where: { id }, data: { ...toData(input), updatedBy } });
-  const stale = before ? staleBannerPath(readBranchBanner(before.banner), input.banner) : null;
-  if (stale) await removeBranchImages([stale]);
+  const { bucket } = BRANCH_BANNER_TARGET;
+  const stale = before ? staleImagePath(bucket, readStoredImage(before.banner), input.banner) : null;
+  if (stale) await removeImages(bucket, [stale]);
   return branch;
 }
 

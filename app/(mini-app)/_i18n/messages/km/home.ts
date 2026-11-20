@@ -5,6 +5,7 @@ export const home: KmMessages["home"] = {
   openUntil: "{branch} · បើកដល់ម៉ោង {time}",
   chooseLanguage: "ជ្រើសរើសភាសា",
   myProfile: "ប្រវត្តិរូបរបស់ខ្ញុំ",
+  showBanner: "បង្ហាញរូបភាពទី {n}",
   chooseBranch: "ជ្រើសរើសសាខាដើម្បីកក់",
   bookCourtAt: "កក់ទីលាននៅ {branch}",
   courts: { other: "{count} ទីលាន" },

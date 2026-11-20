@@ -69,6 +69,27 @@ model NewsBanner {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Home banners (2026-11-20): photos the Mini App Home hero rotates.
+// Settings › Banners. Files in the public Supabase Storage bucket `banners`
+// (lib/storage-images.ts); only { name, url } is stored here.
+// ─────────────────────────────────────────────────────────────
+
+model HomeBanner {
+  id        BigInt    @id @default(autoincrement())
+  uuid      String    @unique @default(uuid()) @db.Uuid
+  image     Json
+  seqNo     Int?      @map("seq_no") // optional; lower shows first, blanks last, ties by id
+  isActive  Boolean   @default(true) @map("is_active")
+  createdBy BigInt?   @map("created_by")
+  updatedBy BigInt?   @map("updated_by")
+  createdAt DateTime? @default(now()) @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@map("home_banners")
+}
+
+// ─────────────────────────────────────────────────────────────
 // Staff auth: users / roles / permissions
 // ─────────────────────────────────────────────────────────────
 
