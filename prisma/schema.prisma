@@ -24,6 +24,9 @@ model Branch {
   // Telegram chat (group/channel id like -100…, or @username) that gets this
   // branch's booking updates. Staff-only, never shown to the customer.
   bookingUpdateChatId String?   @map("booking_update_chat_id") @db.VarChar(64)
+  // Branch banner (2026-11-20): { name, url } of a file in the public Supabase
+  // Storage bucket `branches` (lib/branch-images.ts). Shown on Mini App Home.
+  banner              Json?
   createdBy           BigInt?   @map("created_by")
   updatedBy           BigInt?   @map("updated_by")
   createdAt           DateTime? @default(now()) @map("created_at")
@@ -63,6 +66,27 @@ model NewsBanner {
   deletedAt    DateTime? @map("deleted_at")
 
   @@map("news_banners")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Home banners (2026-11-20): photos the Mini App Home hero rotates.
+// Settings › Banners. Files in the public Supabase Storage bucket `banners`
+// (lib/storage-images.ts); only { name, url } is stored here.
+// ─────────────────────────────────────────────────────────────
+
+model HomeBanner {
+  id        BigInt    @id @default(autoincrement())
+  uuid      String    @unique @default(uuid()) @db.Uuid
+  image     Json
+  seqNo     Int?      @map("seq_no") // optional; lower shows first, blanks last, ties by id
+  isActive  Boolean   @default(true) @map("is_active")
+  createdBy BigInt?   @map("created_by")
+  updatedBy BigInt?   @map("updated_by")
+  createdAt DateTime? @default(now()) @map("created_at")
+  updatedAt DateTime? @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  @@map("home_banners")
 }
 
 // ─────────────────────────────────────────────────────────────

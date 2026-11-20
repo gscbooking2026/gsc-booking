@@ -3,6 +3,7 @@ export const home = {
   openUntil: "{branch} · Open until {time}",
   chooseLanguage: "Choose language",
   myProfile: "My profile",
+  showBanner: "Show photo {n}",
   chooseBranch: "Choose a branch to book",
   bookCourtAt: "Book a court at {branch}",
   courts: { one: "{count} court", other: "{count} courts" },

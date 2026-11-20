@@ -52,6 +52,10 @@ import { TablePagination } from "../../_components/table-pagination";
 import { RefreshBar } from "../../_components/refresh-bar";
 import { useServerList } from "../../_components/use-server-list";
 import { dateToHHMM, dateToShortDate, hhmmTo12Hour } from "@/lib/time";
+import Image from "next/image";
+import { BRANCH_BANNER_TARGET, type StoredImage } from "@/lib/storage-images";
+import { ImageUploadField } from "../../_components/image-upload-field";
+import { createDrawerSession } from "../../_components/drawer-session";
 
 type Branch = {
   id: string;
@@ -62,6 +66,7 @@ type Branch = {
   isActive: boolean;
   internalNote: string | null;
   bookingUpdateChatId: string | null;
+  banner: StoredImage | null;
   deletedAt: string | null;
   createdByName: string | null;
   updatedByName: string | null;
@@ -86,6 +91,7 @@ const EMPTY_FORM = {
   closeHour: "23:00",
   bookingUpdateChatId: "",
   internalNote: "",
+  banner: null as StoredImage | null,
 };
 
 /** Settings › Branches, paged by the server (2026-11-02) — see useServerList. */
@@ -106,17 +112,27 @@ export function BranchesClient() {
   const [editing, setEditing] = useState<Branch | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  // Banner upload still running in the drawer — Save waits for it.
+  const [pendingUploads, setPendingUploads] = useState(0);
+  // Each opening of the drawer gets its own id; an upload that finishes after
+  // staff moved on to another opening is dropped (see drawer-session.ts).
+  const [drawerSession] = useState(createDrawerSession);
+  const [openSession, setOpenSession] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<Branch | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<Branch | null>(null);
 
   function openCreate() {
+    setOpenSession(drawerSession.open());
+    setPendingUploads(0);
     setEditing(null);
     setForm(EMPTY_FORM);
     setDrawerOpen(true);
   }
 
   function openEdit(branch: Branch) {
+    setOpenSession(drawerSession.open());
+    setPendingUploads(0);
     setEditing(branch);
     setForm({
       internalNote: branch.internalNote ?? "",
@@ -125,6 +141,7 @@ export function BranchesClient() {
       openHour: dateToHHMM(branch.openHour),
       closeHour: dateToHHMM(branch.closeHour),
       bookingUpdateChatId: branch.bookingUpdateChatId ?? "",
+      banner: branch.banner ?? null,
     });
     setDrawerOpen(true);
   }
@@ -385,6 +402,18 @@ export function BranchesClient() {
                 placeholder="-100123456789"
               />
             </div>
+            <ImageUploadField
+              label="Banner"
+              uploadUrl="/api/admin/branches/uploads"
+              bucket={BRANCH_BANNER_TARGET.bucket}
+              image={form.banner}
+              setImage={(banner) =>
+                drawerSession.guard(openSession, () => setForm((f) => ({ ...f, banner })))
+              }
+              onPendingChange={(delta) =>
+                drawerSession.guard(openSession, () => setPendingUploads((n) => n + delta))
+              }
+            />
             <InternalNoteField
               id="branch-internal-note"
               value={form.internalNote}
@@ -395,11 +424,15 @@ export function BranchesClient() {
             <Button
               onClick={handleSave}
               disabled={
-                saving || !form.name.trim() || !form.openHour || !form.closeHour
+                saving ||
+                pendingUploads > 0 ||
+                !form.name.trim() ||
+                !form.openHour ||
+                !form.closeHour
               }
               variant="gradient"
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? "Saving…" : pendingUploads > 0 ? "Uploading…" : "Save"}
             </Button>
           </SheetFooter>
           {closeGuard.confirmDialog}
@@ -464,6 +497,23 @@ function branchFields(b: Branch): ViewField[] {
       section: "Opening Hours",
     },
     { label: "Address", value: b.address, wide: true, section: "Location" },
+    {
+      label: "Banner",
+      value: b.banner ? (
+        // Its own shape, never stretched or cropped: natural size, capped at
+        // the dialog's width and 256px tall.
+        <Image
+          src={b.banner.url}
+          alt={b.banner.name}
+          width={0}
+          height={0}
+          unoptimized
+          className="h-auto max-h-64 w-auto max-w-full rounded-lg border border-[#E4E1DA] object-contain"
+        />
+      ) : null,
+      wide: true,
+      section: "Banner",
+    },
     {
       label: "Booking Update Chat ID",
       value: b.bookingUpdateChatId ? <ChatIdWithTest branch={b} /> : null,
