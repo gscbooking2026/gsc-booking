@@ -32,11 +32,16 @@ async function uploadImage(file: File, uploadUrl: string, bucket: string): Promi
   return { name: file.name, url: body.publicUrl };
 }
 
+/** Box shape for the image: what the customer's screen crops it to. */
+const ASPECT_CLASS = { "16/9": "aspect-video", "3/2": "aspect-[3/2]" } as const;
+
 /**
- * One image for an admin drawer (branch banner, Home banner). The file uploads
- * as soon as it's picked; the record only changes when the drawer is saved.
- * `onPendingChange(+1/-1)` lets the drawer disable Save while uploading.
- * `required` hides Remove — the image can only be replaced.
+ * One image for an admin drawer (branch banner, Home banner). Empty, it's a
+ * dashed dropzone in the image's shape — click or drag a file onto it. The
+ * file uploads as soon as it's picked; the record only changes when the drawer
+ * is saved. `onPendingChange(+1/-1)` lets the drawer disable Save while
+ * uploading. `required` hides Remove — the image can only be replaced.
+ * `sizeHint` is the recommended upload size, e.g. "1290 × 720 px".
  */
 export function ImageUploadField({
   label,
@@ -45,6 +50,8 @@ export function ImageUploadField({
   image,
   setImage,
   onPendingChange,
+  aspect,
+  sizeHint,
   required = false,
 }: {
   label: string;
@@ -53,10 +60,13 @@ export function ImageUploadField({
   image: StoredImage | null;
   setImage: (image: StoredImage | null) => void;
   onPendingChange: (delta: number) => void;
+  aspect: keyof typeof ASPECT_CLASS;
+  sizeHint: string;
   required?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   async function handleFile(file: File) {
     onPendingChange(1);
@@ -70,6 +80,27 @@ export function ImageUploadField({
       onPendingChange(-1);
     }
   }
+
+  // Drag & drop onto the box — empty or with a preview (drop = replace).
+  const dropHandlers = {
+    onDragOver: (e: React.DragEvent) => {
+      e.preventDefault();
+      if (!uploading) setDragging(true);
+    },
+    // Moving over the icon or text inside also fires dragleave — only clear
+    // the highlight once the pointer has left the box itself.
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      setDragging(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file && !uploading) handleFile(file);
+    },
+  };
+
+  const box = `relative w-full overflow-hidden rounded-lg ${ASPECT_CLASS[aspect]}`;
 
   return (
     <div className="space-y-1.5">
@@ -87,7 +118,10 @@ export function ImageUploadField({
       />
       {image ? (
         <div className="space-y-2">
-          <div className="relative h-32 overflow-hidden rounded-lg border border-[#E4E1DA]">
+          <div
+            {...dropHandlers}
+            className={`${box} border ${dragging ? "border-brand-blue ring-2 ring-brand-blue/30" : "border-[#E4E1DA]"}`}
+          >
             <Image src={image.url} alt={image.name} fill unoptimized className="object-cover" />
             {uploading ? (
               <div className="absolute inset-0 flex items-center justify-center bg-white/60">
@@ -120,15 +154,36 @@ export function ImageUploadField({
               </Button>
             )}
           </div>
+          <p className="text-[11.5px] text-[#8A8598]">{sizeHint} recommended · JPG, PNG or WebP, max 5 MB</p>
         </div>
       ) : (
-        <div className="space-y-1">
-          <Button type="button" variant="outline" disabled={uploading} onClick={() => input.current?.click()}>
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            {uploading ? "Uploading…" : `Upload ${label.toLowerCase()}`}
-          </Button>
-          <p className="text-[11.5px] text-[#8A8598]">JPG, PNG or WebP, max 5 MB.</p>
-        </div>
+        <button
+          type="button"
+          {...dropHandlers}
+          disabled={uploading}
+          onClick={() => input.current?.click()}
+          className={`${box} flex cursor-pointer flex-col items-center justify-center gap-1 border border-dashed px-4 text-center transition-colors disabled:cursor-default ${
+            dragging
+              ? "border-brand-blue bg-[#EEF1FB]"
+              : "border-[#C9C5BB] bg-[#FAFAF8] hover:border-brand-blue hover:bg-[#F5F6F8]"
+          }`}
+        >
+          {uploading ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin text-brand-blue" />
+              <span className="text-[12.5px] font-medium text-[#16151F]">Uploading…</span>
+            </>
+          ) : (
+            <>
+              <span className="mb-1 flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E1DA] bg-white">
+                <Upload className="h-4 w-4 text-brand-blue" />
+              </span>
+              <span className="text-[12.5px] font-medium text-[#16151F]">Click or drag an image here</span>
+              <span className="text-[11.5px] text-[#6B685F]">{sizeHint} recommended</span>
+              <span className="text-[11.5px] text-[#8A8598]">JPG, PNG or WebP · max 5 MB</span>
+            </>
+          )}
+        </button>
       )}
     </div>
   );
