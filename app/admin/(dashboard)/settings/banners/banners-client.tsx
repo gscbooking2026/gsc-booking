@@ -233,6 +233,8 @@ export function BannersClient() {
               required
               uploadUrl="/api/admin/banners/uploads"
               bucket={HOME_BANNER_TARGET.bucket}
+              aspect="16/9"
+              sizeHint="1290 × 720 px"
               image={form.image}
               setImage={(image) => drawerSession.guard(openSession, () => setForm((f) => ({ ...f, image })))}
               onPendingChange={(delta) =>
