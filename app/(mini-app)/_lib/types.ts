@@ -59,6 +59,7 @@ export type CustomerBranch = {
   openHour: string; // "HH:MM"
   closeHour: string; // "HH:MM"
   courtCount: number;
+  bannerUrl: string | null;
 };
 
 export type CustomerBooking = {

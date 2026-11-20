@@ -1,6 +1,8 @@
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { branchImageSchema, readBranchBanner, staleBannerPath } from "@/lib/branch-images";
+import { removeBranchImages } from "@/lib/core/branch-image-storage";
 import { hhmmToDate } from "@/lib/time";
 import { withActorNames } from "@/lib/core/actors";
 import { containsInsensitive, listPageQueryFields } from "@/lib/core/list-page";
@@ -21,6 +23,8 @@ export const branchInputSchema = z.object({
     .nullable()
     .or(z.literal("")),
   isActive: z.boolean().optional(),
+  // Optional: a request that leaves it out keeps the banner; null removes it.
+  banner: branchImageSchema.nullable().optional(),
 });
 
 type BranchInput = z.infer<typeof branchInputSchema>;
@@ -34,6 +38,8 @@ function toData(input: BranchInput) {
     internalNote: input.internalNote || null,
     bookingUpdateChatId: input.bookingUpdateChatId || null,
     isActive: input.isActive ?? true,
+    // Prisma writes JSON null for a plain `null`; DbNull is SQL NULL.
+    ...(input.banner !== undefined ? { banner: input.banner ?? Prisma.DbNull } : {}),
   };
 }
 
@@ -152,8 +158,14 @@ export function createBranch(input: BranchInput, createdBy: bigint) {
   return prisma.branch.create({ data: { ...toData(input), createdBy } });
 }
 
-export function updateBranch(id: bigint, input: BranchInput, updatedBy: bigint) {
-  return prisma.branch.update({ where: { id }, data: { ...toData(input), updatedBy } });
+/** Saves first, then deletes the banner file the branch stopped using — so a
+ *  failed save never leaves the branch pointing at a deleted file. */
+export async function updateBranch(id: bigint, input: BranchInput, updatedBy: bigint) {
+  const before = await prisma.branch.findUnique({ where: { id }, select: { banner: true } });
+  const branch = await prisma.branch.update({ where: { id }, data: { ...toData(input), updatedBy } });
+  const stale = before ? staleBannerPath(readBranchBanner(before.banner), input.banner) : null;
+  if (stale) await removeBranchImages([stale]);
+  return branch;
 }
 
 export function deleteBranch(id: bigint) {
