@@ -18,6 +18,7 @@ import { customerFetcher } from "./_lib/api";
 import type {
   CustomerBooking,
   CustomerBranch,
+  CustomerHomeBanner,
   CustomerProfile,
   VenueSummary,
 } from "./_lib/types";
@@ -63,6 +64,10 @@ export function HomeClient() {
     "/api/customer/branches",
     customerFetcher,
   );
+  const { data: homeBanners } = useSWR<{ banners: CustomerHomeBanner[] }>(
+    "/api/customer/banners",
+    customerFetcher,
+  );
 
   const { t } = useI18n();
   const { user: telegramUser } = useTelegram();
@@ -92,6 +97,7 @@ export function HomeClient() {
           branch={venue.branch}
           name={name}
           photoUrl={telegramUser?.photo_url}
+          bannerUrls={(homeBanners?.banners ?? []).map((banner) => banner.url)}
         />
 
         <section className="relative -mt-8 px-5">

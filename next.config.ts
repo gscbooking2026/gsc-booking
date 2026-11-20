@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
-// Branch banners load from the public Supabase Storage bucket `branches`.
+// Branch banners and Home banners load from the public Supabase Storage
+// buckets `branches` and `banners`.
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseHost = supabaseUrl ? new URL(supabaseUrl).hostname : null;
 
@@ -20,6 +21,11 @@ const nextConfig: NextConfig = {
             protocol: "https",
             hostname: supabaseHost,
             pathname: "/storage/v1/object/public/branches/**",
+          },
+          {
+            protocol: "https",
+            hostname: supabaseHost,
+            pathname: "/storage/v1/object/public/banners/**",
           },
         ]
       : [],

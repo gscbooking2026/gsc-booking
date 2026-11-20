@@ -1,5 +1,5 @@
 /**
- * Which opening of the branch drawer an async result belongs to. An upload
+ * Which opening of an admin drawer an async result belongs to. An upload
  * started in one opening can finish after staff discarded it and opened
  * another branch; without this its image would land in that other branch's
  * form — and saving it would delete that branch's real banner as unused.

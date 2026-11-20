@@ -1,31 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
-import { requireApiPermission } from "@/lib/auth/admin-auth";
-import { checkBranchImage } from "@/lib/branch-images";
-import { createBranchImageUpload } from "@/lib/core/branch-image-storage";
+import { BRANCH_BANNER_TARGET } from "@/lib/storage-images";
+import { imageUploadRoute } from "@/lib/core/image-upload-route";
 
-const uploadRequestSchema = z.object({
-  contentType: z.string().max(255),
-  size: z.number().int(),
-});
-
-/** A signed URL to upload one branch banner to (see branch-image-storage.ts).
- *  Re-checks type and size here; the bucket enforces them again on upload. */
-export async function POST(req: NextRequest) {
-  const { error } = await requireApiPermission("settings.manage");
-  if (error) return error;
-
-  const parsed = uploadRequestSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid input" }, { status: 400 });
-  }
-  const problem = checkBranchImage(parsed.data);
-  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
-
-  try {
-    return NextResponse.json(await createBranchImageUpload(parsed.data.contentType));
-  } catch (e) {
-    console.error("Branch image upload URL failed", e);
-    return NextResponse.json({ error: "Couldn't start the upload. Try again." }, { status: 502 });
-  }
-}
+/** A signed URL to upload one branch banner to. */
+export const POST = imageUploadRoute(BRANCH_BANNER_TARGET);
