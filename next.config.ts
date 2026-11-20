@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
+// Branch banners load from the public Supabase Storage bucket `branches`.
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseHost = supabaseUrl ? new URL(supabaseUrl).hostname : null;
+
 const nextConfig: NextConfig = {
   /* config options here */
   allowedDevOrigins: [
@@ -9,6 +13,17 @@ const nextConfig: NextConfig = {
     "*.ngrok.app",
     "*.ngrok.io",
   ],
+  images: {
+    remotePatterns: supabaseHost
+      ? [
+          {
+            protocol: "https",
+            hostname: supabaseHost,
+            pathname: "/storage/v1/object/public/branches/**",
+          },
+        ]
+      : [],
+  },
 };
 
 export default withSentryConfig(nextConfig, {

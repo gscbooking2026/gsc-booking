@@ -7,6 +7,7 @@ const { db } = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
+vi.mock("@/lib/core/branch-image-storage", () => ({ removeBranchImages: vi.fn() }));
 
 const { branchListBaseWhere, branchListOrderBy, branchListQuerySchema, listBranchesPage } = await import("./branches");
 

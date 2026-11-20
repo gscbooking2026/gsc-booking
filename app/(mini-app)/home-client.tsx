@@ -22,10 +22,29 @@ import type {
   VenueSummary,
 } from "./_lib/types";
 
-const BRANCH_PHOTOS = [
-  "/brand/photo-courts-interior.jpg",
-  "/brand/photo-exterior-night.jpg",
-];
+/** A branch with no banner (Settings › Branches): a plain card with a simple
+ *  court outline, kept above the name so the text stays readable. */
+function CourtPlaceholder() {
+  return (
+    <div className="absolute inset-0 flex justify-center bg-[#F1EFEA] pt-4">
+      <svg
+        viewBox="0 0 88 44"
+        className="h-11 w-[88px] text-[#C9C5BB]"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        aria-hidden="true"
+      >
+        <rect x="1" y="1" width="86" height="42" rx="2" />
+        <line x1="44" y1="1" x2="44" y2="43" strokeWidth="2.5" />
+        <line x1="30" y1="1" x2="30" y2="43" />
+        <line x1="58" y1="1" x2="58" y2="43" />
+        <line x1="1" y1="22" x2="30" y2="22" />
+        <line x1="58" y1="22" x2="87" y2="22" />
+      </svg>
+    </div>
+  );
+}
 
 export function HomeClient() {
   const { data: me } = useSWR<{ customer: CustomerProfile }>(
@@ -89,7 +108,7 @@ export function HomeClient() {
             <BranchCardsSkeleton />
           ) : (
             <div className="mt-3 grid grid-cols-2 gap-3">
-              {branches.branches.map((branch, index) => (
+              {branches.branches.map((branch) => (
                 <Link
                   key={branch.id}
                   href={`/book?branchId=${branch.id}`}
@@ -97,13 +116,17 @@ export function HomeClient() {
                   aria-label={t("home.bookCourtAt", { branch: branch.name })}
                   className="card-shadow relative block h-28 overflow-hidden rounded-2xl border border-[#E1DDD3]"
                 >
-                  <Image
-                    src={BRANCH_PHOTOS[index % BRANCH_PHOTOS.length]}
-                    alt=""
-                    fill
-                    sizes="200px"
-                    className="object-cover"
-                  />
+                  {branch.bannerUrl ? (
+                    <Image
+                      src={branch.bannerUrl}
+                      alt=""
+                      fill
+                      sizes="200px"
+                      className="object-cover"
+                    />
+                  ) : (
+                    <CourtPlaceholder />
+                  )}
                   <div className="absolute inset-0 bg-linear-to-t from-black/75 via-black/10 to-transparent" />
                   <div className="absolute inset-x-0 bottom-0 p-3">
                     <p className="text-[11px] text-white/80">
