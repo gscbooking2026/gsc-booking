@@ -406,6 +406,8 @@ export function BranchesClient() {
               label="Banner"
               uploadUrl="/api/admin/branches/uploads"
               bucket={BRANCH_BANNER_TARGET.bucket}
+              aspect="3/2"
+              sizeHint="600 × 400 px"
               image={form.banner}
               setImage={(banner) =>
                 drawerSession.guard(openSession, () => setForm((f) => ({ ...f, banner })))
