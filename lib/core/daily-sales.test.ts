@@ -68,7 +68,7 @@ describe("summarizeDailySales", () => {
     ]);
     expect(r.saleReport).toEqual([
       { label: "Customer Credit", count: 2, amount: 25 },
-      { label: "ABA (Mini App)", count: 1, amount: 25 },
+      { label: "ABA KHQR (Mini App)", count: 1, amount: 25 },
       { label: "KHQR", count: 1, amount: 20 },
       { label: "Cash", count: 1, amount: 5 },
     ]);

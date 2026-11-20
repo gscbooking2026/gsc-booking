@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
-import { ChevronRight, Coins } from "lucide-react";
+import { Coins } from "lucide-react";
 import { track } from "@amplitude/unified";
 import { ScreenHeader } from "../_components/screen-header";
 import { useI18n } from "../_i18n/provider";
@@ -20,7 +20,7 @@ import { formatDuration, formatShortDate, weekdayShort } from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
 import { PaymentMethodCard } from "../_components/payment-method-card";
-import { AddOnsSheet, type AddOnPicks } from "../_components/add-ons-sheet";
+import { AddOnsList, type AddOnPicks } from "../_components/add-ons-list";
 import {
   BookingTicket,
   TicketRow,
@@ -80,7 +80,13 @@ import type {
   VenueSummary,
 } from "../_lib/types";
 
-type Step = "court" | "duration-courts" | "payment" | "booked" | "credited";
+type Step =
+  | "court"
+  | "duration-courts"
+  | "add-ons"
+  | "payment"
+  | "booked"
+  | "credited";
 
 /** Said when the checkout runs out with the ABA popup still open
  *  (2026-10-12; was the "Couldn't confirm" screen). Not a failure: a payment
@@ -368,9 +374,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [bookingCheckout, setBookingCheckout] =
     useState<BookingCheckout | null>(null);
 
-  // The customer's pick on the payment step (2026-10-05). Starts unpicked —
-  // Pay stays off until they choose.
-  const [payWith, setPayWith] = useState<PayWith | null>(null);
+  // The customer's pick on the payment step (2026-10-05). Starts on ABA
+  // KHQR (2026-11-20); the customer can switch to Credit.
+  const [payWith, setPayWith] = useState<PayWith | null>("khqr");
   // Set when Pay is pressed with Credit picked and a balance that can't
   // cover it (2026-10-07): shows the message under the Credit row, cleared by
   // the next pick.
@@ -395,10 +401,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     bankDue: number;
     key: string;
   } | null>(null);
-  // Add-ons picked on the payment step (2026-11-18) and whether their sheet
-  // is open.
+  // Add-ons picked on their own step (2026-11-20; was a sheet on the payment
+  // step, 2026-11-18).
   const [addOnPicks, setAddOnPicks] = useState<AddOnPicks>({});
-  const [addOnsOpen, setAddOnsOpen] = useState(false);
+  // Height of the Add-ons step's fixed footer, so the list can scroll clear
+  // of it — the footer grows with each picked add-on.
+  const [addOnsFooterHeight, setAddOnsFooterHeight] = useState(0);
 
   // Each step is a full-page view — jump back to the top on every step
   // change (Continue, back, or reaching the receipt) so the user doesn't
@@ -732,6 +740,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     ? courts.filter((c) => courtFits(c, startTime, duration))
     : [];
   const selectedCourt = eligibleCourts.find((c) => c.id === courtId) ?? null;
+  // The court row of the step 3 footer and step 4 summary (2026-11-20):
+  // "Badminton 1 · 1h" — the court name and duration.
+  const selectedCourtLine = selectedCourt
+    ? `${selectedCourt.code} · ${formatDuration(duration, lang)}`
+    : "";
 
   function courtTotal(court: AvailableCourt) {
     if (!startTime) return 0;
@@ -750,6 +763,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // server prices them again from its own list when the booking is made or a
   // promo is quoted.
   const branchAddOns = addOnsData?.addOns ?? [];
+  // Whether the Add-ons step is part of this booking flow (2026-11-20).
+  const hasAddOns = branchAddOns.length > 0;
   const bookingHours = duration / 60;
   const addOnLines = branchAddOns
     .filter((a) => addOnPicks[a.id])
@@ -1137,9 +1152,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setPromo(null);
     setPromoInput("");
     setPromoError(null);
-    setPayWith(null);
+    setPayWith("khqr");
     setAddOnPicks({});
-    setAddOnsOpen(false);
   }
 
   // Every visit starts on the "court" step, so that is the shape to show.
@@ -1367,16 +1381,27 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         heading={
           step === "duration-courts"
             ? heading("book.durationHeading")
-            : step === "payment"
-              ? heading("book.summaryHeading")
-              : undefined
+            : step === "add-ons"
+              ? heading("book.addOnsHeading")
+              : step === "payment"
+                ? heading("book.summaryHeading")
+                : undefined
         }
+        // The Add-ons step only exists when the branch offers add-ons
+        // (2026-11-20): 4 steps then, 3 otherwise.
         step={
           step === "court"
             ? t("book.court.step")
             : t("book.duration.step", {
-                n: step === "duration-courts" ? 2 : 3,
-                total: 3,
+                n:
+                  step === "duration-courts"
+                    ? 2
+                    : step === "add-ons"
+                      ? 3
+                      : hasAddOns
+                        ? 4
+                        : 3,
+                total: hasAddOns ? 4 : 3,
               })
         }
         // Step 2 only. On payment the summary card below states the day,
@@ -1393,7 +1418,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 // decides whether it can be picked at all.
                 setRefusedCourtId(null);
                 setStep(
-                  step === "duration-courts" ? "court" : "duration-courts",
+                  step === "duration-courts"
+                    ? "court"
+                    : step === "payment" && hasAddOns
+                      ? "add-ons"
+                      : "duration-courts",
                 );
               }
         }
@@ -1669,9 +1698,79 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
             <button
-              onClick={() => setStep("payment")}
+              onClick={() => setStep(hasAddOns ? "add-ons" : "payment")}
               disabled={!courtId}
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              {hasAddOns
+                ? t("book.court.continue")
+                : t("book.duration.continueToPayment")}
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {/* Add-ons step (2026-11-20): the list scrolls; the fixed footer
+       *  repeats the booking from step 2 (branch, slot, court + duration),
+       *  then each picked add-on (no total, 2026-11-20). */}
+      {step === "add-ons" ? (
+        <>
+          <section className="px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              {t("book.addOns.select")}
+            </p>
+            <AddOnsList
+              addOns={branchAddOns}
+              picks={addOnPicks}
+              onChange={setAddOnPicks}
+            />
+          </section>
+
+          {/* Reserves the space the fixed footer below occupies. */}
+          <div style={{ height: addOnsFooterHeight + 16 }} />
+
+          <div
+            ref={(el) => {
+              if (!el) return;
+              const observer = new ResizeObserver(() =>
+                setAddOnsFooterHeight(el.offsetHeight),
+              );
+              observer.observe(el);
+              return () => observer.disconnect();
+            }}
+            className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+          >
+            <div className="mb-3 space-y-1.5">
+              <SummaryRow label={t("book.summary.branch")} value={branchName} />
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.dateTime")}
+                  value={whenLine}
+                />
+              ) : null}
+              {selectedCourt ? (
+                <SummaryRow
+                  label={selectedCourtLine}
+                  value={formatCurrency(total)}
+                />
+              ) : null}
+              {addOnLines.map((line) => (
+                <SummaryRow
+                  key={line.id}
+                  label={t("book.addOns.summaryLine", {
+                    name: line.name,
+                    qty: line.quantity,
+                  })}
+                  value={formatCurrency(line.amount)}
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                haptic();
+                setStep("payment");
+              }}
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white"
             >
               {t("book.duration.continueToPayment")}
             </button>
@@ -1737,55 +1836,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             shortRef={creditShortRef}
           />
 
-          {/* Add-ons (2026-11-18): one plain row that opens the sheet; what's
-           *  picked shows under the label. Hidden when the branch has none. */}
-          {branchAddOns.length > 0 ? (
-            <section className="mt-5 px-5">
-              <button
-                type="button"
-                onClick={() => {
-                  haptic();
-                  setAddOnsOpen(true);
-                }}
-                className="card-shadow flex w-full items-center gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-4 text-left"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline justify-between gap-3">
-                    <span className="text-[16px] font-bold text-[#16151F]">
-                      {t("book.addOns.title")}
-                    </span>
-                    {addOnLines.length > 0 ? (
-                      <span className="shrink-0 text-[13px] font-bold text-[#16151F] tabular-nums">
-                        {formatCurrency(addOnsTotal)}
-                      </span>
-                    ) : null}
-                  </span>
-                  {/* One picked add-on per line (2026-11-19). */}
-                  {addOnLines.map((l) => (
-                    <span key={l.id} className="mt-1 block text-[13px] text-[#6B685F]">
-                      {l.quantity > 1
-                        ? t("book.addOns.line", { name: l.name, qty: l.quantity })
-                        : l.name}
-                    </span>
-                  ))}
-                </span>
-                <ChevronRight
-                  className="h-5 w-5 shrink-0 text-[#8A8598]"
-                  aria-hidden="true"
-                />
-              </button>
-            </section>
-          ) : null}
-
-          <AddOnsSheet
-            open={addOnsOpen}
-            addOns={branchAddOns}
-            picks={addOnPicks}
-            bookingHours={bookingHours}
-            onChange={setAddOnPicks}
-            onClose={() => setAddOnsOpen(false)}
-          />
-
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
               {/* Branch first, above the money. It used to sit between the
@@ -1795,27 +1845,20 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               <SummaryRow label={t("book.summary.branch")} value={branchName} />
               {selectedCourt ? (
                 <SummaryRow
-                  label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDuration(duration, lang)}`}
+                  label={selectedCourtLine}
                   value={formatCurrency(total)}
                 />
               ) : null}
               {/* One row per add-on, right under the court — the priced
-               *  items stay together (2026-11-18). */}
+               *  items stay together (2026-11-18). "Name (x1)", no hours
+               *  (2026-11-20). */}
               {addOnLines.map((line) => (
                 <SummaryRow
                   key={line.id}
-                  label={
-                    line.hours !== null
-                      ? t("book.addOns.lineHours", {
-                          name: line.name,
-                          qty: line.quantity,
-                          hours: line.hours,
-                        })
-                      : t("book.addOns.line", {
-                          name: line.name,
-                          qty: line.quantity,
-                        })
-                  }
+                  label={t("book.addOns.summaryLine", {
+                    name: line.name,
+                    qty: line.quantity,
+                  })}
                   value={formatCurrency(line.amount)}
                 />
               ))}

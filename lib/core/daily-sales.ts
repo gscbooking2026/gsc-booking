@@ -58,7 +58,7 @@ function addTo(map: Map<string, ReportLine>, label: string, amount: number, coun
 /** What the money of one booking was paid with — label shown on the report. */
 function methodLabel(b: DailySalesBooking): string {
   if (!b.paymentMethod) return "Other";
-  if (b.source === "mini_app" && b.paymentMethod.code === "khqr") return "ABA (Mini App)";
+  if (b.source === "mini_app" && b.paymentMethod.code === "khqr") return "ABA KHQR (Mini App)";
   return b.paymentMethod.name;
 }
 
