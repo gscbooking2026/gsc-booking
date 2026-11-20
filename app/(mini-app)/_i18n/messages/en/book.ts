@@ -1,5 +1,6 @@
 export const book = {
   durationHeading: { before: "DURATION &", accent: "COURTS", after: "" },
+  addOnsHeading: { before: "SELECT", accent: "ADD-ONS", after: "" },
   summaryHeading: { before: "BOOKING", accent: "SUMMARY", after: "" },
   court: {
     step: "BOOK A COURT",
@@ -31,14 +32,16 @@ export const book = {
     total: "Total",
     paymentReceived: "Payment received — booking {no} is confirmed.",
   },
-  // Add-on services (2026-11-18): the row under Payment Method and its sheet.
+  // Add-on services (2026-11-18): their own booking step since 2026-11-20.
   addOns: {
     title: "Add-ons",
+    select: "Select add-ons",
     add: "Add",
     done: "Done · {amount}",
     decrease: "Remove one {name}",
     increase: "Add one more {name}",
     line: "{name} ×{qty}",
+    summaryLine: "{name} (x{qty})",
     // Per-hour add-on (2026-11-18): the hours charged follow the booking.
     lineHours: "{name} ×{qty} · {hours}h",
     perHour: "{price} / hour",

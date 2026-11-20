@@ -2,6 +2,7 @@ import type { KmMessages } from "../../types";
 
 export const book: KmMessages["book"] = {
   durationHeading: { before: "រយៈពេល និង", accent: "ទីលាន", after: "" },
+  addOnsHeading: { before: "ជ្រើស", accent: "សេវាបន្ថែម", after: "" },
   summaryHeading: { before: "", accent: "សង្ខេប", after: "ការកក់" },
   court: {
     step: "កក់ទីលាន",
@@ -35,11 +36,13 @@ export const book: KmMessages["book"] = {
   },
   addOns: {
     title: "សេវាបន្ថែម",
+    select: "ជ្រើសសេវាបន្ថែម",
     add: "បន្ថែម",
     done: "រួចរាល់ · {amount}",
     decrease: "ដក {name} មួយ",
     increase: "បន្ថែម {name} មួយទៀត",
     line: "{name} ×{qty}",
+    summaryLine: "{name} (x{qty})",
     lineHours: "{name} ×{qty} · {hours} ម៉ោង",
     perHour: "{price} / ម៉ោង",
   },
