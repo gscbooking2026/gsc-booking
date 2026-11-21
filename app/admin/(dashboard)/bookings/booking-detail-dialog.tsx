@@ -86,6 +86,15 @@ type BookingDetail = {
     balanceAfter: string;
     createdAt: string | null;
   }[];
+  /** Add-on lines as booked (2026-11-18). */
+  bookingAddOns?: {
+    id: string;
+    name: string;
+    quantity: number;
+    amount: string;
+    /** Booking hours charged; null for a per-booking add-on (2026-11-18). */
+    hours: string | null;
+  }[];
 };
 
 export function BookingDetailDialog({
@@ -219,6 +228,19 @@ export function BookingDetailDialog({
             <Section title="Pricing">
               <div className="rounded-lg border border-[#E4E1DA] bg-[#F5F6F8] p-3">
                 <div className="space-y-1 text-[13px]">
+                  {/* Add-ons (2026-11-18), as booked — already in the
+                      Subtotal below. Nothing when the booking has none. */}
+                  {map(booking.bookingAddOns ?? [], (a) => (
+                    <Row
+                      key={a.id}
+                      label={
+                        a.hours === null
+                          ? `${a.name} ×${a.quantity}`
+                          : `${a.name} ×${a.quantity} · ${Number(a.hours)}h`
+                      }
+                      value={formatCurrency(a.amount)}
+                    />
+                  ))}
                   <Row
                     label="Subtotal"
                     value={formatCurrency(booking.subTotal)}

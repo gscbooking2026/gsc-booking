@@ -33,6 +33,16 @@ import { roundToCents } from "./money";
 import { creditAllOrNothing, splitForPayWith, type PayWith } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { notifyBookingCancelled } from "@/lib/core/booking-notice";
+import { listBranchAddOns } from "@/lib/core/add-ons";
+import {
+  MAX_ADD_ON_QUANTITY,
+  bookingHoursOf,
+  bookingTotalsWithAddOns,
+  buildAddOnLines,
+  couponBaseOfBooking,
+  repriceAddOnLines,
+  type AddOnLine,
+} from "@/lib/core/add-on-rules";
 
 export const BOOKING_STATUSES = [
   "pending",
@@ -200,6 +210,17 @@ export const walkInBookingInputSchema = z.object({
   // an edit keeps what the booking had. Never mini_app — only the Mini App
   // path writes that, and staff can't relabel one.
   source: z.enum(STAFF_BOOKING_SOURCES).optional().nullable(),
+  // Add-on services (2026-11-18): which add-ons and how many — never a price;
+  // the server prices them from the branch's current list (`resolveAddOns`).
+  addOns: z
+    .array(
+      z.object({
+        addOnId: z.string().regex(/^\d+$/, "Invalid add-on"),
+        quantity: z.coerce.number().int().min(1).max(MAX_ADD_ON_QUANTITY),
+      }),
+    )
+    .max(50)
+    .optional(),
 });
 
 export type WalkInBookingInput = z.infer<typeof walkInBookingInputSchema>;
@@ -388,6 +409,42 @@ function formatUsd(amount: number): string {
   return `$${(Number.isFinite(amount) ? Math.max(0, amount) : 0).toFixed(2)}`;
 }
 
+/**
+ * Prices the picked add-ons from what the court's branch offers right now, and
+ * folds them into the court's subtotal. `couponBase` is what a coupon may
+ * discount: the court plus the add-ons marked coupon-applicable (2026-11-18).
+ * `bookingHours` prices the per-hour ones. Read outside any transaction — an
+ * add-on is configuration, like a coupon.
+ */
+async function resolveAddOns(
+  branchId: bigint,
+  picks: WalkInBookingInput["addOns"],
+  courtSubTotal: number,
+  bookingHours: number,
+): Promise<{ lines: AddOnLine[]; subTotal: number; couponBase: number }> {
+  if (!picks || picks.length === 0) {
+    return { lines: [], subTotal: courtSubTotal, couponBase: courtSubTotal };
+  }
+  const built = buildAddOnLines(picks, await listBranchAddOns(branchId), bookingHours);
+  if (!built.ok) throw new BookingError(built.reason, 422);
+  const { subTotal, couponBase } = bookingTotalsWithAddOns(courtSubTotal, built.lines);
+  return { lines: built.lines, subTotal, couponBase };
+}
+
+/** `booking_add_ons` rows for a nested create. */
+function addOnRows(lines: AddOnLine[]) {
+  return map(lines, (l) => ({
+    addOnId: l.addOnId,
+    name: l.name,
+    price: l.price,
+    quantity: l.quantity,
+    amount: l.amount,
+    couponApplicable: l.couponApplicable,
+    priceUnit: l.priceUnit,
+    hours: l.hours,
+  }));
+}
+
 export async function createWalkInBooking(
   input: WalkInBookingInput,
   createdById: bigint | null,
@@ -411,6 +468,8 @@ export async function createWalkInBooking(
      *  the bank covers any of it, `credits` when the balance covers it all —
      *  so the admin drawer shows how it was paid rather than nothing. */
     recordMethodFromWaterfall?: boolean;
+    /** Mini App (2026-11-20): the customer's own note, saved as typed. */
+    customerNote?: string | null;
     /** Mini App: the customer's pick on the payment step — see
      *  `splitForPayWith`. Only read alongside `holdForPayment`. */
     payWith?: PayWith;
@@ -427,9 +486,13 @@ export async function createWalkInBooking(
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
-  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(
-    input,
-    court,
+  const priced = await priceBooking(input, court);
+  const { rateTier, pricingMode, slots } = priced;
+  const { lines: addOnLines, subTotal, couponBase } = await resolveAddOns(
+    court.branchId,
+    input.addOns,
+    priced.subTotal,
+    bookingHoursOf(input.hours.length),
   );
 
   // Read outside the transaction: a coupon's dates, status, branches and
@@ -467,7 +530,8 @@ export async function createWalkInBooking(
           );
           const applied = applyCoupon(candidate, {
             branchId: court.branchId,
-            subTotal,
+            // Court + coupon-applicable add-ons only (2026-11-18).
+            subTotal: couponBase,
             ...uses,
           });
           if (!applied.ok) throw new BookingError(applied.reason, 422);
@@ -630,11 +694,13 @@ export async function createWalkInBooking(
                 : "paid",
             paymentReference: input.paymentReference || null,
             internalNote: input.internalNote || null,
+            customerNote: options?.customerNote || null,
             // No staff user means the Mini App made it (createCustomerBooking
             // passes null) — the same rule the board used before this column.
             source: createdById == null ? "mini_app" : (input.source ?? "walk_in"),
             createdBy: createdById,
             bookingSlots: { create: slots },
+            bookingAddOns: { create: addOnRows(addOnLines) },
           },
           include: {
             bookingSlots: true,
@@ -703,15 +769,20 @@ export async function createWalkInBooking(
  *   so a customer's booking always takes the tier the date implies;
  * - `createdBy` is null — no staff user created it.
  */
-export const customerBookingInputSchema = walkInBookingInputSchema.omit({
-  customerId: true,
-  internalNote: true,
-  rateTier: true,
-  source: true,
-  paymentMethod: true,
-  remainderPaymentMethod: true,
-  paymentReference: true,
-});
+export const customerBookingInputSchema = walkInBookingInputSchema
+  .omit({
+    customerId: true,
+    internalNote: true,
+    rateTier: true,
+    source: true,
+    paymentMethod: true,
+    remainderPaymentMethod: true,
+    paymentReference: true,
+  })
+  .extend({
+    // What the customer typed on the summary step (2026-11-20), optional.
+    customerNote: z.string().trim().max(100).optional().nullable(),
+  });
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 
@@ -726,9 +797,10 @@ export function createCustomerBooking(
   // the customer pays via lib/core/payments.ts' createBookingPayment
   // instead, and the hold is what stands in for payment until that settles.
   const holdForPayment = options?.paymentMethod === "aba";
+  const { customerNote, ...bookingInput } = input;
   return createWalkInBooking(
     {
-      ...input,
+      ...bookingInput,
       customerId: customerId.toString(),
       internalNote: null,
       // Not chosen by the customer — `recordMethodFromWaterfall` sets it from
@@ -742,8 +814,13 @@ export function createCustomerBooking(
           holdForPayment: true,
           recordMethodFromWaterfall: true,
           payWith: options?.payWith,
+          customerNote,
         }
-      : { debitCreditFromCustomer: true, recordMethodFromWaterfall: true },
+      : {
+          debitCreditFromCustomer: true,
+          recordMethodFromWaterfall: true,
+          customerNote,
+        },
   );
 }
 
@@ -771,7 +848,22 @@ async function quoteBooking(
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
-  const { subTotal } = await priceBooking(input, court);
+  const priced = await priceBooking(input, court);
+  const { lines: addOnLines, subTotal, couponBase } = await resolveAddOns(
+    court.branchId,
+    input.addOns,
+    priced.subTotal,
+    bookingHoursOf(input.hours.length),
+  );
+  const addOns = map(addOnLines, (l) => ({
+    addOnId: l.addOnId.toString(),
+    name: l.name,
+    price: l.price,
+    quantity: l.quantity,
+    amount: l.amount,
+    priceUnit: l.priceUnit,
+    hours: l.hours,
+  }));
 
   // Preview only — never a reservation, so this never writes and never debits.
   // The balance is read again inside the booking transaction (Task 4), and
@@ -786,6 +878,7 @@ async function quoteBooking(
   if (!input.redeemCode) {
     return {
       subTotal,
+      addOns,
       discount: 0,
       total: subTotal,
       coupon: null,
@@ -797,7 +890,7 @@ async function quoteBooking(
     code: input.redeemCode,
     customerId,
     branchId: court.branchId,
-    subTotal,
+    subTotal: couponBase,
   });
   if (!applied.ok) throw new BookingError(applied.reason, 422);
 
@@ -805,6 +898,7 @@ async function quoteBooking(
 
   return {
     subTotal,
+    addOns,
     discount: applied.discount,
     total,
     coupon: {
@@ -857,6 +951,11 @@ const CUSTOMER_BOOKING_INCLUDE = {
     },
   },
   bookingSlots: { orderBy: { hour: "asc" } },
+  // Add-on lines (2026-11-18), shown on the ticket under the court line.
+  bookingAddOns: {
+    orderBy: { id: "asc" },
+    select: { addOnId: true, price: true, name: true, quantity: true, amount: true, priceUnit: true, hours: true },
+  },
   // For the booking's ticket (Mini App /bookings/[id]): the promo it
   // used and how it was paid.
   coupon: { select: { redeemCode: true } },
@@ -1077,6 +1176,9 @@ export async function getBooking(id: bigint) {
       coupon: true,
       paymentMethod: true,
       bookingSlots: { orderBy: { hour: "asc" } },
+      // Add-on lines (2026-11-18) — the detail dialog lists them and the
+      // drawer pre-fills them on edit.
+      bookingAddOns: { orderBy: { id: "asc" } },
       payments: {
         include: { paymentMethod: true },
         orderBy: { createdAt: "desc" },
@@ -1181,7 +1283,7 @@ export async function updateBooking(
 ) {
   const existing = await prisma.booking.findUnique({
     where: { id },
-    include: MODIFICATIONS_SELECT,
+    include: { ...MODIFICATIONS_SELECT, bookingAddOns: true },
   });
   if (!existing) throw new BookingError("Booking not found.", 404);
   // Re-saving it would reopen it (it is slotless) and double-book its replacement.
@@ -1203,15 +1305,53 @@ export async function updateBooking(
   if (court.status !== "active")
     throw new BookingError("This court is under maintenance.", 409);
 
-  const { rateTier, pricingMode, slots, subTotal } = await priceBooking(
-    input,
-    court,
+  const priced = await priceBooking(input, court);
+  const { rateTier, pricingMode, slots } = priced;
+
+  // Add-ons (2026-11-18). Left out of the request = keep what the booking has.
+  // Sent = the new list; lines the booking already has keep their booked
+  // price/name/coupon flag/unit (even if the add-on was since edited or turned
+  // off), new ones are priced from the branch's current list. Per-hour lines
+  // follow the booking's new length either way.
+  const bookingHours = bookingHoursOf(slots.length);
+  const existingLines: AddOnLine[] = repriceAddOnLines(
+    map(existing.bookingAddOns, (l) => ({
+      addOnId: l.addOnId,
+      name: l.name,
+      price: Number(l.price),
+      quantity: l.quantity,
+      amount: Number(l.amount),
+      couponApplicable: l.couponApplicable,
+      priceUnit: l.priceUnit as AddOnLine["priceUnit"],
+      hours: l.hours === null ? null : Number(l.hours),
+    })),
+    bookingHours,
   );
+  let addOnLines = existingLines;
+  if (input.addOns) {
+    const booked = map(existingLines, (l) => ({
+      id: l.addOnId,
+      name: l.name,
+      price: l.price,
+      couponApplicable: l.couponApplicable,
+      priceUnit: l.priceUnit,
+    }));
+    const offered = filter(
+      await listBranchAddOns(court.branchId),
+      (a) => !find(booked, (b) => b.id === a.id),
+    );
+    const built = buildAddOnLines(input.addOns, [...booked, ...offered], bookingHours);
+    if (!built.ok) throw new BookingError(built.reason, 422);
+    addOnLines = built.lines;
+  }
+  const { subTotal, couponBase } = bookingTotalsWithAddOns(priced.subTotal, addOnLines);
+
   const paymentMethodId = await paymentMethodIdForCode(input.paymentMethod);
   // The discount is whatever was already granted — this edit doesn't re-run coupon
   // rules, so a re-priced booking keeps its discount rather than losing it. A
-  // discount larger than the new subtotal would otherwise make the total negative.
-  const keptDiscount = Math.min(Number(existing.discountTotal), subTotal);
+  // discount larger than what the coupon may discount (court + coupon-applicable
+  // add-ons) would otherwise make the total wrong or negative.
+  const keptDiscount = Math.min(Number(existing.discountTotal), couponBase);
 
   // Staff manage a paid booking's promo code on edit (2026-10-03): add one,
   // replace it, or remove it — still one code per booking. Read outside the
@@ -1266,7 +1406,7 @@ export async function updateBooking(
         const uses = await lockAndCountCouponUses(tx, candidate.id, customer.id);
         const applied = applyCoupon(candidate, {
           branchId: court.branchId,
-          subTotal,
+          subTotal: couponBase,
           ...uses,
         });
         if (!applied.ok) throw new BookingError(applied.reason, 422);
@@ -1286,6 +1426,7 @@ export async function updateBooking(
         : 0;
 
       await tx.bookingSlot.deleteMany({ where: { bookingId: id } });
+      await tx.bookingAddOn.deleteMany({ where: { bookingId: id } });
 
       // Re-pricing can clamp the discount (a smaller booking than the coupon is
       // worth), so the redemption has to move with it or the coupon-usage
@@ -1346,6 +1487,7 @@ export async function updateBooking(
           ...(reopened ? { status: "paid" as const } : {}),
           updatedBy: updatedById,
           bookingSlots: { create: slots },
+          bookingAddOns: { create: addOnRows(addOnLines) },
         },
         include: {
           bookingSlots: true,
@@ -1531,6 +1673,7 @@ export async function confirmPendingBooking(
           customerId: true,
           customer: { select: { uuid: true, creditBalance: true } },
           creditHistoryLogs: { where: { amount: { lt: 0 } }, select: { amount: true } },
+          bookingAddOns: { select: { amount: true, couponApplicable: true } },
         },
       });
 
@@ -1543,7 +1686,14 @@ export async function confirmPendingBooking(
         const uses = await lockAndCountCouponUses(tx, candidate.id, current.customerId);
         const applied = applyCoupon(candidate, {
           branchId: current.branchId,
-          subTotal: Number(current.subTotal),
+          // Court + coupon-applicable add-ons only (2026-11-18).
+          subTotal: couponBaseOfBooking(
+            Number(current.subTotal),
+            map(current.bookingAddOns, (l) => ({
+              amount: Number(l.amount),
+              couponApplicable: l.couponApplicable,
+            })),
+          ),
           ...uses,
         });
         if (!applied.ok) throw new BookingError(applied.reason, 422);

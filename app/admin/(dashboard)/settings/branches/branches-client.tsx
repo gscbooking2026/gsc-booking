@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -67,6 +68,7 @@ type Branch = {
   internalNote: string | null;
   bookingUpdateChatId: string | null;
   banner: StoredImage | null;
+  addOnsEnabled: boolean;
   deletedAt: string | null;
   createdByName: string | null;
   updatedByName: string | null;
@@ -92,6 +94,7 @@ const EMPTY_FORM = {
   bookingUpdateChatId: "",
   internalNote: "",
   banner: null as StoredImage | null,
+  addOnsEnabled: true,
 };
 
 /** Settings › Branches, paged by the server (2026-11-02) — see useServerList. */
@@ -142,6 +145,7 @@ export function BranchesClient() {
       closeHour: dateToHHMM(branch.closeHour),
       bookingUpdateChatId: branch.bookingUpdateChatId ?? "",
       banner: branch.banner ?? null,
+      addOnsEnabled: branch.addOnsEnabled,
     });
     setDrawerOpen(true);
   }
@@ -416,6 +420,23 @@ export function BranchesClient() {
                 drawerSession.guard(openSession, () => setPendingUploads((n) => n + delta))
               }
             />
+            <div className="flex items-center justify-between rounded-lg border border-[#E4E1DA] px-3 py-2.5">
+              <div>
+                <Label htmlFor="branch-add-ons" className="cursor-pointer">
+                  Offer add-ons
+                </Label>
+                <p className="text-[11.5px] text-[#8A8598]">
+                  {form.addOnsEnabled
+                    ? "Customers can pick this branch's add-ons when booking."
+                    : "No add-ons here — the Mini App skips the Add-ons step."}
+                </p>
+              </div>
+              <Switch
+                id="branch-add-ons"
+                checked={form.addOnsEnabled}
+                onCheckedChange={(checked) => setForm({ ...form, addOnsEnabled: checked })}
+              />
+            </div>
             <InternalNoteField
               id="branch-internal-note"
               value={form.internalNote}
@@ -522,6 +543,7 @@ function branchFields(b: Branch): ViewField[] {
       wide: true,
       section: "Telegram",
     },
+    { label: "Add-ons", value: b.addOnsEnabled ? "Offered" : "Off" },
     { label: "Internal Note", value: b.internalNote, wide: true },
     {
       label: "Created by",

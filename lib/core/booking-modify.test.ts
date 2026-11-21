@@ -18,6 +18,7 @@ const { db, tx, debitMock, refundMock, paymentsMock } = vi.hoisted(() => {
     db: {
       booking: { findFirst: vi.fn(), count: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
       court: { findUnique: vi.fn() },
+      addOn: { findMany: vi.fn() },
       courtSlot: { findFirst: vi.fn() },
       courtSlotBlock: { findFirst: vi.fn() },
       bookingSlot: { findFirst: vi.fn() },
@@ -217,6 +218,103 @@ describe("quoteBookingModification", () => {
       ],
     });
     await expect(quoteBookingModification(BigInt(10), BigInt(7), INPUT)).resolves.toBeTruthy();
+  });
+
+  describe("add-ons (2026-11-21)", () => {
+    const SAME_SESSION = {
+      courtId: BigInt(2),
+      peopleCount: 1,
+      bookingSlots: [
+        { slotDate: new Date("2026-11-15T00:00:00Z"), hour: hhmmToDate("18:00") },
+        { slotDate: new Date("2026-11-15T00:00:00Z"), hour: hhmmToDate("18:30") },
+      ],
+    };
+    const bookedCoach = {
+      addOnId: BigInt(5),
+      name: "Coach",
+      price: 10,
+      quantity: 1,
+      amount: 10,
+      couponApplicable: true,
+      priceUnit: "hour",
+      hours: 1,
+    };
+    const offered = (rows: Record<string, unknown>[]) =>
+      db.addOn.findMany.mockResolvedValue(
+        rows.map((r) => ({ uuid: "u", couponApplicable: true, priceUnit: "booking", image: null, ...r })),
+      );
+
+    it("an add-on-only change on the same session is a change", async () => {
+      mockBooking({ ...SAME_SESSION, bookingAddOns: [] });
+      offered([{ id: BigInt(6), name: "Towel", price: 2 }]);
+      const q = await quoteBookingModification(BigInt(10), BigInt(7), {
+        ...INPUT,
+        addOns: [{ addOnId: "6", quantity: 2 }],
+      });
+      expect(q.addOns).toEqual([
+        { name: "Towel", quantity: 2, amount: 4, priceUnit: "booking", hours: null },
+      ]);
+      expect(q.newTotal).toBe(34);
+    });
+
+    it("same session with the same add-ons is still refused", async () => {
+      mockBooking({ ...SAME_SESSION, bookingAddOns: [bookedCoach] });
+      offered([{ id: BigInt(5), name: "Coach", price: 12, priceUnit: "hour" }]);
+      await expect(
+        quoteBookingModification(BigInt(10), BigInt(7), {
+          ...INPUT,
+          addOns: [{ addOnId: "5", quantity: 1 }],
+        }),
+      ).rejects.toMatchObject({ status: 422, message: "Pick a different time or court." });
+    });
+
+    it("a booked add-on keeps its booked price when its quantity changes", async () => {
+      mockBooking({ bookingAddOns: [bookedCoach] });
+      offered([{ id: BigInt(5), name: "Coach", price: 12, priceUnit: "hour" }]);
+      const q = await quoteBookingModification(BigInt(10), BigInt(7), {
+        ...INPUT,
+        addOns: [{ addOnId: "5", quantity: 2 }],
+      });
+      expect(q.addOns).toEqual([
+        { name: "Coach", quantity: 2, amount: 20, priceUnit: "hour", hours: 1 },
+      ]);
+    });
+
+    it("removing every add-on drops them from the total", async () => {
+      mockBooking({ bookingAddOns: [bookedCoach] });
+      offered([]);
+      const q = await quoteBookingModification(BigInt(10), BigInt(7), { ...INPUT, addOns: [] });
+      expect(q.addOns).toEqual([]);
+      expect(q.newTotal).toBe(30);
+    });
+
+    it("one no longer offered can be kept but not raised", async () => {
+      mockBooking({ bookingAddOns: [bookedCoach] });
+      offered([]);
+      await expect(
+        quoteBookingModification(BigInt(10), BigInt(7), {
+          ...INPUT,
+          addOns: [{ addOnId: "5", quantity: 1 }],
+        }),
+      ).resolves.toBeTruthy();
+      await expect(
+        quoteBookingModification(BigInt(10), BigInt(7), {
+          ...INPUT,
+          addOns: [{ addOnId: "5", quantity: 2 }],
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+    });
+
+    it("an add-on the branch doesn't offer is refused", async () => {
+      mockBooking({ bookingAddOns: [] });
+      offered([]);
+      await expect(
+        quoteBookingModification(BigInt(10), BigInt(7), {
+          ...INPUT,
+          addOns: [{ addOnId: "9", quantity: 1 }],
+        }),
+      ).rejects.toMatchObject({ status: 422 });
+    });
   });
 
   it("no voucher: discount 0, promoCode null", async () => {
@@ -431,6 +529,7 @@ describe("modifyCustomerBooking (apply now)", () => {
         cancelNote: null,
         referenceBookingId: OLD_ID,
         modifiedCount: 1,
+        bookingAddOns: { create: [] },
       },
       select: { id: true },
     });
@@ -791,6 +890,7 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
         cancelNote: null,
         referenceBookingId: OLD_ID,
         modifiedCount: 1,
+        bookingAddOns: { create: [] },
       },
       select: { id: true },
     });

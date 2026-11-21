@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { ScreenHeader } from "../../_components/screen-header";
 import { LoadingSpinner } from "../../_components/loading-spinner";
 import { useI18n } from "../../_i18n/provider";
+import { formatDurationHours } from "../../_i18n/dates";
 import {
   BookingTicket,
   TicketRow,
@@ -13,7 +14,6 @@ import {
 import { LIVE_BOOKINGS, customerFetcher } from "../../_lib/api";
 import { useActiveBookingRedirect } from "../../_lib/use-active-booking";
 import {
-  bookingDuration,
   bookingTimeRange,
   canPreviewBooking,
   paidWithLabel,
@@ -70,19 +70,34 @@ export function BookingDetailClient() {
         tag={booking.sport ?? booking.courtType}
         date={booking.date ? ticketDate(booking.date, lang) : "—"}
         time={bookingTimeRange(booking.hours)}
+        duration={formatDurationHours(booking.hours.length * 30, lang)}
         lineItem={{
-          label: t("book.receipt.lineItem", {
-            duration: bookingDuration(booking.hours, lang),
-          }),
+          // The court by name; its length is the Duration row (2026-11-21).
+          label: booking.courtCode,
           value: (
             <span className="font-bold text-[#16151F]">
-              {formatCurrency(booking.subTotal)}
+              {/* The court alone — `subTotal` includes the add-ons, which
+                  are their own rows below (2026-11-18). */}
+              {formatCurrency(
+                Math.round(
+                  (booking.subTotal -
+                    (booking.addOns ?? []).reduce((sum, l) => sum + l.amount, 0)) *
+                    100,
+                ) / 100,
+              )}
             </span>
           ),
         }}
         bookingNo={booking.no}
         footer={paidWithLabel(booking.paidWith, lang)}
       >
+        {(booking.addOns ?? []).map((line) => (
+          <TicketRow
+            key={line.name}
+            label={t("book.addOns.summaryLine", { name: line.name, qty: line.quantity })}
+            value={formatCurrency(line.amount)}
+          />
+        ))}
         {booking.discount > 0 ? (
           <TicketRow
             label={
@@ -100,11 +115,24 @@ export function BookingDetailClient() {
           label={t("book.receipt.total")}
           value={formatCurrency(booking.total)}
           total
-          // Only under a Promo row — straight under the line item, whose own
-          // bottom rule is already there, it drew a double line.
-          divided={booking.discount > 0}
+          // Only under a Promo or add-on row — straight under the line item,
+          // whose own bottom rule is already there, it drew a double line.
+          divided={booking.discount > 0 || (booking.addOns ?? []).length > 0}
         />
       </BookingTicket>
+      {/* The note the customer typed when booking (2026-11-20). */}
+      {booking.customerNote ? (
+        <section className="mt-4 px-5">
+          <div className="card-shadow rounded-2xl border border-[#E1DDD3] bg-white p-4">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              {t("bookings.detail.note")}
+            </p>
+            <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] text-[#16151F]">
+              {booking.customerNote}
+            </p>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }

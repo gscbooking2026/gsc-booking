@@ -23,6 +23,8 @@ export const branchInputSchema = z.object({
     .nullable()
     .or(z.literal("")),
   isActive: z.boolean().optional(),
+  // Offer add-ons at this branch (2026-11-21). Left out = keep as is.
+  addOnsEnabled: z.boolean().optional(),
   // Optional: a request that leaves it out keeps the banner; null removes it.
   banner: imageSchema(BRANCH_BANNER_TARGET.bucket).nullable().optional(),
 });
@@ -38,6 +40,7 @@ function toData(input: BranchInput) {
     internalNote: input.internalNote || null,
     bookingUpdateChatId: input.bookingUpdateChatId || null,
     isActive: input.isActive ?? true,
+    ...(input.addOnsEnabled !== undefined ? { addOnsEnabled: input.addOnsEnabled } : {}),
     // Prisma writes JSON null for a plain `null`; DbNull is SQL NULL.
     ...(input.banner !== undefined ? { banner: input.banner ?? Prisma.DbNull } : {}),
   };
