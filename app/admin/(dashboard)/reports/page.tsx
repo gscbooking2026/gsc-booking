@@ -4,11 +4,12 @@ import { hasPagePermission } from "@/lib/auth/admin-auth";
 import { AccessDenied } from "../_components/access-denied";
 
 const REPORT_LINKS = [
-  {
-    href: "/admin/reports/daily-sales",
-    label: "Daily Sales",
-    description: "End-of-day sales per branch, printable like a receipt",
-  },
+  // Hidden while the report is unfinished (2026-11-21) — see daily-sales/page.tsx.
+  // {
+  //   href: "/admin/reports/daily-sales",
+  //   label: "Daily Sales",
+  //   description: "End-of-day sales per branch, printable like a receipt",
+  // },
   {
     href: "/admin/reports/coupon-usage",
     label: "Coupon Usage",

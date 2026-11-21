@@ -49,10 +49,11 @@ export type ReportLine = { label: string; count?: number; unit?: "h"; amount: nu
 export type CountAmount = { count: number; amount: number };
 
 /** What the day's paid bookings can't say (2026-11-21): real cancels at the
- *  branch. Top-ups are left out — a customer's top-up has no branch. */
-export type DailySalesExtras = { cancelled: CountAmount };
+ *  branch, and how many bookings are PLAYED that day (Live Courts' "Bookings
+ *  Today"). Top-ups are left out — a customer's top-up has no branch. */
+export type DailySalesExtras = { cancelled: CountAmount; playedBookings: number };
 
-const NO_EXTRAS: DailySalesExtras = { cancelled: { count: 0, amount: 0 } };
+const NO_EXTRAS: DailySalesExtras = { cancelled: { count: 0, amount: 0 }, playedBookings: 0 };
 
 function cents(n: number): number {
   return Math.round(n * 100) / 100;
@@ -144,8 +145,12 @@ export function summarizeDailySales(
       grossSale,
       discount,
       netSale,
+      // Paid bookings MADE this day — what the money and the average are over.
       bookings: count,
       averageBooking: count ? cents(netSale / count) : 0,
+      // Bookings PLAYED this day, as Live Courts counts them (2026-11-21): a
+      // booking made today for tomorrow isn't one, yesterday's for today is.
+      numberOfBookings: extras.playedBookings,
       // Not part of the sale: a cancel gave its slot (and money) back.
       cancelled: extras.cancelled,
       firstBookingNo: sorted[0]?.no ?? null,
@@ -175,7 +180,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   const from = venueWallClockToInstant(query.date, "00:00");
   const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
 
-  const [branch, rows, cancelled] = await Promise.all([
+  const [branch, rows, cancelled, playedBookings] = await Promise.all([
     prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } }),
     prisma.booking.findMany({
       where: {
@@ -213,6 +218,17 @@ export async function getDailySalesReport(query: DailySalesQuery) {
       },
       _count: true,
       _sum: { total: true },
+    }),
+    // Bookings with a session on this day at this branch — the same rule as
+    // Live Courts' "Bookings Today" (any booking on the board but a cancelled
+    // one; a cancel or a replaced version has no slots left anyway).
+    prisma.booking.count({
+      where: {
+        status: { not: "cancelled" },
+        bookingSlots: {
+          some: { slotDate: new Date(`${query.date}T00:00:00.000Z`), court: { branchId } },
+        },
+      },
     }),
   ]);
 
@@ -260,6 +276,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
     date: query.date,
     ...summarizeDailySales(bookings, {
       cancelled: { count: cancelled._count, amount: cents(Number(cancelled._sum.total ?? 0)) },
+      playedBookings,
     }),
   };
 }
@@ -334,7 +351,7 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     row("Gross Sale", formatCurrency(s.grossSale)),
     row("Discount", discountLabel(s.discount)),
     row("Net Sale", formatCurrency(s.netSale)),
-    row("Number of Bookings", String(s.bookings)),
+    row("Number of Bookings", String(s.numberOfBookings)),
     row("Ave Booking", formatCurrency(s.averageBooking)),
     row("Cancelled Bookings", formatCurrency(s.cancelled.amount), String(s.cancelled.count)),
     row("First Booking", s.firstBookingNo ?? "—"),
