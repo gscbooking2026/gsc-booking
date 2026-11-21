@@ -30,13 +30,13 @@ export const book: KmMessages["book"] = {
     remove: "ដកចេញ",
     branch: "សាខា",
     dateTime: "ថ្ងៃ និងម៉ោង",
+    duration: "រយៈពេល",
     promoCodeWithCode: "កូដបញ្ចុះតម្លៃ ({code})",
     total: "សរុប",
     paymentReceived: "បានទទួលការបង់ប្រាក់ហើយ — ការកក់លេខ {no} បានបញ្ជាក់រួចរាល់។",
   },
   addOns: {
     title: "សេវាបន្ថែម",
-    select: "ជ្រើសសេវាបន្ថែម",
     add: "បន្ថែម",
     done: "រួចរាល់ · {amount}",
     decrease: "ដក {name} មួយ",
@@ -45,6 +45,11 @@ export const book: KmMessages["book"] = {
     summaryLine: "{name} (x{qty})",
     lineHours: "{name} ×{qty} · {hours} ម៉ោង",
     perHour: "{price} / ម៉ោង",
+  },
+  // Customer note on the summary step (2026-11-20).
+  note: {
+    label: "កំណត់សម្គាល់ (មិនបាច់ក៏បាន)",
+    placeholder: "អ្វីដែលបុគ្គលិកគួរដឹង",
   },
   receipt: {
     lineItem: "1x ទីលាន · {duration}",

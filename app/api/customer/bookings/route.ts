@@ -127,6 +127,9 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: Cha
     subTotal: Number(booking.subTotal),
     // Add-on lines (2026-11-18), as booked.
     addOns: map(booking.bookingAddOns, (l) => ({
+      // id + unit price: Modify starts its Add-ons step from these (2026-11-21).
+      addOnId: l.addOnId.toString(),
+      price: Number(l.price),
       name: l.name,
       quantity: l.quantity,
       amount: Number(l.amount),
@@ -135,6 +138,8 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: Cha
     })),
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,
+    // The customer's own note from booking (2026-11-20).
+    customerNote: booking.customerNote,
     // Every method that paid a part, so a split reads "Credits + ABA".
     paidWith: paidWithCodes(booking, creditApplied, chain?.bankCodes),
     creditApplied,

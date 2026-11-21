@@ -468,6 +468,8 @@ export async function createWalkInBooking(
      *  the bank covers any of it, `credits` when the balance covers it all —
      *  so the admin drawer shows how it was paid rather than nothing. */
     recordMethodFromWaterfall?: boolean;
+    /** Mini App (2026-11-20): the customer's own note, saved as typed. */
+    customerNote?: string | null;
     /** Mini App: the customer's pick on the payment step — see
      *  `splitForPayWith`. Only read alongside `holdForPayment`. */
     payWith?: PayWith;
@@ -692,6 +694,7 @@ export async function createWalkInBooking(
                 : "paid",
             paymentReference: input.paymentReference || null,
             internalNote: input.internalNote || null,
+            customerNote: options?.customerNote || null,
             // No staff user means the Mini App made it (createCustomerBooking
             // passes null) — the same rule the board used before this column.
             source: createdById == null ? "mini_app" : (input.source ?? "walk_in"),
@@ -766,15 +769,20 @@ export async function createWalkInBooking(
  *   so a customer's booking always takes the tier the date implies;
  * - `createdBy` is null — no staff user created it.
  */
-export const customerBookingInputSchema = walkInBookingInputSchema.omit({
-  customerId: true,
-  internalNote: true,
-  rateTier: true,
-  source: true,
-  paymentMethod: true,
-  remainderPaymentMethod: true,
-  paymentReference: true,
-});
+export const customerBookingInputSchema = walkInBookingInputSchema
+  .omit({
+    customerId: true,
+    internalNote: true,
+    rateTier: true,
+    source: true,
+    paymentMethod: true,
+    remainderPaymentMethod: true,
+    paymentReference: true,
+  })
+  .extend({
+    // What the customer typed on the summary step (2026-11-20), optional.
+    customerNote: z.string().trim().max(100).optional().nullable(),
+  });
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
 
@@ -789,9 +797,10 @@ export function createCustomerBooking(
   // the customer pays via lib/core/payments.ts' createBookingPayment
   // instead, and the hold is what stands in for payment until that settles.
   const holdForPayment = options?.paymentMethod === "aba";
+  const { customerNote, ...bookingInput } = input;
   return createWalkInBooking(
     {
-      ...input,
+      ...bookingInput,
       customerId: customerId.toString(),
       internalNote: null,
       // Not chosen by the customer — `recordMethodFromWaterfall` sets it from
@@ -805,8 +814,13 @@ export function createCustomerBooking(
           holdForPayment: true,
           recordMethodFromWaterfall: true,
           payWith: options?.payWith,
+          customerNote,
         }
-      : { debitCreditFromCustomer: true, recordMethodFromWaterfall: true },
+      : {
+          debitCreditFromCustomer: true,
+          recordMethodFromWaterfall: true,
+          customerNote,
+        },
   );
 }
 
@@ -940,7 +954,7 @@ const CUSTOMER_BOOKING_INCLUDE = {
   // Add-on lines (2026-11-18), shown on the ticket under the court line.
   bookingAddOns: {
     orderBy: { id: "asc" },
-    select: { name: true, quantity: true, amount: true, priceUnit: true, hours: true },
+    select: { addOnId: true, price: true, name: true, quantity: true, amount: true, priceUnit: true, hours: true },
   },
   // For the booking's ticket (Mini App /bookings/[id]): the promo it
   // used and how it was paid.

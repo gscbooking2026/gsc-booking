@@ -6,7 +6,12 @@
  * always charged in full.
  */
 
+import type { ImageTarget } from "@/lib/storage-images";
+
 export const MAX_ADD_ON_QUANTITY = 10;
+
+/** Where add-on images live (2026-11-21): the public `add-ons` bucket. */
+export const ADD_ON_IMAGE_TARGET = { bucket: "add-ons", folder: "images" } as const satisfies ImageTarget;
 
 export const ADD_ON_PRICE_UNITS = ["booking", "hour"] as const;
 export type AddOnPriceUnit = (typeof ADD_ON_PRICE_UNITS)[number];

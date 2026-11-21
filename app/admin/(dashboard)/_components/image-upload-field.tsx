@@ -7,13 +7,21 @@ import { Loader2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { createClient } from "@/lib/supabase/client";
-import { IMAGE_TYPES, checkImage, type StoredImage } from "@/lib/storage-images";
+import {
+  IMAGE_TYPES,
+  checkImage,
+  type StoredImage,
+} from "@/lib/storage-images";
 
 const ACCEPT = Object.keys(IMAGE_TYPES).join(",");
 
 /** Uploads one file: checks it, gets a signed URL from `uploadUrl`, then sends
  *  the file straight to Supabase Storage. Throws a message fit for a toast. */
-async function uploadImage(file: File, uploadUrl: string, bucket: string): Promise<StoredImage> {
+async function uploadImage(
+  file: File,
+  uploadUrl: string,
+  bucket: string,
+): Promise<StoredImage> {
   const problem = checkImage({ contentType: file.type, size: file.size });
   if (problem) throw new Error(`${file.name}: ${problem}`);
 
@@ -23,7 +31,8 @@ async function uploadImage(file: File, uploadUrl: string, bucket: string): Promi
     body: JSON.stringify({ contentType: file.type, size: file.size }),
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`${file.name}: ${body.error ?? "Upload failed."}`);
+  if (!res.ok)
+    throw new Error(`${file.name}: ${body.error ?? "Upload failed."}`);
 
   const { error } = await createClient()
     .storage.from(bucket)
@@ -33,7 +42,7 @@ async function uploadImage(file: File, uploadUrl: string, bucket: string): Promi
 }
 
 /** Box shape for the image: what the customer's screen crops it to. */
-const ASPECT_CLASS = { "16/9": "aspect-video", "3/2": "aspect-[3/2]" } as const;
+const ASPECT_CLASS = { "16/9": "aspect-video", "3/2": "aspect-[3/2]", "1/1": "aspect-square" } as const;
 
 /**
  * One image for an admin drawer (branch banner, Home banner). Empty, it's a
@@ -90,7 +99,8 @@ export function ImageUploadField({
     // Moving over the icon or text inside also fires dragleave — only clear
     // the highlight once the pointer has left the box itself.
     onDragLeave: (e: React.DragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+        setDragging(false);
     },
     onDrop: (e: React.DragEvent) => {
       e.preventDefault();
@@ -122,7 +132,13 @@ export function ImageUploadField({
             {...dropHandlers}
             className={`${box} border ${dragging ? "border-brand-blue ring-2 ring-brand-blue/30" : "border-[#E4E1DA]"}`}
           >
-            <Image src={image.url} alt={image.name} fill unoptimized className="object-cover" />
+            <Image
+              src={image.url}
+              alt={image.name}
+              fill
+              unoptimized
+              className="object-cover"
+            />
             {uploading ? (
               <div className="absolute inset-0 flex items-center justify-center bg-white/60">
                 <Loader2 className="h-5 w-5 animate-spin" />
@@ -130,7 +146,9 @@ export function ImageUploadField({
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-[12px] text-[#6B685F]">{image.name}</span>
+            <span className="min-w-0 flex-1 truncate text-[12px] text-[#6B685F]">
+              {image.name}
+            </span>
             <Button
               type="button"
               variant="outline"
@@ -154,7 +172,9 @@ export function ImageUploadField({
               </Button>
             )}
           </div>
-          <p className="text-[11.5px] text-[#8A8598]">{sizeHint} recommended · JPG, PNG or WebP, max 5 MB</p>
+          <p className="text-[11.5px] text-[#8A8598]">
+            {sizeHint} recommended · JPG, PNG or WebP, max 5 MB
+          </p>
         </div>
       ) : (
         <button
@@ -171,16 +191,24 @@ export function ImageUploadField({
           {uploading ? (
             <>
               <Loader2 className="h-5 w-5 animate-spin text-brand-blue" />
-              <span className="text-[12.5px] font-medium text-[#16151F]">Uploading…</span>
+              <span className="text-[12.5px] font-medium text-[#16151F]">
+                Uploading…
+              </span>
             </>
           ) : (
             <>
               <span className="mb-1 flex h-9 w-9 items-center justify-center rounded-full border border-[#E4E1DA] bg-white">
                 <Upload className="h-4 w-4 text-brand-blue" />
               </span>
-              <span className="text-[12.5px] font-medium text-[#16151F]">Click or drag an image here</span>
-              <span className="text-[11.5px] text-[#6B685F]">{sizeHint} recommended</span>
-              <span className="text-[11.5px] text-[#8A8598]">JPG, PNG or WebP · max 5 MB</span>
+              <span className="text-[12.5px] font-medium text-[#16151F]">
+                Click or drag an image here
+              </span>
+              <span className="text-[11.5px] text-[#6B685F]">
+                {sizeHint} recommended
+              </span>
+              <span className="text-[11.5px] text-[#8A8598]">
+                JPG, PNG or WebP · max 5 MB
+              </span>
             </>
           )}
         </button>

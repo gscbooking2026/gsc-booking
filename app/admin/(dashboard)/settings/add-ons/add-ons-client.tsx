@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { filter, includes, map } from "lodash-es";
 import useSWR from "swr";
 import { toast } from "sonner";
@@ -50,6 +51,7 @@ import {
 import { TableSkeletonRows, ListCountSkeleton, OptionsSkeleton } from "../../_components/table-skeleton";
 import { ActorCell } from "../../_components/actor-cell";
 import { InternalNoteField } from "../../_components/internal-note-field";
+import { ImageUploadField } from "../../_components/image-upload-field";
 import { SortableHead, useTableSort } from "../../_components/table-sort";
 import { TablePagination } from "../../_components/table-pagination";
 import { RefreshBar } from "../../_components/refresh-bar";
@@ -57,6 +59,8 @@ import { useServerList } from "../../_components/use-server-list";
 import { fetcher } from "@/lib/fetcher";
 import { dateToShortDate } from "@/lib/time";
 import { formatCurrency } from "@/lib/format";
+import { ADD_ON_IMAGE_TARGET } from "@/lib/core/add-on-rules";
+import { readStoredImage, type StoredImage } from "@/lib/storage-images";
 
 type AddOn = {
   id: string;
@@ -66,6 +70,7 @@ type AddOn = {
   priceUnit: "booking" | "hour";
   isActive: boolean;
   internalNote: string | null;
+  image: unknown;
   deletedAt: string | null;
   branches: { branch: { id: string; name: string } }[];
   createdByName: string | null;
@@ -94,6 +99,7 @@ const EMPTY_FORM = {
   isActive: true,
   branchIds: [] as string[],
   internalNote: "",
+  image: null as StoredImage | null,
 };
 
 /** Settings › Add-ons (2026-11-18): extras a customer adds to a
@@ -119,6 +125,7 @@ export function AddOnsClient() {
   const [editing, setEditing] = useState<AddOn | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [uploadsPending, setUploadsPending] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<AddOn | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
   const [viewTarget, setViewTarget] = useState<AddOn | null>(null);
@@ -139,6 +146,7 @@ export function AddOnsClient() {
       isActive: a.isActive,
       branchIds: map(a.branches, (b) => b.branch.id),
       internalNote: a.internalNote ?? "",
+      image: readStoredImage(a.image),
     });
     setDrawerOpen(true);
   }
@@ -195,7 +203,8 @@ export function AddOnsClient() {
     mutate();
   }
 
-  const canSave = form.name.trim() !== "" && form.price !== "" && form.branchIds.length > 0;
+  const canSave =
+    form.name.trim() !== "" && form.price !== "" && form.branchIds.length > 0 && uploadsPending === 0;
 
   return (
     <div>
@@ -254,7 +263,12 @@ export function AddOnsClient() {
               {map(addOns, (a) => (
                 <TableRow key={a.id} className="cursor-pointer" onClick={() => setViewTarget(a)}>
                   <TableCell className="text-[#6B685F] tabular-nums">{a.id}</TableCell>
-                  <TableCell className="font-medium">{a.name}</TableCell>
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2.5">
+                      <AddOnThumb image={readStoredImage(a.image)} />
+                      {a.name}
+                    </span>
+                  </TableCell>
                   <TableCell className="text-right text-[#6B685F] tabular-nums">{priceLabel(a)}</TableCell>
                   <TableCell className="text-[#6B685F]">{branchNames(a)}</TableCell>
                   <TableCell>
@@ -327,6 +341,14 @@ export function AddOnsClient() {
                 placeholder="e.g. Ball machine"
               />
             </div>
+            <ImageUploadField
+              label="Image"
+              uploadUrl="/api/admin/add-ons/uploads"
+              bucket={ADD_ON_IMAGE_TARGET.bucket}
+              image={form.image}
+              setImage={(image) => setForm((f) => ({ ...f, image }))}
+              onPendingChange={(delta) => setUploadsPending((n) => n + delta)}
+            />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="addon-price" required>Price (USD)</Label>
@@ -458,6 +480,16 @@ export function AddOnsClient() {
         fields={viewTarget ? addOnFields(viewTarget) : []}
       />
     </div>
+  );
+}
+
+/** 36px preview in the Name cell; a blank tile when the add-on has no image,
+ *  so names stay aligned. */
+function AddOnThumb({ image }: { image: StoredImage | null }) {
+  return (
+    <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md border border-[#E4E1DA] bg-[#F4F2EC]">
+      {image ? <Image src={image.url} alt="" fill unoptimized className="object-cover" /> : null}
+    </span>
   );
 }
 

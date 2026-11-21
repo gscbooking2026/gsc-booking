@@ -28,9 +28,12 @@ export const bookings = {
     court: "Court:",
     date: "Date:",
     time: "Time:",
+    duration: "Duration:",
     bookingId: "Booking ID",
   },
   detail: {
+    // The customer's own note from booking (2026-11-20).
+    note: "Note",
     notTicketable: "Only confirmed bookings have a ticket to show.",
     notFound: "This booking can't be found.",
   },
