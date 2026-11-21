@@ -31,7 +31,7 @@ export const book: KmMessages["book"] = {
     branch: "សាខា",
     dateTime: "ថ្ងៃ និងម៉ោង",
     duration: "រយៈពេល",
-    promoCodeWithCode: "កូដបញ្ចុះតម្លៃ ({code})",
+    promoCodeWithCode: "បញ្ចុះតម្លៃ · {code}",
     total: "សរុប",
     paymentReceived: "បានទទួលការបង់ប្រាក់ហើយ — ការកក់លេខ {no} បានបញ្ជាក់រួចរាល់។",
   },

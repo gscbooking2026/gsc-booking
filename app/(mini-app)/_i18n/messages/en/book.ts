@@ -29,7 +29,7 @@ export const book = {
     branch: "Branch",
     dateTime: "Date & time",
     duration: "Duration",
-    promoCodeWithCode: "Promo code ({code})",
+    promoCodeWithCode: "Promo · {code}",
     total: "Total",
     paymentReceived: "Payment received — booking {no} is confirmed.",
   },
