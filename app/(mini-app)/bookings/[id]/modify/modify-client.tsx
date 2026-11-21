@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isEqual } from "lodash-es";
 import { useParams, useRouter } from "next/navigation";
 import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
@@ -11,6 +12,7 @@ import {
   RadioDot,
 } from "../../../_components/payment-method-card";
 import { CourtTypeIcon } from "../../../_components/court-type-icon";
+import { AddOnsList, type AddOnPicks } from "../../../_components/add-ons-list";
 import {
   isAbaDeeplink,
   openAbaApp,
@@ -36,7 +38,7 @@ import {
   messageText,
   type UiMessage,
 } from "../../../_i18n/ui-message";
-import { formatDuration, formatShortDate, weekdayShort } from "../../../_i18n/dates";
+import { formatDuration, formatDurationHours, formatShortDate, weekdayShort } from "../../../_i18n/dates";
 import { useClientToday } from "../../../_lib/use-client-today";
 import { useActiveBookingRedirect } from "../../../_lib/use-active-booking";
 import { haptic } from "../../../_lib/telegram";
@@ -81,14 +83,16 @@ import {
 import type {
   AvailabilityResponse,
   AvailableCourt,
+  CustomerAddOn,
   CustomerBooking,
 } from "../../../_lib/types";
 
 const MIN_DURATION_MINUTES = Math.min(...SESSION_DURATIONS_MINUTES);
 const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
-/** The same three steps as a new booking. */
-type Step = "court" | "duration-courts" | "summary";
+/** The same steps as a new booking; Add-ons (2026-11-21) only when the
+ *  branch offers some or the booking has some. */
+type Step = "court" | "duration-courts" | "add-ons" | "summary";
 
 /** A KHQR change payment in flight, while ABA's popup (desktop) or the ABA
  *  app + QR sheet (phones, AbaHandoff) is up — as book-client's
@@ -227,6 +231,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     picked ?? (current ? initialModifySelection(current) : null);
 
   const [step, setStep] = useState<Step>("court");
+  // Starts as the booking's own add-ons; every change overrides it.
+  const [pickedAddOns, setPickedAddOns] = useState<AddOnPicks | null>(null);
+  const [addOnsFooterHeight, setAddOnsFooterHeight] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<UiMessage | null>(null);
   const [checkout, setCheckout] = useState<ChangeCheckout | null>(null);
@@ -237,10 +244,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // change stands and the old id is retired — nothing may redirect until
   // `changedTo` says where to go.
   const [abandoning, setAbandoning] = useState(false);
-  // Same pick as a new booking's payment step: nothing preselected, Pay off
-  // until picked; a short Credit pick stays picked and Pay shows "Not enough
+  // Same pick as a new booking's payment step: ABA KHQR preselected
+  // (2026-11-21); a short Credit pick stays picked and Pay shows "Not enough
   // credits balance" under it.
-  const [payWith, setPayWith] = useState<PayWith | null>(null);
+  const [payWith, setPayWith] = useState<PayWith | null>("khqr");
   const [creditShortShown, setCreditShortShown] = useState(false);
   const creditShortRef = useRef<HTMLParagraphElement>(null);
   // The poll's own check, run on demand — back from the ABA app.
@@ -424,6 +431,56 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     },
   );
 
+  // Add-ons (2026-11-21): what the branch offers now, plus the booking's own.
+  // A booked one keeps its booked price; one no longer offered can be kept
+  // or lowered, not raised (the server enforces the same).
+  const { data: addOnsData } = useSWR<{ addOns: CustomerAddOn[] }>(
+    branchId ? `/api/customer/add-ons?branchId=${branchId}` : null,
+    customerFetcher,
+  );
+  const bookedAddOns = (booking?.addOns ?? []).filter((l) => l.addOnId);
+  const bookedPicks: AddOnPicks = Object.fromEntries(
+    bookedAddOns.map((l) => [l.addOnId!, l.quantity]),
+  );
+  const addOnPicks = pickedAddOns ?? bookedPicks;
+  const offeredAddOns = addOnsData?.addOns ?? [];
+  const modifyAddOns: CustomerAddOn[] = [
+    ...offeredAddOns.map((a) => {
+      const was = bookedAddOns.find((l) => l.addOnId === a.id);
+      return was?.price != null
+        ? { ...a, price: was.price, priceUnit: was.priceUnit ?? a.priceUnit }
+        : a;
+    }),
+    ...bookedAddOns
+      .filter((l) => !offeredAddOns.some((a) => a.id === l.addOnId))
+      .map((l) => ({
+        id: l.addOnId!,
+        name: l.name,
+        price: l.price ?? 0,
+        priceUnit: l.priceUnit ?? ("booking" as const),
+        imageUrl: null,
+        maxQuantity: l.quantity,
+      })),
+  ];
+  const hasAddOnsStep = modifyAddOns.length > 0;
+  // The Add-ons step footer's lines, as on a new booking: price × qty, and ×
+  // hours when charged per hour. Display only — the quote prices them.
+  const addOnLines = modifyAddOns
+    .filter((a) => addOnPicks[a.id])
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      quantity: addOnPicks[a.id],
+      amount:
+        Math.round(
+          a.price *
+            addOnPicks[a.id] *
+            (a.priceUnit === "hour" ? (selection?.duration ?? 60) / 60 : 1) *
+            100,
+        ) / 100,
+    }));
+  const sameAddOns = isEqual(addOnPicks, bookedPicks);
+
   const courtTypes = availability?.courtTypes ?? [];
   const courts: AvailableCourt[] =
     availability && current && selection
@@ -497,10 +554,13 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     ? courtPrice(durationReferenceCourt)
     : null;
 
-  const same =
+  const sameSession =
     current && selection && selectedCourt
       ? isSameSession(current, selection)
       : false;
+  // Nothing changed: same session and same add-ons.
+  const same = sameSession && sameAddOns;
+  const sessionReady = !!(selection && selectedCourt && startTime && booking);
   const body =
     selection && selectedCourt && startTime && booking && !same
       ? {
@@ -511,6 +571,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           // Always full-court pricing, so people never change the price:
           // kept as booked, no picker (controller ruling, 2026-11-12).
           peopleCount: booking.peopleCount,
+          addOns: Object.entries(addOnPicks)
+            .map(([addOnId, quantity]) => ({ addOnId, quantity }))
+            .sort((a, b) => a.addOnId.localeCompare(b.addOnId)),
         }
       : null;
 
@@ -725,11 +788,20 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             ? heading("modify.heading")
             : step === "duration-courts"
               ? heading("book.durationHeading")
-              : heading("modify.summaryHeading")
+              : step === "add-ons"
+                ? heading("book.addOnsHeading")
+                : heading("modify.summaryHeading")
         }
         step={t("book.duration.step", {
-          n: step === "court" ? 1 : step === "duration-courts" ? 2 : 3,
-          total: 3,
+          n:
+            step === "court"
+              ? 1
+              : step === "duration-courts"
+                ? 2
+                : step === "add-ons" || !hasAddOnsStep
+                  ? 3
+                  : 4,
+          total: hasAddOnsStep ? 4 : 3,
         })}
         // Step 2 only, as on a new booking: on the summary the card states
         // the court, day and time itself.
@@ -737,7 +809,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         onBack={() => {
           haptic();
           if (step === "court") back();
-          else setStep(step === "summary" ? "duration-courts" : "court");
+          else if (step === "summary")
+            setStep(hasAddOnsStep ? "add-ons" : "duration-courts");
+          else if (step === "add-ons") setStep("duration-courts");
+          else setStep("court");
         }}
       />
 
@@ -983,7 +1058,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 </div>
               </>
             )}
-            {same ? (
+            {/* With an Add-ons step the same session can go on: changing
+             *  only the add-ons is a change (2026-11-21). */}
+            {same && !hasAddOnsStep ? (
               <p className="mt-3 text-[11.5px] text-[#6B685F]">
                 {t("modify.sameSession")}
               </p>
@@ -994,6 +1071,96 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             <button
               onClick={() => {
                 haptic();
+                setStep(hasAddOnsStep ? "add-ons" : "summary");
+              }}
+              // Waits for the add-on list, so the step isn't skipped by a
+              // tap before it arrives.
+              disabled={
+                !addOnsData || (hasAddOnsStep ? !sessionReady : !body)
+              }
+              className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              {hasAddOnsStep
+                ? t("book.court.continue")
+                : t("modify.continueToSummary")}
+            </button>
+          </BottomBar>
+        </>
+      ) : null}
+
+      {/* Add-ons step (2026-11-21): starts with the booking's own add-ons
+       *  picked; the customer adds, removes or changes quantities. */}
+      {step === "add-ons" ? (
+        <>
+          <section className="px-5">
+            <AddOnsList
+              addOns={modifyAddOns}
+              picks={addOnPicks}
+              onChange={(picks) => {
+                setError(null);
+                setPickedAddOns(picks);
+              }}
+            />
+            {same ? (
+              <p className="mt-3 text-[11.5px] text-[#6B685F]">
+                {t("modify.sameSessionAddOns")}
+              </p>
+            ) : null}
+          </section>
+
+          {/* Reserves the space the fixed footer below occupies. */}
+          <div style={{ height: addOnsFooterHeight + 16 }} />
+
+          {/* The footer repeats the new session, then each picked add-on —
+           *  the same rows as a new booking's Add-ons step. */}
+          <div
+            ref={(el) => {
+              if (!el) return;
+              const observer = new ResizeObserver(() =>
+                setAddOnsFooterHeight(el.offsetHeight),
+              );
+              observer.observe(el);
+              return () => observer.disconnect();
+            }}
+            className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm"
+          >
+            <div className="mb-3 space-y-1.5">
+              <SummaryRow
+                label={t("book.summary.branch")}
+                value={booking.branchName}
+              />
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.dateTime")}
+                  value={whenLine}
+                />
+              ) : null}
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.duration")}
+                  value={formatDurationHours(duration, lang)}
+                />
+              ) : null}
+              {selectedCourt ? (
+                <SummaryRow
+                  label={selectedCourt.code}
+                  value={formatCurrency(courtPrice(selectedCourt))}
+                />
+              ) : null}
+              {addOnLines.map((line) => (
+                <SummaryRow
+                  key={line.id}
+                  label={t("book.addOns.summaryLine", {
+                    name: line.name,
+                    qty: line.quantity,
+                  })}
+                  value={formatCurrency(line.amount)}
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                haptic();
                 setStep("summary");
               }}
               disabled={!body}
@@ -1001,7 +1168,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             >
               {t("modify.continueToSummary")}
             </button>
-          </BottomBar>
+          </div>
         </>
       ) : null}
 
@@ -1033,9 +1200,23 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     label={t("book.summary.branch")}
                     value={booking.branchName}
                   />
+                  {/* Same rows as a new booking (2026-11-21): Date & time and
+                   *  Duration under Branch; the court row is just the court. */}
+                  {whenLine ? (
+                    <SummaryRow
+                      label={t("book.summary.dateTime")}
+                      value={whenLine}
+                    />
+                  ) : null}
+                  {whenLine ? (
+                    <SummaryRow
+                      label={t("book.summary.duration")}
+                      value={formatDurationHours(duration, lang)}
+                    />
+                  ) : null}
                   {selectedCourt ? (
                     <SummaryRow
-                      label={`${selectedCourt.courtType.name} ${selectedCourt.code} · ${formatDuration(duration, lang)}`}
+                      label={selectedCourt.code}
                       // quote.subTotal includes the add-ons carried over
                       // (2026-11-18); the court line is the court alone.
                       // quote.addOns has per-hour lines re-priced for the
@@ -1049,20 +1230,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   {(quote.addOns ?? []).map((line, i) => (
                     <SummaryRow
                       key={i}
-                      label={
-                        line.hours != null
-                          ? t("book.addOns.lineHours", { name: line.name, qty: line.quantity, hours: line.hours })
-                          : t("book.addOns.line", { name: line.name, qty: line.quantity })
-                      }
+                      label={t("book.addOns.summaryLine", { name: line.name, qty: line.quantity })}
                       value={formatCurrency(line.amount)}
                     />
                   ))}
-                  {whenLine ? (
-                    <SummaryRow
-                      label={t("book.summary.dateTime")}
-                      value={whenLine}
-                    />
-                  ) : null}
                   {quote.promoCode ? (
                     <SummaryRow
                       label={t("book.receipt.promoWithCode", {

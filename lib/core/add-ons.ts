@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { map } from "lodash-es";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withActorNames } from "@/lib/core/actors";
 import { listPageQueryFields } from "@/lib/core/list-page";
+import { imageSchema, readStoredImage, staleImagePath } from "@/lib/storage-images";
 import {
+  ADD_ON_IMAGE_TARGET,
   ADD_ON_PRICE_UNITS,
   type AddOnPriceUnit,
   type AvailableAddOn,
@@ -23,6 +25,8 @@ export const addOnInputSchema = z.object({
   isActive: z.boolean().optional(),
   internalNote: z.string().trim().max(1000).optional().nullable(),
   branchIds: z.array(z.string()).min(1, "Select at least one branch"),
+  // Optional: a request that leaves it out keeps the image; null removes it.
+  image: imageSchema(ADD_ON_IMAGE_TARGET.bucket).nullable().optional(),
 });
 
 type AddOnInput = z.infer<typeof addOnInputSchema>;
@@ -35,6 +39,8 @@ function toData(input: AddOnInput) {
     priceUnit: input.priceUnit ?? "booking",
     isActive: input.isActive ?? true,
     internalNote: input.internalNote || null,
+    // Prisma writes JSON null for a plain `null`; DbNull is SQL NULL.
+    ...(input.image !== undefined ? { image: input.image ?? Prisma.DbNull } : {}),
   };
 }
 
@@ -118,8 +124,13 @@ export function createAddOn(input: AddOnInput, createdBy: bigint) {
   });
 }
 
-export function updateAddOn(id: bigint, input: AddOnInput, updatedBy: bigint) {
-  return prisma.$transaction(async (tx) => {
+/** Saves, and returns the bucket path of the image file the add-on stopped
+ *  using (if any) for the route to delete — not deleted here, because client
+ *  components import this module (via bookings.ts) and image-storage is
+ *  server-only. */
+export async function updateAddOn(id: bigint, input: AddOnInput, updatedBy: bigint) {
+  const before = await prisma.addOn.findUnique({ where: { id }, select: { image: true } });
+  const addOn = await prisma.$transaction(async (tx) => {
     await tx.addOnBranch.deleteMany({ where: { addOnId: id } });
     return tx.addOn.update({
       where: { id },
@@ -127,6 +138,9 @@ export function updateAddOn(id: bigint, input: AddOnInput, updatedBy: bigint) {
       include: BRANCHES_INCLUDE,
     });
   });
+  const { bucket } = ADD_ON_IMAGE_TARGET;
+  const stale = before ? staleImagePath(bucket, readStoredImage(before.image), input.image) : null;
+  return { addOn, stale };
 }
 
 export function deleteAddOn(id: bigint) {
@@ -156,5 +170,6 @@ export async function listBranchAddOns(branchId: bigint) {
     price: Number(a.price),
     couponApplicable: a.couponApplicable,
     priceUnit: a.priceUnit as AddOnPriceUnit,
+    imageUrl: readStoredImage(a.image)?.url ?? null,
   })) satisfies AvailableAddOn[];
 }

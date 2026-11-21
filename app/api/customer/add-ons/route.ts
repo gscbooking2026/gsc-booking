@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
       name: a.name,
       price: a.price,
       priceUnit: a.priceUnit,
+      imageUrl: a.imageUrl,
     })),
   });
 }

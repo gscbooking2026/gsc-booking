@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Minus, Plus } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { MAX_ADD_ON_QUANTITY } from "@/lib/core/add-on-rules";
@@ -27,11 +28,15 @@ export function AddOnsList({
 }) {
   const { t } = useI18n();
 
+  function maxFor(id: string): number {
+    return addOns.find((a) => a.id === id)?.maxQuantity ?? MAX_ADD_ON_QUANTITY;
+  }
+
   function setQuantity(id: string, quantity: number) {
     haptic();
     const next = { ...picks };
     if (quantity <= 0) delete next[id];
-    else next[id] = Math.min(quantity, MAX_ADD_ON_QUANTITY);
+    else next[id] = Math.min(quantity, maxFor(id));
     onChange(next);
   }
 
@@ -48,6 +53,11 @@ export function AddOnsList({
                 : "border-[#E1DDD3] bg-white"
             }`}
           >
+            {addOn.imageUrl ? (
+              <span className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-[#E1DDD3] bg-[#F4F2EC]">
+                <Image src={addOn.imageUrl} alt="" fill unoptimized className="object-cover" />
+              </span>
+            ) : null}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] leading-tight font-bold text-[#16151F]">
                 {addOn.name}
@@ -74,7 +84,7 @@ export function AddOnsList({
                 <button
                   type="button"
                   onClick={() => setQuantity(addOn.id, quantity + 1)}
-                  disabled={quantity >= MAX_ADD_ON_QUANTITY}
+                  disabled={quantity >= (addOn.maxQuantity ?? MAX_ADD_ON_QUANTITY)}
                   aria-label={t("book.addOns.increase", { name: addOn.name })}
                   className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E1DDD3] bg-white disabled:opacity-40"
                 >

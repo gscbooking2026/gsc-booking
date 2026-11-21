@@ -30,9 +30,12 @@ export const bookings: KmMessages["bookings"] = {
     court: "ទីលាន៖",
     date: "ថ្ងៃ៖",
     time: "ម៉ោង៖",
+    duration: "រយៈពេល៖",
     bookingId: "លេខកូដការកក់",
   },
   detail: {
+    // The customer's own note from booking (2026-11-20).
+    note: "កំណត់សម្គាល់",
     notTicketable: "មានតែការកក់ដែលបានបញ្ជាក់ប៉ុណ្ណោះ ទើបមានសំបុត្រ។",
     notFound: "រកមិនឃើញការកក់នេះទេ។",
   },

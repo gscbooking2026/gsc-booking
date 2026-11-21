@@ -16,7 +16,7 @@ import {
   type UiMessage,
 } from "../_i18n/ui-message";
 import type { TextKey } from "../_i18n/types";
-import { formatDuration, formatShortDate, weekdayShort } from "../_i18n/dates";
+import { formatDuration, formatDurationHours, formatShortDate, weekdayShort } from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
 import { PaymentMethodCard } from "../_components/payment-method-card";
@@ -79,6 +79,9 @@ import type {
   CustomerProfile,
   VenueSummary,
 } from "../_lib/types";
+
+/** Longest customer note the API accepts (lib/core/bookings.ts). */
+const CUSTOMER_NOTE_MAX = 100;
 
 type Step =
   | "court"
@@ -384,6 +387,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const creditShortRef = useRef<HTMLParagraphElement>(null);
 
   const [promoInput, setPromoInput] = useState("");
+  // The customer's optional note, under the summary card (2026-11-20).
+  const [customerNote, setCustomerNote] = useState("");
   const [applyingPromo, setApplyingPromo] = useState(false);
   const [promoError, setPromoError] = useState<UiMessage | null>(null);
   // Drives the bottom spacer only (see `revealPromoField`), never the Confirm
@@ -742,9 +747,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const selectedCourt = eligibleCourts.find((c) => c.id === courtId) ?? null;
   // The court row of the step 3 footer and step 4 summary (2026-11-20):
   // "Badminton 1 · 1h" — the court name and duration.
-  const selectedCourtLine = selectedCourt
-    ? `${selectedCourt.code} · ${formatDuration(duration, lang)}`
-    : "";
+  // Summary rows (2026-11-21): the duration gets its own "Duration" row
+  // ("1 hour", "1.5 hours"), so the court row is just the court.
+  const selectedCourtLine = selectedCourt ? selectedCourt.code : "";
+  const durationText = formatDurationHours(duration, lang);
 
   function courtTotal(court: AvailableCourt) {
     if (!startTime) return 0;
@@ -1041,6 +1047,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         // Phones ask for ABA's app link, desktop for its popup (2026-11-10).
         paymentOption: paymentOptionFor(abaPopup.phone),
         ...(activePayWith ? { payWith: activePayWith } : {}),
+        ...(customerNote.trim() ? { customerNote: customerNote.trim() } : {}),
       };
       // iPhone (2026-11-12): the loading shows, then the ABA app opens from
       // this Pay tap — iOS drops it after a normal await. See
@@ -1154,6 +1161,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     setPromoError(null);
     setPayWith("khqr");
     setAddOnPicks({});
+    setCustomerNote("");
   }
 
   // Every visit starts on the "court" step, so that is the shape to show.
@@ -1235,11 +1243,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           tag={receiptTag}
           date={receiptDate}
           time={receiptTime}
+          duration={formatDurationHours(duration, lang)}
           // The court's full price; the promo and credits are their own rows.
           lineItem={{
-            label: t("book.receipt.lineItem", {
-              duration: formatDuration(duration, lang),
-            }),
+            // The court by name; its length is the Duration row (2026-11-21).
+            label: receipt.court,
             value: (
               <span className="font-bold text-[#16151F]">
                 {formatCurrency(receiptCourt)}
@@ -1260,18 +1268,10 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           {receipt.addOns.map((line) => (
             <TicketRow
               key={line.name}
-              label={
-                line.hours != null
-                  ? t("book.addOns.lineHours", {
-                      name: line.name,
-                      qty: line.quantity,
-                      hours: line.hours,
-                    })
-                  : t("book.addOns.line", {
-                      name: line.name,
-                      qty: line.quantity,
-                    })
-              }
+              label={t("book.addOns.summaryLine", {
+                name: line.name,
+                qty: line.quantity,
+              })}
               value={formatCurrency(line.amount)}
             />
           ))}
@@ -1716,9 +1716,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       {step === "add-ons" ? (
         <>
           <section className="px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              {t("book.addOns.select")}
-            </p>
             <AddOnsList
               addOns={branchAddOns}
               picks={addOnPicks}
@@ -1746,6 +1743,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 <SummaryRow
                   label={t("book.summary.dateTime")}
                   value={whenLine}
+                />
+              ) : null}
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.duration")}
+                  value={durationText}
                 />
               ) : null}
               {selectedCourt ? (
@@ -1843,6 +1846,18 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                *  to do: read as a single uninterrupted arithmetic — court fee,
                *  less promo, less credits, equals what you pay now. */}
               <SummaryRow label={t("book.summary.branch")} value={branchName} />
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.dateTime")}
+                  value={whenLine}
+                />
+              ) : null}
+              {whenLine ? (
+                <SummaryRow
+                  label={t("book.summary.duration")}
+                  value={durationText}
+                />
+              ) : null}
               {selectedCourt ? (
                 <SummaryRow
                   label={selectedCourtLine}
@@ -1862,12 +1877,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   value={formatCurrency(line.amount)}
                 />
               ))}
-              {whenLine ? (
-                <SummaryRow
-                  label={t("book.summary.dateTime")}
-                  value={whenLine}
-                />
-              ) : null}
               {/* Always shown, "—" until a code is applied — the reference keeps
                *  the line in place so the total's makeup doesn't shift around. */}
               <SummaryRow
@@ -1911,6 +1920,29 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 </span>
               </div>
             </div>
+          </section>
+
+          {/* Customer note (2026-11-20): optional, saved with the booking and
+           *  shown back on booking detail. */}
+          <section className="mt-5 px-5">
+            <label
+              htmlFor="customer-note"
+              className="mb-2 block text-[11px] font-bold uppercase tracking-wide text-[#6B685F]"
+            >
+              {t("book.note.label")}
+            </label>
+            <textarea
+              id="customer-note"
+              value={customerNote}
+              onChange={(e) => setCustomerNote(e.target.value)}
+              maxLength={CUSTOMER_NOTE_MAX}
+              rows={3}
+              placeholder={t("book.note.placeholder")}
+              className="card-shadow block w-full scroll-mb-28 resize-none rounded-2xl border border-[#E1DDD3] bg-white px-4 py-3 text-[13px] text-[#16151F] placeholder:text-[#8A8598] focus:outline-none"
+            />
+            <p className="mt-1 text-right text-[11px] text-[#8A8598] tabular-nums">
+              {customerNote.length}/{CUSTOMER_NOTE_MAX}
+            </p>
           </section>
 
           {courtGone ? (

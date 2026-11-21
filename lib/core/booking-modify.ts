@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { every, map, partition, sortBy } from "lodash-es";
+import { every, filter, find, map, partition, sortBy } from "lodash-es";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { dateToHHMM, hhmmToDate, venueWallClockToInstant } from "@/lib/time";
@@ -26,11 +26,14 @@ import {
 } from "./booking-versions";
 import { couponDiscount } from "./coupon-rules";
 import {
+  type AddOnLine,
   type AddOnPriceUnit,
   bookingHoursOf,
   bookingTotalsWithAddOns,
+  buildAddOnLines,
   repriceAddOnLines,
 } from "./add-on-rules";
+import { listBranchAddOns } from "./add-ons";
 import { roundToCents } from "./money";
 import { creditAllOrNothing } from "./payment-split";
 // A cycle (payments.ts imports settleModificationTx from here): safe, as
@@ -42,9 +45,9 @@ import { createBookingPayment, releaseBookingHold } from "./payments";
 export { MAX_BOOKING_MODIFICATIONS };
 
 export const modifyBookingInputSchema = customerBookingInputSchema
-  // Add-ons can't be changed on modify (2026-11-18) — the new version copies
-  // the old one's as booked.
-  .omit({ redeemCode: true, addOns: true })
+  // Add-ons can be changed on modify since 2026-11-21: `addOns` left out =
+  // keep the booking's as booked; sent = the new list (see priceModification).
+  .omit({ redeemCode: true })
   .extend({
     payWith: z.enum(["credits", "khqr"]).optional(),
     paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
@@ -155,14 +158,16 @@ async function priceModification(
   if (block) throw new BookingError(BLOCK_MESSAGES[block], 409);
 
   const hours = sortBy(input.hours);
-  // A "change" to the very same session would burn one of the customer's
-  // changes for nothing (the Mini App already blocks it before asking).
+  // A "change" to the very same session with the same add-ons would burn one
+  // of the customer's changes for nothing (the Mini App already blocks it
+  // before asking). Changing only the add-ons is a change (2026-11-21).
   if (
     BigInt(input.courtId) === booking.courtId &&
     first != null &&
     input.date === first.slotDate.toISOString().slice(0, 10) &&
     input.peopleCount === booking.peopleCount &&
-    hours.join(",") === map(booking.bookingSlots, (s) => dateToHHMM(s.hour)).sort().join(",")
+    hours.join(",") === map(booking.bookingSlots, (s) => dateToHHMM(s.hour)).sort().join(",") &&
+    sameAddOns(booking.bookingAddOns, input.addOns)
   ) {
     throw new BookingError("Pick a different time or court.", 422);
   }
@@ -191,10 +196,15 @@ async function priceModification(
     { ...input, hours, rateTier: undefined },
     court,
   );
-  // The booking's add-ons ride along at their booked price (2026-11-18);
-  // per-hour ones follow the new length. A coupon only reaches the
-  // coupon-applicable ones.
-  const addOnLines = repriceAddOnLines(
+  // Add-ons (2026-11-21, as the staff edit in bookings.ts): left out = the
+  // booking's ride along at their booked price; sent = the new list, where
+  // lines the booking already has keep their booked price/name/coupon
+  // flag/unit and new ones are priced from the branch's current list.
+  // Per-hour lines follow the new length either way. One the branch no
+  // longer offers can be kept or lowered, never raised. A coupon only
+  // reaches the coupon-applicable ones.
+  const bookingHours = bookingHoursOf(hours.length);
+  const bookedLines: AddOnLine[] = repriceAddOnLines(
     map(booking.bookingAddOns, (l) => ({
       addOnId: l.addOnId,
       name: l.name,
@@ -205,8 +215,30 @@ async function priceModification(
       priceUnit: l.priceUnit as AddOnPriceUnit,
       hours: l.hours === null ? null : Number(l.hours),
     })),
-    bookingHoursOf(hours.length),
+    bookingHours,
   );
+  let addOnLines = bookedLines;
+  if (input.addOns) {
+    const booked = map(bookedLines, (l) => ({
+      id: l.addOnId,
+      name: l.name,
+      price: l.price,
+      couponApplicable: l.couponApplicable,
+      priceUnit: l.priceUnit,
+    }));
+    const offeredNow = await listBranchAddOns(booking.branchId);
+    const offered = filter(offeredNow, (a) => !find(booked, (b) => b.id === a.id));
+    const built = buildAddOnLines(input.addOns, [...booked, ...offered], bookingHours);
+    if (!built.ok) throw new BookingError(built.reason, 422);
+    for (const line of built.lines) {
+      const was = find(bookedLines, (l) => l.addOnId === line.addOnId);
+      const stillOffered = find(offeredNow, (a) => a.id === line.addOnId);
+      if (was && !stillOffered && line.quantity > was.quantity) {
+        throw new BookingError(`${line.name} isn't offered any more — you can keep or remove it.`, 422);
+      }
+    }
+    addOnLines = built.lines;
+  }
   const { subTotal, couponBase } = bookingTotalsWithAddOns(pricing.subTotal, addOnLines);
 
   const taken = await prisma.bookingSlot.findFirst({
@@ -266,6 +298,21 @@ async function priceModification(
 }
 
 type PricedModification = Awaited<ReturnType<typeof priceModification>>;
+
+/** Whether the requested add-ons are exactly the booking's (same add-ons, same
+ *  quantities). Left out of the request = unchanged. */
+function sameAddOns(
+  booked: { addOnId: bigint; quantity: number }[],
+  picks: ModifyBookingInput["addOns"],
+): boolean {
+  if (!picks) return true;
+  const key = (rows: { id: string; quantity: number }[]) =>
+    map(sortBy(rows, "id"), (r) => `${r.id}:${r.quantity}`).join(",");
+  return (
+    key(map(booked, (l) => ({ id: l.addOnId.toString(), quantity: l.quantity }))) ===
+    key(map(picks, (p) => ({ id: p.addOnId, quantity: p.quantity })))
+  );
+}
 
 /**
  * Read-only price for changing a paid booking. Re-prices the new selection,
@@ -461,12 +508,15 @@ async function createNewVersionTx(
         source: "mini_app",
         createdBy: null,
         internalNote: null,
+        // The customer's note stays with the booking (2026-11-20).
+        customerNote: old.customerNote,
         cancelReason: null,
         cancelNote: null,
         referenceBookingId: old.id,
         modifiedCount: old.modifiedCount + 1,
-        // Add-ons are copied as booked — they can't be changed on modify —
-        // except a per-hour line's hours/amount, which follow the new length.
+        // The add-ons as priced above: kept lines at their booked price (a
+        // per-hour one's hours/amount follow the new length), new ones at
+        // today's (2026-11-21).
         bookingAddOns: {
           create: map(addOnLines, (l) => ({
             addOnId: l.addOnId,
