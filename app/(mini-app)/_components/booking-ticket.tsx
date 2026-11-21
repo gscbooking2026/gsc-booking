@@ -111,8 +111,6 @@ export function BookingTicket({
             <dd className="font-bold text-[#16151F]">{time}</dd>
             <dt className="text-[#6B685F]">{t("bookings.ticket.duration")}</dt>
             <dd className="font-bold text-[#16151F]">{duration}</dd>
-            <dt className="text-[#6B685F]">{t("bookings.ticket.court")}</dt>
-            <dd className="truncate font-bold text-[#16151F]">{court}</dd>
           </dl>
         </div>
       </div>

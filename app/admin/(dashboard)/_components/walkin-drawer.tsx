@@ -333,6 +333,8 @@ type EditableBooking = {
   source: BookingSource;
   peopleCount: number;
   internalNote: string | null;
+  /** What the customer typed when booking in the Mini App (2026-11-20). */
+  customerNote: string | null;
   paymentMethod: { code: string } | null;
   paymentReference: string | null;
   // The discount already granted. An edit keeps it as a fixed amount rather
@@ -2138,17 +2140,34 @@ export function WalkInDrawer({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-3">
-                    <Label htmlFor="wi-note">Internal Note</Label>
-                    <Textarea
-                      id="wi-note"
-                      value={form.internalNote}
-                      onChange={(e) =>
-                        setForm({ ...form, internalNote: e.target.value })
-                      }
-                      rows={2}
-                      placeholder="Staff-only, never shown to the customer"
-                    />
+                  {/* Customer Note | Internal Note side by side (2026-11-21).
+                    The customer's own note from the Mini App is read-only and
+                    shown only when there is one; without it, Internal Note
+                    takes the full row. */}
+                  <div className="grid grid-cols-1 gap-4 sm:col-span-3 sm:grid-cols-2">
+                    {editBooking?.customerNote ? (
+                      <div className="flex flex-col gap-1.5">
+                        <Label>Customer Note</Label>
+                        <p className="min-h-16 flex-1 whitespace-pre-wrap break-words rounded-lg border border-[#E4E1DA] bg-[#F7F6F2] px-3 py-2 text-[13px] text-[#16151F]">
+                          {editBooking.customerNote}
+                        </p>
+                      </div>
+                    ) : null}
+
+                    <div
+                      className={`space-y-1.5 ${editBooking?.customerNote ? "" : "sm:col-span-2"}`}
+                    >
+                      <Label htmlFor="wi-note">Internal Note</Label>
+                      <Textarea
+                        id="wi-note"
+                        value={form.internalNote}
+                        onChange={(e) =>
+                          setForm({ ...form, internalNote: e.target.value })
+                        }
+                        rows={2}
+                        placeholder="Staff-only, never shown to the customer"
+                      />
+                    </div>
                   </div>
 
                   {/* What is booked and what it costs (2026-10-01), as one

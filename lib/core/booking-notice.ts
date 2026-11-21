@@ -22,6 +22,8 @@ export type BookingNoticeData = {
   creditPaid: number;
   /** Add-on lines (2026-11-18); absent or empty = no Add-ons line. */
   bookingAddOns?: { name: string; quantity: number; hours?: unknown }[];
+  /** What the customer typed when booking in the Mini App (2026-11-21). */
+  customerNote?: string | null;
 };
 
 /** The branch group message (2026-10-22) also says where the booking came
@@ -103,9 +105,15 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   const paid = paidWith(booking);
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING CONFIRMED!</b>",
-    priceLines: [`💳 Payment: ${PAYMENT_LABEL[paid]}`],
+    priceLines: [`💳 Payment: ${PAYMENT_LABEL[paid]}`, ...noteLine(booking)],
     footer: FOOTER[paid],
   });
+}
+
+/** The customer's note from the Mini App (2026-11-21), on the customer's
+ *  confirmation and the branch group's NEW BOOKING — only when set. */
+function noteLine(booking: Pick<BookingNoticeData, "customerNote">): string[] {
+  return booking.customerNote ? [`📝 Note: ${escapeHtml(booking.customerNote)}`] : [];
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -135,7 +143,7 @@ export function formatBranchBookingNotice(booking: BranchNoticeData): string {
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING!</b>",
     sourceLine: `🧾 Source: ${escapeHtml(SOURCE_LABELS[booking.source] ?? booking.source)}`,
-    priceLines: [`💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`],
+    priceLines: [`💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`, ...noteLine(booking)],
   });
 }
 
@@ -240,6 +248,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         total: true,
         source: true,
         createdBy: true,
+        customerNote: true,
         customer: { select: { name: true, username: true, telegramId: true } },
         court: {
           select: {
