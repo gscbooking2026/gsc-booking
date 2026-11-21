@@ -25,19 +25,21 @@ type Report = {
   branchName: string | null;
   date: string;
   summary: {
+    courtBooking: { hours: number; amount: number };
+    addOns: number;
     grossSale: number;
     discount: number;
     netSale: number;
     bookings: number;
     averageBooking: number;
+    cancelled: { count: number; amount: number };
     firstBookingNo: string | null;
     lastBookingNo: string | null;
   };
   saleReport: Line[];
   discountReport: Line[];
   sourceReport: Line[];
-  categoryReport: Line[];
-  productReport: Line[];
+  itemReport: Line[];
 };
 
 // Venue time, not the browser's.
@@ -173,20 +175,35 @@ function Receipt({ report }: { report: Report }) {
       <div>Report To: {report.date} 11:59 PM</div>
       <hr className="my-2 border-black" />
 
+      {/* Same rows as receiptRows (lib/core/daily-sales.ts), 2026-11-21. */}
       <Heading>Sale Summary</Heading>
-      <Row label="Gross Sale" amount={formatCurrency(s.grossSale)} />
-      <Row label="Discount" amount={formatCurrency(s.discount)} />
-      <Row label="Net Sale" amount={formatCurrency(s.netSale)} />
-      <Row label="Number of Bookings" amount={String(s.bookings)} />
-      <Row label="Ave Booking" amount={formatCurrency(s.averageBooking)} />
-      <Row label="First Booking" amount={s.firstBookingNo ?? "—"} />
-      <Row label="Last Booking" amount={s.lastBookingNo ?? "—"} />
+      <Row
+        label="Court Booking"
+        count={s.courtBooking.hours ? `${s.courtBooking.hours}h` : ""}
+        amount={formatCurrency(s.courtBooking.amount)}
+      />
+      <Row label="Add-ons" count="" amount={formatCurrency(s.addOns)} />
+      <Row label="Gross Sale" count="" amount={formatCurrency(s.grossSale)} />
+      <Row
+        label="Discount"
+        count=""
+        amount={s.discount > 0 ? `-${formatCurrency(s.discount)}` : formatCurrency(0)}
+      />
+      <Row label="Net Sale" count="" amount={formatCurrency(s.netSale)} />
+      <Row label="Number of Bookings" count="" amount={String(s.bookings)} />
+      <Row label="Ave Booking" count="" amount={formatCurrency(s.averageBooking)} />
+      <Row
+        label="Cancelled Bookings"
+        count={String(s.cancelled.count)}
+        amount={formatCurrency(s.cancelled.amount)}
+      />
+      <Row label="First Booking" count="" amount={s.firstBookingNo ?? "—"} />
+      <Row label="Last Booking" count="" amount={s.lastBookingNo ?? "—"} />
 
-      <Section title="Sale Report" lines={report.saleReport} />
-      <Section title="Discount Report" lines={report.discountReport} hideCount />
-      <Section title="Source Report" lines={report.sourceReport} />
-      <Section title="Category Report" lines={report.categoryReport} />
-      <Section title="Product Report" lines={report.productReport} />
+      <Section title="Payment Method" lines={report.saleReport} />
+      <Section title="Discount" lines={report.discountReport} hideCount />
+      <Section title="Source of Sale" lines={report.sourceReport} />
+      <Section title="Item Report" lines={report.itemReport} />
     </div>
   );
 }

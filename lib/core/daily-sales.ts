@@ -9,9 +9,10 @@ import { escapeHtml, telegramErrorHint } from "./booking-notice";
 
 /*
  * Daily Sales report (2026-11-19) — one branch, one venue day, laid out like
- * a POS end-of-day receipt: Sale Summary, Sale Report (by payment method),
- * Discount Report (by promo), Category Report (court vs add-ons) and Product
- * Report (per court type and per add-on).
+ * a POS end-of-day receipt: Sale Summary (court vs add-ons, the totals and
+ * cancellations — 2026-11-21), Payment Method (was Sale Report),
+ * Discount (by promo), Source of Sale and Item Report (per court type
+ * and per add-on; was Product Report).
  *
  * Only paid bookings count (`paid` / `completed`, the version in force), and a
  * booking falls on the venue day it was made (`created_at`).
@@ -44,6 +45,15 @@ export type DailySalesBooking = {
 
 export type ReportLine = { label: string; count?: number; unit?: "h"; amount: number };
 
+/** A count and its money — the Sale Summary's Cancelled row. */
+export type CountAmount = { count: number; amount: number };
+
+/** What the day's paid bookings can't say (2026-11-21): real cancels at the
+ *  branch. Top-ups are left out — a customer's top-up has no branch. */
+export type DailySalesExtras = { cancelled: CountAmount };
+
+const NO_EXTRAS: DailySalesExtras = { cancelled: { count: 0, amount: 0 } };
+
 function cents(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -72,8 +82,12 @@ const SOURCE_LABELS: Record<string, string> = {
   phone_call: "Phone call",
 };
 
-/** Pure — builds every section from the day's paid bookings. */
-export function summarizeDailySales(bookings: DailySalesBooking[]) {
+/** Pure — builds every section from the day's paid bookings; `extras` adds
+ *  the cancelled row to the Sale Summary. */
+export function summarizeDailySales(
+  bookings: DailySalesBooking[],
+  extras: DailySalesExtras = NO_EXTRAS,
+) {
   const sorted = orderBy(bookings, [(b) => b.createdAt.getTime(), "no"], ["asc", "asc"]);
 
   const grossSale = cents(sumBy(sorted, "subTotal"));
@@ -81,7 +95,7 @@ export function summarizeDailySales(bookings: DailySalesBooking[]) {
   const netSale = cents(sumBy(sorted, "total"));
   const count = sorted.length;
 
-  // Sale Report — a split booking (part credit) counts under both methods.
+  // Payment Method (was Sale Report) — a split booking (part credit) counts under both methods.
   const byMethod = new Map<string, ReportLine>();
   for (const b of sorted) {
     const credit =
@@ -101,7 +115,7 @@ export function summarizeDailySales(bookings: DailySalesBooking[]) {
   const bySource = new Map<string, ReportLine>();
   for (const b of sorted) addTo(bySource, SOURCE_LABELS[b.source] ?? b.source, b.total, 1);
 
-  // Product Report — court hours per court type, then each add-on.
+  // Item Report — court hours per court type, then each add-on.
   const courts = new Map<string, ReportLine>();
   const addOns = new Map<string, ReportLine>();
   for (const b of sorted) {
@@ -120,30 +134,27 @@ export function summarizeDailySales(bookings: DailySalesBooking[]) {
 
   return {
     summary: {
+      // Court vs add-ons (was the Category Report, 2026-11-21): together they
+      // make the gross sale.
+      courtBooking: {
+        hours: cents(sumBy(courtLines, (l) => l.count ?? 0)),
+        amount: cents(sumBy(courtLines, "amount")),
+      },
+      addOns: cents(sumBy(addOnLines, "amount")),
       grossSale,
       discount,
       netSale,
       bookings: count,
       averageBooking: count ? cents(netSale / count) : 0,
+      // Not part of the sale: a cancel gave its slot (and money) back.
+      cancelled: extras.cancelled,
       firstBookingNo: sorted[0]?.no ?? null,
       lastBookingNo: sorted[count - 1]?.no ?? null,
     },
     saleReport: orderBy([...byMethod.values()], ["amount"], ["desc"]),
     discountReport: orderBy([...byDiscount.values()], ["amount"], ["desc"]),
     sourceReport: orderBy([...bySource.values()], ["amount"], ["desc"]),
-    categoryReport: [
-      {
-        label: "Court Booking",
-        count: cents(sumBy(courtLines, (l) => l.count ?? 0)),
-        unit: "h" as const,
-        amount: cents(sumBy(courtLines, "amount")),
-      },
-      {
-        label: "Add-ons",
-        amount: cents(sumBy(addOnLines, "amount")),
-      },
-    ],
-    productReport: [...courtLines, ...addOnLines],
+    itemReport: [...courtLines, ...addOnLines],
   };
 }
 
@@ -164,7 +175,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   const from = venueWallClockToInstant(query.date, "00:00");
   const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
 
-  const [branch, rows] = await Promise.all([
+  const [branch, rows, cancelled] = await Promise.all([
     prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } }),
     prisma.booking.findMany({
       where: {
@@ -188,6 +199,20 @@ export async function getDailySalesReport(query: DailySalesQuery) {
         _count: { select: { bookingSlots: true } },
         bookingAddOns: { select: { name: true, priceUnit: true, quantity: true, hours: true, amount: true } },
       },
+    }),
+    // Real cancels (a customer's or staff's Cancel) at the branch, on the day
+    // they were cancelled. A row a Modify replaced is stored `cancelled` too;
+    // ACTIVE_BOOKING_WHERE leaves it out. No cancelled_at column — a
+    // cancelled booking is never written again, so updated_at is the cancel.
+    prisma.booking.aggregate({
+      where: {
+        branchId,
+        status: "cancelled",
+        updatedAt: { gte: from, lt: to },
+        AND: [ACTIVE_BOOKING_WHERE],
+      },
+      _count: true,
+      _sum: { total: true },
     }),
   ]);
 
@@ -233,7 +258,9 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   return {
     branchName: branch?.name ?? null,
     date: query.date,
-    ...summarizeDailySales(bookings),
+    ...summarizeDailySales(bookings, {
+      cancelled: { count: cancelled._count, amount: cents(Number(cancelled._sum.total ?? 0)) },
+    }),
   };
 }
 
@@ -273,11 +300,26 @@ function section(title: string, lines: ReportLine[], showCount = true): ReceiptR
   return out;
 }
 
+/** "12h", "1.5h"; blank for none. */
+export function hoursLabel(hours: number): string {
+  return hours ? `${hours}h` : "";
+}
+
+/** The Sale Summary's Discount, as money taken off: "-$14.00" ("$0.00" for none). */
+export function discountLabel(discount: number): string {
+  return discount > 0 ? `-${formatCurrency(discount)}` : formatCurrency(0);
+}
+
 /** Pure — the receipt, line by line. `printedAt` is passed in so tests are
  *  stable. */
 export function receiptRows(report: DailySalesReport, printedAt: string): ReceiptRow[] {
   const s = report.summary;
-  const row = (label: string, amount: string): ReceiptRow => ({ kind: "row", label, amount });
+  const row = (label: string, amount: string, count?: string): ReceiptRow => ({
+    kind: "row",
+    label,
+    ...(count !== undefined ? { count } : {}),
+    amount,
+  });
   return [
     { kind: "title", text: "Grand Sports Center" },
     { kind: "rule" },
@@ -287,18 +329,20 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     { kind: "text", text: `Report To: ${report.date} 11:59 PM` },
     { kind: "rule" },
     { kind: "heading", text: "Sale Summary" },
+    row("Court Booking", formatCurrency(s.courtBooking.amount), hoursLabel(s.courtBooking.hours)),
+    row("Add-ons", formatCurrency(s.addOns)),
     row("Gross Sale", formatCurrency(s.grossSale)),
-    row("Discount", formatCurrency(s.discount)),
+    row("Discount", discountLabel(s.discount)),
     row("Net Sale", formatCurrency(s.netSale)),
     row("Number of Bookings", String(s.bookings)),
     row("Ave Booking", formatCurrency(s.averageBooking)),
+    row("Cancelled Bookings", formatCurrency(s.cancelled.amount), String(s.cancelled.count)),
     row("First Booking", s.firstBookingNo ?? "—"),
     row("Last Booking", s.lastBookingNo ?? "—"),
-    ...section("Sale Report", report.saleReport),
-    ...section("Discount Report", report.discountReport, false),
-    ...section("Source Report", report.sourceReport),
-    ...section("Category Report", report.categoryReport),
-    ...section("Product Report", report.productReport),
+    ...section("Payment Method", report.saleReport),
+    ...section("Discount", report.discountReport, false),
+    ...section("Source of Sale", report.sourceReport),
+    ...section("Item Report", report.itemReport),
   ];
 }
 

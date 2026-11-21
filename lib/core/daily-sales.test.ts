@@ -31,16 +31,19 @@ describe("summarizeDailySales", () => {
   it("is all zero for a day with no paid booking", () => {
     const r = summarizeDailySales([]);
     expect(r.summary).toEqual({
+      courtBooking: { hours: 0, amount: 0 },
+      addOns: 0,
       grossSale: 0,
       discount: 0,
       netSale: 0,
       bookings: 0,
       averageBooking: 0,
+      cancelled: { count: 0, amount: 0 },
       firstBookingNo: null,
       lastBookingNo: null,
     });
     expect(r.saleReport).toEqual([]);
-    expect(r.productReport).toEqual([]);
+    expect(r.itemReport).toEqual([]);
   });
 
   it("adds up the summary, first and last booking by time made", () => {
@@ -48,7 +51,7 @@ describe("summarizeDailySales", () => {
       booking({ no: "BK-3", createdAt: new Date("2026-11-19T09:00:00Z"), subTotal: 40, discountTotal: 4, total: 36 }),
       booking({ no: "BK-2", createdAt: new Date("2026-11-19T02:00:00Z"), subTotal: 20, total: 20 }),
     ]);
-    expect(r.summary).toEqual({
+    expect(r.summary).toMatchObject({
       grossSale: 60,
       discount: 4,
       netSale: 56,
@@ -115,18 +118,25 @@ describe("summarizeDailySales", () => {
       }),
       booking({ subTotal: 30, courtTypeName: "Pickleball", slotCount: 3 }),
     ]);
-    expect(r.productReport).toEqual([
+    expect(r.itemReport).toEqual([
       { label: "Badminton", count: 2, unit: "h", amount: 40 },
       { label: "Pickleball", count: 1.5, unit: "h", amount: 30 },
       { label: "Coach (per hour)", count: 2, unit: "h", amount: 20 },
       { label: "Water", count: 2, amount: 2 },
     ]);
-    expect(r.categoryReport).toEqual([
-      { label: "Court Booking", count: 3.5, unit: "h", amount: 70 },
-      { label: "Add-ons", amount: 22 },
-    ]);
-    // Category total = gross sale, like the receipt.
-    expect(r.categoryReport[0].amount + r.categoryReport[1].amount).toBe(r.summary.grossSale);
+    // Court Booking + Add-ons in the Sale Summary = gross sale.
+    expect(r.summary.courtBooking).toEqual({ hours: 3.5, amount: 70 });
+    expect(r.summary.addOns).toBe(22);
+    expect(r.summary.courtBooking.amount + r.summary.addOns).toBe(r.summary.grossSale);
+  });
+
+  it("carries cancels without touching the sale", () => {
+    const r = summarizeDailySales([booking({ subTotal: 20, total: 20 })], {
+      cancelled: { count: 2, amount: 36 },
+    });
+    expect(r.summary.cancelled).toEqual({ count: 2, amount: 36 });
+    expect(r.summary.netSale).toBe(20);
+    expect(r.summary.grossSale).toBe(20);
   });
 });
 
@@ -151,7 +161,7 @@ describe("receiptRows", () => {
         couponName: "LADY NIGHT",
         addOns: [{ name: "Water", priceUnit: "booking", quantity: 2, hours: null, amount: 2 }],
       }),
-    ]),
+    ], { cancelled: { count: 1, amount: 12 } }),
   };
   const rows = receiptRows(report, "2026-11-19 09:40 PM");
 
@@ -163,7 +173,7 @@ describe("receiptRows", () => {
       { kind: "text", text: "Branch: Toul Kork" },
     ]);
     const headings = rows.filter((r) => r.kind === "heading").map((r) => (r.kind === "heading" ? r.text : ""));
-    expect(headings).toEqual(["Sale Summary", "Sale Report", "Discount Report", "Source Report", "Category Report", "Product Report"]);
+    expect(headings).toEqual(["Sale Summary", "Payment Method", "Discount", "Source of Sale", "Item Report"]);
   });
 
   it("carries the figures, with counts and a total per section", () => {
@@ -171,6 +181,22 @@ describe("receiptRows", () => {
     expect(rows).toContainEqual({ kind: "row", label: "Net Sale", amount: "$20.00" });
     expect(rows).toContainEqual({ kind: "row", label: "LADY NIGHT", count: undefined, amount: "$2.00" });
     expect(rows).toContainEqual({ kind: "row", label: "Water", count: "2", amount: "$2.00" });
-    expect(rows.filter((r) => r.kind === "total")).toHaveLength(5);
+    expect(rows.filter((r) => r.kind === "total")).toHaveLength(4);
+  });
+
+  it("opens the Sale Summary with court vs add-ons, discount as minus, then cancels", () => {
+    const start = rows.findIndex((r) => r.kind === "heading" && r.text === "Sale Summary");
+    expect(rows.slice(start + 1, start + 11)).toEqual([
+      { kind: "row", label: "Court Booking", count: "1h", amount: "$20.00" },
+      { kind: "row", label: "Add-ons", amount: "$2.00" },
+      { kind: "row", label: "Gross Sale", amount: "$22.00" },
+      { kind: "row", label: "Discount", amount: "-$2.00" },
+      { kind: "row", label: "Net Sale", amount: "$20.00" },
+      { kind: "row", label: "Number of Bookings", amount: "1" },
+      { kind: "row", label: "Ave Booking", amount: "$20.00" },
+      { kind: "row", label: "Cancelled Bookings", count: "1", amount: "$12.00" },
+      { kind: "row", label: "First Booking", amount: "GSC-1" },
+      { kind: "row", label: "Last Booking", amount: "GSC-1" },
+    ]);
   });
 });
