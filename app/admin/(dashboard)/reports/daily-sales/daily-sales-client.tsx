@@ -32,6 +32,7 @@ type Report = {
     netSale: number;
     bookings: number;
     averageBooking: number;
+    numberOfBookings: number;
     cancelled: { count: number; amount: number };
     firstBookingNo: string | null;
     lastBookingNo: string | null;
@@ -190,7 +191,9 @@ function Receipt({ report }: { report: Report }) {
         amount={s.discount > 0 ? `-${formatCurrency(s.discount)}` : formatCurrency(0)}
       />
       <Row label="Net Sale" count="" amount={formatCurrency(s.netSale)} />
-      <Row label="Number of Bookings" count="" amount={String(s.bookings)} />
+      {/* Played this day, as Live Courts counts them; the money above is
+          what was paid this day (2026-11-21). */}
+      <Row label="Number of Bookings" count="" amount={String(s.numberOfBookings)} />
       <Row label="Ave Booking" count="" amount={formatCurrency(s.averageBooking)} />
       <Row
         label="Cancelled Bookings"
