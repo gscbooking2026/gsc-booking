@@ -27,6 +27,9 @@ model Branch {
   // Branch banner (2026-11-20): { name, url } of a file in the public Supabase
   // Storage bucket `branches` (lib/branch-images.ts). Shown on Mini App Home.
   banner              Json?
+  // Off = the branch offers no add-ons, whatever is linked to it; the Mini
+  // App skips its Add-ons step (2026-11-21).
+  addOnsEnabled       Boolean   @default(true) @map("add_ons_enabled")
   createdBy           BigInt?   @map("created_by")
   updatedBy           BigInt?   @map("updated_by")
   createdAt           DateTime? @default(now()) @map("created_at")

@@ -159,7 +159,8 @@ export async function listBranchAddOns(branchId: bigint) {
     where: {
       deletedAt: null,
       isActive: true,
-      branches: { some: { branchId, isActive: true } },
+      // The branch's "Offer add-ons" switch off = none (2026-11-21).
+      branches: { some: { branchId, isActive: true, branch: { addOnsEnabled: true } } },
     },
     orderBy: [{ name: "asc" }, { id: "asc" }],
   });
