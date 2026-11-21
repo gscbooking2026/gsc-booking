@@ -48,6 +48,12 @@ function data(over: Record<string, unknown> = {}) {
 }
 
 describe("formatBookingConfirmation", () => {
+  it("adds the customer's note, escaped, only when there is one", () => {
+    expect(formatBookingConfirmation(data())).not.toContain("📝 Note");
+    const text = formatBookingConfirmation({ ...data(), customerNote: "Need <2> rackets" });
+    expect(text).toContain("💳 Payment: credits\n📝 Note: Need &lt;2&gt; rackets\n📊 Status: paid");
+  });
+
   it("fills the client's template", () => {
     const text = formatBookingConfirmation(data());
 
@@ -290,6 +296,12 @@ describe("formatBranchBookingNotice", () => {
         "📊 Status: paid",
       ].join("\n"),
     );
+  });
+
+  it("adds the customer's note, escaped, only when there is one", () => {
+    expect(formatBranchBookingNotice(branch())).not.toContain("📝 Note");
+    const text = formatBranchBookingNotice(branch({ customerNote: "Please <b>coach</b> abc" }));
+    expect(text).toContain("💳 Payment: credits\n📝 Note: Please &lt;b&gt;coach&lt;/b&gt; abc\n📊 Status: paid");
   });
 
   it("names the counter method of a staff booking", () => {

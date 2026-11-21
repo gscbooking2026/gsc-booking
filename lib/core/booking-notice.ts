@@ -20,6 +20,10 @@ export type BookingNoticeData = {
   paymentMethod: { code: string } | null;
   /** Credit spent on the booking (its ledger debits), 0 if none. */
   creditPaid: number;
+  /** Add-on lines (2026-11-18); absent or empty = no Add-ons line. */
+  bookingAddOns?: { name: string; quantity: number; hours?: unknown }[];
+  /** What the customer typed when booking in the Mini App (2026-11-21). */
+  customerNote?: string | null;
 };
 
 /** The branch group message (2026-10-22) also says where the booking came
@@ -101,9 +105,15 @@ export function formatBookingConfirmation(booking: BookingNoticeData): string {
   const paid = paidWith(booking);
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING CONFIRMED!</b>",
-    priceLines: [`💳 Payment: ${PAYMENT_LABEL[paid]}`],
+    priceLines: [`💳 Payment: ${PAYMENT_LABEL[paid]}`, ...noteLine(booking)],
     footer: FOOTER[paid],
   });
+}
+
+/** The customer's note from the Mini App (2026-11-21), on the customer's
+ *  confirmation and the branch group's NEW BOOKING — only when set. */
+function noteLine(booking: Pick<BookingNoticeData, "customerNote">): string[] {
+  return booking.customerNote ? [`📝 Note: ${escapeHtml(booking.customerNote)}`] : [];
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -133,7 +143,7 @@ export function formatBranchBookingNotice(booking: BranchNoticeData): string {
   return noticeLines(booking, {
     heading: "🚨 <b>NEW BOOKING!</b>",
     sourceLine: `🧾 Source: ${escapeHtml(SOURCE_LABELS[booking.source] ?? booking.source)}`,
-    priceLines: [`💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`],
+    priceLines: [`💳 Payment: ${escapeHtml(branchPaymentLabel(booking))}`, ...noteLine(booking)],
   });
 }
 
@@ -165,7 +175,10 @@ export function sportEmoji(courtTypeName: string): string {
 
 /** The template's shared body: who, what, when, where, how much. */
 function noticeLines(
-  booking: Pick<BookingNoticeData, "no" | "status" | "total" | "customer" | "court" | "bookingSlots">,
+  booking: Pick<
+    BookingNoticeData,
+    "no" | "status" | "total" | "customer" | "court" | "bookingSlots" | "bookingAddOns"
+  >,
   parts: { heading: string; sourceLine?: string; priceLines: string[]; footer?: string },
 ): string {
   const slots = [...booking.bookingSlots].sort(
@@ -194,6 +207,18 @@ function noticeLines(
     `⏰ Time: ${first ? hhmmTo12Hour(dateToHHMM(first.hour)) : "—"}`,
     `🏟 Court: ${escapeHtml(booking.court.code)}`,
     `⏱️ Duration: ${Number.isInteger(hours) ? hours : hours.toFixed(1)} hour(s)`,
+    ...(booking.bookingAddOns?.length
+      ? [
+          `➕ Add-ons: ${booking.bookingAddOns
+            // A per-hour line shows the hours charged (2026-11-18).
+            .map((a) =>
+              a.hours == null
+                ? `${escapeHtml(a.name)} ×${a.quantity}`
+                : `${escapeHtml(a.name)} ×${a.quantity} (${Number(a.hours)}h)`,
+            )
+            .join(", ")}`,
+        ]
+      : []),
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
     ...parts.priceLines,
     `📊 Status: ${escapeHtml(booking.status)}`,
@@ -223,6 +248,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
         total: true,
         source: true,
         createdBy: true,
+        customerNote: true,
         customer: { select: { name: true, username: true, telegramId: true } },
         court: {
           select: {
@@ -232,6 +258,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
           },
         },
         bookingSlots: { select: { slotDate: true, hour: true } },
+        bookingAddOns: { orderBy: { id: "asc" }, select: { name: true, quantity: true, hours: true } },
         paymentMethod: { select: { code: true } },
         creditHistoryLogs: { where: { amount: { lt: 0 } }, select: { amount: true } },
       },
@@ -376,7 +403,7 @@ export async function sendBranchTestNotice(branchId: bigint): Promise<BranchTest
 /** Telegram's refusals as the fix staff need. The bot not being in the group
  *  answers "chat not found" (400) or "bot is not a member"/"bot was kicked"
  *  (403); the raw reason is kept for anything else. */
-function telegramErrorHint(error: string): string {
+export function telegramErrorHint(error: string): string {
   if (/chat not found|not a member|bot was kicked|Forbidden/i.test(error)) {
     return "The bot can't post in this chat. Add the bot to the group, then check the chat ID.";
   }

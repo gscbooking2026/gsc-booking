@@ -10,6 +10,7 @@ import {
   Wallet,
   SlidersHorizontal,
   Megaphone,
+  PackagePlus,
   Images,
 } from "lucide-react";
 import { getAdminSession, hasPermission } from "@/lib/auth/admin-auth";
@@ -24,42 +25,126 @@ import { countUsers } from "@/lib/core/users";
 import { countCreditPackages } from "@/lib/core/credit-packages";
 import { countCreditAdjustmentTypes } from "@/lib/core/credit-adjustment-types";
 import { countNewsBanners } from "@/lib/core/news";
+import { countAddOns } from "@/lib/core/add-ons";
 import { countHomeBanners } from "@/lib/core/home-banners";
 
 const SETTINGS_GROUPS = [
   {
     label: "Venue & Courts",
     items: [
-      { href: "/admin/settings/branches", label: "Branches", description: "Locations, addresses, operating hours", icon: MapPin, permission: "settings.manage", countFn: countBranches },
-      { href: "/admin/settings/court-types", label: "Court Types", description: "Sizes, pricing tiers, slot times", icon: Ruler, permission: "settings.manage", countFn: countCourtTypes },
-      { href: "/admin/settings/sports", label: "Sports", description: "Sport catalog a court can support", icon: Trophy, permission: "settings.manage", countFn: countSports },
-      { href: "/admin/settings/courts", label: "Courts", description: "Physical courts, branch, type, capacity", icon: Grid3x3, permission: "settings.manage", countFn: countCourts },
+      {
+        href: "/admin/settings/branches",
+        label: "Branches",
+        description: "Locations, addresses, operating hours",
+        icon: MapPin,
+        permission: "settings.manage",
+        countFn: countBranches,
+      },
+      {
+        href: "/admin/settings/court-types",
+        label: "Court Types",
+        description: "Sizes, pricing tiers, slot times",
+        icon: Ruler,
+        permission: "settings.manage",
+        countFn: countCourtTypes,
+      },
+      {
+        href: "/admin/settings/sports",
+        label: "Sports",
+        description: "Sport catalog a court can support",
+        icon: Trophy,
+        permission: "settings.manage",
+        countFn: countSports,
+      },
+      {
+        href: "/admin/settings/courts",
+        label: "Courts",
+        description: "Physical courts, branch, type, capacity",
+        icon: Grid3x3,
+        permission: "settings.manage",
+        countFn: countCourts,
+      },
     ],
   },
   {
     label: "People",
     items: [
-      { href: "/admin/settings/trainers", label: "Trainers", description: "Venue-wide trainer roster", icon: UserCog, permission: "settings.manage", countFn: countTrainers },
+      {
+        href: "/admin/settings/trainers",
+        label: "Trainers",
+        description: "Venue-wide trainer roster",
+        icon: UserCog,
+        permission: "settings.manage",
+        countFn: countTrainers,
+      },
     ],
   },
   {
     label: "Users & Roles",
     items: [
-      { href: "/admin/settings/users", label: "Users & Roles", description: "Staff accounts and permissions", icon: Users, permission: "users.manage", countFn: countUsers },
+      {
+        href: "/admin/settings/users",
+        label: "Users & Roles",
+        description: "Staff accounts and permissions",
+        icon: Users,
+        permission: "users.manage",
+        countFn: countUsers,
+      },
     ],
   },
   {
     label: "Billing",
     items: [
-      { href: "/admin/settings/credit-packages", label: "Credit Packages", description: "Tiered top-up bundles", icon: Wallet, permission: "settings.manage", countFn: countCreditPackages },
-      { href: "/admin/settings/credit-adjustment-types", label: "Credit Adjustment Types", description: "Reasons for manual +/- adjustments", icon: SlidersHorizontal, permission: "settings.manage", countFn: countCreditAdjustmentTypes },
+      {
+        href: "/admin/settings/credit-packages",
+        label: "Credit Packages",
+        description: "Tiered top-up bundles",
+        icon: Wallet,
+        permission: "settings.manage",
+        countFn: countCreditPackages,
+      },
+      {
+        href: "/admin/settings/credit-adjustment-types",
+        label: "Credit Adjustment Types",
+        description: "Reasons for manual +/- adjustments",
+        icon: SlidersHorizontal,
+        permission: "settings.manage",
+        countFn: countCreditAdjustmentTypes,
+      },
+    ],
+  },
+  {
+    label: "Add-ons",
+    items: [
+      {
+        href: "/admin/settings/add-ons",
+        label: "Add-ons",
+        description: "Extras on a booking: ball machine, racket rental",
+        icon: PackagePlus,
+        permission: "settings.manage",
+        countFn: countAddOns,
+      },
     ],
   },
   {
     label: "Content",
     items: [
-      { href: "/admin/settings/news", label: "News & Updates", description: "Announcements shown on the customer home screen", icon: Megaphone, permission: "settings.manage", countFn: countNewsBanners },
-      { href: "/admin/settings/banners", label: "Banners", description: "Photos shown at the top of the customer home screen", icon: Images, permission: "settings.manage", countFn: countHomeBanners },
+      {
+        href: "/admin/settings/news",
+        label: "News & Updates",
+        description: "Announcements shown on the customer home screen",
+        icon: Megaphone,
+        permission: "settings.manage",
+        countFn: countNewsBanners,
+      },
+      {
+        href: "/admin/settings/banners",
+        label: "Banners",
+        description: "Photos shown at the top of the customer home screen",
+        icon: Images,
+        permission: "settings.manage",
+        countFn: countHomeBanners,
+      },
     ],
   },
 ];
@@ -70,7 +155,9 @@ export default async function SettingsPage() {
   const visibleGroups = filter(
     map(SETTINGS_GROUPS, (group) => ({
       ...group,
-      items: session ? filter(group.items, (item) => hasPermission(session, item.permission)) : [],
+      items: session
+        ? filter(group.items, (item) => hasPermission(session, item.permission))
+        : [],
     })),
     (group) => group.items.length > 0,
   );
@@ -85,7 +172,10 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-[21px] uppercase" style={{ fontFamily: "var(--font-display)" }}>
+      <h1
+        className="text-[21px] uppercase"
+        style={{ fontFamily: "var(--font-display)" }}
+      >
         Settings
       </h1>
       {map(visibleGroups, (group) => (
@@ -102,11 +192,18 @@ export default async function SettingsPage() {
                   className="flex h-[150px] w-[170px] flex-col justify-between rounded-xl border border-[#E4E1DA] bg-white p-4 transition hover:border-[#1E3FBF] hover:shadow-sm"
                 >
                   <div>
-                    <div className="text-[13.5px] font-bold leading-snug">{item.label}</div>
-                    <div className="mt-1 text-[11.5px] leading-snug text-[#8A8598]">{item.description}</div>
+                    <div className="text-[13.5px] font-bold leading-snug">
+                      {item.label}
+                    </div>
+                    <div className="mt-1 text-[11.5px] leading-snug text-[#8A8598]">
+                      {item.description}
+                    </div>
                   </div>
                   <div className="flex items-end justify-between gap-2">
-                    <Icon className="h-6 w-6 text-[#1E3FBF]" strokeWidth={1.75} />
+                    <Icon
+                      className="h-6 w-6 text-[#1E3FBF]"
+                      strokeWidth={1.75}
+                    />
                     <Badge className="h-auto rounded-lg bg-[#F3E8FC] px-2.5 py-1 text-[20px] font-bold text-[#9B4FE0] hover:bg-[#F3E8FC]">
                       {count}
                     </Badge>

@@ -76,6 +76,7 @@ import {
 } from "@/lib/core/bookings";
 import { formatCurrency, formatEnum, formatSignedCurrency } from "@/lib/format";
 import { roundToCents } from "@/lib/core/money";
+import { bookingHoursOf } from "@/lib/core/add-on-rules";
 import { creditAllOrNothing } from "@/lib/core/payment-split";
 import {
   SESSION_DURATIONS_MINUTES,
@@ -102,6 +103,13 @@ import {
   customerFormPayload,
   isCustomerFormValid,
 } from "./customer-form";
+import {
+  AddOnPicker,
+  addOnPriceLabel,
+  addOnRowsFor,
+  type AddOnOption,
+  type AddOnPick,
+} from "./add-on-picker";
 
 /**
  * Whether staff may cancel a booking in this status from the drawer.
@@ -325,6 +333,8 @@ type EditableBooking = {
   source: BookingSource;
   peopleCount: number;
   internalNote: string | null;
+  /** What the customer typed when booking in the Mini App (2026-11-20). */
+  customerNote: string | null;
   paymentMethod: { code: string } | null;
   paymentReference: string | null;
   // The discount already granted. An edit keeps it as a fixed amount rather
@@ -353,6 +363,16 @@ type EditableBooking = {
   versions: BookingVersionRow[];
   court: { id: string; branch: { id: string } };
   bookingSlots: { slotDate: string; hour: string }[];
+  /** Add-on lines as booked (2026-11-18) — seeded into the picker so a save
+   *  keeps them, at their booked price. */
+  bookingAddOns?: {
+    addOnId: string;
+    name: string;
+    price: string;
+    quantity: number;
+    couponApplicable: boolean;
+    priceUnit: "booking" | "hour";
+  }[];
 };
 type RateTier = "weekday" | "weekend" | "holiday";
 /** "" is "not recorded" — only reachable in edit mode, for a booking made
@@ -420,6 +440,8 @@ function emptyForm(prefill?: Prefill) {
     internalNote: "",
     // Walk-in by default (2026-10-05); staff switch to Phone call.
     source: "walk_in" as BookingSource,
+    // Add-ons picked (2026-11-18) — ids and quantities only.
+    addOns: [] as AddOnPick[],
   };
 }
 
@@ -464,6 +486,10 @@ export function formFromBooking(
     paymentReference: booking.paymentReference ?? "",
     internalNote: booking.internalNote ?? "",
     source: booking.source ?? "walk_in",
+    addOns: map(booking.bookingAddOns ?? [], (l) => ({
+      addOnId: l.addOnId,
+      quantity: l.quantity,
+    })),
   };
 }
 
@@ -865,7 +891,46 @@ export function WalkInDrawer({
       amount: form.pricingMode === "per_person" ? rate * people : rate,
     };
   });
-  const subTotal = sumBy(priceLines, "amount");
+  /** The court's own amount — the strip's "Amount" when there are no add-ons. */
+  const courtAmount = sumBy(priceLines, "amount");
+
+  // Add-ons (2026-11-18): what the branch offers, and what this booking
+  // already has at its booked price (an edit keeps those as booked).
+  const { data: addOnData } = useSWR<{ addOns: AddOnOption[] }>(
+    open && form.branchId
+      ? `/api/admin/bookings/add-ons?branchId=${form.branchId}`
+      : null,
+    fetcher,
+  );
+  const addOnOptions = addOnData?.addOns ?? [];
+  const bookedAddOns: AddOnOption[] = map(
+    editBooking?.bookingAddOns ?? [],
+    (l) => ({
+      id: l.addOnId,
+      name: l.name,
+      price: Number(l.price),
+      couponApplicable: l.couponApplicable,
+      priceUnit: l.priceUnit,
+    }),
+  );
+  // Per-hour add-ons follow the picked duration (each slot is 30 minutes).
+  const addOnRows = addOnRowsFor(
+    form.addOns,
+    addOnOptions,
+    bookedAddOns,
+    bookingHoursOf(form.hours.length),
+  );
+  const addOnsTotal = sumBy(addOnRows, "amount");
+  /** Court + every add-on — the booking's subtotal, as the server prices it. */
+  const subTotal = roundToCents(courtAmount + addOnsTotal);
+  /** What a promo may discount: court + the coupon-applicable add-ons only. */
+  const couponBase = roundToCents(
+    courtAmount +
+      sumBy(
+        filter(addOnRows, (r) => r.couponApplicable),
+        "amount",
+      ),
+  );
   const selectedCourt = find(allCourts, (c) => c.id === form.courtId);
   const summaryLines = rateSummaryLines(
     map(priceLines, "rate"),
@@ -895,6 +960,8 @@ export function WalkInDrawer({
     form.peopleCount,
     selectedCustomer?.id ?? "",
     form.hours.join(","),
+    // A coupon can reach add-ons, so changing them re-quotes it.
+    map(form.addOns, (a) => `${a.addOnId}x${a.quantity}`).join(","),
   ].join("|");
   /** Whether this drawer can take payment: a new booking, or an unpaid one
    *  (2026-10-01 — settled here with "Pay now" + Save, replacing Mark as
@@ -931,9 +998,11 @@ export function WalkInDrawer({
     editBookingId && !(isPaidEdit && couponRemoved)
       ? Number(editBooking?.discountTotal ?? 0)
       : 0;
+  // Capped at the coupon base, not the subtotal: add-ons a coupon can't
+  // discount are always charged in full (2026-11-18).
   const discount = Math.min(
     storedDiscount + (appliedPromo?.discount ?? 0),
-    subTotal,
+    couponBase,
   );
   const promoCode = isPaidEdit
     ? (keptCoupon?.redeemCode ?? appliedPromo?.code)
@@ -1298,6 +1367,8 @@ export function WalkInDrawer({
       rateTier: form.rateTier,
       customerId: selectedCustomer?.id,
       peopleCount: form.peopleCount,
+      // Only the picks that resolved to a row — the server re-prices them.
+      addOns: map(addOnRows, (r) => ({ addOnId: r.id, quantity: r.quantity })),
     };
   }
 
@@ -1480,9 +1551,47 @@ export function WalkInDrawer({
   }
 
   /** The rate row(s) and Total under "Court · time" — in the summary strip
-   *  and the pay-on-arrival popup alike. */
+   *  and the pay-on-arrival popup alike. With add-ons (2026-11-18): every
+   *  line priced on the right, one row per add-on, then Amount = court +
+   *  add-ons. */
   const rateRows =
-    summaryLines.length === 1 ? (
+    addOnRows.length > 0 ? (
+      <div className="mt-1 space-y-0.5">
+        {map(summaryLines, (l) => (
+          <div
+            key={l.hourlyRate}
+            className="flex items-baseline justify-between gap-3 text-[#6B685F]"
+          >
+            <span>{summaryRateLabel(l)}</span>
+            <span className="shrink-0 tabular-nums">
+              {formatCurrency(l.amount)}
+            </span>
+          </div>
+        ))}
+        {map(addOnRows, (r) => (
+          <div
+            key={r.id}
+            className="flex items-baseline justify-between gap-3 text-[#6B685F]"
+          >
+            <span className="min-w-0 truncate">
+              {r.name} ×{r.quantity}
+              {r.hours !== null
+                ? ` · ${r.hours}h × ${addOnPriceLabel(r)}`
+                : null}
+            </span>
+            <span className="shrink-0 tabular-nums">
+              {formatCurrency(r.amount)}
+            </span>
+          </div>
+        ))}
+        <div className="flex items-baseline justify-end gap-2 pt-0.5 text-[13.5px] font-bold tabular-nums">
+          <span className="text-[12.5px] font-semibold text-[#6B685F]">
+            Amount
+          </span>
+          {formatCurrency(subTotal)}
+        </div>
+      </div>
+    ) : summaryLines.length === 1 ? (
       <div className="mt-1 flex items-baseline justify-between gap-3">
         <span className="text-[#6B685F]">
           {summaryRateLabel(summaryLines[0])}
@@ -1491,7 +1600,7 @@ export function WalkInDrawer({
           <span className="text-[12.5px] font-semibold text-[#6B685F]">
             Amount
           </span>
-          {formatCurrency(subTotal)}
+          {formatCurrency(courtAmount)}
         </span>
       </div>
     ) : (
@@ -1511,7 +1620,7 @@ export function WalkInDrawer({
           <span className="text-[12.5px] font-semibold text-[#6B685F]">
             Amount
           </span>
-          {formatCurrency(subTotal)}
+          {formatCurrency(courtAmount)}
         </div>
       </div>
     );
@@ -1632,29 +1741,6 @@ export function WalkInDrawer({
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-10">
               <section className="min-w-0 space-y-3 lg:col-span-7">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  {/* Where the booking came from (2026-10-05), stored on the
-                  booking. A Mini App booking shows "Mini App", read-only.
-                  Asked first (2026-10-07). */}
-                  <div className="space-y-1.5">
-                    <Label required>Source</Label>
-                    {form.source === "mini_app" ? (
-                      <ButtonGroup
-                        value={form.source}
-                        onChange={() => {}}
-                        options={[
-                          { value: "mini_app", label: SOURCE_LABELS.mini_app },
-                        ]}
-                        disabled
-                      />
-                    ) : (
-                      <ButtonGroup
-                        value={form.source}
-                        onChange={(source) => setForm({ ...form, source })}
-                        options={STAFF_SOURCE_OPTIONS}
-                      />
-                    )}
-                  </div>
-
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label required>Customer</Label>
                     <div className="flex items-center gap-2">
@@ -1775,6 +1861,29 @@ export function WalkInDrawer({
                     </div>
                   </div>
 
+                  {/* Where the booking came from (2026-10-05), stored on the
+                  booking. A Mini App booking shows "Mini App", read-only.
+                  Sits right of Customer (swapped 2026-11-18). */}
+                  <div className="space-y-1.5">
+                    <Label required>Source</Label>
+                    {form.source === "mini_app" ? (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={() => {}}
+                        options={[
+                          { value: "mini_app", label: SOURCE_LABELS.mini_app },
+                        ]}
+                        disabled
+                      />
+                    ) : (
+                      <ButtonGroup
+                        value={form.source}
+                        onChange={(source) => setForm({ ...form, source })}
+                        options={STAFF_SOURCE_OPTIONS}
+                      />
+                    )}
+                  </div>
+
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label required>Branch</Label>
                     {branchesLoading ? (
@@ -1783,7 +1892,8 @@ export function WalkInDrawer({
                       <ButtonGroup
                         value={form.branchId}
                         onChange={(branchId) =>
-                          setForm({ ...form, branchId, courtId: "" })
+                          // Add-ons are per branch, so a new branch starts with none.
+                          setForm({ ...form, branchId, courtId: "", addOns: [] })
                         }
                         options={map(branches, (b) => ({
                           value: b.id,
@@ -1886,6 +1996,19 @@ export function WalkInDrawer({
                         onChange={(e) =>
                           setForm({ ...form, peopleCount: e.target.value })
                         }
+                      />
+                    </div>
+                  ) : null}
+
+                  {/* Add-on services (2026-11-18): under Pricing Mode, as wide
+                    as Branch. Hidden when the branch offers none — unless the
+                    booking already has some. */}
+                  {addOnOptions.length > 0 || addOnRows.length > 0 ? (
+                    <div className="sm:col-span-2 sm:col-start-1">
+                      <AddOnPicker
+                        options={addOnOptions}
+                        rows={addOnRows}
+                        onChange={(addOns) => setForm({ ...form, addOns })}
                       />
                     </div>
                   ) : null}
@@ -2017,17 +2140,34 @@ export function WalkInDrawer({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 sm:col-span-3">
-                    <Label htmlFor="wi-note">Internal Note</Label>
-                    <Textarea
-                      id="wi-note"
-                      value={form.internalNote}
-                      onChange={(e) =>
-                        setForm({ ...form, internalNote: e.target.value })
-                      }
-                      rows={2}
-                      placeholder="Staff-only, never shown to the customer"
-                    />
+                  {/* Customer Note | Internal Note side by side (2026-11-21).
+                    The customer's own note from the Mini App is read-only and
+                    shown only when there is one; without it, Internal Note
+                    takes the full row. */}
+                  <div className="grid grid-cols-1 gap-4 sm:col-span-3 sm:grid-cols-2">
+                    {editBooking?.customerNote ? (
+                      <div className="flex flex-col gap-1.5">
+                        <Label>Customer Note</Label>
+                        <p className="min-h-16 flex-1 whitespace-pre-wrap break-words rounded-lg border border-[#E4E1DA] bg-[#F7F6F2] px-3 py-2 text-[13px] text-[#16151F]">
+                          {editBooking.customerNote}
+                        </p>
+                      </div>
+                    ) : null}
+
+                    <div
+                      className={`space-y-1.5 ${editBooking?.customerNote ? "" : "sm:col-span-2"}`}
+                    >
+                      <Label htmlFor="wi-note">Internal Note</Label>
+                      <Textarea
+                        id="wi-note"
+                        value={form.internalNote}
+                        onChange={(e) =>
+                          setForm({ ...form, internalNote: e.target.value })
+                        }
+                        rows={2}
+                        placeholder="Staff-only, never shown to the customer"
+                      />
+                    </div>
                   </div>
 
                   {/* What is booked and what it costs (2026-10-01), as one
@@ -2612,6 +2752,22 @@ export function WalkInDrawer({
                     <div key={l.hourlyRate}>{summaryRateLabel(l)}</div>
                   ))}
                 </dd>
+                {/* Add-ons (2026-11-19): one line each, so the rows add up
+                    to the total above. */}
+                {addOnRows.length > 0 ? (
+                  <>
+                    <dt className="text-[#6B685F]">Add-ons</dt>
+                    <dd className="space-y-0.5 font-medium tabular-nums">
+                      {map(addOnRows, (a) => (
+                        <div key={a.id}>
+                          {a.quantity > 1 ? `${a.name} ×${a.quantity}` : a.name}
+                          {" · "}
+                          {formatCurrency(a.amount)}
+                        </div>
+                      ))}
+                    </dd>
+                  </>
+                ) : null}
               </dl>
             </AlertDialogDescription>
             <AlertDialogFooter>

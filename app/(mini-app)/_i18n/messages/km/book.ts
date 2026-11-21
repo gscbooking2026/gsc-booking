@@ -2,6 +2,7 @@ import type { KmMessages } from "../../types";
 
 export const book: KmMessages["book"] = {
   durationHeading: { before: "រយៈពេល និង", accent: "ទីលាន", after: "" },
+  addOnsHeading: { before: "ជ្រើស", accent: "សេវាបន្ថែម", after: "" },
   summaryHeading: { before: "", accent: "សង្ខេប", after: "ការកក់" },
   court: {
     step: "កក់ទីលាន",
@@ -29,9 +30,26 @@ export const book: KmMessages["book"] = {
     remove: "ដកចេញ",
     branch: "សាខា",
     dateTime: "ថ្ងៃ និងម៉ោង",
-    promoCodeWithCode: "កូដបញ្ចុះតម្លៃ ({code})",
+    duration: "រយៈពេល",
+    promoCodeWithCode: "បញ្ចុះតម្លៃ · {code}",
     total: "សរុប",
     paymentReceived: "បានទទួលការបង់ប្រាក់ហើយ — ការកក់លេខ {no} បានបញ្ជាក់រួចរាល់។",
+  },
+  addOns: {
+    title: "សេវាបន្ថែម",
+    add: "បន្ថែម",
+    done: "រួចរាល់ · {amount}",
+    decrease: "ដក {name} មួយ",
+    increase: "បន្ថែម {name} មួយទៀត",
+    line: "{name} ×{qty}",
+    summaryLine: "{name} (x{qty})",
+    lineHours: "{name} ×{qty} · {hours} ម៉ោង",
+    perHour: "{price} / ម៉ោង",
+  },
+  // Customer note on the summary step (2026-11-20).
+  note: {
+    label: "កំណត់សម្គាល់ (មិនបាច់ក៏បាន)",
+    placeholder: "អ្វីដែលបុគ្គលិកគួរដឹង",
   },
   receipt: {
     lineItem: "1x ទីលាន · {duration}",

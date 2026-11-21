@@ -60,6 +60,7 @@ export function BookingTicket({
   tag,
   date,
   time,
+  duration,
   section,
   lineItem,
   bookingNo,
@@ -73,6 +74,8 @@ export function BookingTicket({
   tag?: string | null;
   date: string;
   time: string;
+  /** "1 hour", "1.5 hours" (2026-11-21). */
+  duration: string;
   /** Heading over the line item ("Booking" / "Change"); omitted when unset. */
   section?: string;
   lineItem: { label: string; value: ReactNode };
@@ -101,13 +104,13 @@ export function BookingTicket({
           ) : null}
           <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
             <dt className="text-[#6B685F]">{t("bookings.ticket.branch")}</dt>
-            <dd className="truncate text-[#16151F]">{branch || "—"}</dd>
-            <dt className="text-[#6B685F]">{t("bookings.ticket.court")}</dt>
-            <dd className="truncate text-[#16151F]">{court}</dd>
+            <dd className="truncate font-bold text-[#16151F]">{branch || "—"}</dd>
             <dt className="text-[#6B685F]">{t("bookings.ticket.date")}</dt>
-            <dd className="text-[#16151F]">{date}</dd>
+            <dd className="font-bold text-[#16151F]">{date}</dd>
             <dt className="text-[#6B685F]">{t("bookings.ticket.time")}</dt>
-            <dd className="text-[#16151F]">{time}</dd>
+            <dd className="font-bold text-[#16151F]">{time}</dd>
+            <dt className="text-[#6B685F]">{t("bookings.ticket.duration")}</dt>
+            <dd className="font-bold text-[#16151F]">{duration}</dd>
           </dl>
         </div>
       </div>

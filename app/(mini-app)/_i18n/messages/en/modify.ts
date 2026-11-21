@@ -11,6 +11,9 @@ export const modify = {
   replaced: "This booking was changed — here's the latest version.",
   sameSession:
     "That's your current booking — change the date, time, duration or court to continue.",
+  // Modify with an Add-ons step (2026-11-21).
+  sameSessionAddOns:
+    "That's your current booking — change the time, court or add-ons to continue.",
   continueToSummary: "Continue to summary",
   notChangeable: "This booking can't be changed.",
   summary: {

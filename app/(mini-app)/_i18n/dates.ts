@@ -45,6 +45,14 @@ export function formatTicketDate(ymd: string, lang: Lang): string {
 }
 
 /** "1h 30m" / "1 ម៉ោង 30 នាទី". */
+/** "1 hour", "1.5 hours" / "1.5 ម៉ោង" — the Duration rows on the summary and
+ *  the ticket (2026-11-21). */
+export function formatDurationHours(minutes: number, lang: Lang): string {
+  const hours = minutes / 60;
+  if (lang === "en") return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  return `${hours} ម៉ោង`;
+}
+
 export function formatDuration(minutes: number, lang: Lang): string {
   if (lang === "en") return formatDurationMinutes(minutes);
   const h = Math.floor(minutes / 60);
