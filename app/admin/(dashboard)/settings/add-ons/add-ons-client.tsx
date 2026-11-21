@@ -345,6 +345,9 @@ export function AddOnsClient() {
               label="Image"
               uploadUrl="/api/admin/add-ons/uploads"
               bucket={ADD_ON_IMAGE_TARGET.bucket}
+              // Square: the Mini App and the list show it as a square thumbnail.
+              aspect="1/1"
+              sizeHint="600 × 600 px"
               image={form.image}
               setImage={(image) => setForm((f) => ({ ...f, image }))}
               onPendingChange={(delta) => setUploadsPending((n) => n + delta)}
