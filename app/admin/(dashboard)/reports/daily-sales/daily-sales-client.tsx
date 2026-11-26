@@ -34,13 +34,15 @@ type Report = {
     averageBooking: number;
     numberOfBookings: number;
     cancelled: { count: number; amount: number };
+    topUp: { count: number; amount: number };
     firstBookingNo: string | null;
     lastBookingNo: string | null;
   };
   saleReport: Line[];
   discountReport: Line[];
   sourceReport: Line[];
-  itemReport: Line[];
+  courtItems: Line[];
+  addOnItems: Line[];
 };
 
 // Venue time, not the browser's.
@@ -178,12 +180,15 @@ function Receipt({ report }: { report: Report }) {
 
       {/* Same rows as receiptRows (lib/core/daily-sales.ts), 2026-11-21. */}
       <Heading>Sale Summary</Heading>
+      <Row label="Number of Bookings" count="" amount={String(s.numberOfBookings)} />
       <Row
         label="Court Booking"
         count={s.courtBooking.hours ? `${s.courtBooking.hours}h` : ""}
         amount={formatCurrency(s.courtBooking.amount)}
       />
+      <Items lines={report.courtItems} />
       <Row label="Add-ons" count="" amount={formatCurrency(s.addOns)} />
+      <Items lines={report.addOnItems} />
       <Row label="Gross Sale" count="" amount={formatCurrency(s.grossSale)} />
       <Row
         label="Discount"
@@ -191,9 +196,6 @@ function Receipt({ report }: { report: Report }) {
         amount={s.discount > 0 ? `-${formatCurrency(s.discount)}` : formatCurrency(0)}
       />
       <Row label="Net Sale" count="" amount={formatCurrency(s.netSale)} />
-      {/* Played this day, as Live Courts counts them; the money above is
-          what was paid this day (2026-11-21). */}
-      <Row label="Number of Bookings" count="" amount={String(s.numberOfBookings)} />
       <Row label="Ave Booking" count="" amount={formatCurrency(s.averageBooking)} />
       <Row
         label="Cancelled Bookings"
@@ -202,11 +204,12 @@ function Receipt({ report }: { report: Report }) {
       />
       <Row label="First Booking" count="" amount={s.firstBookingNo ?? "—"} />
       <Row label="Last Booking" count="" amount={s.lastBookingNo ?? "—"} />
+      {/* Credit bought this day, all branches — not in Gross Sale (2026-11-26). */}
+      <Row label="Top-up Credit" count={String(s.topUp.count)} amount={formatCurrency(s.topUp.amount)} />
 
       <Section title="Payment Method" lines={report.saleReport} />
-      <Section title="Discount" lines={report.discountReport} hideCount />
+      <Section title="Discount" lines={report.discountReport} hideCount money={minus} />
       <Section title="Source of Sale" lines={report.sourceReport} />
-      <Section title="Item Report" lines={report.itemReport} />
     </div>
   );
 }
@@ -215,17 +218,44 @@ function Heading({ children }: { children: React.ReactNode }) {
   return <div className="mt-3 mb-1 text-center text-[15px] font-bold">{children}</div>;
 }
 
-function Row({ label, count, amount }: { label: string; count?: string; amount: string }) {
+function Row({ label, count, amount, indent }: { label: string; count?: string; amount: string; indent?: boolean }) {
   return (
     <div className="flex gap-2">
-      <span className="min-w-0 flex-1">{label}</span>
+      <span className={`min-w-0 flex-1${indent ? " pl-4" : ""}`}>{label}</span>
       {count != null ? <span className="w-12 shrink-0 text-right tabular-nums">{count}</span> : null}
       <span className="w-20 shrink-0 text-right tabular-nums">{amount}</span>
     </div>
   );
 }
 
-function Section({ title, lines, hideCount }: { title: string; lines: Line[]; hideCount?: boolean }) {
+/** Money taken off: "-$14.00" ("$0.00" for none) — as discountLabel. */
+function minus(n: number): string {
+  return n > 0 ? `-${formatCurrency(n)}` : formatCurrency(0);
+}
+
+/** The lines under Court Booking / Add-ons, indented (was the Item Report). */
+function Items({ lines }: { lines: Line[] }) {
+  return (
+    <>
+      {map(lines, (l, i) => (
+        <Row key={`${l.label}-${i}`} label={l.label} count={countLabel(l)} amount={formatCurrency(l.amount)} indent />
+      ))}
+    </>
+  );
+}
+
+// `money` formats each amount and the total (Discount prints "-$14.00").
+function Section({
+  title,
+  lines,
+  hideCount,
+  money = formatCurrency,
+}: {
+  title: string;
+  lines: Line[];
+  hideCount?: boolean;
+  money?: (n: number) => string;
+}) {
   return (
     <>
       <Heading>{title}</Heading>
@@ -238,11 +268,11 @@ function Section({ title, lines, hideCount }: { title: string; lines: Line[]; hi
               key={`${l.label}-${i}`}
               label={l.label}
               count={hideCount ? undefined : countLabel(l)}
-              amount={formatCurrency(l.amount)}
+              amount={money(l.amount)}
             />
           ))}
           <div className="ml-auto mt-0.5 w-[60%] border-t border-black" />
-          <Row label="Total" count={hideCount ? undefined : ""} amount={formatCurrency(sumBy(lines, "amount"))} />
+          <Row label="Total" count={hideCount ? undefined : ""} amount={money(sumBy(lines, "amount"))} />
         </>
       )}
     </>
