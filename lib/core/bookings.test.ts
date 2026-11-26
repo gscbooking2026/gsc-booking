@@ -146,6 +146,14 @@ const couponsMocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/core/coupons", () => couponsMocks);
 
+// The branch's add-on menu — only the price-breakdown tests offer any; every
+// other test books without add-ons, so this is never reached for them.
+const { listBranchAddOnsMock } = vi.hoisted(() => ({ listBranchAddOnsMock: vi.fn() }));
+vi.mock("@/lib/core/add-ons", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/core/add-ons")>()),
+  listBranchAddOns: listBranchAddOnsMock,
+}));
+
 // The Mini App self-cancel's branch group message (2026-10-23) — its own
 // tests are in booking-notice.test.ts; here only whether it's sent, and with what.
 const { cancelNoticeMock } = vi.hoisted(() => ({ cancelNoticeMock: vi.fn() }));
@@ -2522,5 +2530,62 @@ describe("a replaced booking (stored cancelled, its change went through) is read
       confirmPendingBooking(BigInt(101), {} as never, BigInt(3)),
     ).rejects.toMatchObject(replaced);
     expect(txBooking.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("createWalkInBooking — stores the price breakdown (2026-11-26)", () => {
+  beforeEach(resetMocks);
+
+  // Court: one half-hour at $20/h = $10. Coach $5 × 2 = $10 (coupon
+  // applicable), Water $1 × 2 = $2 (not). 10% of the coupon base $20 = $2.
+  const withAddOns = {
+    ...INPUT,
+    customerId: "7",
+    internalNote: null,
+    addOns: [
+      { addOnId: "1", quantity: 2 },
+      { addOnId: "2", quantity: 2 },
+    ],
+  };
+  beforeEach(() => {
+    listBranchAddOnsMock.mockResolvedValue([
+      { id: BigInt(1), name: "Coach", price: 5, couponApplicable: true, priceUnit: "booking" },
+      { id: BigInt(2), name: "Water", price: 1, couponApplicable: false, priceUnit: "booking" },
+    ]);
+  });
+
+  it("splits the promo over the court and applicable add-ons", async () => {
+    couponsMocks.findCouponByCode.mockResolvedValue({
+      id: BigInt(77), redeemCode: "TEN", name: "10% off", discountType: "percent", discountValue: 10, rules: {},
+    });
+    couponsMocks.applyCoupon.mockReturnValue({ ok: true, couponId: BigInt(77), discount: 2 });
+
+    await createWalkInBooking({ ...withAddOns, redeemCode: "TEN" }, BigInt(3));
+
+    expect(txBooking.create.mock.calls[0][0].data).toMatchObject({
+      courtAmount: 10,
+      addOnsAmount: 12,
+      subTotal: 22,
+      discountTotal: 2,
+      courtDiscount: 1,
+      addOnsDiscount: 1,
+      courtTotal: 9,
+      addOnsTotal: 11,
+      total: 20,
+    });
+  });
+
+  it("no promo: no discount", async () => {
+    await createWalkInBooking(withAddOns, BigInt(3));
+
+    expect(txBooking.create.mock.calls[0][0].data).toMatchObject({
+      courtAmount: 10,
+      addOnsAmount: 12,
+      courtDiscount: 0,
+      addOnsDiscount: 0,
+      courtTotal: 10,
+      addOnsTotal: 12,
+      total: 22,
+    });
   });
 });

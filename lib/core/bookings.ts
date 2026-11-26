@@ -37,6 +37,7 @@ import { listBranchAddOns } from "@/lib/core/add-ons";
 import {
   MAX_ADD_ON_QUANTITY,
   bookingHoursOf,
+  bookingPriceBreakdown,
   bookingTotalsWithAddOns,
   buildAddOnLines,
   couponBaseOfBooking,
@@ -539,6 +540,8 @@ export async function createWalkInBooking(
           discountTotal = applied.discount;
         }
         const total = roundToCents(subTotal - discountTotal);
+        // The court / add-ons split of the same money (2026-11-26).
+        const price = bookingPriceBreakdown(priced.subTotal, addOnLines, discountTotal);
 
         // Read inside the transaction, from the row this booking is about to
         // be judged against — never from the preview the customer was shown
@@ -679,6 +682,12 @@ export async function createWalkInBooking(
             subTotal,
             discountTotal,
             total,
+            courtAmount: price.courtAmount,
+            addOnsAmount: price.addOnsAmount,
+            courtDiscount: price.courtDiscount,
+            addOnsDiscount: price.addOnsDiscount,
+            courtTotal: price.courtTotal,
+            addOnsTotal: price.addOnsTotal,
             // ABA cannot settle instantly — the customer leaves for the ABA
             // app and returns minutes later — so a booking paid that way
             // holds its court (`pending`, for BOOKING_HOLD_MINUTES from

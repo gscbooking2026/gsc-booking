@@ -668,6 +668,60 @@ model Booking {
   // picked (lib/cancel-reasons.ts) and what they typed, if anything.
   cancelReason     String?        @map("cancel_reason") @db.VarChar(255)
   cancelNote       String?        @map("cancel_note")
+
+  // ══ Price breakdown (new 2026-11-26) ═══════════════════════════════════════
+  //
+  // Each row goes amount → discount → total:
+  //
+  //                BEFORE discount    DISCOUNT            AFTER discount
+  //   Court        court_amount     − court_discount    = court_total
+  //   Add-ons      add_ons_amount   − add_ons_discount  = add_ons_total
+  //   ─────────────────────────────────────────────────────────────────
+  //   All          sub_total        − discount_total    = total
+  //
+  // Example: court $40, Coach $20 (coupon applicable), Water $2 (not), 10%:
+  //   Court        40.00            − 4.00              = 36.00
+  //   Add-ons      22.00            − 2.00              = 20.00
+  //   All          62.00            − 6.00              = 56.00
+  //
+  // All values are written together, in the same save, by one calculator:
+  // create (Mini App + admin), admin Edit, Modify v2 and the backfill.
+  // Never update one of them on its own.
+
+  // ── BEFORE discount ────────────────────────────────────────────────────────
+
+  // Court price only, before any discount: sum of the booked slots' amounts.
+  courtAmount         Decimal  @default(0) @map("court_amount") @db.Decimal(8, 2)
+
+  // All add-on lines, before any discount: sum of booking_add_ons.amount,
+  // including add-ons with coupon_applicable off. 0 when no add-ons.
+  addOnsAmount        Decimal  @default(0) @map("add_ons_amount") @db.Decimal(8, 2)
+
+  // ── DISCOUNT split ─────────────────────────────────────────────────────────
+  // discount_total is shared by size between the court and the add-ons with
+  // coupon_applicable ON. Add-ons with it OFF never get a discount.
+
+  // The court's share of discount_total:
+  //   round(discount_total × court_amount / (court_amount + eligible add-ons))
+  // 0 when no promo.
+  courtDiscount       Decimal  @default(0) @map("court_discount") @db.Decimal(8, 2)
+
+  // The add-ons' share of discount_total:
+  //   discount_total − court_discount
+  // Taken as "the rest" so the two shares always add up exactly, with no
+  // 1-cent rounding gap. 0 when no promo or no eligible add-ons.
+  addOnsDiscount      Decimal  @default(0) @map("add_ons_discount") @db.Decimal(8, 2)
+
+  // ── AFTER discount ─────────────────────────────────────────────────────────
+
+  // Court revenue after discount: court_amount − court_discount.
+  // Reports use this as court sales.
+  courtTotal          Decimal  @default(0) @map("court_total") @db.Decimal(8, 2)
+
+  // Add-on revenue after discount: add_ons_amount − add_ons_discount.
+  // Reports use this as add-on sales.
+  addOnsTotal         Decimal  @default(0) @map("add_ons_total") @db.Decimal(8, 2)
+
   createdBy        BigInt?        @map("created_by")
   updatedBy        BigInt?        @map("updated_by")
   createdAt        DateTime?      @default(now()) @map("created_at")
