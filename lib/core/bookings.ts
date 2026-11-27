@@ -682,11 +682,11 @@ export async function createWalkInBooking(
             subTotal,
             discountTotal,
             total,
-            courtAmount: price.courtAmount,
+            bookingAmount: price.bookingAmount,
             addOnsAmount: price.addOnsAmount,
-            courtDiscount: price.courtDiscount,
+            bookingDiscount: price.bookingDiscount,
             addOnsDiscount: price.addOnsDiscount,
-            courtTotal: price.courtTotal,
+            bookingTotal: price.bookingTotal,
             addOnsTotal: price.addOnsTotal,
             // ABA cannot settle instantly — the customer leaves for the ABA
             // app and returns minutes later — so a booking paid that way
@@ -1424,6 +1424,8 @@ export async function updateBooking(
       }
 
       const total = roundToCents(subTotal - discountTotal);
+      // The court / add-ons split of the same money (2026-11-26).
+      const price = bookingPriceBreakdown(priced.subTotal, addOnLines, discountTotal);
       const creditExtra = input.payExtraWithCredit
         ? await payEditExtraWithCredit(tx, {
             id,
@@ -1489,6 +1491,12 @@ export async function updateBooking(
           couponId,
           discountTotal,
           total,
+          bookingAmount: price.bookingAmount,
+          addOnsAmount: price.addOnsAmount,
+          bookingDiscount: price.bookingDiscount,
+          addOnsDiscount: price.addOnsDiscount,
+          bookingTotal: price.bookingTotal,
+          addOnsTotal: price.addOnsTotal,
           internalNote: input.internalNote || null,
           // Staff can switch walk-in ↔ phone call; a Mini App booking stays
           // mini_app, and leaving it out keeps what the booking had.
@@ -1693,23 +1701,38 @@ export async function confirmPendingBooking(
           throw new BookingError("This booking already has a promo code.", 422);
         }
         const uses = await lockAndCountCouponUses(tx, candidate.id, current.customerId);
+        const addOnLines = map(current.bookingAddOns, (l) => ({
+          amount: Number(l.amount),
+          couponApplicable: l.couponApplicable,
+        }));
         const applied = applyCoupon(candidate, {
           branchId: current.branchId,
           // Court + coupon-applicable add-ons only (2026-11-18).
-          subTotal: couponBaseOfBooking(
-            Number(current.subTotal),
-            map(current.bookingAddOns, (l) => ({
-              amount: Number(l.amount),
-              couponApplicable: l.couponApplicable,
-            })),
-          ),
+          subTotal: couponBaseOfBooking(Number(current.subTotal), addOnLines),
           ...uses,
         });
         if (!applied.ok) throw new BookingError(applied.reason, 422);
         total = roundToCents(Number(current.subTotal) - applied.discount);
+        // The discount is new, so its court / add-ons split is too (2026-11-26).
+        // The court amount is the subtotal less every add-on line.
+        const price = bookingPriceBreakdown(
+          roundToCents(Number(current.subTotal) - sumBy(addOnLines, "amount")),
+          addOnLines,
+          applied.discount,
+        );
         await tx.booking.update({
           where: { id },
-          data: { couponId: applied.couponId, discountTotal: applied.discount, total },
+          data: {
+            couponId: applied.couponId,
+            discountTotal: applied.discount,
+            total,
+            bookingAmount: price.bookingAmount,
+            addOnsAmount: price.addOnsAmount,
+            bookingDiscount: price.bookingDiscount,
+            addOnsDiscount: price.addOnsDiscount,
+            bookingTotal: price.bookingTotal,
+            addOnsTotal: price.addOnsTotal,
+          },
         });
         await tx.couponRedemption.create({
           data: {

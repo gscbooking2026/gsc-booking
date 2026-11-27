@@ -29,6 +29,7 @@ import {
   type AddOnLine,
   type AddOnPriceUnit,
   bookingHoursOf,
+  bookingPriceBreakdown,
   bookingTotalsWithAddOns,
   buildAddOnLines,
   repriceAddOnLines,
@@ -484,6 +485,8 @@ async function createNewVersionTx(
   status: "paid" | "pending",
 ): Promise<{ id: bigint }> {
   const { booking: old, court, pricing, quote, addOnLines } = priced;
+  // Recalculated for the new session, never copied from the old row (2026-11-26).
+  const price = bookingPriceBreakdown(pricing.subTotal, addOnLines, quote.discount);
   try {
     return await tx.booking.create({
       data: {
@@ -504,6 +507,12 @@ async function createNewVersionTx(
         subTotal: quote.subTotal,
         discountTotal: quote.discount,
         total: quote.newTotal,
+        bookingAmount: price.bookingAmount,
+        addOnsAmount: price.addOnsAmount,
+        bookingDiscount: price.bookingDiscount,
+        addOnsDiscount: price.addOnsDiscount,
+        bookingTotal: price.bookingTotal,
+        addOnsTotal: price.addOnsTotal,
         status,
         source: "mini_app",
         createdBy: null,

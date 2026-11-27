@@ -1806,7 +1806,18 @@ describe("confirmPendingBooking — promo and credit", () => {
     );
     expect(txBooking.update).toHaveBeenCalledWith({
       where: { id: BigInt(101) },
-      data: { couponId: BigInt(60), discountTotal: 4.8, total: 19.2 },
+      data: {
+        couponId: BigInt(60),
+        discountTotal: 4.8,
+        total: 19.2,
+        // No add-ons: the whole discount is the court's (2026-11-26).
+        bookingAmount: 24,
+        addOnsAmount: 0,
+        bookingDiscount: 4.8,
+        addOnsDiscount: 0,
+        bookingTotal: 19.2,
+        addOnsTotal: 0,
+      },
     });
     expect(txCouponRedemption.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ couponId: BigInt(60), bookingId: BigInt(101), discountAmount: 4.8 }),
@@ -1814,6 +1825,40 @@ describe("confirmPendingBooking — promo and credit", () => {
     expect(txBooking.update).toHaveBeenCalledWith({
       where: { id: BigInt(101) },
       data: { paymentMethodId: BigInt(910) },
+    });
+  });
+
+  it("a promo code on a booking with add-ons re-splits the discount (2026-11-26)", async () => {
+    // $24 = court $16 + Coach $4 (coupon applicable) + Water $4 (not).
+    // The $4 discount is shared over court + Coach: 4 × 16/20 = 3.20 and 0.80.
+    txBooking.findUniqueOrThrow.mockResolvedValue(
+      pending({
+        status: "paid",
+        bookingAddOns: [
+          { amount: 4, couponApplicable: true },
+          { amount: 4, couponApplicable: false },
+        ],
+      }),
+    );
+    couponsMocks.findCouponByCode.mockResolvedValue({ id: BigInt(60) });
+    couponsMocks.lockAndCountCouponUses.mockResolvedValue({ usesAllTime: 0, usesByCustomer: 0 });
+    couponsMocks.applyCoupon.mockReturnValue({ ok: true, couponId: BigInt(60), discount: 4 });
+
+    await confirm({ redeemCode: "WEEKEND20", paymentMethod: "cash" });
+
+    expect(txBooking.update).toHaveBeenCalledWith({
+      where: { id: BigInt(101) },
+      data: {
+        couponId: BigInt(60),
+        discountTotal: 4,
+        total: 20,
+        bookingAmount: 16,
+        addOnsAmount: 8,
+        bookingDiscount: 3.2,
+        addOnsDiscount: 0.8,
+        bookingTotal: 12.8,
+        addOnsTotal: 7.2,
+      },
     });
   });
 
@@ -2563,13 +2608,13 @@ describe("createWalkInBooking — stores the price breakdown (2026-11-26)", () =
     await createWalkInBooking({ ...withAddOns, redeemCode: "TEN" }, BigInt(3));
 
     expect(txBooking.create.mock.calls[0][0].data).toMatchObject({
-      courtAmount: 10,
+      bookingAmount: 10,
       addOnsAmount: 12,
       subTotal: 22,
       discountTotal: 2,
-      courtDiscount: 1,
+      bookingDiscount: 1,
       addOnsDiscount: 1,
-      courtTotal: 9,
+      bookingTotal: 9,
       addOnsTotal: 11,
       total: 20,
     });
@@ -2579,13 +2624,49 @@ describe("createWalkInBooking — stores the price breakdown (2026-11-26)", () =
     await createWalkInBooking(withAddOns, BigInt(3));
 
     expect(txBooking.create.mock.calls[0][0].data).toMatchObject({
-      courtAmount: 10,
+      bookingAmount: 10,
       addOnsAmount: 12,
-      courtDiscount: 0,
+      bookingDiscount: 0,
       addOnsDiscount: 0,
-      courtTotal: 10,
+      bookingTotal: 10,
       addOnsTotal: 12,
       total: 22,
+    });
+  });
+});
+
+describe("updateBooking — re-saves the price breakdown (2026-11-26)", () => {
+  beforeEach(resetMocks);
+
+  it("recalculates the court / add-ons split from the edited booking", async () => {
+    // Court re-priced to $10 (one half-hour at $20/h). The booking keeps its
+    // add-ons — Coach $10 (coupon applicable), Water $2 (not) — and its $2 discount.
+    mockExistingBooking({
+      id: BigInt(101),
+      status: "paid",
+      discountTotal: 2,
+      total: 20,
+      paymentMethodId: BigInt(3),
+      couponId: BigInt(5),
+      bookingAddOns: [
+        { addOnId: BigInt(1), name: "Coach", price: 5, quantity: 2, amount: 10, couponApplicable: true, priceUnit: "booking", hours: null },
+        { addOnId: BigInt(2), name: "Water", price: 1, quantity: 2, amount: 2, couponApplicable: false, priceUnit: "booking", hours: null },
+      ],
+    });
+    txCustomer.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7), uuid: "real-customer" });
+
+    await updateBooking(BigInt(101), { ...INPUT, customerId: "7", internalNote: null }, BigInt(3));
+
+    expect(txBooking.update.mock.calls.at(-1)![0].data).toMatchObject({
+      subTotal: 22,
+      discountTotal: 2,
+      total: 20,
+      bookingAmount: 10,
+      addOnsAmount: 12,
+      bookingDiscount: 1,
+      addOnsDiscount: 1,
+      bookingTotal: 9,
+      addOnsTotal: 11,
     });
   });
 });

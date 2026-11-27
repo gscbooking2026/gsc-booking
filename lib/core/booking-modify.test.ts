@@ -521,6 +521,12 @@ describe("modifyCustomerBooking (apply now)", () => {
         subTotal: 30,
         discountTotal: 0,
         total: 30,
+        bookingAmount: 30,
+        addOnsAmount: 0,
+        bookingDiscount: 0,
+        addOnsDiscount: 0,
+        bookingTotal: 30,
+        addOnsTotal: 0,
         status: "paid",
         source: "mini_app",
         createdBy: null,
@@ -680,6 +686,36 @@ describe("modifyCustomerBooking (apply now)", () => {
     });
     // The coupon usage report counts every redemption row: none is added.
     expect(tx.couponRedemption.create).not.toHaveBeenCalled();
+  });
+
+  it("price breakdown: the new row gets the split recalculated, not copied (2026-11-26)", async () => {
+    // New session: court $30. Kept add-ons: Coach $10 (coupon applicable),
+    // Water $2 (not). 10% of the coupon base $40 = $4, shared 3 / 1.
+    mockOld({
+      total: 38,
+      discountTotal: 4,
+      couponId: BigInt(3),
+      coupon: { discountType: "percent", discountValue: 10, redeemCode: "TEN" },
+      bookingAddOns: [
+        { addOnId: BigInt(5), name: "Coach", price: 10, quantity: 1, amount: 10, couponApplicable: true, priceUnit: "booking", hours: null },
+        { addOnId: BigInt(6), name: "Water", price: 1, quantity: 2, amount: 2, couponApplicable: false, priceUnit: "booking", hours: null },
+      ],
+    });
+    tx.couponRedemption.updateMany.mockResolvedValue({ count: 1 });
+
+    await modifyCustomerBooking(OLD_ID, CUSTOMER, INPUT);
+
+    expect(tx.booking.create.mock.calls[0][0].data).toMatchObject({
+      subTotal: 42,
+      discountTotal: 4,
+      total: 38,
+      bookingAmount: 30,
+      addOnsAmount: 12,
+      bookingDiscount: 3,
+      addOnsDiscount: 1,
+      bookingTotal: 27,
+      addOnsTotal: 11,
+    });
   });
 
   it("paymentMethodId: old credits + more by credits -> credits", async () => {
@@ -882,6 +918,12 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
         subTotal: 80,
         discountTotal: 0,
         total: 80,
+        bookingAmount: 80,
+        addOnsAmount: 0,
+        bookingDiscount: 0,
+        addOnsDiscount: 0,
+        bookingTotal: 80,
+        addOnsTotal: 0,
         status: "pending",
         source: "mini_app",
         createdBy: null,

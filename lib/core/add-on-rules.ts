@@ -157,22 +157,22 @@ export function bookingTotalsWithAddOns(
  * amount − discount = total (see the Booking model in schema.prisma).
  */
 export function bookingPriceBreakdown(
-  courtAmount: number,
+  bookingAmount: number,
   lines: Pick<AddOnLine, "amount" | "couponApplicable">[],
   discountTotal: number,
 ) {
-  const { subTotal, couponBase, addOnsTotal: addOnsAmount } = bookingTotalsWithAddOns(courtAmount, lines);
-  const courtDiscount =
-    discountTotal > 0 && couponBase > 0 ? toCents((discountTotal * courtAmount) / couponBase) : 0;
-  const addOnsDiscount = toCents(discountTotal - courtDiscount);
+  const { subTotal, couponBase, addOnsTotal: addOnsAmount } = bookingTotalsWithAddOns(bookingAmount, lines);
+  const bookingDiscount =
+    discountTotal > 0 && couponBase > 0 ? toCents((discountTotal * bookingAmount) / couponBase) : 0;
+  const addOnsDiscount = toCents(discountTotal - bookingDiscount);
   return {
-    courtAmount: toCents(courtAmount),
+    bookingAmount: toCents(bookingAmount),
     addOnsAmount,
     subTotal,
     discountTotal: toCents(discountTotal),
-    courtDiscount,
+    bookingDiscount,
     addOnsDiscount,
-    courtTotal: toCents(courtAmount - courtDiscount),
+    bookingTotal: toCents(bookingAmount - bookingDiscount),
     addOnsTotal: toCents(addOnsAmount - addOnsDiscount),
     total: toCents(subTotal - discountTotal),
   };

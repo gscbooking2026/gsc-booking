@@ -674,7 +674,7 @@ model Booking {
   // Each row goes amount → discount → total:
   //
   //                BEFORE discount    DISCOUNT            AFTER discount
-  //   Court        court_amount     − court_discount    = court_total
+  //   Court        booking_amount   − booking_discount  = booking_total
   //   Add-ons      add_ons_amount   − add_ons_discount  = add_ons_total
   //   ─────────────────────────────────────────────────────────────────
   //   All          sub_total        − discount_total    = total
@@ -691,7 +691,7 @@ model Booking {
   // ── BEFORE discount ────────────────────────────────────────────────────────
 
   // Court price only, before any discount: sum of the booked slots' amounts.
-  courtAmount         Decimal  @default(0) @map("court_amount") @db.Decimal(8, 2)
+  bookingAmount       Decimal  @default(0) @map("booking_amount") @db.Decimal(8, 2)
 
   // All add-on lines, before any discount: sum of booking_add_ons.amount,
   // including add-ons with coupon_applicable off. 0 when no add-ons.
@@ -702,21 +702,21 @@ model Booking {
   // coupon_applicable ON. Add-ons with it OFF never get a discount.
 
   // The court's share of discount_total:
-  //   round(discount_total × court_amount / (court_amount + eligible add-ons))
+  //   round(discount_total × booking_amount / (booking_amount + eligible add-ons))
   // 0 when no promo.
-  courtDiscount       Decimal  @default(0) @map("court_discount") @db.Decimal(8, 2)
+  bookingDiscount     Decimal  @default(0) @map("booking_discount") @db.Decimal(8, 2)
 
   // The add-ons' share of discount_total:
-  //   discount_total − court_discount
+  //   discount_total − booking_discount
   // Taken as "the rest" so the two shares always add up exactly, with no
   // 1-cent rounding gap. 0 when no promo or no eligible add-ons.
   addOnsDiscount      Decimal  @default(0) @map("add_ons_discount") @db.Decimal(8, 2)
 
   // ── AFTER discount ─────────────────────────────────────────────────────────
 
-  // Court revenue after discount: court_amount − court_discount.
+  // Court revenue after discount: booking_amount − booking_discount.
   // Reports use this as court sales.
-  courtTotal          Decimal  @default(0) @map("court_total") @db.Decimal(8, 2)
+  bookingTotal        Decimal  @default(0) @map("booking_total") @db.Decimal(8, 2)
 
   // Add-on revenue after discount: add_ons_amount − add_ons_discount.
   // Reports use this as add-on sales.
