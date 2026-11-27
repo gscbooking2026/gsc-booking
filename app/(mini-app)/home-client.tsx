@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { HomeHeader } from "./_components/home-header";
 import { BookingCard } from "./_components/booking-card";
 import { BalanceCard } from "./_components/balance-card";
+import { AnnouncementsSection } from "./_components/announcements-section";
 import {
   BranchCardsSkeleton,
   HomeSkeleton,
@@ -16,6 +17,7 @@ import { haptic } from "./_lib/telegram";
 import { useTelegram } from "./_components/telegram-provider";
 import { customerFetcher } from "./_lib/api";
 import type {
+  CustomerAnnouncement,
   CustomerBooking,
   CustomerBranch,
   CustomerHomeBanner,
@@ -68,6 +70,10 @@ export function HomeClient() {
     "/api/customer/banners",
     customerFetcher,
   );
+
+  const { data: announcements } = useSWR<{
+    announcements: CustomerAnnouncement[];
+  }>("/api/customer/announcements", customerFetcher);
 
   const { t } = useI18n();
   const { user: telegramUser } = useTelegram();
@@ -174,6 +180,12 @@ export function HomeClient() {
           )}
         </div>
       </section>
+
+      {/* Nothing while loading or when there are none — it's the last thing
+          on the page, so it arriving late moves nothing. */}
+      <AnnouncementsSection
+        announcements={announcements?.announcements ?? []}
+      />
     </div>
   );
 }

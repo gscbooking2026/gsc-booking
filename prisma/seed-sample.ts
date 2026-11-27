@@ -199,15 +199,16 @@ async function main() {
   });
   console.log("✓ Coupons");
 
-  // ── News Banners ──────────────────────────────────────────────────────
-  await prisma.newsBanner.createMany({
+  // ── Announcements ─────────────────────────────────────────────────────
+  // No banner photo, so they start Off — add one in Settings › Announcements.
+  await prisma.announcement.createMany({
     data: [
-      { title: "Now Open — 12 Courts!", body: "8 badminton and 4 pickleball courts, open daily 06:00–23:00.", branchId: null, colorStyle: "green", isLive: true, isActive: true },
-      { title: "Evening Peak Rates", body: "Courts booked 17:00–21:00 are charged at the peak rate.", branchId: branchPP.id, colorStyle: "amber", isLive: true, isActive: true },
-      { title: "Holiday Hours (Draft)", body: "Not published yet — Khmer New Year hours TBD.", branchId: null, colorStyle: "dark", isLive: false, isActive: true },
+      { titleEn: "Now Open — 12 Courts!", descriptionEn: "<p>8 badminton and 4 pickleball courts, open daily 06:00–23:00.</p>", isActive: false },
+      { titleEn: "Evening Peak Rates", descriptionEn: "<p>Courts booked 17:00–21:00 are charged at the peak rate.</p>", isActive: false },
+      { titleEn: "Holiday Hours (Draft)", descriptionEn: "<p>Not published yet — Khmer New Year hours TBD.</p>", isActive: false },
     ],
   });
-  console.log("✓ News Banners");
+  console.log("✓ Announcements");
 
   // ── Customers (with a mix of starting credit) ────────────────────────
   const customerNames: [string, string | null][] = [

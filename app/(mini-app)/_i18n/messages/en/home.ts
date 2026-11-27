@@ -10,6 +10,7 @@ export const home = {
   yourUpcoming: "Your Upcoming",
   seeAll: "See all",
   noUpcoming: "No upcoming sessions. Pick a branch above to grab a court.",
+  announcements: "Announcements",
   welcomeBack: "Welcome back",
   topUpCredit: "Top up credit",
   topUpCreditBalance: "Top up credit, balance {amount}",

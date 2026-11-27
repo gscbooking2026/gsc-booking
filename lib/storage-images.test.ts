@@ -3,13 +3,16 @@ import {
   BRANCH_BANNER_TARGET,
   HOME_BANNER_TARGET,
   IMAGE_MAX_BYTES,
+  VIDEO_MAX_BYTES,
   checkImage,
+  checkVideo,
   imagePath,
   imagePathFromUrl,
   imagePublicUrl,
   imageSchema,
   readStoredImage,
   staleImagePath,
+  videoPath,
 } from "./storage-images";
 
 beforeEach(() => {
@@ -92,5 +95,27 @@ describe("staleImagePath", () => {
   it("never returns a file outside the bucket", () => {
     expect(staleImagePath("branches", { name: "x", url: "https://evil.com/x.jpg" }, null)).toBeNull();
     expect(staleImagePath("banners", a(), null)).toBeNull();
+  });
+});
+
+describe("checkVideo", () => {
+  it("accepts an MP4 up to 30 MB", () => {
+    expect(checkVideo({ contentType: "video/mp4", size: 1000 })).toBeNull();
+    expect(checkVideo({ contentType: "video/mp4", size: VIDEO_MAX_BYTES })).toBeNull();
+    expect(VIDEO_MAX_BYTES).toBe(30 * 1024 * 1024);
+  });
+
+  it("rejects other types — iPhone .MOV included — empty and too-big files", () => {
+    expect(checkVideo({ contentType: "video/quicktime", size: 10 })).toBe("Use an MP4 video.");
+    expect(checkVideo({ contentType: "video/webm", size: 10 })).toBe("Use an MP4 video.");
+    expect(checkVideo({ contentType: "image/png", size: 10 })).toBe("Use an MP4 video.");
+    expect(checkVideo({ contentType: "video/mp4", size: 0 })).toBe("That file is empty.");
+    expect(checkVideo({ contentType: "video/mp4", size: VIDEO_MAX_BYTES + 1 })).toBe("Videos must be 30 MB or smaller.");
+  });
+});
+
+describe("videoPath", () => {
+  it("is <folder>/<id>.mp4", () => {
+    expect(videoPath({ bucket: "announcements", folder: "videos" }, "video/mp4", "abc")).toBe("videos/abc.mp4");
   });
 });

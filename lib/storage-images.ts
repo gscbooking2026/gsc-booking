@@ -9,6 +9,8 @@ export type ImageTarget = { bucket: string; folder: string };
 
 export const BRANCH_BANNER_TARGET = { bucket: "branches", folder: "banner" } as const satisfies ImageTarget;
 export const HOME_BANNER_TARGET = { bucket: "banners", folder: "home" } as const satisfies ImageTarget;
+/** Announcement banners and the photos inside their descriptions. */
+export const ANNOUNCEMENT_TARGET = { bucket: "announcements", folder: "images" } as const satisfies ImageTarget;
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /** Allowed content types → the extension the stored file gets. */
@@ -17,6 +19,15 @@ export const IMAGE_TYPES: Record<string, string> = {
   "image/png": "png",
   "image/webp": "webp",
 };
+
+/** An announcement's optional video (2026-11-27) — same bucket as its photos,
+ *  its own folder. */
+export const ANNOUNCEMENT_VIDEO_TARGET = { bucket: "announcements", folder: "videos" } as const satisfies ImageTarget;
+
+export const VIDEO_MAX_BYTES = 30 * 1024 * 1024;
+/** MP4 only: it plays inside Telegram on both iPhone and Android. An iPhone's
+ *  own .MOV often doesn't play on Android, and nothing here converts video. */
+export const VIDEO_TYPES: Record<string, string> = { "video/mp4": "mp4" };
 
 export type StoredImage = { name: string; url: string };
 
@@ -29,10 +40,22 @@ export function checkImage(file: { contentType: string; size: number }): string 
   return null;
 }
 
+/** The same check for a video. */
+export function checkVideo(file: { contentType: string; size: number }): string | null {
+  if (!(file.contentType in VIDEO_TYPES)) return "Use an MP4 video.";
+  if (file.size <= 0) return "That file is empty.";
+  if (file.size > VIDEO_MAX_BYTES) return "Videos must be 30 MB or smaller.";
+  return null;
+}
+
 /** `<folder>/<random-id>.<ext>` — random so the same picture uploaded twice
  *  never shares a file, and so a new record needs no id yet. */
 export function imagePath(target: ImageTarget, contentType: string, id: string = crypto.randomUUID()): string {
   return `${target.folder}/${id}.${IMAGE_TYPES[contentType]}`;
+}
+
+export function videoPath(target: ImageTarget, contentType: string, id: string = crypto.randomUUID()): string {
+  return `${target.folder}/${id}.${VIDEO_TYPES[contentType]}`;
 }
 
 function imageUrlPrefix(bucket: string): string {
