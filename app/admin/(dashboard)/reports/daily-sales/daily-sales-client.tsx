@@ -30,6 +30,8 @@ type Report = {
     grossSale: number;
     discount: number;
     netSale: number;
+    netCourtBooking: number;
+    netAddOns: number;
     bookings: number;
     averageBooking: number;
     numberOfBookings: number;
@@ -151,7 +153,7 @@ export function DailySalesReportClient({ branches }: { branches: Branch[] }) {
       {!ready ? (
         <p className="text-[13px] text-[#8A8598]">Pick a branch and a date.</p>
       ) : isLoading || !data ? (
-        <div className="w-full max-w-100 space-y-2 rounded-xl border border-[#E4E1DA] bg-white p-5">
+        <div className="mx-auto w-full max-w-100 space-y-2 rounded-xl border border-[#E4E1DA] bg-white p-5">
           {map([0, 1, 2, 3, 4, 5], (i) => (
             <Skeleton key={i} className="h-4 w-full" />
           ))}
@@ -168,7 +170,7 @@ function Receipt({ report }: { report: Report }) {
   return (
     <div
       id="daily-sales-receipt"
-      className="w-full max-w-100 rounded-xl border border-[#E4E1DA] bg-white p-5 text-[13px] leading-snug text-black"
+      className="mx-auto w-full max-w-100 rounded-xl border border-[#E4E1DA] bg-white p-5 text-[13px] leading-snug text-black"
     >
       <div className="text-center text-[17px] font-bold">Grand Sports Center</div>
       <hr className="my-2 border-black" />
@@ -196,6 +198,9 @@ function Receipt({ report }: { report: Report }) {
         amount={s.discount > 0 ? `-${formatCurrency(s.discount)}` : formatCurrency(0)}
       />
       <Row label="Net Sale" count="" amount={formatCurrency(s.netSale)} />
+      {/* After discount, court vs add-ons — saved on each booking (2026-11-27). */}
+      <Row label="Court Booking" count="" amount={formatCurrency(s.netCourtBooking)} indent />
+      <Row label="Add-ons" count="" amount={formatCurrency(s.netAddOns)} indent />
       <Row label="Ave Booking" count="" amount={formatCurrency(s.averageBooking)} />
       <Row
         label="Cancelled Bookings"

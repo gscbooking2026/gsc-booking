@@ -33,6 +33,10 @@ export type DailySalesBooking = {
   subTotal: number;
   discountTotal: number;
   total: number;
+  /** Saved on the booking, after discount (2026-11-27): the court part and
+   *  the add-ons part of `total`. */
+  bookingTotal: number;
+  addOnsTotal: number;
   couponName: string | null;
   paymentMethod: { code: string; name: string } | null;
   /** What customer credit paid toward it (net of credit given back). */
@@ -95,6 +99,9 @@ export function summarizeDailySales(
   const grossSale = cents(sumBy(sorted, "subTotal"));
   const discount = cents(sumBy(sorted, "discountTotal"));
   const netSale = cents(sumBy(sorted, "total"));
+  // Net Sale split (2026-11-27) — read from the totals saved on each booking.
+  const netCourtBooking = cents(sumBy(sorted, "bookingTotal"));
+  const netAddOns = cents(sumBy(sorted, "addOnsTotal"));
   const count = sorted.length;
 
   // Payment Method (was Sale Report) — a split booking (part credit) counts under both methods.
@@ -146,6 +153,9 @@ export function summarizeDailySales(
       grossSale,
       discount,
       netSale,
+      // Net Sale after discount, court vs add-ons: together they make it.
+      netCourtBooking,
+      netAddOns,
       // Paid bookings MADE this day — what the money and the average are over.
       bookings: count,
       averageBooking: count ? cents(netSale / count) : 0,
@@ -204,6 +214,8 @@ export async function getDailySalesReport(query: DailySalesQuery) {
         subTotal: true,
         discountTotal: true,
         total: true,
+        bookingTotal: true,
+        addOnsTotal: true,
         coupon: { select: { name: true } },
         paymentMethod: { select: { code: true, name: true } },
         court: { select: { courtType: { select: { name: true } } } },
@@ -262,6 +274,8 @@ export async function getDailySalesReport(query: DailySalesQuery) {
     subTotal: Number(r.subTotal),
     discountTotal: Number(r.discountTotal),
     total: Number(r.total),
+    bookingTotal: Number(r.bookingTotal),
+    addOnsTotal: Number(r.addOnsTotal),
     couponName: r.coupon?.name ?? null,
     paymentMethod: r.paymentMethod,
     creditPaid: cents(creditByChain.get(`${r.no}|${r.customerId}`) ?? 0),
@@ -376,6 +390,8 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     row("Gross Sale", formatCurrency(s.grossSale)),
     row("Discount", discountLabel(s.discount)),
     row("Net Sale", formatCurrency(s.netSale)),
+    { kind: "row", label: "Court Booking", amount: formatCurrency(s.netCourtBooking), indent: true },
+    { kind: "row", label: "Add-ons", amount: formatCurrency(s.netAddOns), indent: true },
     row("Ave Booking", formatCurrency(s.averageBooking)),
     row("Cancelled Bookings", formatCurrency(s.cancelled.amount), String(s.cancelled.count)),
     row("First Booking", s.firstBookingNo ?? "—"),
