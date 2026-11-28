@@ -96,6 +96,43 @@ describe("getLiveCourtsSnapshot — revenueToday", () => {
     expect(snapshot.summary.revenueToday).toBe(45);
   });
 
+  // 2026-11-28: add-ons sit in subTotal and total but not in any slot, so
+  // sharing total by subTotal showed the court's part only ($15 of $36).
+  it("counts the add-ons too — everything the customer paid", async () => {
+    // Court $20 + add-ons $28 = $48, 25% off → $36.
+    const booking = { status: "paid", bookingAmount: "20.00", subTotal: "48.00", total: "36.00" };
+    bookingSlotDb.findMany.mockResolvedValue([
+      slot(1, "11:00", "5.00", booking),
+      slot(1, "11:30", "5.00", booking),
+      slot(1, "12:00", "5.00", booking),
+      slot(1, "12:30", "5.00", booking),
+    ]);
+
+    const snapshot = await getLiveCourtsSnapshot(new Date("2026-09-15T00:00:00.000Z"));
+
+    expect(snapshot.summary.revenueToday).toBe(36);
+  });
+
+  it("counts add-ons that a promo doesn't apply to in full", async () => {
+    // Court $40, Coach $20, Water $2 (no promo), 10% off → $56.
+    const booking = { status: "paid", bookingAmount: "40.00", subTotal: "62.00", total: "56.00" };
+    bookingSlotDb.findMany.mockResolvedValue([slot(1, "08:00", "20.00", booking), slot(1, "08:30", "20.00", booking)]);
+
+    const snapshot = await getLiveCourtsSnapshot(new Date("2026-09-15T00:00:00.000Z"));
+
+    expect(snapshot.summary.revenueToday).toBe(56);
+  });
+
+  it("still counts a booking saved before the court amount existed", async () => {
+    bookingSlotDb.findMany.mockResolvedValue([
+      slot(1, "08:00", "12.00", { status: "paid", bookingAmount: "0.00", subTotal: "12.00", total: "12.00" }),
+    ]);
+
+    const snapshot = await getLiveCourtsSnapshot(new Date("2026-09-15T00:00:00.000Z"));
+
+    expect(snapshot.summary.revenueToday).toBe(12);
+  });
+
   it("counts a fully discounted booking as zero revenue", async () => {
     bookingSlotDb.findMany.mockResolvedValue([
       slot(1, "08:00", "20.00", { status: "paid", subTotal: "20.00", total: "0.00" }),

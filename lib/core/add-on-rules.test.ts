@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AvailableAddOn,
   bookingHoursOf,
+  bookingPriceBreakdown,
   bookingTotalsWithAddOns,
   buildAddOnLines,
   couponBaseOfBooking,
@@ -161,5 +162,61 @@ describe("couponBaseOfBooking", () => {
         { amount: 3, couponApplicable: false },
       ]),
     ).toBe(25);
+  });
+});
+
+describe("bookingPriceBreakdown", () => {
+  const coach = { amount: 20, couponApplicable: true };
+  const water = { amount: 2, couponApplicable: false };
+
+  it("splits the discount by size over the court and coupon-applicable add-ons", () => {
+    // court 40, Coach 20 (applicable), Water 2 (not), 10% of 60 = 6
+    expect(bookingPriceBreakdown(40, [coach, water], 6)).toEqual({
+      bookingAmount: 40,
+      addOnsAmount: 22,
+      subTotal: 62,
+      discountTotal: 6,
+      bookingDiscount: 4,
+      addOnsDiscount: 2,
+      bookingTotal: 36,
+      addOnsTotal: 20,
+      total: 56,
+    });
+  });
+
+  it("no promo: no discount, totals equal the amounts", () => {
+    expect(bookingPriceBreakdown(40, [coach, water], 0)).toMatchObject({
+      bookingDiscount: 0,
+      addOnsDiscount: 0,
+      bookingTotal: 40,
+      addOnsTotal: 22,
+      total: 62,
+    });
+  });
+
+  it("no add-ons: the whole discount goes to the court", () => {
+    expect(bookingPriceBreakdown(40, [], 4)).toMatchObject({
+      addOnsAmount: 0,
+      bookingDiscount: 4,
+      addOnsDiscount: 0,
+      bookingTotal: 36,
+      addOnsTotal: 0,
+      total: 36,
+    });
+  });
+
+  it("only non-applicable add-ons: they get no discount", () => {
+    expect(bookingPriceBreakdown(40, [water], 4)).toMatchObject({
+      bookingDiscount: 4,
+      addOnsDiscount: 0,
+      addOnsTotal: 2,
+      total: 38,
+    });
+  });
+
+  it("rounding: the add-ons take the rest, so the shares add up exactly", () => {
+    // court 10, add-on 20 (applicable), discount 1: 1 × 10/30 = 0.333…
+    const b = bookingPriceBreakdown(10, [{ amount: 20, couponApplicable: true }], 1);
+    expect(b).toMatchObject({ bookingDiscount: 0.33, addOnsDiscount: 0.67, bookingTotal: 9.67, addOnsTotal: 19.33, total: 29 });
   });
 });
