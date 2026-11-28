@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "clean": "rm -rf .next tsconfig.tsbuildinfo node_modules/.cache node_modules/.vite",
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:sample": "tsx prisma/seed-sample.ts",
     "db:reset:sample": "tsx prisma/reset-sample.ts",

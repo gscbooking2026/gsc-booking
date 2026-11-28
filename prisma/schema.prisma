@@ -64,8 +64,8 @@ model Announcement {
   descriptionKm String?   @map("description_km")
   banner        Json? // { name, url }; required by the form, null only on rows from before 2026-11-27
   video         Json? // optional { name, url } (MP4): plays in place of the banner when the announcement is opened
-  validFrom     DateTime? @map("valid_from") @db.Date // whole venue days, both inclusive; null = no limit
-  validTo       DateTime? @map("valid_to") @db.Date
+  validFrom     DateTime? @map("valid_from") // an instant on the minute, typed in venue time; both ends included; null = no limit
+  validTo       DateTime? @map("valid_to")
   seqNo         Int?      @map("seq_no") // optional; lower shows first, blanks last, then newest
   isActive      Boolean   @default(true) @map("is_active")
   internalNote  String?   @map("internal_note") // staff-only, never shown to the customer

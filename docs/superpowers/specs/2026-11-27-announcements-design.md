@@ -234,3 +234,30 @@ offered and the user said to go with the recommendations.
   Upload route `POST /api/admin/announcements/video-uploads`.
 - **Customer API:** each announcement gains `videoUrl` (string or null).
 
+## Amendment (2026-11-28): valid from / valid to carry a time
+
+Asked for by the user; previewed and approved. This replaces "whole venue
+days" everywhere above.
+
+- **Rule:** valid from and valid to are a date and a time, to the minute, in
+  venue time (Phnom Penh). Both end minutes are included: valid to 18:00
+  still shows at 18:00 and has ended at 18:01. Blank still means no limit.
+  Status (Active / Not yet / Ended) and what customers see use the same rule.
+- **Form:** each field is the date picker, a time box beside it and Clear,
+  one field under the other. Picking a date fills the time with 00:00 (Valid
+  from) or 23:59 (Valid to), so a whole day needs no typing. The time box is
+  disabled until there is a date. Valid to can't be before Valid from, to the
+  minute.
+- **List:** two columns, "Valid From" and "Valid To" (user's choice,
+  2026-11-28), each like "1 Dec 2026, 09:00" (24-hour clock), 165 px wide; a
+  blank side reads "No limit". The View dialog and the Deleted list keep the
+  one-line form "1 Dec 2026, 09:00 → 31 Dec 2026, 18:00".
+- **Customer:** a customer with Home already open sees a start or end on the
+  next refresh, not at the exact second.
+- **API:** the form sends `YYYY-MM-DDTHH:MM` in venue time; the server saves
+  the instant.
+- **Database:** `valid_from` / `valid_to` change from DATE to TIMESTAMP(3),
+  migration `20261128120000_announcement_valid_time`. Existing rows keep
+  their meaning: valid from → 00:00 that day, valid to → 23:59 that day.
+  Applied to dev 2026-11-28; prod gets it at go-live.
+

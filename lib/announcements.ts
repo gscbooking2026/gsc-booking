@@ -1,6 +1,8 @@
 // Announcements (2026-11-27): the rules shared by Settings › Announcements,
 // the API routes and Mini App Home. Imports nothing server-only.
 
+import { venueMinuteISO } from "@/lib/time";
+
 export type AnnouncementStatus = "showing" | "not_yet" | "ended" | "off";
 
 export const ANNOUNCEMENT_STATUS_LABEL: Record<AnnouncementStatus, string> = {
@@ -11,18 +13,20 @@ export const ANNOUNCEMENT_STATUS_LABEL: Record<AnnouncementStatus, string> = {
 };
 
 /**
- * Why an announcement is or isn't on Home today. Dates are `YYYY-MM-DD` whole
- * venue days, both inclusive; `todayISO` is `venueTodayISO()`. Off wins over
- * the dates — a switched-off announcement isn't "ended", it's off.
+ * Why an announcement is or isn't on Home now. `validFrom`, `validTo` and
+ * `nowVenue` are venue wall clock to the minute, `YYYY-MM-DDTHH:MM`
+ * (`venueMinuteISO()`), and both end minutes are included: valid to 18:00
+ * still shows at 18:00 and has ended at 18:01. Off wins over the dates — a
+ * switched-off announcement isn't "ended", it's off.
  */
 export function announcementStatus(
   a: { isActive: boolean; validFrom: string | null; validTo: string | null },
-  todayISO: string,
+  nowVenue: string,
 ): AnnouncementStatus {
   if (!a.isActive) return "off";
-  // ISO dates sort as text.
-  if (a.validFrom && a.validFrom > todayISO) return "not_yet";
-  if (a.validTo && a.validTo < todayISO) return "ended";
+  // Same shape, so they sort as text.
+  if (a.validFrom && a.validFrom > nowVenue) return "not_yet";
+  if (a.validTo && a.validTo < nowVenue) return "ended";
   return "showing";
 }
 
@@ -41,9 +45,9 @@ export function localized(text: Localized, lang: "en" | "km"): string | null {
   return isBlankText(text.en) ? null : text.en;
 }
 
-/** `YYYY-MM-DD` from what a `@db.Date` column holds (a UTC-midnight Date) or
- *  what it turns into over JSON (an ISO string). */
-export function toDateISO(value: Date | string | null | undefined): string | null {
+/** The venue's `YYYY-MM-DDTHH:MM` for a saved valid-from / valid-to: a Date,
+ *  or the ISO string it turns into over JSON. */
+export function toVenueMinute(value: Date | string | null | undefined): string | null {
   if (!value) return null;
-  return (typeof value === "string" ? value : value.toISOString()).slice(0, 10);
+  return venueMinuteISO(typeof value === "string" ? new Date(value) : value);
 }

@@ -15,7 +15,7 @@ import {
   readStoredImage,
   staleImagePath,
 } from "@/lib/storage-images";
-import { venueTodayISO } from "@/lib/time";
+import { venueWallClockToInstant } from "@/lib/time";
 
 // Announcements (2026-11-27, was News & Updates): Settings › Announcements
 // manages them, Mini App Home shows them. Photos live in the `announcements`
@@ -23,15 +23,16 @@ import { venueTodayISO } from "@/lib/time";
 
 const { bucket } = ANNOUNCEMENT_TARGET;
 
-/** A whole day as the date pickers send it. Checked as a real calendar day —
- *  `2026-02-30` matches the pattern but isn't one. */
-const dayISO = z
+/** A date and time as the form sends it: venue wall clock to the minute,
+ *  `YYYY-MM-DDTHH:MM`. Checked as a real one — `2026-02-30T09:00` and
+ *  `2026-12-01T24:00` match the pattern but aren't. */
+const venueMinute = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Dates must be YYYY-MM-DD")
-  .refine((iso) => {
-    const date = new Date(`${iso}T00:00:00.000Z`);
-    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso;
-  }, "That isn't a real date");
+  .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Dates must be YYYY-MM-DDTHH:MM")
+  .refine((value) => {
+    const date = new Date(`${value}:00.000Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 16) === value;
+  }, "That isn't a real date and time");
 
 /** A title with spaces and zero-width spaces taken off both ends — Khmer
  *  keyboards type U+200B for Space, which zod's `trim()` leaves in place. */
@@ -65,14 +66,14 @@ export const announcementInputSchema = z
     titleKm: trimmedTitle.pipe(z.string().max(255)).optional().nullable(),
     descriptionEn: description,
     descriptionKm: description,
-    validFrom: dayISO.optional().nullable(),
-    validTo: dayISO.optional().nullable(),
+    validFrom: venueMinute.optional().nullable(),
+    validTo: venueMinute.optional().nullable(),
     // Optional: blanks show after the numbered ones, newest first.
     seqNo: z.number().int("Seq no must be a whole number").min(0, "Seq no can't be negative").nullable().optional(),
     isActive: z.boolean().optional(),
     internalNote: z.string().trim().max(1000).optional().nullable(),
   })
-  // Both days are inclusive, so the same day twice is a one-day announcement.
+  // Both minutes are included, so the same minute twice is allowed.
   .refine((input) => !input.validFrom || !input.validTo || input.validTo >= input.validFrom, {
     message: "Valid to can't be before Valid from",
     path: ["validTo"],
@@ -80,9 +81,9 @@ export const announcementInputSchema = z
 
 type AnnouncementInput = z.infer<typeof announcementInputSchema>;
 
-/** A date column's value for a whole day: UTC midnight of that day. */
-function dayToDate(iso: string): Date {
-  return new Date(`${iso}T00:00:00.000Z`);
+/** The instant a venue date and time names — what the columns hold. */
+function toInstant(venueMinuteISO: string): Date {
+  return venueWallClockToInstant(venueMinuteISO.slice(0, 10), venueMinuteISO.slice(11));
 }
 
 /** The row as saved. Descriptions are cleaned here, on every save — the only
@@ -96,8 +97,8 @@ function toData(input: AnnouncementInput) {
     titleKm: input.titleKm || null,
     descriptionEn: cleanRichText(input.descriptionEn, isOurImage),
     descriptionKm: cleanRichText(input.descriptionKm, isOurImage),
-    validFrom: input.validFrom ? dayToDate(input.validFrom) : null,
-    validTo: input.validTo ? dayToDate(input.validTo) : null,
+    validFrom: input.validFrom ? toInstant(input.validFrom) : null,
+    validTo: input.validTo ? toInstant(input.validTo) : null,
     seqNo: input.seqNo ?? null,
     isActive: input.isActive ?? true,
     internalNote: input.internalNote || null,
@@ -107,7 +108,7 @@ function toData(input: AnnouncementInput) {
 /*
  * Settings › Announcements, paged by the database — see list-page.ts. No
  * search box, so only the sort and the page are sent. Status isn't a sort key:
- * it is worked out from Active and the valid days (lib/announcements.ts).
+ * it is worked out from Active and the valid time (lib/announcements.ts).
  */
 
 export const ANNOUNCEMENT_LIST_SORT_KEYS = ["id", "title", "seqNo", "createdAt", "updatedAt"] as const;
@@ -162,27 +163,29 @@ export function listDeletedAnnouncements() {
 }
 
 /**
- * What a customer may see on `todayISO` (a venue day): active, not deleted,
- * with a banner, and inside its valid days — both inclusive, blank = no limit.
+ * What a customer may see at `now`: active, not deleted, with a banner, and
+ * inside its valid time — both end minutes included, blank = no limit. Valid
+ * from / to are saved on the minute, so `now` is cut to its minute to keep
+ * "valid to 18:00" showing through 18:00:59.
  * The same rule, row by row, is `announcementStatus(...) === "showing"`.
  */
-export function visibleAnnouncementsWhere(todayISO: string): Prisma.AnnouncementWhereInput {
-  const today = dayToDate(todayISO);
+export function visibleAnnouncementsWhere(now: Date): Prisma.AnnouncementWhereInput {
+  const minute = new Date(Math.floor(now.getTime() / 60_000) * 60_000);
   return {
     deletedAt: null,
     isActive: true,
     banner: { not: Prisma.DbNull },
     AND: [
-      { OR: [{ validFrom: null }, { validFrom: { lte: today } }] },
-      { OR: [{ validTo: null }, { validTo: { gte: today } }] },
+      { OR: [{ validFrom: null }, { validFrom: { lte: minute } }] },
+      { OR: [{ validTo: null }, { validTo: { gte: minute } }] },
     ],
   };
 }
 
 /** Mini App Home's cards, in order: Seq no, blanks last, then newest first. */
-export function listVisibleAnnouncements(todayISO: string = venueTodayISO()) {
+export function listVisibleAnnouncements(now: Date = new Date()) {
   return prisma.announcement.findMany({
-    where: visibleAnnouncementsWhere(todayISO),
+    where: visibleAnnouncementsWhere(now),
     orderBy: [{ seqNo: { sort: "asc", nulls: "last" } }, { id: "desc" }],
   });
 }

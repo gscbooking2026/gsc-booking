@@ -63,7 +63,7 @@ import { useServerList } from "../../_components/use-server-list";
 import {
   ANNOUNCEMENT_STATUS_LABEL,
   announcementStatus,
-  toDateISO,
+  toVenueMinute,
   type AnnouncementStatus,
 } from "@/lib/announcements";
 import {
@@ -71,7 +71,7 @@ import {
   readStoredImage,
   type StoredImage,
 } from "@/lib/storage-images";
-import { dateToShortDate, venueTodayISO } from "@/lib/time";
+import { dateToShortDate, venueMinuteISO } from "@/lib/time";
 
 const UPLOAD_URL = "/api/admin/announcements/uploads";
 const VIDEO_UPLOAD_URL = "/api/admin/announcements/video-uploads";
@@ -133,22 +133,31 @@ function statusOf(item: Announcement): AnnouncementStatus {
   return announcementStatus(
     {
       isActive: item.isActive,
-      validFrom: toDateISO(item.validFrom),
-      validTo: toDateISO(item.validTo),
+      validFrom: toVenueMinute(item.validFrom),
+      validTo: toVenueMinute(item.validTo),
     },
-    venueTodayISO(),
+    venueMinuteISO(),
   );
 }
 
-const day = (iso: string) => format(parseISO(iso), "d MMM yyyy");
+/** A venue date and time (`YYYY-MM-DDTHH:MM`) as the list reads it. */
+const dayTime = (venueMinute: string) =>
+  format(parseISO(venueMinute), "d MMM yyyy, HH:mm");
 
-/** The valid days as the list reads them. Both ends are included. */
+/** One side of the valid time, for its own list column. */
+function validSide(value: string | null): string {
+  const venueMinute = toVenueMinute(value);
+  return venueMinute ? dayTime(venueMinute) : "No limit";
+}
+
+/** The valid time in one line (View dialog, Deleted list), in venue time.
+ *  Both ends are included. */
 function validText(item: Pick<Announcement, "validFrom" | "validTo">): string {
-  const from = toDateISO(item.validFrom);
-  const to = toDateISO(item.validTo);
-  if (from && to) return `${day(from)} → ${day(to)}`;
-  if (from) return `From ${day(from)}`;
-  if (to) return `Until ${day(to)}`;
+  const from = toVenueMinute(item.validFrom);
+  const to = toVenueMinute(item.validTo);
+  if (from && to) return `${dayTime(from)} → ${dayTime(to)}`;
+  if (from) return `From ${dayTime(from)}`;
+  if (to) return `Until ${dayTime(to)}`;
   return "No limit";
 }
 
@@ -197,8 +206,8 @@ export function AnnouncementsClient() {
             titleKm: item.titleKm ?? "",
             descriptionEn: item.descriptionEn ?? "",
             descriptionKm: item.descriptionKm ?? "",
-            validFrom: toDateISO(item.validFrom) ?? "",
-            validTo: toDateISO(item.validTo) ?? "",
+            validFrom: toVenueMinute(item.validFrom) ?? "",
+            validTo: toVenueMinute(item.validTo) ?? "",
             seqNo: item.seqNo == null ? "" : String(item.seqNo),
             isActive: item.isActive,
             internalNote: item.internalNote ?? "",
@@ -214,7 +223,7 @@ export function AnnouncementsClient() {
   // Optional: blank saves as no Seq no.
   const seqNo = form.seqNo.trim() === "" ? null : Number(form.seqNo);
   const seqNoValid = seqNo === null || (Number.isInteger(seqNo) && seqNo >= 0);
-  // Both days count, so the same day twice is fine.
+  // Both minutes count, so the same date and time twice is fine.
   const datesValid =
     !form.validFrom || !form.validTo || form.validTo >= form.validFrom;
   const canSave =
@@ -336,8 +345,8 @@ export function AnnouncementsClient() {
           <RefreshBar active={refetching} className="absolute top-0 z-10" />
           {/* Fixed widths (user ask, 2026-11-27): Title takes what's left and
               cuts a long title short, so the other columns stay put. Below
-              1100px the table scrolls sideways instead of squeezing Title. */}
-          <Table className="min-w-[1100px] table-fixed">
+              1210px the table scrolls sideways instead of squeezing Title. */}
+          <Table className="min-w-[1210px] table-fixed">
             <TableHeader>
               <TableRow>
                 <SortableHead
@@ -351,7 +360,8 @@ export function AnnouncementsClient() {
                 <SortableHead sort={sort} sortKey="title" className="w-[220px]">
                   Title
                 </SortableHead>
-                <TableHead className="w-[220px]">Valid</TableHead>
+                <TableHead className="w-[165px]">Valid From</TableHead>
+                <TableHead className="w-[165px]">Valid To</TableHead>
                 <SortableHead sort={sort} sortKey="seqNo" className="w-[90px]">
                   Seq no
                 </SortableHead>
@@ -382,7 +392,7 @@ export function AnnouncementsClient() {
                   : "transition-opacity duration-200"
               }
             >
-              {isLoading ? <TableSkeletonRows columns={8} /> : null}
+              {isLoading ? <TableSkeletonRows columns={9} /> : null}
               {map(announcements, (item) => {
                 const banner = readStoredImage(item.banner);
                 const status = statusOf(item);
@@ -416,8 +426,13 @@ export function AnnouncementsClient() {
                         </span>
                       </div>
                     </TableCell>
+                    {/* Two columns named like the form's fields (user ask, 2026-11-28);
+                        a blank side has no limit. */}
                     <TableCell className="whitespace-nowrap text-[#6B685F]">
-                      {validText(item)}
+                      {validSide(item.validFrom)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-[#6B685F]">
+                      {validSide(item.validTo)}
                     </TableCell>
                     <TableCell className="text-[#6B685F] tabular-nums">
                       {item.seqNo ?? "—"}
@@ -459,7 +474,7 @@ export function AnnouncementsClient() {
               {!isLoading && announcements.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={8}
+                    colSpan={9}
                     className="py-10 text-center text-[13px] text-[#8A8598]"
                   >
                     No announcements yet — add the first one.
@@ -587,24 +602,30 @@ export function AnnouncementsClient() {
             </Tabs>
 
             <div className="space-y-1.5">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <ValidDayField
+              {/* One under the other: date, time and Clear don't fit twice
+                  across the drawer. */}
+              <div className="space-y-4">
+                <ValidTimeField
+                  id="announcement-valid-from"
                   label="Valid from"
+                  defaultTime="00:00"
                   value={form.validFrom}
                   onChange={(validFrom) =>
                     setForm((f) => ({ ...f, validFrom }))
                   }
                 />
-                <ValidDayField
+                <ValidTimeField
+                  id="announcement-valid-to"
                   label="Valid to"
+                  defaultTime="23:59"
                   value={form.validTo}
                   onChange={(validTo) => setForm((f) => ({ ...f, validTo }))}
                 />
               </div>
               {datesValid ? (
                 <p className="text-[11.5px] text-[#8A8598]">
-                  Shown on Home from the first day through the end of the last
-                  day. Leave blank for no limit.
+                  Shown on Home from the first date and time through the last,
+                  in venue time. Leave blank for no limit.
                 </p>
               ) : (
                 <p className="text-[11.5px] text-destructive">
@@ -695,25 +716,50 @@ export function AnnouncementsClient() {
   );
 }
 
-/** One optional day: the shared date picker plus a way back to blank. */
-function ValidDayField({
+/**
+ * One optional date and time (2026-11-28), in venue time: the shared date
+ * picker, a time box beside it, and a way back to blank. `value` is
+ * `YYYY-MM-DDTHH:MM`, or "" for no limit. Picking a date fills the time with
+ * `defaultTime` — 00:00 for Valid from, 23:59 for Valid to — so staff who
+ * only care about the day get the whole day.
+ */
+function ValidTimeField({
+  id,
   label,
+  defaultTime,
   value,
   onChange,
 }: {
+  id: string;
   label: string;
+  defaultTime: string;
   value: string;
   onChange: (value: string) => void;
 }) {
+  const date = value.slice(0, 10);
+  const time = value.slice(11);
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      <Label htmlFor={id}>{label}</Label>
       <div className="flex items-center gap-2">
         <DatePicker
-          value={value}
-          onChange={onChange}
+          value={date}
+          onChange={(picked) =>
+            onChange(picked ? `${picked}T${time || defaultTime}` : "")
+          }
           placeholder="No limit"
-          className="w-full flex-1"
+          className="w-full min-w-0 flex-1"
+        />
+        <Input
+          id={id}
+          type="time"
+          aria-label={`${label} time`}
+          className="w-[130px] shrink-0"
+          disabled={!date}
+          value={time}
+          // A cleared time box goes back to the default rather than saving
+          // a date with no time.
+          onChange={(e) => onChange(`${date}T${e.target.value || defaultTime}`)}
         />
         {value ? (
           <Button

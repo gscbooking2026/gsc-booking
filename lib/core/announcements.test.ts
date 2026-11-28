@@ -105,19 +105,28 @@ describe("announcementInputSchema", () => {
     expect(announcementInputSchema.safeParse({ ...minimal, banner: video() }).success).toBe(false);
   });
 
-  it("refuses Valid to before Valid from, and says so", () => {
-    const parsed = announcementInputSchema.safeParse({ ...minimal, validFrom: "2026-12-31", validTo: "2026-12-01" });
+  it("refuses Valid to before Valid from, down to the minute, and says so", () => {
+    const parsed = announcementInputSchema.safeParse({ ...minimal, validFrom: "2026-12-31T09:00", validTo: "2026-12-31T08:59" });
     expect(parsed.success).toBe(false);
     expect(parsed.error?.issues[0]?.message).toBe("Valid to can't be before Valid from");
   });
 
-  it("accepts one day, one date alone, and no dates", () => {
-    expect(announcementInputSchema.safeParse({ ...minimal, validFrom: "2026-12-31", validTo: "2026-12-31" }).success).toBe(true);
-    expect(announcementInputSchema.safeParse({ ...minimal, validTo: "2026-12-31" }).success).toBe(true);
+  it("accepts the same minute twice, one date alone, and no dates", () => {
+    expect(announcementInputSchema.safeParse({ ...minimal, validFrom: "2026-12-31T09:00", validTo: "2026-12-31T09:00" }).success).toBe(true);
+    expect(announcementInputSchema.safeParse({ ...minimal, validTo: "2026-12-31T23:59" }).success).toBe(true);
     expect(announcementInputSchema.safeParse({ ...minimal, validFrom: null, validTo: null }).success).toBe(true);
   });
 
-  it.each(["31/12/2026", "2026-13-01", "2026-02-30", "tomorrow"])("refuses the date %o", (validFrom) => {
+  it.each([
+    "31/12/2026 09:00",
+    "2026-13-01T09:00",
+    "2026-02-30T09:00",
+    "2026-12-01T24:00",
+    "2026-12-01T09:60",
+    "2026-12-01",
+    "2026-12-01T09:00:00.000Z",
+    "tomorrow",
+  ])("refuses the date and time %o", (validFrom) => {
     expect(announcementInputSchema.safeParse({ ...minimal, validFrom }).success).toBe(false);
   });
 
@@ -175,24 +184,26 @@ describe("listAnnouncementsPage", () => {
 });
 
 describe("what customers see", () => {
-  it("is active, not deleted, with a banner, and inside its valid days", () => {
-    const today = new Date("2026-12-31T00:00:00.000Z");
-    expect(visibleAnnouncementsWhere("2026-12-31")).toEqual({
+  it("is active, not deleted, with a banner, and inside its valid time — both end minutes included", () => {
+    // 14:30:45 at the venue: an announcement valid to 14:30 still shows.
+    const minute = new Date("2026-12-31T07:30:00.000Z");
+    expect(visibleAnnouncementsWhere(new Date("2026-12-31T07:30:45.000Z"))).toEqual({
       deletedAt: null,
       isActive: true,
       banner: { not: Prisma.DbNull },
       AND: [
-        { OR: [{ validFrom: null }, { validFrom: { lte: today } }] },
-        { OR: [{ validTo: null }, { validTo: { gte: today } }] },
+        { OR: [{ validFrom: null }, { validFrom: { lte: minute } }] },
+        { OR: [{ validTo: null }, { validTo: { gte: minute } }] },
       ],
     });
   });
 
   it("comes in Seq no order, blanks last, then newest first", async () => {
+    const now = new Date("2026-12-31T07:30:00.000Z");
     db.announcement.findMany.mockResolvedValueOnce([]);
-    await listVisibleAnnouncements("2026-12-31");
+    await listVisibleAnnouncements(now);
     expect(db.announcement.findMany).toHaveBeenCalledWith({
-      where: visibleAnnouncementsWhere("2026-12-31"),
+      where: visibleAnnouncementsWhere(now),
       orderBy: [{ seqNo: { sort: "asc", nulls: "last" } }, { id: "desc" }],
     });
   });
@@ -206,7 +217,8 @@ describe("createAnnouncement", () => {
       titleKm: "   ",
       descriptionEn: '<p onclick="x()">a</p><script>b</script>',
       descriptionKm: "<p></p>",
-      validFrom: "2026-12-01",
+      validFrom: "2026-12-01T09:00",
+      validTo: "2026-12-31T23:59",
       internalNote: "",
     });
 
@@ -220,8 +232,9 @@ describe("createAnnouncement", () => {
         titleKm: null,
         descriptionEn: "<p>a</p>",
         descriptionKm: null,
-        validFrom: new Date("2026-12-01T00:00:00.000Z"),
-        validTo: null,
+        // Typed in venue time (UTC+7), saved as the instant.
+        validFrom: new Date("2026-12-01T02:00:00.000Z"),
+        validTo: new Date("2026-12-31T16:59:00.000Z"),
         seqNo: null,
         isActive: true,
         internalNote: null,
