@@ -17,6 +17,8 @@ function booking(over: Partial<Booking>): Booking {
     subTotal: 20,
     discountTotal: 0,
     total: 20,
+    bookingTotal: 20,
+    addOnsTotal: 0,
     couponName: null,
     paymentMethod: CASH,
     creditPaid: 0,
@@ -36,15 +38,19 @@ describe("summarizeDailySales", () => {
       grossSale: 0,
       discount: 0,
       netSale: 0,
+      netCourtBooking: 0,
+      netAddOns: 0,
       bookings: 0,
       averageBooking: 0,
       numberOfBookings: 0,
       cancelled: { count: 0, amount: 0 },
+      topUp: { count: 0, amount: 0 },
       firstBookingNo: null,
       lastBookingNo: null,
     });
     expect(r.saleReport).toEqual([]);
-    expect(r.itemReport).toEqual([]);
+    expect(r.courtItems).toEqual([]);
+    expect(r.addOnItems).toEqual([]);
   });
 
   it("adds up the summary, first and last booking by time made", () => {
@@ -119,9 +125,11 @@ describe("summarizeDailySales", () => {
       }),
       booking({ subTotal: 30, courtTypeName: "Pickleball", slotCount: 3 }),
     ]);
-    expect(r.itemReport).toEqual([
+    expect(r.courtItems).toEqual([
       { label: "Badminton", count: 2, unit: "h", amount: 40 },
       { label: "Pickleball", count: 1.5, unit: "h", amount: 30 },
+    ]);
+    expect(r.addOnItems).toEqual([
       { label: "Coach (per hour)", count: 2, unit: "h", amount: 20 },
       { label: "Water", count: 2, amount: 2 },
     ]);
@@ -131,14 +139,25 @@ describe("summarizeDailySales", () => {
     expect(r.summary.courtBooking.amount + r.summary.addOns).toBe(r.summary.grossSale);
   });
 
-  it("carries cancels and bookings played without touching the sale", () => {
+  it("splits net sale into court and add-ons from the saved after-discount totals (2026-11-27)", () => {
+    const r = summarizeDailySales([
+      // Court $40, Coach $20 + Water $2, 10% promo = $6 off ($4 court, $2 add-ons).
+      booking({ subTotal: 62, discountTotal: 6, total: 56, bookingTotal: 36, addOnsTotal: 20 }),
+      booking({ subTotal: 30, total: 30, bookingTotal: 30, addOnsTotal: 0 }),
+    ]);
+    expect(r.summary.netCourtBooking).toBe(66);
+    expect(r.summary.netAddOns).toBe(20);
+    expect(r.summary.netCourtBooking + r.summary.netAddOns).toBe(r.summary.netSale);
+  });
+
+  it("carries cancels and top-ups without touching the sale; counts bookings made this day", () => {
     const r = summarizeDailySales([booking({ subTotal: 20, total: 20 })], {
       cancelled: { count: 2, amount: 36 },
-      playedBookings: 4,
+      topUp: { count: 3, amount: 60 },
     });
     expect(r.summary.cancelled).toEqual({ count: 2, amount: 36 });
-    // Played this day is its own count; the average stays over bookings paid.
-    expect(r.summary.numberOfBookings).toBe(4);
+    expect(r.summary.topUp).toEqual({ count: 3, amount: 60 });
+    expect(r.summary.numberOfBookings).toBe(1);
     expect(r.summary.averageBooking).toBe(20);
     expect(r.summary.netSale).toBe(20);
     expect(r.summary.grossSale).toBe(20);
@@ -163,10 +182,12 @@ describe("receiptRows", () => {
         subTotal: 22,
         discountTotal: 2,
         total: 20,
+        bookingTotal: 18.5,
+        addOnsTotal: 1.5,
         couponName: "LADY NIGHT",
         addOns: [{ name: "Water", priceUnit: "booking", quantity: 2, hours: null, amount: 2 }],
       }),
-    ], { cancelled: { count: 1, amount: 12 }, playedBookings: 2 }),
+    ], { cancelled: { count: 1, amount: 12 }, topUp: { count: 3, amount: 60 } }),
   };
   const rows = receiptRows(report, "2026-11-19 09:40 PM");
 
@@ -178,30 +199,37 @@ describe("receiptRows", () => {
       { kind: "text", text: "Branch: Toul Kork" },
     ]);
     const headings = rows.filter((r) => r.kind === "heading").map((r) => (r.kind === "heading" ? r.text : ""));
-    expect(headings).toEqual(["Sale Summary", "Payment Method", "Discount", "Source of Sale", "Item Report"]);
+    expect(headings).toEqual(["Sale Summary", "Payment Method", "Discount", "Source of Sale"]);
   });
 
   it("carries the figures, with counts and a total per section", () => {
     expect(rows).toContainEqual({ kind: "row", label: "Gross Sale", amount: "$22.00" });
     expect(rows).toContainEqual({ kind: "row", label: "Net Sale", amount: "$20.00" });
-    expect(rows).toContainEqual({ kind: "row", label: "LADY NIGHT", count: undefined, amount: "$2.00" });
-    expect(rows).toContainEqual({ kind: "row", label: "Water", count: "2", amount: "$2.00" });
-    expect(rows.filter((r) => r.kind === "total")).toHaveLength(4);
+    expect(rows).toContainEqual({ kind: "row", label: "LADY NIGHT", count: undefined, amount: "-$2.00" });
+    expect(rows).toContainEqual({ kind: "total", amount: "-$2.00" });
+    expect(rows).toContainEqual({ kind: "row", label: "Water", count: "2", amount: "$2.00", indent: true });
+    expect(rows.filter((r) => r.kind === "total")).toHaveLength(3);
   });
 
-  it("opens the Sale Summary with court vs add-ons, discount as minus, then cancels", () => {
+  it("opens the Sale Summary with the booking count, court vs add-ons with their items, discount as minus, then cancels", () => {
     const start = rows.findIndex((r) => r.kind === "heading" && r.text === "Sale Summary");
-    expect(rows.slice(start + 1, start + 11)).toEqual([
+    expect(rows.slice(start + 1, start + 16)).toEqual([
+      { kind: "row", label: "Number of Bookings", amount: "1" },
       { kind: "row", label: "Court Booking", count: "1h", amount: "$20.00" },
+      { kind: "row", label: "Badminton", count: "1h", amount: "$20.00", indent: true },
       { kind: "row", label: "Add-ons", amount: "$2.00" },
+      { kind: "row", label: "Water", count: "2", amount: "$2.00", indent: true },
       { kind: "row", label: "Gross Sale", amount: "$22.00" },
       { kind: "row", label: "Discount", amount: "-$2.00" },
       { kind: "row", label: "Net Sale", amount: "$20.00" },
-      { kind: "row", label: "Number of Bookings", amount: "2" },
+      { kind: "row", label: "Court Booking", amount: "$18.50", indent: true },
+      { kind: "row", label: "Add-ons", amount: "$1.50", indent: true },
       { kind: "row", label: "Ave Booking", amount: "$20.00" },
       { kind: "row", label: "Cancelled Bookings", count: "1", amount: "$12.00" },
       { kind: "row", label: "First Booking", amount: "GSC-1" },
       { kind: "row", label: "Last Booking", amount: "GSC-1" },
+      { kind: "row", label: "Top-up Credit", count: "3", amount: "$60.00" },
     ]);
   });
+
 });

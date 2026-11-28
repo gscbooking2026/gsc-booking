@@ -179,17 +179,21 @@ export async function getLiveCourtsSnapshot(
     filter(allCells, (h) => h.courtStatus === "active" && h.booking == null && h.block == null),
     weight,
   );
-  // Revenue is what the customer actually pays — after any coupon discount — not
-  // the slot's list price. A booking's subTotal is the sum of its slot amounts,
-  // so each slot carries its proportional share of booking.total; summed over a
-  // booking's slots that is exactly booking.total, and it stays correct when a
-  // filter shows only part of the board.
+  // Revenue is everything the customer actually pays — court and add-ons, after
+  // any promo — not the slots' list price (user decision, 2026-11-28). Add-ons
+  // belong to no slot, so each slot carries its share of the whole booking.total
+  // by its part of the court price (bookingAmount = the sum of the booking's
+  // slot amounts). Summed over a booking's slots that is exactly booking.total,
+  // and it stays correct when a filter shows only part of the board.
+  // Sharing by subTotal, as before add-ons existed, left the add-ons out.
   const revenueToday = roundToCents(
     sumBy(
       filter(bookingSlots, (bs) => bs.booking.status === "paid" || bs.booking.status === "completed"),
       (bs) => {
-        const subTotal = Number(bs.booking.subTotal);
-        return subTotal > 0 ? (Number(bs.amount) * Number(bs.booking.total)) / subTotal : 0;
+        // A row saved before the court amount existed has 0 there; it has no
+        // add-ons either, so its subTotal is the court price.
+        const courtAmount = Number(bs.booking.bookingAmount) || Number(bs.booking.subTotal);
+        return courtAmount > 0 ? (Number(bs.amount) * Number(bs.booking.total)) / courtAmount : 0;
       },
     ),
   );

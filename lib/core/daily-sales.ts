@@ -33,6 +33,10 @@ export type DailySalesBooking = {
   subTotal: number;
   discountTotal: number;
   total: number;
+  /** Saved on the booking, after discount (2026-11-27): the court part and
+   *  the add-ons part of `total`. */
+  bookingTotal: number;
+  addOnsTotal: number;
   couponName: string | null;
   paymentMethod: { code: string; name: string } | null;
   /** What customer credit paid toward it (net of credit given back). */
@@ -49,11 +53,12 @@ export type ReportLine = { label: string; count?: number; unit?: "h"; amount: nu
 export type CountAmount = { count: number; amount: number };
 
 /** What the day's paid bookings can't say (2026-11-21): real cancels at the
- *  branch, and how many bookings are PLAYED that day (Live Courts' "Bookings
- *  Today"). Top-ups are left out — a customer's top-up has no branch. */
-export type DailySalesExtras = { cancelled: CountAmount; playedBookings: number };
+ *  branch, and the day's confirmed credit top-ups (2026-11-26). A top-up has
+ *  no branch, so every branch's report shows all of them — and it is not a
+ *  sale: the credit is sold when a booking spends it. */
+export type DailySalesExtras = { cancelled: CountAmount; topUp: CountAmount };
 
-const NO_EXTRAS: DailySalesExtras = { cancelled: { count: 0, amount: 0 }, playedBookings: 0 };
+const NO_EXTRAS: DailySalesExtras = { cancelled: { count: 0, amount: 0 }, topUp: { count: 0, amount: 0 } };
 
 function cents(n: number): number {
   return Math.round(n * 100) / 100;
@@ -94,6 +99,9 @@ export function summarizeDailySales(
   const grossSale = cents(sumBy(sorted, "subTotal"));
   const discount = cents(sumBy(sorted, "discountTotal"));
   const netSale = cents(sumBy(sorted, "total"));
+  // Net Sale split (2026-11-27) — read from the totals saved on each booking.
+  const netCourtBooking = cents(sumBy(sorted, "bookingTotal"));
+  const netAddOns = cents(sumBy(sorted, "addOnsTotal"));
   const count = sorted.length;
 
   // Payment Method (was Sale Report) — a split booking (part credit) counts under both methods.
@@ -145,21 +153,29 @@ export function summarizeDailySales(
       grossSale,
       discount,
       netSale,
+      // Net Sale after discount, court vs add-ons: together they make it.
+      netCourtBooking,
+      netAddOns,
       // Paid bookings MADE this day — what the money and the average are over.
       bookings: count,
       averageBooking: count ? cents(netSale / count) : 0,
-      // Bookings PLAYED this day, as Live Courts counts them (2026-11-21): a
-      // booking made today for tomorrow isn't one, yesterday's for today is.
-      numberOfBookings: extras.playedBookings,
+      // Paid bookings MADE this day (2026-11-26): a booking made today for
+      // tomorrow counts today, like its money.
+      numberOfBookings: count,
       // Not part of the sale: a cancel gave its slot (and money) back.
       cancelled: extras.cancelled,
+      // Credit bought this day, all branches — outside Gross Sale.
+      topUp: extras.topUp,
       firstBookingNo: sorted[0]?.no ?? null,
       lastBookingNo: sorted[count - 1]?.no ?? null,
     },
     saleReport: orderBy([...byMethod.values()], ["amount"], ["desc"]),
     discountReport: orderBy([...byDiscount.values()], ["amount"], ["desc"]),
     sourceReport: orderBy([...bySource.values()], ["amount"], ["desc"]),
-    itemReport: [...courtLines, ...addOnLines],
+    // Per court type and per add-on, printed under Court Booking and Add-ons
+    // in the Sale Summary (was the Item Report section — 2026-11-26).
+    courtItems: courtLines,
+    addOnItems: addOnLines,
   };
 }
 
@@ -180,7 +196,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   const from = venueWallClockToInstant(query.date, "00:00");
   const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
 
-  const [branch, rows, cancelled, playedBookings] = await Promise.all([
+  const [branch, rows, cancelled, topUp] = await Promise.all([
     prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } }),
     prisma.booking.findMany({
       where: {
@@ -198,6 +214,8 @@ export async function getDailySalesReport(query: DailySalesQuery) {
         subTotal: true,
         discountTotal: true,
         total: true,
+        bookingTotal: true,
+        addOnsTotal: true,
         coupon: { select: { name: true } },
         paymentMethod: { select: { code: true, name: true } },
         court: { select: { courtType: { select: { name: true } } } },
@@ -219,16 +237,15 @@ export async function getDailySalesReport(query: DailySalesQuery) {
       _count: true,
       _sum: { total: true },
     }),
-    // Bookings with a session on this day at this branch — the same rule as
-    // Live Courts' "Bookings Today" (any booking on the board but a cancelled
-    // one; a cancel or a replaced version has no slots left anyway).
-    prisma.booking.count({
+    // Confirmed credit top-ups made this day, any branch (a top-up has none).
+    prisma.payment.aggregate({
       where: {
-        status: { not: "cancelled" },
-        bookingSlots: {
-          some: { slotDate: new Date(`${query.date}T00:00:00.000Z`), court: { branchId } },
-        },
+        purpose: "topup",
+        status: "confirmed",
+        createdAt: { gte: from, lt: to },
       },
+      _count: true,
+      _sum: { amount: true },
     }),
   ]);
 
@@ -257,6 +274,8 @@ export async function getDailySalesReport(query: DailySalesQuery) {
     subTotal: Number(r.subTotal),
     discountTotal: Number(r.discountTotal),
     total: Number(r.total),
+    bookingTotal: Number(r.bookingTotal),
+    addOnsTotal: Number(r.addOnsTotal),
     couponName: r.coupon?.name ?? null,
     paymentMethod: r.paymentMethod,
     creditPaid: cents(creditByChain.get(`${r.no}|${r.customerId}`) ?? 0),
@@ -276,7 +295,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
     date: query.date,
     ...summarizeDailySales(bookings, {
       cancelled: { count: cancelled._count, amount: cents(Number(cancelled._sum.total ?? 0)) },
-      playedBookings,
+      topUp: { count: topUp._count, amount: cents(Number(topUp._sum.amount ?? 0)) },
     }),
   };
 }
@@ -294,7 +313,7 @@ export type ReceiptRow =
   | { kind: "text"; text: string }
   | { kind: "rule" }
   | { kind: "heading"; text: string }
-  | { kind: "row"; label: string; count?: string; amount: string }
+  | { kind: "row"; label: string; count?: string; amount: string; indent?: true }
   | { kind: "total"; amount: string };
 
 function lineCount(l: ReportLine): string {
@@ -302,7 +321,13 @@ function lineCount(l: ReportLine): string {
   return l.unit === "h" ? `${l.count}h` : String(l.count);
 }
 
-function section(title: string, lines: ReportLine[], showCount = true): ReceiptRow[] {
+/** `money` formats each amount and the total (Discount prints "-$14.00"). */
+function section(
+  title: string,
+  lines: ReportLine[],
+  showCount = true,
+  money: (n: number) => string = formatCurrency,
+): ReceiptRow[] {
   const out: ReceiptRow[] = [{ kind: "heading", text: title }];
   if (lines.length === 0) return [...out, { kind: "text", text: "None" }];
   for (const l of lines) {
@@ -310,11 +335,22 @@ function section(title: string, lines: ReportLine[], showCount = true): ReceiptR
       kind: "row",
       label: l.label,
       count: showCount ? lineCount(l) : undefined,
-      amount: formatCurrency(l.amount),
+      amount: money(l.amount),
     });
   }
-  out.push({ kind: "total", amount: formatCurrency(sumBy(lines, "amount")) });
+  out.push({ kind: "total", amount: money(sumBy(lines, "amount")) });
   return out;
+}
+
+/** The lines under Court Booking / Add-ons, indented. */
+function items(lines: ReportLine[]): ReceiptRow[] {
+  return lines.map((l) => ({
+    kind: "row",
+    label: l.label,
+    count: lineCount(l),
+    amount: formatCurrency(l.amount),
+    indent: true,
+  }));
 }
 
 /** "12h", "1.5h"; blank for none. */
@@ -346,20 +382,24 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     { kind: "text", text: `Report To: ${report.date} 11:59 PM` },
     { kind: "rule" },
     { kind: "heading", text: "Sale Summary" },
+    row("Number of Bookings", String(s.numberOfBookings)),
     row("Court Booking", formatCurrency(s.courtBooking.amount), hoursLabel(s.courtBooking.hours)),
+    ...items(report.courtItems),
     row("Add-ons", formatCurrency(s.addOns)),
+    ...items(report.addOnItems),
     row("Gross Sale", formatCurrency(s.grossSale)),
     row("Discount", discountLabel(s.discount)),
     row("Net Sale", formatCurrency(s.netSale)),
-    row("Number of Bookings", String(s.numberOfBookings)),
+    { kind: "row", label: "Court Booking", amount: formatCurrency(s.netCourtBooking), indent: true },
+    { kind: "row", label: "Add-ons", amount: formatCurrency(s.netAddOns), indent: true },
     row("Ave Booking", formatCurrency(s.averageBooking)),
     row("Cancelled Bookings", formatCurrency(s.cancelled.amount), String(s.cancelled.count)),
     row("First Booking", s.firstBookingNo ?? "—"),
     row("Last Booking", s.lastBookingNo ?? "—"),
+    row("Top-up Credit", formatCurrency(s.topUp.amount), String(s.topUp.count)),
     ...section("Payment Method", report.saleReport),
-    ...section("Discount", report.discountReport, false),
+    ...section("Discount", report.discountReport, false, discountLabel),
     ...section("Source of Sale", report.sourceReport),
-    ...section("Item Report", report.itemReport),
   ];
 }
 

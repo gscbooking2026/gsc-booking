@@ -52,7 +52,16 @@ function Row({ row }: { row: ReceiptRow }) {
     case "row":
       return (
         <div style={{ display: "flex", height, alignItems: "center", fontSize: 24 }}>
-          <div style={{ display: "flex", flex: 1, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>
+          <div
+            style={{
+              display: "flex",
+              flex: 1,
+              paddingLeft: row.indent ? 24 : 0,
+              overflow: "hidden",
+              whiteSpace: "nowrap",
+              textOverflow: "ellipsis",
+            }}
+          >
             {row.label}
           </div>
           {row.count != null ? (

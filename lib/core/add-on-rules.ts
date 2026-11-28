@@ -148,6 +148,36 @@ export function bookingTotalsWithAddOns(
   };
 }
 
+/**
+ * Every price column the booking stores (2026-11-26), from the court amount,
+ * the add-on lines and the discount already worked out on the coupon base
+ * (court + coupon-applicable add-ons). The discount is shared by size between
+ * the court and the applicable add-ons; the add-ons take the rest so the two
+ * shares always add up to `discountTotal` exactly. Each row goes
+ * amount − discount = total (see the Booking model in schema.prisma).
+ */
+export function bookingPriceBreakdown(
+  bookingAmount: number,
+  lines: Pick<AddOnLine, "amount" | "couponApplicable">[],
+  discountTotal: number,
+) {
+  const { subTotal, couponBase, addOnsTotal: addOnsAmount } = bookingTotalsWithAddOns(bookingAmount, lines);
+  const bookingDiscount =
+    discountTotal > 0 && couponBase > 0 ? toCents((discountTotal * bookingAmount) / couponBase) : 0;
+  const addOnsDiscount = toCents(discountTotal - bookingDiscount);
+  return {
+    bookingAmount: toCents(bookingAmount),
+    addOnsAmount,
+    subTotal,
+    discountTotal: toCents(discountTotal),
+    bookingDiscount,
+    addOnsDiscount,
+    bookingTotal: toCents(bookingAmount - bookingDiscount),
+    addOnsTotal: toCents(addOnsAmount - addOnsDiscount),
+    total: toCents(subTotal - discountTotal),
+  };
+}
+
 /** For a booking already saved: the coupon base is its subtotal less the
  *  add-ons a coupon may not discount. */
 export function couponBaseOfBooking(
