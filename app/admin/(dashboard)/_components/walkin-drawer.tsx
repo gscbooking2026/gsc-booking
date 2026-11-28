@@ -1627,7 +1627,9 @@ export function WalkInDrawer({
 
   return (
     <Dialog open={open} onOpenChange={closeGuard.handleOpenChange}>
-      <DialogContent className="sm:max-w-[min(1248px,calc(100%-2rem))]">
+      {/* Never taller than the window: on a short screen the form scrolls
+          between the title and the buttons, which both stay in view. */}
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(1248px,calc(100%-2rem))]">
         <DialogHeader className="pr-8">
           {/* The status sits next to the number because it changes what editing
               this booking MEANS — saving a cancelled one reinstates it, which is
@@ -1716,6 +1718,8 @@ export function WalkInDrawer({
             the fetch alone would show that empty form as if it were the
             booking. `seeded` is always true for a new booking, so none of this
             touches the create path. */}
+        {/* The side padding leaves room for the fields' focus rings. */}
+        <div className="-mx-4 min-h-0 flex-1 overflow-y-auto px-4 py-0.5">
         {editBookingId && editError ? (
           <EditLoadFailed onRetry={() => retryEditBooking()} />
         ) : editBookingId && !seeded ? (
@@ -2612,6 +2616,7 @@ export function WalkInDrawer({
             </div>
           </fieldset>
         )}
+        </div>
         <DialogFooter>
           {mode === "view" ? (
             <div className="flex items-center gap-2">
