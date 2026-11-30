@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   IMAGE_TYPES,
   checkImage,
+  checkVideo,
   type StoredImage,
 } from "@/lib/storage-images";
 
@@ -17,12 +18,13 @@ const ACCEPT = Object.keys(IMAGE_TYPES).join(",");
 
 /** Uploads one file: checks it, gets a signed URL from `uploadUrl`, then sends
  *  the file straight to Supabase Storage. Throws a message fit for a toast. */
-async function uploadImage(
+async function uploadFile(
   file: File,
   uploadUrl: string,
   bucket: string,
+  check: (file: { contentType: string; size: number }) => string | null,
 ): Promise<StoredImage> {
-  const problem = checkImage({ contentType: file.type, size: file.size });
+  const problem = check({ contentType: file.type, size: file.size });
   if (problem) throw new Error(`${file.name}: ${problem}`);
 
   const res = await fetch(uploadUrl, {
@@ -39,6 +41,15 @@ async function uploadImage(
     .uploadToSignedUrl(body.path, body.token, file, { contentType: file.type });
   if (error) throw new Error(`${file.name}: ${error.message}`);
   return { name: file.name, url: body.publicUrl };
+}
+
+export function uploadImage(file: File, uploadUrl: string, bucket: string) {
+  return uploadFile(file, uploadUrl, bucket, checkImage);
+}
+
+/** The same for a video (see video-upload-field.tsx). */
+export function uploadVideo(file: File, uploadUrl: string, bucket: string) {
+  return uploadFile(file, uploadUrl, bucket, checkVideo);
 }
 
 /** Box shape for the image: what the customer's screen crops it to. */

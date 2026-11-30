@@ -40,8 +40,8 @@ async function main() {
   await prisma.couponBranch.deleteMany({ where: { couponId: { in: map(sampleCoupons, (c) => c.id) } } });
   await prisma.coupon.deleteMany({ where: { id: { in: map(sampleCoupons, (c) => c.id) } } });
 
-  await prisma.newsBanner.deleteMany({
-    where: { title: { in: ["Now Open — 12 Courts!", "Evening Peak Rates", "Holiday Hours (Draft)"] } },
+  await prisma.announcement.deleteMany({
+    where: { titleEn: { in: ["Now Open — 12 Courts!", "Evening Peak Rates", "Holiday Hours (Draft)"] } },
   });
   await prisma.taxonomy.deleteMany({
     where: { name: { in: ["Goodwill credit", "Data correction", "Loyalty bonus"] }, type: "credit_adjustment" },

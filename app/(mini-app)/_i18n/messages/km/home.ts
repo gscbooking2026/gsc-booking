@@ -12,6 +12,7 @@ export const home: KmMessages["home"] = {
   yourUpcoming: "ការកក់ដែលនឹងមកដល់",
   seeAll: "មើលទាំងអស់",
   noUpcoming: "មិនមានការកក់ដែលនឹងមកដល់ទេ។ សូមជ្រើសរើសសាខាខាងលើ ដើម្បីកក់ទីលាន។",
+  announcements: "សេចក្ដីជូនដំណឹង",
   welcomeBack: "សូមស្វាគមន៍",
   topUpCredit: "បញ្ចូលក្រេឌីត",
   topUpCreditBalance: "បញ្ចូលក្រេឌីត សមតុល្យ {amount}",

@@ -28,6 +28,14 @@ export function venueTodayISO(now: Date = new Date()): string {
     .slice(0, 10);
 }
 
+/** The venue's date and time at an instant, to the minute: `YYYY-MM-DDTHH:MM`.
+ *  The opposite of `venueWallClockToInstant`. Sorts as text. */
+export function venueMinuteISO(at: Date = new Date()): string {
+  return new Date(at.getTime() + VENUE_UTC_OFFSET_MINUTES * 60_000)
+    .toISOString()
+    .slice(0, 16);
+}
+
 /** Converts an "HH:MM" input value to a Date Prisma can write to a @db.Time column. */
 export function hhmmToDate(hhmm: string): Date {
   return new Date(`1970-01-01T${hhmm}:00.000Z`);
