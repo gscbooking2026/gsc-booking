@@ -36,7 +36,6 @@ model Branch {
   updatedAt           DateTime? @updatedAt @map("updated_at")
   deletedAt           DateTime? @map("deleted_at")
 
-  newsBanners    NewsBanner[]
   userBranches   UserBranch[]
   courts         Court[]
   trainers       Trainer[]
@@ -49,27 +48,34 @@ model Branch {
 }
 
 // ─────────────────────────────────────────────────────────────
-// News banners (Mini App home carousel)
+// Announcements (2026-11-27, was `news_banners`): Settings › Announcements,
+// shown as cards on Mini App Home. Title and description in English and
+// Khmer (Khmer falls back to English). Descriptions are HTML from the admin
+// editor, cleaned on save (lib/rich-text.ts). Banner and in-text photos live
+// in the public Supabase Storage bucket `announcements`.
 // ─────────────────────────────────────────────────────────────
 
-model NewsBanner {
-  id           BigInt    @id @default(autoincrement())
-  uuid         String    @unique @default(uuid()) @db.Uuid
-  title        String    @db.VarChar(255)
-  body         String?
-  branchId     BigInt?   @map("branch_id")
-  branch       Branch?   @relation(fields: [branchId], references: [id])
-  colorStyle   String?   @map("color_style") @db.VarChar(255) // plain | green | amber | dark
-  isLive       Boolean   @map("is_live")
-  isActive     Boolean   @map("is_active")
-  internalNote String?   @map("internal_note") // staff-only, never shown to the customer
-  createdBy    BigInt?   @map("created_by")
-  updatedBy    BigInt?   @map("updated_by")
-  createdAt    DateTime? @default(now()) @map("created_at")
-  updatedAt    DateTime? @updatedAt @map("updated_at")
-  deletedAt    DateTime? @map("deleted_at")
+model Announcement {
+  id            BigInt    @id @default(autoincrement())
+  uuid          String    @unique @default(uuid()) @db.Uuid
+  titleEn       String    @map("title_en") @db.VarChar(255)
+  titleKm       String?   @map("title_km") @db.VarChar(255)
+  descriptionEn String?   @map("description_en")
+  descriptionKm String?   @map("description_km")
+  banner        Json? // { name, url }; required by the form, null only on rows from before 2026-11-27
+  video         Json? // optional { name, url } (MP4): plays in place of the banner when the announcement is opened
+  validFrom     DateTime? @map("valid_from") // an instant on the minute, typed in venue time; both ends included; null = no limit
+  validTo       DateTime? @map("valid_to")
+  seqNo         Int?      @map("seq_no") // optional; lower shows first, blanks last, then newest
+  isActive      Boolean   @default(true) @map("is_active")
+  internalNote  String?   @map("internal_note") // staff-only, never shown to the customer
+  createdBy     BigInt?   @map("created_by")
+  updatedBy     BigInt?   @map("updated_by")
+  createdAt     DateTime? @default(now()) @map("created_at")
+  updatedAt     DateTime? @updatedAt @map("updated_at")
+  deletedAt     DateTime? @map("deleted_at")
 
-  @@map("news_banners")
+  @@map("announcements")
 }
 
 // ─────────────────────────────────────────────────────────────

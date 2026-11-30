@@ -1,6 +1,8 @@
 /** The shapes /api/customer/* returns — the projections in those handlers, not
  *  the Prisma models. Kept here because only the Mini App consumes them. */
 
+import type { Localized } from "@/lib/announcements";
+
 export type CustomerProfile = {
   customerId: string;
   telegramId: string | null;
@@ -8,11 +10,16 @@ export type CustomerProfile = {
   creditBalance: number;
 };
 
-export type NewsItem = {
+/** One Home announcement card (Settings › Announcements), in display order.
+ *  Both languages arrive; Khmer falls back to English where it's blank
+ *  (`localized`). `description` is HTML the server cleaned on save. */
+export type CustomerAnnouncement = {
   id: string;
-  title: string;
-  body: string | null;
-  colorStyle: string | null;
+  bannerUrl: string;
+  /** An MP4 that plays in place of the banner once the card is opened. */
+  videoUrl: string | null;
+  title: { en: string; km: string | null };
+  description: Localized;
 };
 
 export type AvailableHour = {

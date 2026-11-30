@@ -1,15 +1,24 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { imagePath, imagePublicUrl, type ImageTarget } from "@/lib/storage-images";
+import { imagePath, imagePublicUrl, videoPath, type ImageTarget } from "@/lib/storage-images";
+
+async function createUpload(bucket: string, path: string) {
+  const { data, error } = await createAdminClient().storage.from(bucket).createSignedUploadUrl(path);
+  if (error || !data) throw new Error(error?.message ?? "Couldn't start the upload.");
+  return { path: data.path, token: data.token, publicUrl: imagePublicUrl(bucket, data.path) };
+}
 
 /** A one-time signed URL the browser uploads one image to, straight to
  *  Supabase — the file never passes through this server. The bucket itself
- *  enforces the type and 5 MB limits. */
-export async function createImageUpload(target: ImageTarget, contentType: string) {
-  const path = imagePath(target, contentType);
-  const { data, error } = await createAdminClient().storage.from(target.bucket).createSignedUploadUrl(path);
-  if (error || !data) throw new Error(error?.message ?? "Couldn't start the upload.");
-  return { path: data.path, token: data.token, publicUrl: imagePublicUrl(target.bucket, data.path) };
+ *  enforces the type and size limits (5 MB, except `announcements`, whose
+ *  limit is the video's 30 MB — there the upload route holds photos to 5). */
+export function createImageUpload(target: ImageTarget, contentType: string) {
+  return createUpload(target.bucket, imagePath(target, contentType));
+}
+
+/** The same for one video. */
+export function createVideoUpload(target: ImageTarget, contentType: string) {
+  return createUpload(target.bucket, videoPath(target, contentType));
 }
 
 /** Deletes files a record no longer uses. Never throws: a file left behind is
