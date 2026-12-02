@@ -2,7 +2,7 @@ import { z } from "zod";
 import { map, orderBy, sumBy, uniq } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
-import { venueWallClockToInstant } from "@/lib/time";
+import { reportRangeError, reportStamp, reportWindow } from "./daily-sales-range";
 import { sendTelegramPhoto } from "@/lib/telegram/bot";
 import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
 import { escapeHtml, telegramErrorHint } from "./booking-notice";
@@ -18,10 +18,22 @@ import { escapeHtml, telegramErrorHint } from "./booking-notice";
  * booking falls on the venue day it was made (`created_at`).
  */
 
-export const dailySalesQuerySchema = z.object({
-  branchId: z.string().regex(/^\d+$/, "Pick a branch"),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date"),
-});
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** One branch, From / To venue date + time (2026-12-02; was one `date`). */
+export const dailySalesQuerySchema = z
+  .object({
+    branchId: z.string().regex(/^\d+$/, "Pick a branch"),
+    fromDate: z.string().regex(DATE, "Pick a From date"),
+    fromTime: z.string().regex(TIME, "Pick a From time"),
+    toDate: z.string().regex(DATE, "Pick a To date"),
+    toTime: z.string().regex(TIME, "Pick a To time"),
+  })
+  .superRefine((q, ctx) => {
+    const error = reportRangeError(q);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  });
 
 export type DailySalesQuery = z.infer<typeof dailySalesQuerySchema>;
 
@@ -190,11 +202,10 @@ export async function listReportBranches() {
   return map(branches, (b) => ({ id: b.id.toString(), name: b.name }));
 }
 
-/** The day's paid bookings at one branch, then `summarizeDailySales`. */
+/** The range's paid bookings at one branch, then `summarizeDailySales`. */
 export async function getDailySalesReport(query: DailySalesQuery) {
   const branchId = BigInt(query.branchId);
-  const from = venueWallClockToInstant(query.date, "00:00");
-  const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
+  const { from, to } = reportWindow(query);
 
   const [branch, rows, cancelled, topUp] = await Promise.all([
     prisma.branch.findUnique({ where: { id: branchId }, select: { name: true } }),
@@ -292,7 +303,8 @@ export async function getDailySalesReport(query: DailySalesQuery) {
 
   return {
     branchName: branch?.name ?? null,
-    date: query.date,
+    reportFrom: reportStamp(query.fromDate, query.fromTime),
+    reportTo: reportStamp(query.toDate, query.toTime),
     ...summarizeDailySales(bookings, {
       cancelled: { count: cancelled._count, amount: cents(Number(cancelled._sum.total ?? 0)) },
       topUp: { count: topUp._count, amount: cents(Number(topUp._sum.amount ?? 0)) },
@@ -378,8 +390,8 @@ export function receiptRows(report: DailySalesReport, printedAt: string): Receip
     { kind: "rule" },
     { kind: "text", text: `Printed At: ${printedAt}` },
     { kind: "text", text: `Branch: ${report.branchName ?? "—"}` },
-    { kind: "text", text: `Report From: ${report.date} 12:00 AM` },
-    { kind: "text", text: `Report To: ${report.date} 11:59 PM` },
+    { kind: "text", text: `Report From: ${report.reportFrom}` },
+    { kind: "text", text: `Report To: ${report.reportTo}` },
     { kind: "rule" },
     { kind: "heading", text: "Sale Summary" },
     row("Number of Bookings", String(s.numberOfBookings)),
@@ -437,12 +449,14 @@ export async function shareDailySalesReport(query: DailySalesQuery): Promise<Sha
   // Imported here so the image renderer only loads when a report is shared.
   const { renderDailySalesPng } = await import("./daily-sales-image");
   const png = await renderDailySalesPng(receiptRows(report, printedAt));
-  const caption = `📊 <b>DAILY SALES — ${escapeHtml(report.branchName ?? "")}</b>\n${report.date}`;
+  const caption =
+    `📊 <b>DAILY SALES — ${escapeHtml(report.branchName ?? "")}</b>\n` +
+    `${report.reportFrom} → ${report.reportTo}`;
   const result = await sendTelegramPhoto(
     branch.bookingUpdateChatId,
     png,
     caption,
-    `daily-sales-${report.date}.png`,
+    `daily-sales-${query.fromDate}_${query.toDate}.png`,
   );
   if (result.ok) return result;
   return { ok: false, status: 502, error: telegramErrorHint(result.error) };
