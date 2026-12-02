@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
 const { summarizeDailySales, dailySalesQuerySchema, receiptRows } = await import("./daily-sales");
+const { reportWindow } = await import("./daily-sales-range");
 type Booking = Parameters<typeof summarizeDailySales>[0][number];
 
 const CASH = { code: "cash", name: "Cash" };
@@ -165,17 +166,39 @@ describe("summarizeDailySales", () => {
 });
 
 describe("dailySalesQuerySchema", () => {
-  it("needs a branch and a YYYY-MM-DD date", () => {
-    expect(dailySalesQuerySchema.safeParse({ branchId: "1", date: "2026-11-19" }).success).toBe(true);
-    expect(dailySalesQuerySchema.safeParse({ branchId: "", date: "2026-11-19" }).success).toBe(false);
-    expect(dailySalesQuerySchema.safeParse({ branchId: "1", date: "19/11/2026" }).success).toBe(false);
+  const ok = { branchId: "1", fromDate: "2026-12-02", fromTime: "00:00", toDate: "2026-12-08", toTime: "23:59" };
+  const parse = (q: object) => dailySalesQuerySchema.safeParse({ ...ok, ...q });
+
+  it("needs a branch and From / To dates and times", () => {
+    expect(parse({}).success).toBe(true);
+    expect(parse({ branchId: "" }).success).toBe(false);
+    expect(parse({ fromDate: "02/12/2026" }).success).toBe(false);
+    expect(parse({ toTime: "24:00" }).success).toBe(false);
+  });
+
+  it("needs To after From, any length", () => {
+    // A night shift across midnight is fine.
+    expect(parse({ fromDate: "2026-12-02", fromTime: "18:00", toDate: "2026-12-03", toTime: "02:00" }).success).toBe(true);
+    expect(parse({ toDate: "2026-12-02", toTime: "00:00", fromTime: "00:30" }).error?.issues[0]?.message).toBe(
+      "To must be after From.",
+    );
+    expect(parse({ fromDate: "2026-01-01", toDate: "2026-12-31" }).success).toBe(true);
+  });
+});
+
+describe("reportWindow", () => {
+  it("covers venue time, To through the end of its minute", () => {
+    const w = reportWindow({ fromDate: "2026-12-02", fromTime: "00:00", toDate: "2026-12-08", toTime: "23:59" });
+    expect(w.from.toISOString()).toBe("2026-12-01T17:00:00.000Z");
+    expect(w.to.toISOString()).toBe("2026-12-08T17:00:00.000Z");
   });
 });
 
 describe("receiptRows", () => {
   const report = {
     branchName: "Toul Kork",
-    date: "2026-11-19",
+    reportFrom: "2026-11-19 12:00 AM",
+    reportTo: "2026-11-19 11:59 PM",
     ...summarizeDailySales([
       booking({
         no: "GSC-1",
