@@ -297,9 +297,13 @@ type BookingForPayment = {
 };
 
 /**
- * Opens an ABA checkout for a booking that is already holding its court
- * (see the `holdForPayment` option on `createWalkInBooking`,
- * lib/core/bookings.ts).
+ * Opens an ABA checkout for the bookings that are already holding their
+ * courts (see the `holdForPayment` option on `createWalkInBooking`,
+ * lib/core/bookings.ts) — one booking per court (multi-court, 2026-12-04).
+ * The payment sits on the first (`booking_id`), and `payment_bookings` holds
+ * every booking with the part of the payment it takes: its `total`, or the
+ * whole `input.amount` for a lone booking (a split's bank part, a change's
+ * difference).
  *
  * Mirrors `createTopupPayment`'s shape exactly, for the same reason: the
  * Payment row is written before PayWay is called — a push-back can arrive
@@ -310,7 +314,7 @@ type BookingForPayment = {
  * `Payment.amount`, not a credit grant.
  */
 export async function createBookingPayment(
-  booking: BookingForPayment,
+  bookings: BookingForPayment[],
   input: BookingPaymentInput,
   customerId: bigint,
 ) {
@@ -323,27 +327,48 @@ export async function createBookingPayment(
   }
 
   const amount = input.amount;
+  // 2+ bookings are paid wholly by ABA (credit is all-or-nothing), so their
+  // totals must be the amount to the cent. Anything else is a bug upstream,
+  // and must never be written as a wrong allocation.
+  if (
+    bookings.length > 1 &&
+    roundToCents(bookings.reduce((sum, b) => sum + Number(b.total), 0)) !== roundToCents(amount)
+  ) {
+    console.error("[payway] booking totals do not add up to the checkout amount", {
+      customerId: customerId.toString(),
+      amount,
+      totals: bookings.map((b) => Number(b.total)),
+    });
+    throw new PaymentError("We couldn't start this payment. Please contact support.", 500);
+  }
   const tranId = generateTranId();
   const expiresAt = new Date(Date.now() + BOOKING_PAYMENT_LIFETIME_MINUTES * 60_000);
 
   const payment = await prisma.payment.create({
     data: {
       customerId,
-      bookingId: booking.id,
+      bookingId: bookings[0].id,
       paymentMethodId: khqr.id,
       creditPackageId: null,
       // A booking payment grants no credits — what it pays for is the
       // booking itself, settled by confirming it (see settlePayment).
       creditsGranted: null,
       purpose: "booking",
-      courtTotal: Number(booking.subTotal),
-      discountTotal: Number(booking.discountTotal),
+      courtTotal: roundToCents(bookings.reduce((sum, b) => sum + Number(b.subTotal), 0)),
+      discountTotal: roundToCents(bookings.reduce((sum, b) => sum + Number(b.discountTotal), 0)),
       amount,
       abaPaymentMethod: input.paymentOption,
       tranId,
       expiresAt,
       status: "pending",
       ...(input.attributes !== undefined ? { attributes: input.attributes } : {}),
+      // Written with the payment, so a payment never exists without them.
+      paymentBookings: {
+        create: bookings.map((b) => ({
+          bookingId: b.id,
+          allocateAmount: bookings.length === 1 ? amount : Number(b.total),
+        })),
+      },
     },
   });
 
@@ -429,6 +454,25 @@ export function promisedCredit(payment: {
     ),
     0,
   );
+}
+
+/**
+ * The bookings a booking payment pays for, in booking-id order (= court
+ * order, as they were created) — from `payment_bookings`. A payment with no
+ * row there (the backfill should have left none) falls back to its own
+ * `booking_id`.
+ */
+async function paymentBookingIds(
+  tx: Prisma.TransactionClient,
+  payment: { id: bigint; bookingId: bigint | null },
+): Promise<bigint[]> {
+  const rows = await tx.paymentBooking.findMany({
+    where: { paymentId: payment.id },
+    orderBy: { bookingId: "asc" },
+    select: { bookingId: true },
+  });
+  if (rows.length > 0) return rows.map((r) => r.bookingId);
+  return payment.bookingId ? [payment.bookingId] : [];
 }
 
 export type SettleReason =
@@ -690,9 +734,10 @@ export async function settlePayment(tranId: string) {
 
   // Set inside the transaction when the booking it confirmed was a change of
   // an earlier version (modify v2), so the plain "booking confirmed" notice
-  // below isn't sent for it. A holder object, not a `let`: TypeScript would
+  // below isn't sent for it; `bookingIds` are the bookings the payment pays
+  // for, one notice each. A holder object, not a `let`: TypeScript would
   // narrow a `let` to its initial value across the callback.
-  const confirmed = { modification: false };
+  const confirmed = { modification: false, bookingIds: [] as bigint[] };
 
   const result = await prisma.$transaction(async (tx) => {
     const claimed = await claim(tx);
@@ -718,27 +763,32 @@ export async function settlePayment(tranId: string) {
       // by a write would race expireStaleBookingHolds. The claim's own
       // result decides the branch — and, per C2, is also what settledAs is
       // set from directly here, never inferred from state re-read later.
-      const claimedBooking = payment.bookingId
-        ? await tx.booking.updateMany({
-            where: { id: payment.bookingId, status: "pending" },
-            data: { status: "paid" },
-          })
-        : { count: 0 };
+      // Every booking the payment pays for (one per court) is claimed in
+      // this one update.
+      const ids = await paymentBookingIds(tx, payment);
+      confirmed.bookingIds = ids;
+      const claimedBooking =
+        ids.length > 0
+          ? await tx.booking.updateMany({
+              where: { id: { in: ids }, status: "pending" },
+              data: { status: "paid" },
+            })
+          : { count: 0 };
 
-      if (claimedBooking.count > 0) {
+      if (claimedBooking.count > 0 && claimedBooking.count === ids.length) {
         // A booking change paid by KHQR (modify v2): the booking just claimed
         // is the NEW version, and what's left is retiring the old one and
         // moving the shared hours across (settleModificationTx). Never a
         // credit split — the difference is the whole payment — so the
         // split-credit debit below is skipped entirely.
         const claimedRow = await tx.booking.findUniqueOrThrow({
-          where: { id: payment.bookingId! },
+          where: { id: ids[0] },
           select: { referenceBookingId: true },
         });
         if (claimedRow.referenceBookingId != null) {
           const outcome = await settleModificationTx(tx, {
             id: payment.id,
-            bookingId: payment.bookingId!,
+            bookingId: ids[0],
             attributes: payment.attributes,
             customerId: payment.customerId,
             amount: Number(payment.amount),
@@ -751,10 +801,10 @@ export async function settlePayment(tranId: string) {
             // hours freed; the old version is not touched), and the money
             // becomes credit.
             await tx.booking.updateMany({
-              where: { id: payment.bookingId!, status: "paid" },
+              where: { id: ids[0], status: "paid" },
               data: { status: "pending" },
             });
-            await expireBookingHoldTx(tx, payment.bookingId!);
+            await expireBookingHoldTx(tx, ids[0]);
             await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
               action: CREDITED_ACTION_NOTHING_TO_APPLY,
               paymentId: payment.id,
@@ -790,7 +840,7 @@ export async function settlePayment(tranId: string) {
               // Same wording as a booking paid wholly with credit (2026-10-01) —
               // "credit portion" read as jargon in the ledger and reports.
               action: "Booking payment",
-              bookingId: payment.bookingId!,
+              bookingId: ids[0],
             });
           } catch (err) {
             // Only the balance guard losing is a business outcome we want to
@@ -834,10 +884,10 @@ export async function settlePayment(tranId: string) {
             // next sweep with `hold_expires_at` set to now; releasing it in
             // this transaction frees the court sooner and needs no column.
             await tx.booking.updateMany({
-              where: { id: payment.bookingId!, status: "paid" },
+              where: { id: ids[0], status: "paid" },
               data: { status: "pending" },
             });
-            await expireBookingHoldTx(tx, payment.bookingId!);
+            await expireBookingHoldTx(tx, ids[0]);
             await topUpCustomerCreditTx(tx, payment.customerId, Number(payment.amount), {
               action: CREDITED_ACTION_BALANCE_SPENT,
               paymentId: payment.id,
@@ -862,6 +912,17 @@ export async function settlePayment(tranId: string) {
           settledAs: "booking" as SettledAs,
           creditedReason: null as CreditedReason,
         };
+      }
+
+      // Only some were claimed: the sweep released the rest first. A
+      // checkout is all its courts or none, so the claim is undone and every
+      // booking released here, and the money is credited just below.
+      if (claimedBooking.count > 0) {
+        await tx.booking.updateMany({
+          where: { id: { in: ids }, status: "paid" },
+          data: { status: "pending" },
+        });
+        for (const id of ids) await expireBookingHoldTx(tx, id);
       }
 
       // The hold lapsed (or the booking was cancelled/never existed) and
@@ -901,15 +962,11 @@ export async function settlePayment(tranId: string) {
   // The Telegram confirmation, after the commit and only from the call that
   // won the claim and confirmed a booking (`settled`) — the poll and the ABA
   // push-back both land here, and the loser reports settledAs "booking" too.
+  // One notice per booking (one per court), in court order.
   // notifyBookingConfirmed never throws, so the settlement result is
   // unaffected by Telegram.
-  if (
-    result.settled &&
-    result.settledAs === "booking" &&
-    payment.bookingId &&
-    !confirmed.modification
-  ) {
-    await notifyBookingConfirmed(payment.bookingId);
+  if (result.settled && result.settledAs === "booking" && !confirmed.modification) {
+    for (const id of confirmed.bookingIds) await notifyBookingConfirmed(id);
   }
   // BOOKING MODIFIED — a change paid by KHQR that this call applied gets
   // the modified notice instead of the confirmation above (same winner-only
@@ -1185,9 +1242,12 @@ export async function abandonCheckout(tranId: string, customerId: bigint) {
       },
     });
     if (payment.purpose === "booking") {
-      return payment.bookingId != null
-        ? expireBookingHoldTx(tx, payment.bookingId)
-        : false;
+      // Every booking the checkout held (one per court).
+      let released = false;
+      for (const id of await paymentBookingIds(tx, payment)) {
+        if (await expireBookingHoldTx(tx, id)) released = true;
+      }
+      return released;
     }
     return marked.count > 0;
   });

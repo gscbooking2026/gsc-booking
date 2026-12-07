@@ -263,6 +263,17 @@ export async function POST(req: NextRequest) {
       },
     );
 
+    const bookings = booking.bookings.map((b) => ({
+      id: b.id.toString(),
+      no: b.no,
+      courtCode: b.court.code,
+    }));
+    // Checkout-level figures: the sum over every court's booking, in cents.
+    const sum = (pick: (b: (typeof booking.bookings)[number]) => unknown) =>
+      Math.round(booking.bookings.reduce((n, b) => n + Number(pick(b)), 0) * 100) / 100;
+    const total = sum((b) => b.total);
+    const discount = sum((b) => b.discountTotal);
+
     // I5, generalised: a booking the waterfall fully covered from promo and
     // credits comes back with `bankDue === 0` (and already `confirmed`, no
     // hold taken — see holdForPayment in lib/core/bookings.ts). A zero-value
@@ -272,7 +283,7 @@ export async function POST(req: NextRequest) {
     // sync with the routing decision the transaction already made.
     if (booking.bankDue > 0) {
       const payment = await createBookingPayment(
-        booking,
+        booking.bookings,
         {
           paymentOption: paymentOption ?? "abapay_khqr",
           amount: booking.bankDue,
@@ -282,6 +293,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           booking: { id: booking.id.toString(), no: booking.no },
+          bookings,
           payment: {
             // The reference, the expiry, and — phones only — ABA's app link.
             //
@@ -295,13 +307,13 @@ export async function POST(req: NextRequest) {
             deeplink: payment.abapayDeeplink ?? null,
           },
           breakdown: {
-            total: Number(booking.total),
+            total,
             // What the promo actually took off, as the waterfall computed it
             // inside the transaction — not what the APPLY quote predicted.
             // The two are computed at different moments against a re-read
             // price, and only this one was charged, so this is the figure the
             // receipt screen is allowed to show.
-            discount: Number(booking.discountTotal),
+            discount,
             creditApplied: booking.creditApplied,
             bankDue: booking.bankDue,
           },
@@ -314,14 +326,15 @@ export async function POST(req: NextRequest) {
     // and committed — send the Telegram confirmation now. (An ABA booking's
     // message is sent by settlePayment once the payment lands.) Never
     // throws, so the response is unaffected.
-    await notifyBookingConfirmed(booking.id);
+    for (const b of booking.bookings) await notifyBookingConfirmed(b.id);
 
     return NextResponse.json(
       {
         booking: { id: booking.id.toString(), no: booking.no },
+        bookings,
         breakdown: {
-          total: Number(booking.total),
-          discount: Number(booking.discountTotal),
+          total,
+          discount,
           creditApplied: booking.creditApplied,
           bankDue: 0,
         },

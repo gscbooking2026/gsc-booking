@@ -18,6 +18,7 @@ const {
   txCreditHistoryLog,
   txCouponRedemption,
   txCustomer,
+  txPaymentBooking,
   transactionMock,
   paywayMocks,
   topUpMock,
@@ -47,6 +48,8 @@ const {
     // Backs the REAL debitCustomerCreditTx (see the customers mock below) —
     // its balance guard (updateMany) and re-read (findUniqueOrThrow).
     const txCustomer = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
+    // The payment's bookings (payment_bookings, 2026-12-04 multi-court).
+    const txPaymentBooking = { findMany: vi.fn() };
     const transactionMock = vi.fn(async (cb: (tx: unknown) => unknown) =>
       cb({
         payment: txPayment,
@@ -55,6 +58,7 @@ const {
         creditHistoryLog: txCreditHistoryLog,
         couponRedemption: txCouponRedemption,
         customer: txCustomer,
+        paymentBooking: txPaymentBooking,
       }),
     );
     const paywayMocks = {
@@ -77,6 +81,7 @@ const {
       txCreditHistoryLog,
       txCouponRedemption,
       txCustomer,
+      txPaymentBooking,
       transactionMock,
       paywayMocks,
       topUpMock,
@@ -155,6 +160,7 @@ function resetMocks() {
       creditHistoryLog: txCreditHistoryLog,
       couponRedemption: txCouponRedemption,
       customer: txCustomer,
+      paymentBooking: txPaymentBooking,
     }),
   );
   paywayMocks.generateTranId.mockImplementation(() => "GSC-260915-TESTMOCK");
@@ -171,6 +177,9 @@ function resetMocks() {
   txCustomer.findUniqueOrThrow.mockResolvedValue({ creditBalance: 0 });
   // A claimed booking is an ordinary one (not a change) unless a test says so.
   txBooking.findUniqueOrThrow.mockResolvedValue({ referenceBookingId: null });
+  // No payment_bookings rows unless a test says so: the payment's own
+  // bookingId is the fallback, so the single-booking tests read as before.
+  txPaymentBooking.findMany.mockResolvedValue([]);
 }
 
 function basePayment(overrides: Record<string, unknown> = {}) {
@@ -328,7 +337,7 @@ describe("settlePayment — the conditional claim", () => {
     const result = await settlePayment("TP-1");
 
     expect(txBooking.updateMany).toHaveBeenCalledWith({
-      where: { id: BigInt(9), status: "pending" },
+      where: { id: { in: [BigInt(9)] }, status: "pending" },
       data: { status: "paid" },
     });
     expect(topUpMock).not.toHaveBeenCalled();
@@ -1071,7 +1080,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     );
 
     const pending = createBookingPayment(
-      bookingForPayment(),
+      [bookingForPayment()],
       { paymentOption: "abapay_khqr", amount: 35 },
       BigInt(7),
     );
@@ -1114,7 +1123,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
+    await createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     const tranId = paymentDb.create.mock.calls[0][0].data.tranId;
@@ -1137,7 +1146,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
+    await createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const [call] = paywayMocks.createTransaction.mock.calls[0];
     expect(call.continueSuccessUrl).toContain(
@@ -1155,7 +1164,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
+    await createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     expect(paywayMocks.createTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ lifetimeMinutes: BOOKING_PAYMENT_LIFETIME_MINUTES }),
@@ -1173,7 +1182,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     );
 
     await expect(
-      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
+      createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
     expect(paymentDb.updateMany).not.toHaveBeenCalled();
@@ -1187,7 +1196,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     );
 
     await expect(
-      createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
+      createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7)),
     ).rejects.toBeInstanceOf(PaymentError);
 
     expect(paymentDb.updateMany).toHaveBeenCalledWith({
@@ -1209,7 +1218,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://checkout-sandbox.payway.com.kh/c/abc123",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
+    await createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     expect(paymentDb.update).toHaveBeenCalledWith({
       where: { id: BigInt(5) },
@@ -1233,7 +1242,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
     });
 
     const result = await createBookingPayment(
-      bookingForPayment(),
+      [bookingForPayment()],
       { paymentOption: "abapay_khqr", amount: 35 },
       BigInt(7),
     );
@@ -1250,7 +1259,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
       checkoutQrUrl: "https://qr",
     });
 
-    await createBookingPayment(bookingForPayment(), { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
+    await createBookingPayment([bookingForPayment()], { paymentOption: "abapay_khqr", amount: 35 }, BigInt(7));
 
     const writeData = paymentDb.create.mock.calls[0][0].data;
     expect(writeData.creditsGranted).toBeNull();
@@ -1271,7 +1280,7 @@ describe("createBookingPayment — writes before calling PayWay", () => {
 
     // total 35, but only 9 is owed to the bank.
     await createBookingPayment(
-      bookingForPayment(),
+      [bookingForPayment()],
       { paymentOption: "abapay_khqr", amount: 9 },
       BigInt(7),
     );
@@ -1727,7 +1736,8 @@ describe("settlePayment — a booking change paid by KHQR", () => {
     txPayment.updateMany.mockResolvedValue({ count: 1 });
     txBooking.updateMany.mockResolvedValue({ count: 1 });
     // One row answers every read of the new version: settle's
-    // referenceBookingId check and settleModificationTx's.
+    // referenceBookingId check and settleModificationTx's — and its read of
+    // the old version's discount (the same 5, so the redemption moves by 0).
     txBooking.findUniqueOrThrow.mockResolvedValue({
       referenceBookingId: OLD_ID,
       modifiedCount: 1,
@@ -1769,7 +1779,7 @@ describe("settlePayment — a booking change paid by KHQR", () => {
     });
     // 1. the new version claimed pending -> paid
     expect(txBooking.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { id: NEW_ID, status: "pending" },
+      where: { id: { in: [NEW_ID] }, status: "pending" },
       data: { status: "paid" },
     });
     // 2. the old version retired, on the version this change was priced from
@@ -1789,9 +1799,11 @@ describe("settlePayment — a booking change paid by KHQR", () => {
         { bookingId: NEW_ID, courtSlotId: BigInt(50), courtId: BigInt(2), slotDate: DAY, hour: new Date("1970-01-01T17:30:00.000Z"), rate: 40, amount: 20, trainerId: null },
       ],
     });
-    // 4. the voucher's active redemption moved (no new use counted)
+    // 4. the voucher's active redemption moved (no new use counted), by the
+    //    change in this booking's discount (5 -> 5)
     expect(txCouponRedemption.updateMany).toHaveBeenCalledWith({
-      where: { bookingId: OLD_ID, isActive: true }, data: { bookingId: NEW_ID, discountAmount: 5 },
+      where: { bookingId: OLD_ID, isActive: true },
+      data: { bookingId: NEW_ID, discountAmount: { increment: 0 } },
     });
     expect(txCouponRedemption.create).not.toHaveBeenCalled();
     // A change payment is never a credit split, and no ledger row is written.
@@ -1862,7 +1874,9 @@ describe("settlePayment — a booking change paid by KHQR", () => {
     const result = await settlePayment("TP-1");
     expect(result.settledAs).toBe("credit");
     // new claim, revert, release — never a write on the old id
-    for (const [args] of txBooking.updateMany.mock.calls) expect(args.where.id).toBe(NEW_ID);
+    for (const [args] of txBooking.updateMany.mock.calls) {
+      expect([NEW_ID, { in: [NEW_ID] }]).toContainEqual(args.where.id);
+    }
     expect(topUpMock).toHaveBeenCalledTimes(1);
   });
 
@@ -1981,5 +1995,224 @@ describe("releaseBookingHold — a checkout that never opened", () => {
     txBooking.updateMany.mockResolvedValue({ count: 0 });
     expect(await releaseBookingHold(BigInt(11))).toBe(false);
     expect(txBookingSlot.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+// 2026-12-04 multi-court: one KHQR payment pays for one booking per court.
+// payment_bookings holds which bookings, and how much of the payment each one
+// takes (allocate_amount).
+describe("one payment, many bookings (multi-court)", () => {
+  const B601 = BigInt(601);
+  const B602 = BigInt(602);
+  const twoCourts = () => [
+    { id: B601, subTotal: 24, discountTotal: 0, total: 24 },
+    { id: B602, subTotal: 24, discountTotal: 0, total: 24 },
+  ];
+
+  function mockApproved(amount: number, overrides: Record<string, unknown> = {}) {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({
+        purpose: "booking", creditsGranted: null, bookingId: B601,
+        amount, courtTotal: amount, discountTotal: 0, ...overrides,
+      }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 0, apv: "APV1", total: amount, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "approved", isApproved: true });
+    paywayMocks.getTransactionDetail.mockResolvedValue(null);
+    txPayment.updateMany.mockResolvedValue({ count: 1 });
+  }
+
+  beforeEach(() => {
+    resetMocks();
+    notifyMock.mockReset();
+    notifyModifiedMock.mockReset();
+    txBooking.updateMany.mockReset();
+  });
+
+  describe("createBookingPayment", () => {
+    beforeEach(() => {
+      paymentMethodDb.findUnique.mockResolvedValue({ id: BigInt(2) });
+      paymentDb.create.mockResolvedValue({ id: BigInt(5) });
+      paywayMocks.createTransaction.mockResolvedValue({ qrString: "qr" });
+    });
+
+    it("writes one payment on the first booking, with a payment_bookings row per booking", async () => {
+      await createBookingPayment(twoCourts(), { paymentOption: "abapay_khqr", amount: 48 }, BigInt(7));
+
+      const data = paymentDb.create.mock.calls[0][0].data;
+      expect(data).toEqual(
+        expect.objectContaining({ bookingId: B601, courtTotal: 48, discountTotal: 0, amount: 48 }),
+      );
+      expect(data.paymentBookings).toEqual({
+        create: [
+          { bookingId: B601, allocateAmount: 24 },
+          { bookingId: B602, allocateAmount: 24 },
+        ],
+      });
+    });
+
+    it("allocates the whole charged amount to a lone booking (split or change difference)", async () => {
+      // A split booking charges the bank part only: $35 booking, $9 by ABA.
+      await createBookingPayment(
+        [{ id: BigInt(9), subTotal: 40, discountTotal: 5, total: 35 }],
+        { paymentOption: "abapay_khqr", amount: 9 },
+        BigInt(7),
+      );
+
+      expect(paymentDb.create.mock.calls[0][0].data.paymentBookings).toEqual({
+        create: [{ bookingId: BigInt(9), allocateAmount: 9 }],
+      });
+    });
+
+    it("refuses to open a checkout whose bookings don't add up to the amount", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await expect(
+        createBookingPayment(twoCourts(), { paymentOption: "abapay_khqr", amount: 47.99 }, BigInt(7)),
+      ).rejects.toMatchObject({ status: 500 });
+      expect(paymentDb.create).not.toHaveBeenCalled();
+      expect(paywayMocks.createTransaction).not.toHaveBeenCalled();
+    });
+  });
+
+  it("settle claims every booking in one update and notifies each, in order", async () => {
+    mockApproved(48);
+    txPaymentBooking.findMany.mockResolvedValue([{ bookingId: B601 }, { bookingId: B602 }]);
+    txBooking.updateMany.mockResolvedValue({ count: 2 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(txPaymentBooking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { paymentId: BigInt(1) }, orderBy: { bookingId: "asc" } }),
+    );
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [B601, B602] }, status: "pending" },
+      data: { status: "paid" },
+    });
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "booking",
+      creditedReason: null,
+    });
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(notifyMock.mock.calls).toEqual([[B601], [B602]]);
+  });
+
+  it("a partial claim (1 of 2) puts it back, releases both, and credits the whole payment", async () => {
+    mockApproved(48);
+    txPaymentBooking.findMany.mockResolvedValue([{ bookingId: B601 }, { bookingId: B602 }]);
+    txBooking.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the claim: the sweep took 602 first
+      .mockResolvedValueOnce({ count: 1 }) // 601 back to pending
+      .mockResolvedValueOnce({ count: 1 }) // 601 released
+      .mockResolvedValueOnce({ count: 0 }); // 602 already released by the sweep
+
+    const result = await settlePayment("TP-1");
+
+    expect(txBooking.updateMany.mock.calls.map((c) => c[0])).toEqual([
+      { where: { id: { in: [B601, B602] }, status: "pending" }, data: { status: "paid" } },
+      { where: { id: { in: [B601, B602] }, status: "paid" }, data: { status: "pending" } },
+      { where: { id: B601, status: "pending" }, data: { status: "failed" } },
+      { where: { id: B602, status: "pending" }, data: { status: "failed" } },
+    ]);
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: B601 } });
+    expect(topUpMock).toHaveBeenCalledTimes(1);
+    expect(topUpMock).toHaveBeenCalledWith(
+      expect.anything(),
+      BigInt(7),
+      48,
+      expect.objectContaining({ action: CREDITED_ACTION_HOLD_EXPIRED }),
+    );
+    expect(result).toEqual({
+      settled: true,
+      reason: "settled",
+      status: "confirmed",
+      settledAs: "credit",
+      creditedReason: "hold-expired",
+    });
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("a one-court payment with its single backfilled row settles exactly as before", async () => {
+    mockApproved(20, { bookingId: BigInt(9) });
+    txPaymentBooking.findMany.mockResolvedValue([{ bookingId: BigInt(9) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(txBooking.updateMany).toHaveBeenCalledTimes(1);
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [BigInt(9)] }, status: "pending" },
+      data: { status: "paid" },
+    });
+    expect(result.settledAs).toBe("booking");
+    expect(topUpMock).not.toHaveBeenCalled();
+    expect(notifyMock.mock.calls).toEqual([[BigInt(9)]]);
+  });
+
+  it("falls back to the payment's own booking when it has no payment_bookings row", async () => {
+    mockApproved(20, { bookingId: BigInt(9) });
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [BigInt(9)] }, status: "pending" },
+      data: { status: "paid" },
+    });
+    expect(result.settledAs).toBe("booking");
+    expect(notifyMock.mock.calls).toEqual([[BigInt(9)]]);
+  });
+
+  it("a change payment (one booking, referenceBookingId set) still takes the modification branch", async () => {
+    mockApproved(50, { bookingId: BigInt(11), attributes: { modify: { sharedSlots: [] } } });
+    txPaymentBooking.findMany.mockResolvedValue([{ bookingId: BigInt(11) }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+    txBooking.findUniqueOrThrow.mockResolvedValue({
+      referenceBookingId: BigInt(10),
+      modifiedCount: 1,
+      discountTotal: 0,
+      couponId: null,
+      customerId: BigInt(7),
+    });
+    txBookingSlot.findMany.mockResolvedValue([]);
+    txBookingSlot.deleteMany.mockResolvedValue({ count: 0 });
+    txBookingSlot.createMany.mockResolvedValue({ count: 0 });
+
+    const result = await settlePayment("TP-1");
+
+    expect(txBooking.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: BigInt(11) } }),
+    );
+    expect(result.settledAs).toBe("booking");
+    expect(notifyModifiedMock).toHaveBeenCalledWith(BigInt(11));
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("abandon releases every booking on the payment", async () => {
+    paymentDb.findUnique.mockResolvedValue(
+      basePayment({ purpose: "booking", bookingId: B601, creditsGranted: null, amount: 48 }),
+    );
+    paywayMocks.checkTransaction.mockResolvedValue({ paymentStatusCode: 2, total: 48, raw: {} });
+    paywayMocks.mapStatusCode.mockReturnValue({ status: "pending", isApproved: false });
+    txPaymentBooking.findMany.mockResolvedValue([{ bookingId: B601 }, { bookingId: B602 }]);
+    txBooking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await abandonCheckout("TP-1", BigInt(7));
+
+    expect(result).toEqual({ outcome: "released" });
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: B601, status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBooking.updateMany).toHaveBeenCalledWith({
+      where: { id: B602, status: "pending" },
+      data: { status: "failed" },
+    });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: B601 } });
+    expect(txBookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: B602 } });
   });
 });

@@ -51,6 +51,71 @@ describe("getBooking — credit ledger", () => {
   });
 });
 
+describe("getBooking — payments", () => {
+  it("lists a shared payment with this booking's share of it", async () => {
+    db.bookingFindUnique.mockResolvedValue({
+      id: BigInt(602),
+      createdBy: null,
+      updatedBy: null,
+      paymentBookings: [
+        {
+          allocateAmount: "24",
+          payment: {
+            id: BigInt(9),
+            paymentMethod: { name: "KHQR" },
+            amount: "48",
+            status: "confirmed",
+            createdAt: new Date("2026-12-04T01:00:00Z"),
+          },
+        },
+      ],
+    });
+
+    const booking = await getBooking(BigInt(602));
+
+    expect(booking?.payments[0]).toMatchObject({
+      id: BigInt(9),
+      amount: "48",
+      allocateAmount: "24",
+      status: "confirmed",
+    });
+  });
+
+  // Deploy window: a payment old code wrote has payments.booking_id and no
+  // payment_bookings row — it still shows, its whole amount as the share.
+  it("lists a confirmed payment that has no payment_bookings row at its full amount", async () => {
+    db.bookingFindUnique.mockResolvedValue({
+      id: BigInt(601),
+      createdBy: null,
+      updatedBy: null,
+      paymentBookings: [],
+      payments: [
+        {
+          id: BigInt(10),
+          paymentMethod: { name: "KHQR" },
+          amount: "20",
+          status: "confirmed",
+          createdAt: new Date("2026-12-04T01:00:00Z"),
+        },
+      ],
+    });
+
+    const booking = await getBooking(BigInt(601));
+
+    expect(db.bookingFindUnique.mock.calls[0][0].include.payments).toEqual({
+      where: { purpose: "booking", status: "confirmed", paymentBookings: { none: {} } },
+      include: { paymentMethod: true },
+    });
+    expect(booking?.payments).toHaveLength(1);
+    expect(booking?.payments[0]).toMatchObject({
+      id: BigInt(10),
+      amount: "20",
+      allocateAmount: "20",
+      status: "confirmed",
+    });
+  });
+});
+
 describe("getBooking — versions", () => {
   const row = (id: number, status: string, modifiedCount: number, hour: string) => ({
     id: BigInt(id),
@@ -154,5 +219,25 @@ describe("listBookingChainMoney", () => {
     });
     expect(out.get("BK-2")).toEqual({ ledger: [], bankCodes: ["khqr"] });
     expect(out.has("BK-3")).toBe(false);
+  });
+
+  it("finds a payment shared by a multi-court group through payment_bookings", async () => {
+    // 602's KHQR payment sits on 601 (payments.booking_id), so only its
+    // payment_bookings row leads to it.
+    db.bookingFindMany.mockResolvedValue([
+      {
+        no: "BK-602",
+        creditHistoryLogs: [],
+        payments: [],
+        paymentBookings: [{ payment: { paymentMethod: { code: "khqr" } } }],
+      },
+    ]);
+
+    const out = await listBookingChainMoney(BigInt(7), [{ no: "BK-602", modifiedCount: 1 }]);
+
+    expect(db.bookingFindMany.mock.calls[0][0].select.paymentBookings.where).toEqual({
+      payment: { purpose: "booking", status: "confirmed" },
+    });
+    expect(out.get("BK-602")).toEqual({ ledger: [], bankCodes: ["khqr"] });
   });
 });

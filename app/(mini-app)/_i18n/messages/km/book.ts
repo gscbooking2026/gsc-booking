@@ -11,6 +11,25 @@ export const book: KmMessages["book"] = {
     chooseTime: "ជ្រើសរើសម៉ោង",
     startTime: "ម៉ោងចាប់ផ្តើម",
     continue: "បន្ត",
+    // TODO(KH sign-off): multi-court booking (2026-12-04).
+    chooseCourts: "ជ្រើសរើសទីលាន",
+    courtsHint: "ចុចដើម្បីជ្រើសរើសទីលានមួយ ឬច្រើន ដើម្បីលេងជាប់គ្នា។",
+    selected: "បានជ្រើសរើស {n}",
+    perHour: "{price} / ម៉ោង",
+    fromPrice: "ចាប់ពី {amount} · {n} ទីលាន",
+    fromPriceOne: "ចាប់ពី {amount}",
+    durationHint: "{price} / ម៉ោង ក្នុងមួយទីលាន។ អ្នកនឹងជ្រើសរើសម៉ោងចាប់ផ្តើមនៅជំហានបន្ទាប់។",
+    continueCourts: "បន្ត · {n} ទីលាន",
+  },
+  // TODO(KH sign-off): step 2 of multi-court booking (2026-12-04).
+  time: {
+    heading: { before: "ជ្រើសរើស", accent: "ម៉ោង", after: "" },
+    allCourtsHint: "ម៉ោងដែលបង្ហាញ ទំនេរលើគ្រប់ទីលានដែលបានជ្រើសរើស ពេញរយៈពេល {duration}។",
+    endsOnBoth: "ចាប់ផ្តើម {start} ចប់ {end} លើទីលានទាំងពីរ · {amount}",
+    endsOnAll: "ចាប់ផ្តើម {start} ចប់ {end} លើទីលានទាំង {n} · {amount}",
+    endsOne: "ចាប់ផ្តើម {start} ចប់ {end} · {amount}",
+    noneFree: "គ្មានម៉ោងណាទំនេរលើទីលានទាំង {n} ទេ។ សូមត្រឡប់ក្រោយ ហើយជ្រើសរើសទីលានតិចជាងនេះ។",
+    noneFreeOne: "គ្មានម៉ោងណាទំនេរលើទីលាននេះទេ។ សូមត្រឡប់ក្រោយ ហើយជ្រើសរើសទីលាន ឬថ្ងៃផ្សេង។",
   },
   duration: {
     step: "ជំហានទី {n} នៃ {total}",

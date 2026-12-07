@@ -736,6 +736,7 @@ model Booking {
   bookingSlots      BookingSlot[]
   bookingAddOns     BookingAddOn[]
   payments          Payment[]
+  paymentBookings   PaymentBooking[]
   couponRedemptions CouponRedemption[]
   creditHistoryLogs CreditHistoryLog[]
 
@@ -864,8 +865,28 @@ model Payment {
   updatedAt        DateTime?      @updatedAt @map("updated_at")
 
   creditHistoryLogs CreditHistoryLog[]
+  paymentBookings   PaymentBooking[]
 
   @@map("payments")
+}
+
+// Which bookings one payment paid, and how much of the payment went to each
+// (2026-12-04, multi-court). Written for every booking payment. A one-court
+// booking gets one row (allocate_amount = payments.amount); a multi-court
+// checkout gets one row per court. SUM(allocate_amount) = payments.amount.
+model PaymentBooking {
+  id             BigInt    @id @default(autoincrement())
+  paymentId      BigInt    @map("payment_id")
+  payment        Payment   @relation(fields: [paymentId], references: [id])
+  bookingId      BigInt    @map("booking_id")
+  booking        Booking   @relation(fields: [bookingId], references: [id])
+  allocateAmount Decimal   @map("allocate_amount") @db.Decimal(8, 2)
+  createdAt      DateTime? @default(now()) @map("created_at")
+  updatedAt      DateTime? @updatedAt @map("updated_at")
+
+  @@unique([paymentId, bookingId])
+  @@index([bookingId])
+  @@map("payment_bookings")
 }
 
 model CouponRedemption {

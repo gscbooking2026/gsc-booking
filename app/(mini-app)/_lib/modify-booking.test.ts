@@ -4,6 +4,8 @@ import {
   mayBeReplacedError,
   isCreditShortError,
   isSameSession,
+  keepModifyStart,
+  modifyFreeStarts,
   modifyAction,
   modifyDays,
   modifyOutcome,
@@ -192,5 +194,54 @@ describe("mayBeReplacedError", () => {
     expect(mayBeReplacedError({ status: 409 })).toBe(true);
     expect(mayBeReplacedError({ status: 422 })).toBe(false);
     expect(mayBeReplacedError(new Error("offline"))).toBe(false);
+  });
+});
+
+/** Half-hour marks from 15:00 to 21:30, all free except `taken`. */
+function dayCells(id: string, taken: string[] = []): AvailableCourt {
+  const marks: Record<string, boolean> = {};
+  for (let m = 15 * 60; m <= 21 * 60 + 30; m += 30) {
+    const hhmm = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    marks[hhmm] = !taken.includes(hhmm);
+  }
+  return court(id, marks);
+}
+
+describe("modifyFreeStarts", () => {
+  const own = { courtId: "c1", date: "2026-12-10", hours: ["17:00", "17:30"] };
+
+  it("counts the booking's own hours as free (5–6 PM → 5–7 PM)", () => {
+    const c1 = dayCells("c1", ["17:00", "17:30"]);
+    expect(modifyFreeStarts(c1, own, "2026-12-10", 120, "2026-12-05", 0).has("17:00")).toBe(true);
+  });
+
+  it("does not free hours someone else holds on another court", () => {
+    const c2 = dayCells("c2", ["17:00", "17:30"]);
+    expect(modifyFreeStarts(c2, own, "2026-12-10", 120, "2026-12-05", 0).has("17:00")).toBe(false);
+  });
+
+  it("hides starts that have already passed today", () => {
+    const c1 = dayCells("c1");
+    const starts = modifyFreeStarts(c1, own, "2026-12-05", 60, "2026-12-05", 18 * 60);
+    expect(starts.has("17:30")).toBe(false);
+    expect(starts.has("18:00")).toBe(true);
+  });
+
+  it("is empty with no court picked", () => {
+    expect(modifyFreeStarts(null, own, "2026-12-10", 60, "2026-12-05", 0).size).toBe(0);
+  });
+});
+
+describe("keepModifyStart", () => {
+  it("keeps a start that is still free", () => {
+    expect(keepModifyStart("17:00", new Set(["17:00"]))).toBe("17:00");
+  });
+
+  it("clears a start that no longer fits", () => {
+    expect(keepModifyStart("20:30", new Set(["17:00"]))).toBeNull();
+  });
+
+  it("stays null with no start", () => {
+    expect(keepModifyStart(null, new Set())).toBeNull();
   });
 });

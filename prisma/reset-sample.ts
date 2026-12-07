@@ -26,6 +26,7 @@ async function main() {
   const bookingIds = map(bookings, (b) => b.id);
 
   await prisma.creditHistoryLog.deleteMany({ where: { bookingId: { in: bookingIds } } });
+  await prisma.paymentBooking.deleteMany({ where: { payment: { bookingId: { in: bookingIds } } } });
   await prisma.payment.deleteMany({ where: { bookingId: { in: bookingIds } } });
   await prisma.bookingSlot.deleteMany({ where: { bookingId: { in: bookingIds } } });
   await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });

@@ -680,9 +680,10 @@ describe("modifyCustomerBooking (apply now)", () => {
       couponId: BigInt(3), discountTotal: 5, total: 25, subTotal: 30,
     });
     expect(tx.couponRedemption.updateMany).toHaveBeenCalledTimes(1);
+    // Same 5 discount before and after: the row moves by 0 (it holds 5).
     expect(tx.couponRedemption.updateMany).toHaveBeenCalledWith({
       where: { bookingId: OLD_ID, isActive: true },
-      data: { bookingId: NEW_ID, discountAmount: 5 },
+      data: { bookingId: NEW_ID, discountAmount: { increment: 0 } },
     });
     // The coupon usage report counts every redemption row: none is added.
     expect(tx.couponRedemption.create).not.toHaveBeenCalled();
@@ -758,7 +759,12 @@ describe("finalizeModificationTx", () => {
   });
 
   it("claims on status paid + modifiedCount, keeping the old session, then deletes slots and moves the voucher", async () => {
-    await finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 1 }, BigInt(12), 4.5);
+    await finalizeModificationTx(
+      tx as never,
+      { id: BigInt(10), modifiedCount: 1, discountTotal: 5 },
+      BigInt(12),
+      4.5,
+    );
     expect(tx.bookingSlot.findMany).toHaveBeenCalledWith({
       where: { bookingId: BigInt(10) },
       orderBy: [{ slotDate: "asc" }, { hour: "asc" }],
@@ -778,16 +784,37 @@ describe("finalizeModificationTx", () => {
     expect(tx.booking.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       tx.bookingSlot.deleteMany.mock.invocationCallOrder[0],
     );
+    // One court: the row held the old 5, so 5 − 0.5 = the new 4.5, as before.
     expect(tx.couponRedemption.updateMany).toHaveBeenCalledWith({
       where: { bookingId: BigInt(10), isActive: true },
-      data: { bookingId: BigInt(12), discountAmount: 4.5 },
+      data: { bookingId: BigInt(12), discountAmount: { increment: -0.5 } },
     });
     expect(tx.couponRedemption.create).not.toHaveBeenCalled();
   });
 
+  // The group's first booking holds the whole checkout's redemption (6.80);
+  // its own share is 3.40. The row moves by this booking's change only.
+  it("a group's first booking: the redemption moves by this booking's change, not to its share", async () => {
+    let amount = 6.8;
+    tx.couponRedemption.updateMany.mockImplementation(
+      async ({ data }: { data: { discountAmount: number | { increment: number } } }) => {
+        const d = data.discountAmount;
+        amount = typeof d === "number" ? d : Math.round((amount + d.increment) * 100) / 100;
+        return { count: 1 };
+      },
+    );
+    await finalizeModificationTx(
+      tx as never,
+      { id: BigInt(10), modifiedCount: 0, discountTotal: 3.4 },
+      BigInt(12),
+      4,
+    );
+    expect(amount).toBe(7.4);
+  });
+
   it("an old row with no slots left is claimed without a previous session", async () => {
     tx.bookingSlot.findMany.mockResolvedValue([]);
-    await finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 0 }, BigInt(12), 0);
+    await finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 0, discountTotal: 0 }, BigInt(12), 0);
     expect(tx.booking.updateMany).toHaveBeenCalledWith({
       where: { id: BigInt(10), status: "paid", modifiedCount: 0 },
       data: { status: "cancelled" },
@@ -797,7 +824,7 @@ describe("finalizeModificationTx", () => {
   it("0 rows claimed -> 409 and nothing else written", async () => {
     tx.booking.updateMany.mockResolvedValue({ count: 0 });
     await expect(
-      finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 1 }, BigInt(12), 0),
+      finalizeModificationTx(tx as never, { id: BigInt(10), modifiedCount: 1, discountTotal: 0 }, BigInt(12), 0),
     ).rejects.toMatchObject({ status: 409, message: "This booking was changed in the meantime." });
     expect(tx.bookingSlot.deleteMany).not.toHaveBeenCalled();
     expect(tx.couponRedemption.updateMany).not.toHaveBeenCalled();
@@ -948,7 +975,7 @@ describe("modifyCustomerBooking (more by KHQR: hold + checkout)", () => {
 
     // The shared hours ride on the payment, at the NEW rate and amount.
     expect(paymentsMock.createBookingPayment).toHaveBeenCalledTimes(1);
-    const [forPayment, paymentInput, customerId] = paymentsMock.createBookingPayment.mock.calls[0];
+    const [[forPayment], paymentInput, customerId] = paymentsMock.createBookingPayment.mock.calls[0];
     expect(customerId).toBe(CUSTOMER);
     expect(forPayment.id).toBe(NEW_ID);
     expect(paymentInput).toEqual({
@@ -1189,8 +1216,14 @@ describe("settleModificationTx", () => {
       },
     });
     expect(tx.bookingSlot.deleteMany).toHaveBeenCalledWith({ where: { bookingId: OLD_ID } });
+    // The old version's discount is read to move the redemption by the change.
+    expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: OLD_ID },
+      select: { discountTotal: true },
+    });
     expect(tx.couponRedemption.updateMany).toHaveBeenCalledWith({
-      where: { bookingId: OLD_ID, isActive: true }, data: { bookingId: NEW_ID, discountAmount: 5 },
+      where: { bookingId: OLD_ID, isActive: true },
+      data: { bookingId: NEW_ID, discountAmount: { increment: 0 } },
     });
     expect(tx.couponRedemption.create).not.toHaveBeenCalled();
     expect(tx.bookingSlot.createMany).toHaveBeenCalledWith({

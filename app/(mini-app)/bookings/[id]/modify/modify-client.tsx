@@ -27,7 +27,6 @@ import {
   CourtListSkeleton,
   CourtTypeSkeleton,
   DateStripSkeleton,
-  DurationPriceSkeleton,
   TimeGridSkeleton,
 } from "../../../book/book-skeletons";
 import { ChangePriceSkeleton, ModifyStepSkeleton } from "./modify-skeletons";
@@ -61,15 +60,17 @@ import {
   isCreditShortError,
   mayBeReplacedError,
   isSameSession,
+  keepModifyStart,
   modifyAction,
   modifyDays,
+  modifyFreeStarts,
   modifyOutcome,
-  startsTooSoon,
   withOwnSlotsFree,
   type CurrentSession,
   type ModifyQuote,
   type ModifySelection,
 } from "../../../_lib/modify-booking";
+import { courtSessionTotal, lowestHourlyRate } from "../../../book/multi-court";
 import { formatCurrency } from "@/lib/format";
 import type { PayWith } from "@/lib/core/payment-split";
 import {
@@ -92,7 +93,7 @@ const MAX_DURATION_MINUTES = Math.max(...SESSION_DURATIONS_MINUTES);
 
 /** The same steps as a new booking; Add-ons (2026-11-21) only when the
  *  branch offers some or the booking has some. */
-type Step = "court" | "duration-courts" | "add-ons" | "summary";
+type Step = "court" | "time" | "add-ons" | "summary";
 
 /** A KHQR change payment in flight, while ABA's popup (desktop) or the ABA
  *  app + QR sheet (phones, AbaHandoff) is up — as book-client's
@@ -490,26 +491,30 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       : [];
 
   // Marks free on some court, and at least 2 h away (the server's rule).
-  const availableMarks = new Set<string>();
-  if (selection && today) {
-    const minutesNow = nowMinutes();
-    for (const court of courts) {
-      for (const hour of court.hours) {
-        if (
-          hour.available &&
-          !startsTooSoon(selection.date, hour.hour, today, minutesNow)
-        ) {
-          availableMarks.add(hour.hour);
-        }
-      }
-    }
-  }
-  const allHourBlocks = [
-    ...new Set(courts.flatMap((c) => c.hours.map((h) => floorToHour(h.hour)))),
-  ].sort();
-
+  // Step 1 picks the court, step 2 the time (2026-12-05, booking's order):
+  // the court no longer depends on a start time, and the starts offered are
+  // the ones free on that court for the whole session — its own hours
+  // counting as free.
+  const selectedCourt =
+    courts.find((c) => c.id === selection?.courtId) ?? null;
   const startTime = selection?.startTime ?? null;
   const duration = selection?.duration ?? 60;
+  function freeStartsFor(sel: ModifySelection): Set<string> {
+    if (!current || !today) return new Set();
+    return modifyFreeStarts(
+      courts.find((c) => c.id === sel.courtId) ?? null,
+      current,
+      sel.date,
+      sel.duration,
+      today,
+      nowMinutes(),
+    );
+  }
+  const availableMarks = selection ? freeStartsFor(selection) : new Set<string>();
+  const allHourBlocks = selectedCourt
+    ? [...new Set(selectedCourt.hours.map((h) => floorToHour(h.hour)))].sort()
+    : [];
+
   const selectedBlock = startTime ? floorToHour(startTime) : null;
   const subOptions = selectedBlock
     ? [selectedBlock, minutesToHHMM(hhmmToMinutes(selectedBlock) + 30)].filter(
@@ -518,51 +523,23 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     : [];
   const startOk = !!startTime && availableMarks.has(startTime);
 
-  function courtFits(court: AvailableCourt, start: string, minutes: number) {
-    return halfHoursFromStart(start, minutes).every(
-      (mark) => court.hours.find((h) => h.hour === mark)?.available,
-    );
-  }
-  function courtPrice(court: AvailableCourt) {
-    if (!startTime) return 0;
-    return halfHoursFromStart(startTime, duration).reduce(
-      (sum, mark) =>
-        sum +
-        Number(court.hours.find((h) => h.hour === mark)?.fullCourtRate ?? 0),
-      0,
-    );
-  }
-
-  const eligibleCourts =
-    startTime && startOk
-      ? courts.filter((c) => courtFits(c, startTime, duration))
-      : [];
-  const selectedCourt =
-    eligibleCourts.find((c) => c.id === selection?.courtId) ?? null;
-  const canDecrease =
-    !!startTime &&
-    duration - 30 >= MIN_DURATION_MINUTES &&
-    courts.some((c) => courtFits(c, startTime, duration - 30));
-  const canIncrease =
-    !!startTime &&
-    duration + 30 <= MAX_DURATION_MINUTES &&
-    courts.some((c) => courtFits(c, startTime, duration + 30));
-  const durationReferenceCourt = startTime
-    ? courts.find((c) => courtFits(c, startTime, duration))
-    : undefined;
-  const durationPrice = durationReferenceCourt
-    ? courtPrice(durationReferenceCourt)
-    : null;
+  const canDecrease = duration - 30 >= MIN_DURATION_MINUTES;
+  const canIncrease = duration + 30 <= MAX_DURATION_MINUTES;
+  const lowestRate = lowestHourlyRate(courts);
+  const sessionTotal =
+    selectedCourt && startTime && startOk
+      ? courtSessionTotal(selectedCourt, startTime, duration)
+      : 0;
 
   const sameSession =
-    current && selection && selectedCourt
+    current && selection && selectedCourt && startOk
       ? isSameSession(current, selection)
       : false;
   // Nothing changed: same session and same add-ons.
   const same = sameSession && sameAddOns;
-  const sessionReady = !!(selection && selectedCourt && startTime && booking);
+  const sessionReady = !!(selection && selectedCourt && startOk && booking);
   const body =
-    selection && selectedCourt && startTime && booking && !same
+    selection && selectedCourt && startTime && startOk && booking && !same
       ? {
           courtId: selectedCourt.id,
           date: selection.date,
@@ -609,7 +586,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     if (!selection) return;
     haptic();
     setError(null);
-    setPicked({ ...selection, ...patch });
+    // A new date, court or length keeps the start only while it is still
+    // free for the whole session (as booking's step 1).
+    const next = { ...selection, ...patch };
+    setPicked({ ...next, startTime: keepModifyStart(next.startTime, freeStartsFor(next)) });
   }
 
   function pickHourBlock(block: string) {
@@ -716,6 +696,10 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           messageText(messageFromError(e, "modify.errors.failed"), lang, t),
         );
         void refreshAfterChange();
+        // Back to the time step with the start cleared (2026-12-05), as a
+        // new booking does: the customer picks a time that is free now.
+        if (selection) setPicked({ ...selection, startTime: null });
+        setStep("time");
       }
       setError(messageFromError(e, "modify.errors.failed"));
     } finally {
@@ -761,9 +745,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const endTime = startTime
     ? hhmmTo12Hour(minutesToHHMM(hhmmToMinutes(startTime) + duration))
     : null;
-  const contextLine = startTime
-    ? `${formatShortDate(selection.date, lang)} · ${hhmmTo12Hour(startTime)} · ${booking.branchName}`
-    : undefined;
+  // Step 2's eyebrow, as booking's (2026-12-05): date · duration · branch,
+  // shown even before a start is picked.
+  const contextLine = `${formatShortDate(selection.date, lang)} · ${formatDurationHours(duration, lang)} · ${booking.branchName}`;
   // The summary card's own when-line, as on a new booking: the card states
   // the day, start and end of the session the booking becomes.
   const whenLine = startTime
@@ -786,8 +770,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         heading={
           step === "court"
             ? heading("modify.heading")
-            : step === "duration-courts"
-              ? heading("book.durationHeading")
+            : step === "time"
+              ? heading("book.time.heading")
               : step === "add-ons"
                 ? heading("book.addOnsHeading")
                 : heading("modify.summaryHeading")
@@ -796,7 +780,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           n:
             step === "court"
               ? 1
-              : step === "duration-courts"
+              : step === "time"
                 ? 2
                 : step === "add-ons" || !hasAddOnsStep
                   ? 3
@@ -805,13 +789,13 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         })}
         // Step 2 only, as on a new booking: on the summary the card states
         // the court, day and time itself.
-        eyebrow={step === "duration-courts" ? contextLine : undefined}
+        eyebrow={step === "time" ? contextLine : undefined}
         onBack={() => {
           haptic();
           if (step === "court") back();
           else if (step === "summary")
-            setStep(hasAddOnsStep ? "add-ons" : "duration-courts");
-          else if (step === "add-ons") setStep("duration-courts");
+            setStep(hasAddOnsStep ? "add-ons" : "time");
+          else if (step === "add-ons") setStep("time");
           else setStep("court");
         }}
       />
@@ -880,6 +864,127 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
           <section className="mt-4 px-5">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+              {t("book.duration.select")}
+            </p>
+            <div className="card-shadow flex items-center justify-between gap-3 rounded-2xl border border-[#E1DDD3] bg-white p-2">
+              <button
+                type="button"
+                onClick={() => pick({ duration: duration - 30 })}
+                disabled={!canDecrease}
+                aria-label={t("book.duration.decrease")}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E1DDD3] bg-[#F6F4EF] text-[20px] font-bold text-[#16151F] disabled:opacity-40"
+              >
+                −
+              </button>
+              <div className="min-w-24 text-center">
+                <span className="font-headline block text-[22px] leading-tight">
+                  {formatDuration(duration, lang)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => pick({ duration: duration + 30 })}
+                disabled={!canIncrease}
+                aria-label={t("book.duration.increase")}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-blue text-[20px] font-bold text-white disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+            {lowestRate != null ? (
+              <p className="mt-2 text-[11.5px] text-[#8A8598]">
+                {t("book.court.durationHint", {
+                  price: formatCurrency(lowestRate),
+                })}
+              </p>
+            ) : null}
+          </section>
+
+          <section className="mt-5 px-5">
+            <div className="flex items-baseline justify-between">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
+                {t("book.duration.chooseCourt")}
+              </p>
+              <p className="text-[11.5px] font-bold text-brand-blue">
+                {selectedCourt
+                  ? selectedCourt.code
+                  : t("book.duration.noneSelected")}
+              </p>
+            </div>
+            {!availability ? (
+              <CourtListSkeleton />
+            ) : (
+              // One court, as booked (2026-12-05): the same 2-column cards as
+              // a new booking, with a radio dot. No time is picked yet, so
+              // none is greyed for being booked — step 2 offers only times
+              // free on the picked court.
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {courts.map((court) => {
+                  const isSelected = selectedCourt?.id === court.id;
+                  const rate = lowestHourlyRate([court]);
+                  return (
+                    <button
+                      key={court.id}
+                      onClick={() => pick({ courtId: court.id })}
+                      aria-pressed={isSelected}
+                      className={`card-shadow flex w-full items-start justify-between gap-2 rounded-2xl border bg-white p-3 text-left ${
+                        isSelected
+                          ? "border-brand-blue bg-[#F3F5FF]"
+                          : "border-[#E1DDD3]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-bold text-[#16151F]">
+                          {court.code}
+                        </p>
+                        <p className="text-[11px] text-[#6B685F]">
+                          {court.id === booking.courtId
+                            ? t("modify.currentCourt")
+                            : rate != null
+                              ? t("book.court.perHour", {
+                                  price: formatCurrency(rate),
+                                })
+                              : null}
+                        </p>
+                      </div>
+                      <RadioDot selected={isSelected} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <BottomBar>
+            <button
+              onClick={() => {
+                haptic();
+                setStep("time");
+              }}
+              disabled={!selectedCourt}
+              className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
+            >
+              {t("book.court.continue")}
+            </button>
+          </BottomBar>
+        </>
+      ) : null}
+
+      {step === "time" && selectedCourt ? (
+        <>
+          {/* The picked court — a tap goes back to step 1 to change it. */}
+          <section className="flex flex-wrap gap-2 px-5">
+            <button
+              onClick={() => setStep("court")}
+              className="card-shadow flex min-h-9 items-center gap-1.5 rounded-full border border-[#E1DDD3] bg-white px-3 text-[11.5px] font-bold text-[#16151F]"
+            >
+              <CourtTypeIcon name={selectedCourt.courtType.name} size={16} />
+              {selectedCourt.code}
+            </button>
+          </section>
+
+          <section className="mt-4 px-5">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
               {t("book.court.chooseTime")}
             </p>
             {!availability || !today ? (
@@ -935,129 +1040,27 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </section>
           ) : null}
 
-          <BottomBar>
-            <button
-              onClick={() => {
-                haptic();
-                setStep("duration-courts");
-              }}
-              disabled={!startOk}
-              className="brand-gradient-bg min-h-11 w-full rounded-2xl text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
-            >
-              {t("book.court.continue")}
-            </button>
-          </BottomBar>
-        </>
-      ) : null}
-
-      {step === "duration-courts" ? (
-        <>
-          <section className="px-5">
-            <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-              {t("book.duration.select")}
-            </p>
-            <div className="flex items-center justify-center gap-5">
-              <button
-                type="button"
-                onClick={() => pick({ duration: duration - 30 })}
-                disabled={!canDecrease}
-                aria-label={t("book.duration.decrease")}
-                className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
-              >
-                −
-              </button>
-              <div className="min-w-24 text-center">
-                <span className="font-headline block text-[17px]">
-                  {formatDuration(duration, lang)}
-                </span>
-                {!availability ? (
-                  <DurationPriceSkeleton />
-                ) : durationPrice != null ? (
-                  <span className="block text-[11px] text-[#6B685F]">
-                    {formatCurrency(durationPrice)}
-                  </span>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={() => pick({ duration: duration + 30 })}
-                disabled={!canIncrease}
-                aria-label={t("book.duration.increase")}
-                className="card-shadow flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#E1DDD3] bg-white text-[18px] font-bold text-[#16151F] disabled:opacity-40"
-              >
-                +
-              </button>
-            </div>
-            {endTime ? (
-              <p className="mt-2 text-[11.5px] text-[#8A8598]">
-                {t("book.duration.endsAt", { time: endTime })}
+          <section className="mt-3 px-5">
+            {availability && today && availableMarks.size === 0 ? (
+              <p className="text-[12.5px] text-[#6B685F]">
+                {t("book.time.noneFreeOne")}
+              </p>
+            ) : (
+              <p className="text-[11.5px] text-[#8A8598]">
+                {t("book.time.allCourtsHint", {
+                  duration: formatDuration(duration, lang),
+                })}
+              </p>
+            )}
+            {startOk && startTime && endTime ? (
+              <p className="mt-2 text-[12.5px] font-bold text-[#16151F]">
+                {t("book.time.endsOne", {
+                  start: hhmmTo12Hour(startTime),
+                  end: endTime,
+                  amount: formatCurrency(sessionTotal),
+                })}
               </p>
             ) : null}
-          </section>
-
-          <section className="mt-5 px-5">
-            <div className="flex items-baseline justify-between">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-[#6B685F]">
-                {t("book.duration.chooseCourt")}
-              </p>
-              <p className="text-[11.5px] font-bold text-brand-blue">
-                {selectedCourt
-                  ? selectedCourt.code
-                  : t("book.duration.noneSelected")}
-              </p>
-            </div>
-            {!availability ? (
-              <CourtListSkeleton />
-            ) : (
-              <>
-                {eligibleCourts.length === 0 ? (
-                  <p className="mt-2 text-[12.5px] text-[#6B685F]">
-                    {t("book.duration.noneFit")}
-                  </p>
-                ) : null}
-                <div className="mt-2 space-y-2">
-                  {courts.map((court) => {
-                    const fits = eligibleCourts.includes(court);
-                    const isSelected = fits && selectedCourt?.id === court.id;
-                    return (
-                      <button
-                        key={court.id}
-                        disabled={!fits}
-                        onClick={() => pick({ courtId: court.id })}
-                        className={`card-shadow flex w-full items-center justify-between rounded-2xl border bg-white p-3.5 text-left disabled:opacity-45 ${
-                          isSelected
-                            ? "border-brand-blue bg-[#F3F5FF]"
-                            : "border-[#E1DDD3]"
-                        }`}
-                      >
-                        <div>
-                          <p className="text-[13.5px] font-bold text-[#16151F]">
-                            {court.code}
-                          </p>
-                          <p className="text-[11.5px] text-[#6B685F]">
-                            {court.id === booking.courtId
-                              ? t("modify.currentCourt")
-                              : (court.descriptor ?? court.courtType.name)}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          {fits ? (
-                            <span className="text-[13px] font-bold text-[#16151F] tabular-nums">
-                              {formatCurrency(courtPrice(court))}
-                            </span>
-                          ) : (
-                            <span className="text-[11.5px] font-bold text-[#6B685F]">
-                              {t("book.duration.notAvailable")}
-                            </span>
-                          )}
-                          <RadioDot selected={isSelected} />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
-            )}
             {/* With an Add-ons step the same session can go on: changing
              *  only the add-ons is a change (2026-11-21). */}
             {same && !hasAddOnsStep ? (
@@ -1076,7 +1079,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               // Waits for the add-on list, so the step isn't skipped by a
               // tap before it arrives.
               disabled={
-                !addOnsData || (hasAddOnsStep ? !sessionReady : !body)
+                !startOk ||
+                !addOnsData ||
+                (hasAddOnsStep ? !sessionReady : !body)
               }
               className="brand-gradient-bg min-h-11 w-full rounded-full text-[12.5px] font-bold uppercase tracking-wide text-white disabled:opacity-50"
             >
@@ -1144,7 +1149,7 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               {selectedCourt ? (
                 <SummaryRow
                   label={selectedCourt.code}
-                  value={formatCurrency(courtPrice(selectedCourt))}
+                  value={formatCurrency(sessionTotal)}
                 />
               ) : null}
               {addOnLines.map((line) => (
