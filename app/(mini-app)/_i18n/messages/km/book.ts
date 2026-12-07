@@ -13,7 +13,6 @@ export const book: KmMessages["book"] = {
     continue: "បន្ត",
     // TODO(KH sign-off): multi-court booking (2026-12-04).
     chooseCourts: "ជ្រើសរើសទីលាន",
-    courtsHint: "ចុចដើម្បីជ្រើសរើសទីលានមួយ ឬច្រើន ដើម្បីលេងជាប់គ្នា។",
     selected: "បានជ្រើសរើស {n}",
     perHour: "{price} / ម៉ោង",
     fromPrice: "ចាប់ពី {amount} · {n} ទីលាន",

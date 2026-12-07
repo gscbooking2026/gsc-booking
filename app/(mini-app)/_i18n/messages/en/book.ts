@@ -11,7 +11,6 @@ export const book = {
     continue: "Continue",
     // Multi-court booking (2026-12-04): courts and duration first.
     chooseCourts: "Choose courts",
-    courtsHint: "Tap to select one or more courts to play side by side.",
     selected: "{n} selected",
     perHour: "{price} / hour",
     fromPrice: "From {amount} · {n} courts",

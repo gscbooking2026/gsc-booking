@@ -817,10 +817,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const discount = appliedPromo ? Math.min(appliedPromo.discount, subTotal) : 0;
   const payable = Math.round((subTotal - discount) * 100) / 100;
 
-  // Step 1 has no start time yet, so it shows only the per-court hourly rate
-  // (the hint under the stepper); step 2 shows the exact total. No start time
-  // also means only the min and max limit +/−.
-  const lowestRate = lowestHourlyRate(courts);
+  // Step 1 has no start time yet, so only the min and max limit +/−.
   const canDecreaseDuration = duration - 30 >= MIN_DURATION_MINUTES;
   const canIncreaseDuration = duration + 30 <= MAX_DURATION_MINUTES;
 
@@ -1538,13 +1535,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 +
               </button>
             </div>
-            {lowestRate != null ? (
-              <p className="mt-2 text-[11.5px] text-[#8A8598]">
-                {t("book.court.durationHint", {
-                  price: formatCurrency(lowestRate),
-                })}
-              </p>
-            ) : null}
           </section>
 
           <section className="mt-5 px-5">
@@ -1556,9 +1546,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 {t("book.court.selected", { n: pickedCourts.length })}
               </p>
             </div>
-            <p className="mt-1 text-[11.5px] text-[#8A8598]">
-              {t("book.court.courtsHint")}
-            </p>
             {/* Without this, a missing availability response would read as
               "no courts" rather than "still loading". */}
             {!availability ? (
@@ -1570,7 +1557,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {courts.map((court) => {
                   const isSelected = courtIds.includes(court.id);
-                  const rate = lowestHourlyRate([court]);
                   return (
                     <button
                       key={court.id}
@@ -1586,13 +1572,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                         <p className="text-[13px] font-bold break-words text-[#16151F]">
                           {court.code}
                         </p>
-                        {rate != null ? (
-                          <p className="text-[11px] text-[#6B685F]">
-                            {t("book.court.perHour", {
-                              price: formatCurrency(rate),
-                            })}
-                          </p>
-                        ) : null}
                       </div>
                       <CheckBox selected={isSelected} />
                     </button>
@@ -1669,12 +1648,22 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                   {allHourBlocks.map((block) => {
                     const isActive = selectedBlock === block;
                     const isAvailable = availableMarks.has(block);
+                    // This hour's price for one court (lowest across the
+                    // picked courts), moved here from the court cards.
+                    const rate = lowestHourlyRate(
+                      pickedCourts.map((c) => ({
+                        ...c,
+                        hours: c.hours.filter(
+                          (h) => floorToHour(h.hour) === block,
+                        ),
+                      })),
+                    );
                     return (
                       <button
                         key={block}
                         onClick={() => pickHourBlock(block)}
                         disabled={!isAvailable}
-                        className={`min-h-11 rounded-2xl border text-[12.5px] font-bold ${
+                        className={`flex min-h-11 flex-col items-center justify-center rounded-2xl border py-1.5 text-[12.5px] font-bold ${
                           isActive
                             ? "border-brand-blue bg-brand-blue text-white"
                             : isAvailable
@@ -1683,6 +1672,19 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                         }`}
                       >
                         {hhmmTo12Hour(block)}
+                        {rate != null ? (
+                          <span
+                            className={`text-[10.5px] font-normal ${
+                              isActive
+                                ? "text-white/80"
+                                : isAvailable
+                                  ? "text-[#6B685F]"
+                                  : "text-[#C9C6BD]"
+                            }`}
+                          >
+                            {formatCurrency(rate)}
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}
