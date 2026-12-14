@@ -9,6 +9,24 @@ export const book = {
     chooseTime: "Choose a time",
     startTime: "Start time",
     continue: "Continue",
+    // Multi-court booking (2026-12-04): courts and duration first.
+    chooseCourts: "Choose courts",
+    selected: "{n} selected",
+    perHour: "{price} / hour",
+    fromPrice: "From {amount} · {n} courts",
+    fromPriceOne: "From {amount}",
+    durationHint: "{price} / hour per court. You pick the start time in the next step.",
+    continueCourts: "Continue · {n} courts",
+  },
+  // Step 2 (2026-12-04): a time free on every picked court.
+  time: {
+    heading: { before: "SELECT", accent: "TIME", after: "" },
+    allCourtsHint: "Times shown are free on every selected court for the full {duration} block.",
+    endsOnBoth: "Starts {start}, ends {end} on both courts · {amount}",
+    endsOnAll: "Starts {start}, ends {end} on all {n} courts · {amount}",
+    endsOne: "Starts {start}, ends {end} · {amount}",
+    noneFree: "No time is free on all {n} courts. Go back and pick fewer courts.",
+    noneFreeOne: "No time is free on this court. Go back and pick another court or date.",
   },
   duration: {
     step: "STEP {n} OF {total}",

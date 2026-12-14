@@ -12,6 +12,7 @@ import {
   isBookingNoConflict,
   isUniqueConstraintError,
   priceBooking,
+  walkInBookingInputSchema,
 } from "./bookings";
 import {
   debitCustomerCreditTx,
@@ -48,8 +49,11 @@ export { MAX_BOOKING_MODIFICATIONS };
 export const modifyBookingInputSchema = customerBookingInputSchema
   // Add-ons can be changed on modify since 2026-11-21: `addOns` left out =
   // keep the booking's as booked; sent = the new list (see priceModification).
-  .omit({ redeemCode: true })
+  // A change moves one booking, so it names one court (2026-12-04: the
+  // customer schema books `courtIds`).
+  .omit({ redeemCode: true, courtIds: true })
   .extend({
+    courtId: walkInBookingInputSchema.shape.courtId,
     payWith: z.enum(["credits", "khqr"]).optional(),
     paymentOption: z.enum(["abapay_khqr", "abapay_khqr_deeplink"]).optional(),
   });
@@ -357,7 +361,7 @@ const SLOT_TAKEN = "That slot was just taken — pick another.";
  */
 export async function finalizeModificationTx(
   tx: Prisma.TransactionClient,
-  old: { id: bigint; modifiedCount: number },
+  old: { id: bigint; modifiedCount: number; discountTotal: Prisma.Decimal | number },
   newBookingId: bigint,
   newDiscount: number,
 ): Promise<void> {
@@ -390,9 +394,15 @@ export async function finalizeModificationTx(
   // every redemption row (active or not), so a change must not add one —
   // one booking, one use, however many times it's changed. Only the active
   // row moves; cancelling the active version later deactivates it there.
+  // Its amount moves by the change in this booking's discount: a multi-court
+  // checkout's row (on its first booking) holds the whole checkout's
+  // discount (2026-12-04). For one court the two are the same.
   await tx.couponRedemption.updateMany({
     where: { bookingId: old.id, isActive: true },
-    data: { bookingId: newBookingId, discountAmount: roundToCents(newDiscount) },
+    data: {
+      bookingId: newBookingId,
+      discountAmount: { increment: roundToCents(newDiscount - Number(old.discountTotal)) },
+    },
   });
 }
 
@@ -659,7 +669,7 @@ async function startKhqrModification(
       // (courtTotal = amount, no discount), so `promisedCredit` reads 0: a
       // change is never a credit split, and the new version's own totals
       // would read as `oldTotal` of credit promised on top.
-      { id: created.id, subTotal: due, discountTotal: 0, total: due },
+      [{ id: created.id, subTotal: due, discountTotal: 0, total: due }],
       {
         paymentOption: input.paymentOption ?? "abapay_khqr",
         amount: due,
@@ -752,10 +762,16 @@ export async function settleModificationTx(
     }
   }
 
+  // The old version's discount: the redemption moves by the change.
+  const oldRow = await tx.booking.findUniqueOrThrow({
+    where: { id: oldId },
+    select: { discountTotal: true },
+  });
+
   try {
     await finalizeModificationTx(
       tx,
-      { id: oldId, modifiedCount: next.modifiedCount - 1 },
+      { id: oldId, modifiedCount: next.modifiedCount - 1, discountTotal: oldRow.discountTotal },
       payment.bookingId,
       Number(next.discountTotal),
     );

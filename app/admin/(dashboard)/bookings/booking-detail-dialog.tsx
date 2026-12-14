@@ -67,6 +67,7 @@ type BookingDetail = {
     id: string;
     paymentMethod: { name: string };
     amount: string;
+    allocateAmount: string;
     status: string;
     createdAt: string | null;
   }[];
@@ -286,7 +287,11 @@ export function BookingDetailDialog({
                     <LineItem
                       key={p.id}
                       left={p.paymentMethod.name}
-                      right={`${formatCurrency(p.amount)} · ${formatEnum(p.status)}`}
+                      right={`${
+                        Number(p.allocateAmount) !== Number(p.amount)
+                          ? `${formatCurrency(p.allocateAmount)} of ${formatCurrency(p.amount)}`
+                          : formatCurrency(p.amount)
+                      } · ${formatEnum(p.status)}`}
                     />
                   ))}
                 </div>

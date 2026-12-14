@@ -62,7 +62,7 @@ export function BookingTicket({
   time,
   duration,
   section,
-  lineItem,
+  lineItems,
   bookingNo,
   footer,
   roomy,
@@ -78,7 +78,10 @@ export function BookingTicket({
   duration: string;
   /** Heading over the line item ("Booking" / "Change"); omitted when unset. */
   section?: string;
-  lineItem: { label: string; value: ReactNode };
+  /** One row per court (2026-12-14) — a multi-court booking lists each. */
+  lineItems: { label: string; value: ReactNode }[];
+  /** One or more booking numbers, joined ("GSC-0971, GSC-0972") — each is
+   *  shown on its own line (2026-12-14). */
   bookingNo: string;
   /** How it was paid — the grey strip at the bottom; omitted when nothing was. */
   footer?: string | null;
@@ -127,9 +130,13 @@ export function BookingTicket({
         {section ? (
           <p className="text-[13px] font-semibold text-[#6B685F]">{section}</p>
         ) : null}
-        <div className={`${section ? "mt-2.5" : ""} flex items-baseline justify-between gap-3 border-b border-[#E1DDD3] ${roomy ? "pb-4" : "pb-3"} text-[13px]`}>
-          <span className="text-[#6B685F]">{lineItem.label}</span>
-          <span className="tabular-nums">{lineItem.value}</span>
+        <div className={`${section ? "mt-2.5" : ""} ${roomy ? "space-y-3 pb-4" : "space-y-2 pb-3"} border-b border-[#E1DDD3] text-[13px]`}>
+          {lineItems.map((item, i) => (
+            <div key={i} className="flex items-baseline justify-between gap-3">
+              <span className="text-[#6B685F]">{item.label}</span>
+              <span className="tabular-nums">{item.value}</span>
+            </div>
+          ))}
         </div>
         <div className={roomy ? "mt-4 space-y-3" : "mt-3 space-y-2"}>{children}</div>
 
@@ -137,9 +144,16 @@ export function BookingTicket({
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6B685F]">
             {t("bookings.ticket.bookingId")}
           </p>
-          <p className="mt-1 text-[24px] font-bold tracking-wide text-[#16151F] tabular-nums">
-            {bookingNo}
-          </p>
+          <div className="mt-1 flex flex-col items-center">
+            {bookingNo.split(", ").map((no) => (
+              <p
+                key={no}
+                className="text-[24px] font-bold tracking-wide text-[#16151F] tabular-nums"
+              >
+                {no}
+              </p>
+            ))}
+          </div>
         </div>
       </div>
 

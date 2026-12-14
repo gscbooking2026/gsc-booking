@@ -40,7 +40,11 @@ vi.mock("@/lib/core/bookings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/core/bookings")>();
   return {
     ...actual,
-    createCustomerBooking: createCustomerBookingMock,
+    // Single-court fixtures predate `bookings`; give them the one-row array.
+    createCustomerBooking: async (...args: unknown[]) => {
+      const r = await (createCustomerBookingMock as (...a: unknown[]) => Promise<Record<string, unknown>>)(...args);
+      return r.bookings ? r : { ...r, bookings: [{ ...r, court: { code: "A" } }] };
+    },
     listCustomerBookings: listMock,
     listCustomerBookingsInScope: listInScopeMock,
     listBookingChainMoney: chainMoneyMock,
@@ -66,7 +70,7 @@ const SESSION = { customerId: "42", telegramId: "1", name: "Test", creditBalance
 
 function bookingBody(overrides: Record<string, unknown> = {}) {
   return {
-    courtId: "1",
+    courtIds: ["1"],
     date: "2026-09-20",
     hours: ["18:00"],
     pricingMode: "full_court",
@@ -109,13 +113,14 @@ describe("POST /api/customer/bookings — bankDue 0 (credits/promo cover it all)
 
     expect(res.status).toBe(201);
     expect(createCustomerBookingMock).toHaveBeenCalledWith(
-      expect.objectContaining({ courtId: "1" }),
+      expect.objectContaining({ courtIds: ["1"] }),
       BigInt(42),
       { paymentMethod: "aba" },
     );
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
+      bookings: [{ id: "101", no: "GSC-0001", courtCode: "A" }],
       breakdown: { total: 20, discount: 0, creditApplied: 20, bankDue: 0 },
     });
   });
@@ -159,17 +164,18 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
 
     expect(res.status).toBe(201);
     expect(createCustomerBookingMock).toHaveBeenCalledWith(
-      expect.objectContaining({ courtId: "1" }),
+      expect.objectContaining({ courtIds: ["1"] }),
       BigInt(42),
       { paymentMethod: "aba" },
     );
     expect(createBookingPaymentMock).toHaveBeenCalledWith(
-      expect.objectContaining({ id: BigInt(101) }),
+      [expect.objectContaining({ id: BigInt(101) })],
       { paymentOption: "abapay_khqr_deeplink", amount: 20 },
       BigInt(42),
     );
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
+      bookings: [{ id: "101", no: "GSC-0001", courtCode: "A" }],
       payment: {
         tranId: "GSC-260915-TESTMOCK",
         expiresAt: "2026-09-15T12:10:00.000Z",
@@ -312,6 +318,7 @@ describe("POST /api/customer/bookings — ABA path (bankDue > 0)", () => {
     expect(createBookingPaymentMock).not.toHaveBeenCalled();
     expect(body).toEqual({
       booking: { id: "101", no: "GSC-0001" },
+      bookings: [{ id: "101", no: "GSC-0001", courtCode: "A" }],
       breakdown: { total: 0, discount: 20, creditApplied: 0, bankDue: 0 },
     });
   });
@@ -557,6 +564,61 @@ describe("POST /api/customer/bookings — Telegram confirmation", () => {
     await post(bookingBody());
 
     expect(notifyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/customer/bookings — multi-court", () => {
+  const two = (over: Record<string, unknown> = {}) => {
+    const bookings = [
+      { id: BigInt(101), no: "GSC-0001", subTotal: 24, discountTotal: 0, total: 24, court: { code: "A" } },
+      { id: BigInt(102), no: "GSC-0002", subTotal: 24, discountTotal: 0, total: 24, court: { code: "B" } },
+    ];
+    return { ...bookings[0], bookings, creditApplied: 0, bankDue: 48, ...over };
+  };
+
+  it("KHQR: returns both bookings, the checkout total, and pays for both", async () => {
+    createCustomerBookingMock.mockResolvedValue(two());
+    createBookingPaymentMock.mockResolvedValue({
+      tranId: "T1", amount: 48, expiresAt: new Date("2026-09-15T12:10:00.000Z"),
+    });
+
+    const res = await post(bookingBody({ courtIds: ["1", "2"] }));
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(body.booking).toEqual({ id: "101", no: "GSC-0001" });
+    expect(body.bookings).toEqual([
+      { id: "101", no: "GSC-0001", courtCode: "A" },
+      { id: "102", no: "GSC-0002", courtCode: "B" },
+    ]);
+    expect(body.breakdown.total).toBe(48);
+    expect(createBookingPaymentMock).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: BigInt(101) }), expect.objectContaining({ id: BigInt(102) })],
+      { paymentOption: "abapay_khqr", amount: 48 },
+      BigInt(42),
+    );
+  });
+
+  it("credit path: notifies once per booking", async () => {
+    notifyMock.mockReset();
+    createCustomerBookingMock.mockResolvedValue(two({ creditApplied: 48, bankDue: 0 }));
+
+    const res = await post(bookingBody({ courtIds: ["1", "2"] }));
+    const body = await res.json();
+
+    expect(res.status).toBe(201);
+    expect(body.bookings).toHaveLength(2);
+    expect(body.breakdown.total).toBe(48);
+    expect(notifyMock).toHaveBeenCalledTimes(2);
+    expect(notifyMock).toHaveBeenNthCalledWith(1, BigInt(101));
+    expect(notifyMock).toHaveBeenNthCalledWith(2, BigInt(102));
+  });
+
+  it("rejects an old client that sends courtId only", async () => {
+    const { courtIds: _omit, ...rest } = bookingBody();
+    const res = await post({ ...rest, courtId: "1" });
+    expect(res.status).toBe(400);
+    expect(createCustomerBookingMock).not.toHaveBeenCalled();
   });
 });
 
