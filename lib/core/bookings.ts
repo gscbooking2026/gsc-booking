@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { map, sumBy, filter, find, includes } from "lodash-es";
+import { map, sum, sumBy, filter, find, includes } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import {
   ACTIVE_BOOKING_WHERE,
@@ -30,6 +30,7 @@ import {
 } from "@/lib/core/coupons";
 import type { Prisma } from "@prisma/client";
 import { roundToCents } from "./money";
+import { splitDiscount } from "./multi-court";
 import { creditAllOrNothing, splitForPayWith, type PayWith } from "./payment-split";
 import { WALKIN_CUSTOMER_UUID } from "@/lib/walkin";
 import { notifyBookingCancelled } from "@/lib/core/booking-notice";
@@ -446,8 +447,44 @@ function addOnRows(lines: AddOnLine[]) {
   }));
 }
 
+/**
+ * The courts one checkout books (2026-12-04, multi-court), in the order the
+ * Mini App lists them — `code`, as `getLiveCourtsSnapshot` sorts them (one
+ * branch, so its branch-name key never decides). The first one gets the lower
+ * booking number, the add-ons and the coupon redemption.
+ */
+async function loadCheckoutCourts(
+  courtIds: string[],
+  pricingMode: WalkInBookingInput["pricingMode"],
+) {
+  const courts = await prisma.court.findMany({
+    where: { id: { in: map(courtIds, (id) => BigInt(id)) } },
+    include: { courtType: true },
+    orderBy: { code: "asc" },
+  });
+  for (const id of courtIds) {
+    const court = find(courts, (c) => c.id === BigInt(id));
+    // A deleted or unlisted court is gone from every picker; this stops a
+    // request that names one directly.
+    if (!court || court.deletedAt || !court.isActive)
+      throw new BookingError("Court not found.", 404);
+    if (court.status !== "active")
+      throw new BookingError("This court is under maintenance.", 409);
+  }
+  const [first] = courts;
+  if (
+    courts.some(
+      (c) => c.branchId !== first.branchId || c.courtTypeId !== first.courtTypeId,
+    )
+  )
+    throw new BookingError("All courts must be the same court type.", 422);
+  if (pricingMode === "per_person" && courts.length > 1)
+    throw new BookingError("Per-person pricing is for one court only.", 422);
+  return courts;
+}
+
 export async function createWalkInBooking(
-  input: WalkInBookingInput,
+  input: WalkInBookingInput & { courtIds?: string[] },
   createdById: bigint | null,
   options?: {
     /** Credit pays the ENTIRE total, or the balance guard refuses the booking.
@@ -476,24 +513,32 @@ export async function createWalkInBooking(
     payWith?: PayWith;
   },
 ) {
-  const court = await prisma.court.findUnique({
-    where: { id: BigInt(input.courtId) },
-    include: { courtType: true },
-  });
-  // A deleted or unlisted court is gone from every picker; this stops a
-  // request that names one directly.
-  if (!court || court.deletedAt || !court.isActive)
-    throw new BookingError("Court not found.", 404);
-  if (court.status !== "active")
-    throw new BookingError("This court is under maintenance.", 409);
+  // One booking per court (2026-12-04, multi-court). Staff always book one.
+  const courts = await loadCheckoutCourts(
+    input.courtIds ?? [input.courtId],
+    input.pricingMode,
+  );
+  const court = courts[0];
 
-  const priced = await priceBooking(input, court);
-  const { rateTier, pricingMode, slots } = priced;
-  const { lines: addOnLines, subTotal, couponBase } = await resolveAddOns(
+  const pricedCourts = await Promise.all(
+    map(courts, (c) => priceBooking(input, c)),
+  );
+  // Same date, hours and mode on every court, so the same tier and mode.
+  const { rateTier, pricingMode } = pricedCourts[0];
+  // Add-ons go on the first booking only; every other court's subtotal and
+  // coupon base is its own court price.
+  const firstWithAddOns = await resolveAddOns(
     court.branchId,
     input.addOns,
-    priced.subTotal,
+    pricedCourts[0].subTotal,
     bookingHoursOf(input.hours.length),
+  );
+  const addOnLines = firstWithAddOns.lines;
+  const subTotals = map(pricedCourts, (p, i) =>
+    i === 0 ? firstWithAddOns.subTotal : p.subTotal,
+  );
+  const couponBases = map(pricedCourts, (p, i) =>
+    i === 0 ? firstWithAddOns.couponBase : p.subTotal,
   );
 
   // Read outside the transaction: a coupon's dates, status, branches and
@@ -509,7 +554,7 @@ export async function createWalkInBooking(
   const paymentMethodId = await paymentMethodIdForCode(input.paymentMethod);
 
   try {
-    return await withBookingNo((bookingNo) =>
+    return await withBookingNos(courts.length, (nos) =>
       prisma.$transaction(async (tx) => {
         const customer = await tx.customer.findUniqueOrThrow({
           where: { id: BigInt(input.customerId) },
@@ -531,17 +576,20 @@ export async function createWalkInBooking(
           );
           const applied = applyCoupon(candidate, {
             branchId: court.branchId,
-            // Court + coupon-applicable add-ons only (2026-11-18).
-            subTotal: couponBase,
+            // Court + coupon-applicable add-ons only (2026-11-18), over the
+            // whole checkout (2026-12-04): one code, judged once.
+            subTotal: roundToCents(sum(couponBases)),
             ...uses,
           });
           if (!applied.ok) throw new BookingError(applied.reason, 422);
           couponId = applied.couponId;
           discountTotal = applied.discount;
         }
-        const total = roundToCents(subTotal - discountTotal);
-        // The court / add-ons split of the same money (2026-11-26).
-        const price = bookingPriceBreakdown(priced.subTotal, addOnLines, discountTotal);
+        // Each booking takes its share of the discount, by coupon base.
+        const discounts = splitDiscount(discountTotal, couponBases);
+        const totals = map(subTotals, (s, i) => roundToCents(s - discounts[i]));
+        // The checkout total: what credit or the bank pays for all of them.
+        const total = roundToCents(sum(totals));
 
         // Read inside the transaction, from the row this booking is about to
         // be judged against — never from the preview the customer was shown
@@ -667,64 +715,78 @@ export async function createWalkInBooking(
                 ).id
               : paymentMethodId;
 
-        const booking = await tx.booking.create({
-          data: {
-            no: bookingNo,
-            branchId: court.branchId,
-            customerId: customer.id,
-            courtId: court.id,
-            couponId,
-            paymentMethodId: recordedMethodId,
-            pricingMode,
-            rateTier,
-            peopleCount: input.peopleCount,
-            billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
-            subTotal,
-            discountTotal,
-            total,
-            bookingAmount: price.bookingAmount,
-            addOnsAmount: price.addOnsAmount,
-            bookingDiscount: price.bookingDiscount,
-            addOnsDiscount: price.addOnsDiscount,
-            bookingTotal: price.bookingTotal,
-            addOnsTotal: price.addOnsTotal,
-            // ABA cannot settle instantly — the customer leaves for the ABA
-            // app and returns minutes later — so a booking paid that way
-            // holds its court (`pending`, for BOOKING_HOLD_MINUTES from
-            // `createdAt`) rather than
-            // confirming immediately the way a credit debit (below), which
-            // settles in the same transaction, can. `expireStaleBookingHolds`
-            // (lib/core/payments.ts) is what releases the hold if it lapses;
-            // `settlePayment`'s nested booking claim is what confirms it.
-            status: holdForPayment
-              ? "pending"
-              : staffPending
-                ? "unpaid"
-                : "paid",
-            paymentReference: input.paymentReference || null,
-            internalNote: input.internalNote || null,
-            customerNote: options?.customerNote || null,
-            // No staff user means the Mini App made it (createCustomerBooking
-            // passes null) — the same rule the board used before this column.
-            source: createdById == null ? "mini_app" : (input.source ?? "walk_in"),
-            createdBy: createdById,
-            bookingSlots: { create: slots },
-            bookingAddOns: { create: addOnRows(addOnLines) },
-          },
-          include: {
-            bookingSlots: true,
-            customer: true,
-            court: { include: { branch: true } },
-          },
-        });
+        // In court order, so the first court gets the lower number. Created
+        // one at a time: they share one transaction, and a taken slot on any
+        // court rolls them all back. Each booking's slots go in as one INSERT
+        // (createMany) to keep a big group's transaction short.
+        const bookings = [];
+        for (const [i, c] of courts.entries()) {
+          // The first booking carries the add-ons (2026-12-04, multi-court).
+          const lines = i === 0 ? addOnLines : [];
+          // The court / add-ons split of the same money (2026-11-26).
+          const price = bookingPriceBreakdown(pricedCourts[i].subTotal, lines, discounts[i]);
+          const booking = await tx.booking.create({
+            data: {
+              no: nos[i],
+              branchId: c.branchId,
+              customerId: customer.id,
+              courtId: c.id,
+              couponId,
+              paymentMethodId: recordedMethodId,
+              pricingMode,
+              rateTier,
+              peopleCount: input.peopleCount,
+              billedPeople: pricingMode === "per_person" ? input.peopleCount : 1,
+              subTotal: subTotals[i],
+              discountTotal: discounts[i],
+              total: totals[i],
+              bookingAmount: price.bookingAmount,
+              addOnsAmount: price.addOnsAmount,
+              bookingDiscount: price.bookingDiscount,
+              addOnsDiscount: price.addOnsDiscount,
+              bookingTotal: price.bookingTotal,
+              addOnsTotal: price.addOnsTotal,
+              // ABA cannot settle instantly — the customer leaves for the ABA
+              // app and returns minutes later — so a booking paid that way
+              // holds its court (`pending`, for BOOKING_HOLD_MINUTES from
+              // `createdAt`) rather than
+              // confirming immediately the way a credit debit (below), which
+              // settles in the same transaction, can. `expireStaleBookingHolds`
+              // (lib/core/payments.ts) is what releases the hold if it lapses;
+              // `settlePayment`'s nested booking claim is what confirms it.
+              status: holdForPayment
+                ? "pending"
+                : staffPending
+                  ? "unpaid"
+                  : "paid",
+              paymentReference: input.paymentReference || null,
+              internalNote: input.internalNote || null,
+              customerNote: options?.customerNote || null,
+              // No staff user means the Mini App made it (createCustomerBooking
+              // passes null) — the same rule the board used before this column.
+              source: createdById == null ? "mini_app" : (input.source ?? "walk_in"),
+              createdBy: createdById,
+              bookingSlots: { createMany: { data: pricedCourts[i].slots } },
+              bookingAddOns: { create: addOnRows(lines) },
+            },
+            include: {
+              bookingSlots: true,
+              customer: true,
+              court: { include: { branch: true } },
+            },
+          });
+          bookings.push(booking);
+        }
 
         // The redemption row is what enforces `maxUse`/`usePerUser` next time
-        // and what the admin coupon-usage report counts.
+        // and what the admin coupon-usage report counts. One per checkout, on
+        // the first booking, for the whole discount: a 2-court checkout uses
+        // the code once.
         if (couponId) {
           await tx.couponRedemption.create({
             data: {
               couponId,
-              bookingId: booking.id,
+              bookingId: bookings[0].id,
               customerId: customer.id,
               discountAmount: discountTotal,
               isActive: true,
@@ -742,18 +804,47 @@ export async function createWalkInBooking(
           // deliberately covers only part of the booking — debiting `total`
           // there would trip the balance guard and refuse a booking staff are
           // about to collect the remainder for in cash.
-          await debitCustomerCreditTx(tx, customer.id, creditApplied, {
-            action: "Booking payment",
-            bookingId: booking.id,
-          });
+          // A multi-court checkout (always all-or-nothing, so `creditApplied`
+          // is the sum of the totals) writes one debit per booking, for that
+          // booking's total, so each can be refunded on its own.
+          for (const [i, booking] of bookings.entries()) {
+            await debitCustomerCreditTx(
+              tx,
+              customer.id,
+              bookings.length === 1 ? creditApplied : totals[i],
+              { action: "Booking payment", bookingId: booking.id },
+            );
+          }
         }
 
-        return { ...booking, creditApplied, bankDue };
+        // The first booking's fields, as single-court callers read them, plus
+        // every booking (in court order) and the checkout's split.
+        return { ...bookings[0], bookings, creditApplied, bankDue };
       }, BOOKING_TRANSACTION_OPTIONS),
     );
   } catch (e) {
     if (isUniqueConstraintError(e)) {
-      throw new BookingError("That slot was just taken — pick another.", 409);
+      // With several courts (2026-12-04), say which one went: whichever of
+      // them now holds one of these half-hours. Read after the rollback, so
+      // it is someone else's booking, never this checkout's own.
+      const taken =
+        courts.length > 1 && !isBookingNoConflict(e)
+          ? await prisma.bookingSlot.findFirst({
+              where: {
+                courtId: { in: map(courts, (c) => c.id) },
+                slotDate: new Date(`${input.date}T00:00:00.000Z`),
+                hour: { in: map(input.hours, hhmmToDate) },
+              },
+              select: { courtId: true },
+            })
+          : null;
+      const takenCourt = taken && find(courts, (c) => c.id === taken.courtId);
+      throw new BookingError(
+        takenCourt
+          ? `${takenCourt.code} was just taken — pick another time.`
+          : "That slot was just taken — pick another.",
+        409,
+      );
     }
     // Matched by type, never by message: money code must not decide anything
     // by string comparison. `InsufficientCreditError` (lib/core/customers.ts)
@@ -780,6 +871,7 @@ export async function createWalkInBooking(
  */
 export const customerBookingInputSchema = walkInBookingInputSchema
   .omit({
+    courtId: true,
     customerId: true,
     internalNote: true,
     rateTier: true,
@@ -791,6 +883,12 @@ export const customerBookingInputSchema = walkInBookingInputSchema
   .extend({
     // What the customer typed on the summary step (2026-11-20), optional.
     customerNote: z.string().trim().max(100).optional().nullable(),
+    // Every court the checkout books, one booking each (2026-12-04) — sent
+    // even for one court. No cap.
+    courtIds: z
+      .array(z.string().min(1))
+      .min(1)
+      .refine((ids) => new Set(ids).size === ids.length, "Pick each court once"),
   });
 
 export type CustomerBookingInput = z.infer<typeof customerBookingInputSchema>;
@@ -810,6 +908,8 @@ export function createCustomerBooking(
   return createWalkInBooking(
     {
       ...bookingInput,
+      // The walk-in input names one court; `courtIds` is what is booked.
+      courtId: input.courtIds[0],
       customerId: customerId.toString(),
       internalNote: null,
       // Not chosen by the customer — `recordMethodFromWaterfall` sets it from
@@ -843,27 +943,41 @@ export function createCustomerBooking(
  * actually created.
  */
 async function quoteBooking(
-  input: CustomerBookingInput & { rateTier?: WalkInBookingInput["rateTier"] },
+  input: Omit<CustomerBookingInput, "courtIds"> & {
+    courtId: string;
+    courtIds?: string[];
+    rateTier?: WalkInBookingInput["rateTier"];
+  },
   customerId: bigint,
 ) {
-  const court = await prisma.court.findUnique({
-    where: { id: BigInt(input.courtId) },
-    include: { courtType: true },
-  });
-  // A deleted or unlisted court is gone from every picker; this stops a
-  // request that names one directly.
-  if (!court || court.deletedAt || !court.isActive)
-    throw new BookingError("Court not found.", 404);
-  if (court.status !== "active")
-    throw new BookingError("This court is under maintenance.", 409);
+  // Priced the way createWalkInBooking books them (2026-12-04, multi-court):
+  // each court on its own, the add-ons on the first.
+  const courts = await loadCheckoutCourts(
+    input.courtIds ?? [input.courtId],
+    input.pricingMode,
+  );
+  const court = courts[0];
 
-  const priced = await priceBooking(input, court);
-  const { lines: addOnLines, subTotal, couponBase } = await resolveAddOns(
+  const pricedCourts = await Promise.all(
+    map(courts, (c) => priceBooking(input, c)),
+  );
+  const first = await resolveAddOns(
     court.branchId,
     input.addOns,
-    priced.subTotal,
+    pricedCourts[0].subTotal,
     bookingHoursOf(input.hours.length),
   );
+  const addOnLines = first.lines;
+  const otherCourts = sumBy(pricedCourts.slice(1), (p) => p.subTotal);
+  // Checkout totals: every court, plus the first one's add-ons.
+  const subTotal = roundToCents(first.subTotal + otherCourts);
+  const couponBase = roundToCents(first.couponBase + otherCourts);
+  // One line per court, in court order: its court price, add-ons apart.
+  const courtLines = map(courts, (c, i) => ({
+    courtId: c.id.toString(),
+    code: c.code,
+    subTotal: pricedCourts[i].subTotal,
+  }));
   const addOns = map(addOnLines, (l) => ({
     addOnId: l.addOnId.toString(),
     name: l.name,
@@ -888,6 +1002,7 @@ async function quoteBooking(
     return {
       subTotal,
       addOns,
+      courts: courtLines,
       discount: 0,
       total: subTotal,
       coupon: null,
@@ -908,6 +1023,7 @@ async function quoteBooking(
   return {
     subTotal,
     addOns,
+    courts: courtLines,
     discount: applied.discount,
     total,
     coupon: {
@@ -929,7 +1045,7 @@ export function quoteCustomerBooking(
 ) {
   // A customer's booking always takes the tier its date implies — holiday
   // pricing is a staff call, same as in createCustomerBooking.
-  return quoteBooking({ ...input, rateTier: undefined }, customerId);
+  return quoteBooking({ ...input, courtId: input.courtIds[0], rateTier: undefined }, customerId);
 }
 
 /**
@@ -1011,12 +1127,18 @@ export async function listBookingChainMoney(
         where: { purpose: "booking", status: "confirmed" },
         select: { paymentMethod: { select: { code: true } } },
       },
+      // A multi-court payment sits on the group's first booking only; the
+      // others reach it through payment_bookings.
+      paymentBookings: {
+        where: { payment: { purpose: "booking", status: "confirmed" } },
+        select: { payment: { select: { paymentMethod: { select: { code: true } } } } },
+      },
     },
   });
   for (const row of rows) {
     const entry = out.get(row.no) ?? { ledger: [], bankCodes: [] };
     entry.ledger.push(...row.creditHistoryLogs);
-    for (const p of row.payments) {
+    for (const p of [...row.payments, ...map(row.paymentBookings, (pb) => pb.payment)]) {
       if (!includes(entry.bankCodes, p.paymentMethod.code)) entry.bankCodes.push(p.paymentMethod.code);
     }
     out.set(row.no, entry);
@@ -1093,7 +1215,7 @@ export async function listCustomerBookingsInScope(
  *  — one running series across every branch. The next number is read off the
  *  highest one issued so far rather than a counter table, so it stays correct
  *  through restores and manual inserts. */
-async function nextBookingNo() {
+export async function nextBookingNos(count: number) {
   // The highest plain number, compared as a number: the padding makes a string
   // sort agree with a numeric one only until the series outgrows it. Numbers
   // with a suffix (old modify chains, renamed when modify was removed) aren't
@@ -1108,7 +1230,11 @@ async function nextBookingNo() {
   const current = Number(latest?.n ?? 0);
   // A series past 99,999,999 keeps counting rather than wrapping — it just gets
   // one digit wider.
-  return `${BOOKING_NO_PREFIX}-${String(current + 1).padStart(BOOKING_NO_DIGITS, "0")}`;
+  return Array.from(
+    { length: count },
+    (_, i) =>
+      `${BOOKING_NO_PREFIX}-${String(current + 1 + i).padStart(BOOKING_NO_DIGITS, "0")}`,
+  );
 }
 
 const BOOKING_NO_PREFIX = "GSC";
@@ -1121,13 +1247,14 @@ const BOOKING_NO_DIGITS = 4;
  * Only a collision on `no` is retried — a slot clash has to surface to the
  * caller as the 409 it is.
  */
-async function withBookingNo<T>(
-  create: (no: string) => Promise<T>,
+export async function withBookingNos<T>(
+  count: number,
+  create: (nos: string[]) => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const no = await nextBookingNo();
+    const nos = await nextBookingNos(count);
     try {
-      return await create(no);
+      return await create(nos);
     } catch (e) {
       if (attempt >= 4 || !isBookingNoConflict(e)) throw e;
     }
@@ -1188,9 +1315,17 @@ export async function getBooking(id: bigint) {
       // Add-on lines (2026-11-18) — the detail dialog lists them and the
       // drawer pre-fills them on edit.
       bookingAddOns: { orderBy: { id: "asc" } },
-      payments: {
-        include: { paymentMethod: true },
+      // payments.booking_id names only the first booking of a multi-court
+      // checkout, so the payments come through payment_bookings.
+      paymentBookings: {
+        include: { payment: { include: { paymentMethod: true } } },
         orderBy: { createdAt: "desc" },
+      },
+      // Deploy window: a payment the old code wrote after the migration has no
+      // payment_bookings row yet — shown with its whole amount as the share.
+      payments: {
+        where: { purpose: "booking", status: "confirmed", paymentBookings: { none: {} } },
+        include: { paymentMethod: true },
       },
       // The credit ledger of this booking: a split's credit part is its
       // debits, and the booking's method names the rest.
@@ -1244,8 +1379,29 @@ export async function getBooking(id: bigint) {
     };
   });
 
+  const { paymentBookings, payments: unallocated, ...rest } = booking;
+  const payments = [
+    ...map(paymentBookings, (pb) => ({
+      id: pb.payment.id,
+      paymentMethod: pb.payment.paymentMethod,
+      amount: pb.payment.amount,
+      allocateAmount: pb.allocateAmount,
+      status: pb.payment.status,
+      createdAt: pb.payment.createdAt,
+    })),
+    ...map(unallocated, (p) => ({
+      id: p.id,
+      paymentMethod: p.paymentMethod,
+      amount: p.amount,
+      allocateAmount: p.amount,
+      status: p.status,
+      createdAt: p.createdAt,
+    })),
+  ];
+
   return {
-    ...booking,
+    ...rest,
+    payments,
     versions,
     createdByName: actorName(booking.createdBy),
     updatedByName: actorName(booking.updatedBy),
@@ -1441,14 +1597,19 @@ export async function updateBooking(
 
       // Re-pricing can clamp the discount (a smaller booking than the coupon is
       // worth), so the redemption has to move with it or the coupon-usage
-      // report totals stop matching the bookings they came from. A reopened
-      // booking's redemption goes active again for the same reason cancelling
-      // deactivated it.
+      // report totals stop matching the bookings they came from. It moves by
+      // the change in THIS booking's discount, not to it: a multi-court
+      // checkout's redemption sits on its first booking and holds the whole
+      // checkout's discount (2026-12-04). For one court the two are the same.
+      // A reopened booking's redemption goes active again for the same reason
+      // cancelling deactivated it.
       if (!dropOld) {
         await tx.couponRedemption.updateMany({
           where: { bookingId: id },
           data: {
-            discountAmount: discountTotal,
+            discountAmount: {
+              increment: roundToCents(discountTotal - Number(existing.discountTotal)),
+            },
             ...(reopened ? { isActive: true } : {}),
           },
         });
@@ -1982,11 +2143,29 @@ async function cancelRefundAmountTx(
   const creditDebited = roundToCents(
     ledger.reduce((sum, d) => sum + (Number(d.amount) < 0 ? -Number(d.amount) : 0), 0),
   );
-  const confirmedPayments = await tx.payment.findMany({
-    where: { bookingId: { in: ids }, purpose: "booking", status: "confirmed" },
+  // Each booking's own share of its confirmed booking payments
+  // (payment_bookings, 2026-12-04): one KHQR payment can pay for several
+  // bookings (multi-court), and cancelling one refunds only its part. A
+  // one-court payment's single row holds the whole amount.
+  const paidShares = await tx.paymentBooking.findMany({
+    where: { bookingId: { in: ids }, payment: { purpose: "booking", status: "confirmed" } },
+    select: { allocateAmount: true },
+  });
+  // Deploy window: a payment the old code wrote after the migration has no
+  // payment_bookings row yet — it paid its one booking in full.
+  const unallocated = await tx.payment.findMany({
+    where: {
+      bookingId: { in: ids },
+      purpose: "booking",
+      status: "confirmed",
+      paymentBookings: { none: {} },
+    },
+    select: { amount: true },
   });
 
-  const abaPaid = confirmedPayments.reduce((sum, p) => sum + Number(p.amount), 0);
+  const abaPaid =
+    paidShares.reduce((sum, p) => sum + Number(p.allocateAmount), 0) +
+    unallocated.reduce((sum, p) => sum + Number(p.amount), 0);
 
   // Staff counter payments (2026-10-06): cash or KHQR taken at the desk
   // writes no Payment or ledger row — the booking's method is the record.

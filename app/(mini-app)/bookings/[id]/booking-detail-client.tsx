@@ -71,7 +71,7 @@ export function BookingDetailClient() {
         date={booking.date ? ticketDate(booking.date, lang) : "—"}
         time={bookingTimeRange(booking.hours)}
         duration={formatDurationHours(booking.hours.length * 30, lang)}
-        lineItem={{
+        lineItems={[{
           // The court by name; its length is the Duration row (2026-11-21).
           label: booking.courtCode,
           value: (
@@ -87,7 +87,7 @@ export function BookingDetailClient() {
               )}
             </span>
           ),
-        }}
+        }]}
         bookingNo={booking.no}
         footer={paidWithLabel(booking.paidWith, lang)}
       >

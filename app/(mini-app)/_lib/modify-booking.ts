@@ -2,6 +2,7 @@ import { isEqual } from "lodash-es";
 import { halfHoursFromStart, hhmmToMinutes } from "@/lib/time";
 import type { TextKey } from "../_i18n/types";
 import type { AvailableCourt, BookingAddOnLine, CustomerBooking, ModifyBlock } from "./types";
+import { freeStartMarks } from "../book/multi-court";
 
 /** Pure pieces of the Mini App's Modify booking screen (v2, 2026-11-12). */
 
@@ -133,6 +134,39 @@ export function startsTooSoon(
   return (
     dayDiff * 1440 + hhmmToMinutes(mark) < nowMinutes + MODIFY_MIN_LEAD_MINUTES
   );
+}
+
+/**
+ * The starts the Modify time step offers (2026-12-05): where the picked court
+ * is free for the whole session, counting the booking's own hours as free
+ * (`withOwnSlotsFree`), less any start that has already passed
+ * (`startsTooSoon`). Empty until a court is picked.
+ */
+export function modifyFreeStarts(
+  court: AvailableCourt | null,
+  current: Pick<CurrentSession, "courtId" | "date" | "hours">,
+  date: string,
+  durationMinutes: number,
+  today: string,
+  nowMinutes: number,
+): Set<string> {
+  if (!court) return new Set();
+  const free = freeStartMarks(
+    withOwnSlotsFree([court], current, date),
+    durationMinutes,
+  );
+  return new Set(
+    [...free].filter((mark) => !startsTooSoon(date, mark, today, nowMinutes)),
+  );
+}
+
+/** The start to keep after the date, court or duration changes: the same
+ *  one while it is still free, otherwise none. */
+export function keepModifyStart(
+  startTime: string | null,
+  freeStarts: Set<string>,
+): string | null {
+  return startTime && freeStarts.has(startTime) ? startTime : null;
 }
 
 /** The bold last row of the summary and the button under it. */

@@ -355,6 +355,9 @@ type EditableBooking = {
     id: string;
     paymentMethod: { name: string };
     amount: string;
+    // This booking's share of the payment — less than `amount` when one
+    // KHQR payment paid for several courts (2026-12-04).
+    allocateAmount: string;
     status: string;
   }[];
   creditHistoryLogs: { id: string; action: string; amount: string }[];
@@ -2481,8 +2484,10 @@ export function WalkInDrawer({
                                       : "text-[#8A8598]"
                                   }`}
                                 >
-                                  {formatCurrency(p.amount)} ·{" "}
-                                  {formatEnum(p.status)}
+                                  {Number(p.allocateAmount) !== Number(p.amount)
+                                    ? `${formatCurrency(p.allocateAmount)} of ${formatCurrency(p.amount)}`
+                                    : formatCurrency(p.amount)}{" "}
+                                  · {formatEnum(p.status)}
                                 </span>
                               </div>
                             ))}
