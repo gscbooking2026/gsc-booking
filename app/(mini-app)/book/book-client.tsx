@@ -133,6 +133,8 @@ type BookingCheckout = {
   bookingNo: string;
   /** The picked courts' codes, joined. */
   court: string;
+  /** Each picked court with its price, for the receipt's rows (2026-12-14). */
+  courtLines: { code: string; amount: number }[];
   /** The credit half of a split payment, in dollars — 0 when nothing was
    *  applied. Task 5 debits credits at settlement, not at checkout-open time,
    *  so this is display-only: it tells the confirming screen and the receipt
@@ -447,6 +449,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     bookingNo: string;
     /** The picked courts' codes, joined. */
     court: string;
+    /** Each picked court with its price — one receipt row each (2026-12-14). */
+    courtLines: { code: string; amount: number }[];
     total: number;
     paidVia: "credits" | "aba";
     // The credit half of the waterfall, in dollars — 0 for a pure-credits or
@@ -549,6 +553,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             setReceipt({
               bookingNo: bookingCheckout.bookingNo,
               court: bookingCheckout.court,
+              courtLines: bookingCheckout.courtLines,
               total: bookingCheckout.amount,
               paidVia: "aba",
               creditApplied: bookingCheckout.creditApplied,
@@ -1000,6 +1005,11 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     if (!selection) return;
     // The picked courts, joined — the receipt's title and line item.
     const courtCodes = pickedCourts.map((c) => c.code).join(", ");
+    // Each court with its price — the receipt lists them one per row.
+    const receiptCourtLines = courtLines.map(({ code, amount }) => ({
+      code,
+      amount,
+    }));
     // A short balance is caught here, on Pay (2026-10-07) — picking Credit
     // itself no longer warns. Shown under the Credit row, not as a toast,
     // and scrolled into view: the fixed Pay bar can sit far below it.
@@ -1092,6 +1102,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           amount: res.breakdown.bankDue,
           bookingNo: bookingNos,
           court: courtCodes,
+          courtLines: receiptCourtLines,
           creditApplied: res.breakdown.creditApplied,
           promoCode: appliedPromo?.code ?? null,
           discount: res.breakdown.discount,
@@ -1114,6 +1125,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       setReceipt({
         bookingNo: bookingNos,
         court: courtCodes,
+        courtLines: receiptCourtLines,
         total: res.breakdown.total,
         paidVia: "credits",
         // The whole total — shown on the receipt as the Credits row.
@@ -1230,15 +1242,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       Math.round(
         (receipt.total + (receiptIsSplit ? receipt.creditApplied : 0)) * 100,
       ) / 100;
-    const receiptSubtotal =
-      Math.round((receiptNet + receipt.discount) * 100) / 100;
-    // The line item is the court alone; each add-on is its own row under it.
-    const receiptCourt =
-      Math.round(
-        (receiptSubtotal -
-          receipt.addOns.reduce((sum, l) => sum + l.amount, 0)) *
-          100,
-      ) / 100;
     // Fall back to "—" if the wizard state is gone.
     const receiptTag =
       pickedCourts[0]?.sport?.name ?? pickedCourts[0]?.courtType.name ?? null;
@@ -1256,15 +1259,16 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           time={receiptTime}
           duration={formatDurationHours(duration, lang)}
           // The court's full price; the promo and credits are their own rows.
-          lineItem={{
-            // The court by name; its length is the Duration row (2026-11-21).
-            label: receipt.court,
+          // One row per court with its own price (2026-12-14); the length is
+          // the Duration row (2026-11-21).
+          lineItems={receipt.courtLines.map((line) => ({
+            label: line.code,
             value: (
               <span className="font-bold text-[#16151F]">
-                {formatCurrency(receiptCourt)}
+                {formatCurrency(line.amount)}
               </span>
             ),
-          }}
+          }))}
           bookingNo={receipt.bookingNo}
           footer={paidWithLabel(
             receipt.paidVia === "credits"
