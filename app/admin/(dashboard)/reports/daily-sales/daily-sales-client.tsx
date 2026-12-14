@@ -275,7 +275,13 @@ function Receipt({ report }: { report: Report }) {
  *  when it isn't this year. The receipt keeps the full stamps. */
 function rangeLabel(r: ReportRange): string {
   const preset = rangePreset(r);
-  if (preset) return DATE_RANGE_PRESETS.find((p) => p.key === preset)?.label ?? "";
+  if (preset) {
+    // With its dates (2026-12-14): "Today - (14-12-2026)", "Last 7 days - (08-12-2026 – 14-12-2026)".
+    const name = DATE_RANGE_PRESETS.find((p) => p.key === preset)?.label ?? "";
+    const dmy = (iso: string) => format(parseISO(iso), "dd-MM-yyyy");
+    const dates = r.fromDate === r.toDate ? dmy(r.fromDate) : `${dmy(r.fromDate)} – ${dmy(r.toDate)}`;
+    return `${name} - (${dates})`;
+  }
   const year = venueTodayISO().slice(0, 4);
   const pattern = r.fromDate.startsWith(year) && r.toDate.startsWith(year) ? "MMM d" : "MMM d, yyyy";
   const day = (iso: string) => format(parseISO(iso), pattern);
