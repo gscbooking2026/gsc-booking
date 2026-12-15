@@ -7,6 +7,7 @@ import useSWR, { mutate as globalMutate } from "swr";
 import { toast } from "sonner";
 import { ScreenHeader } from "../../../_components/screen-header";
 import { SummaryRow } from "../../../_components/summary-row";
+import { CustomerNoteField } from "../../../_components/customer-note-field";
 import {
   PaymentMethodCard,
   RadioDot,
@@ -234,6 +235,9 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   const [step, setStep] = useState<Step>("court");
   // Starts as the booking's own add-ons; every change overrides it.
   const [pickedAddOns, setPickedAddOns] = useState<AddOnPicks | null>(null);
+  // Starts as the booking's own note; an edit overrides it (2026-12-15).
+  const [pickedNote, setPickedNote] = useState<string | null>(null);
+  const customerNote = pickedNote ?? booking?.customerNote ?? "";
   const [addOnsFooterHeight, setAddOnsFooterHeight] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<UiMessage | null>(null);
@@ -628,6 +632,8 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
     const url = `/api/customer/bookings/${id}/modify`;
     const request = {
       ...body,
+      // Here, not in `body`: typing a note must not re-price the change.
+      customerNote: customerNote.trim(),
       // Phones ask for ABA's app link, desktop for its popup.
       paymentOption: paymentOptionFor(abaPopup.phone),
       ...(needsPick && payWith ? { payWith } : {}),
@@ -1194,13 +1200,20 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </div>
           ) : null}
 
+          {/* Above the summary, as on a new booking (2026-12-15). Saved with
+           *  the change; a note alone isn't one. */}
           <section className={`px-5 ${quote && needsPick ? "mt-5" : ""}`}>
+            <CustomerNoteField value={customerNote} onChange={setPickedNote} />
+          </section>
+
+          <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
               {quote && outcome ? (
                 <>
                   {/* The new session first, as on a new booking — branch,
                    *  court with its price, day and time — then one sum: the
-                   *  voucher, the new total, less what was paid, the answer. */}
+                   *  voucher, the new total, less what was paid. The answer is
+                   *  in the footer. */}
                   <SummaryRow
                     label={t("book.summary.branch")}
                     value={booking.branchName}
@@ -1255,23 +1268,6 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                     label={t("modify.summary.alreadyPaid")}
                     value={`−${formatCurrency(quote.oldTotal)}`}
                   />
-                  <div className="flex items-baseline justify-between gap-3 border-t border-[#E1DDD3] pt-2.5">
-                    <span className="text-[13px] font-bold text-[#16151F]">
-                      {outcome.kind === "pay"
-                        ? t("book.summary.total")
-                        : outcome.kind === "refund"
-                          ? t("modify.summary.backToCredit")
-                          : t("modify.summary.nothingToPay")}
-                    </span>
-                    {outcome.kind !== "none" ? (
-                      <span
-                        className="text-[22px] text-brand-blue tabular-nums"
-                        style={{ fontFamily: "var(--font-display)" }}
-                      >
-                        {formatCurrency(outcome.amount)}
-                      </span>
-                    ) : null}
-                  </div>
                 </>
               ) : quoteError ? (
                 <p className="text-[12px] text-[#6B685F]">
@@ -1296,7 +1292,28 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             </p>
           ) : null}
 
-          <BottomBar>
+          <BottomBar tall>
+            {/* The answer, always in view above the button, as on a new
+             *  booking (2026-12-15; was the summary card's last row). */}
+            {quote && outcome ? (
+              <div className="mb-2 flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-bold text-[#16151F]">
+                  {outcome.kind === "pay"
+                    ? t("book.summary.total")
+                    : outcome.kind === "refund"
+                      ? t("modify.summary.backToCredit")
+                      : t("modify.summary.nothingToPay")}
+                </span>
+                {outcome.kind !== "none" ? (
+                  <span
+                    className="text-[22px] text-brand-blue tabular-nums"
+                    style={{ fontFamily: "var(--font-display)" }}
+                  >
+                    {formatCurrency(outcome.amount)}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
             <button
               onClick={confirmChange}
               // Off until priced, while sending, while ABA's checkout is up
@@ -1327,10 +1344,17 @@ function ModifyScreen({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
 
 /** The wizard's fixed Continue/Pay bar, as in the booking flow. The spacer
  *  reserves the space the bar occupies so it never covers the last row. */
-function BottomBar({ children }: { children: React.ReactNode }) {
+function BottomBar({
+  children,
+  tall = false,
+}: {
+  children: React.ReactNode;
+  /** The summary's bar, which carries the total above its button. */
+  tall?: boolean;
+}) {
   return (
     <>
-      <div className="h-24" />
+      <div className={tall ? "h-40" : "h-24"} />
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
         {children}
       </div>
