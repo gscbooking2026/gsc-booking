@@ -101,8 +101,8 @@ export function BookingDetailClient() {
         {booking.discount > 0 ? (
           <TicketRow
             label={
-              booking.promoCode
-                ? t("book.receipt.promoWithCode", { code: booking.promoCode })
+              booking.promoName
+                ? t("book.receipt.promoWithCode", { code: booking.promoName })
                 : t("book.receipt.promo")
             }
             value={`−${formatCurrency(booking.discount)}`}

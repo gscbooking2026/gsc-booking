@@ -424,6 +424,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
   // spotted rather than trusted.
   const [promo, setPromo] = useState<{
     code: string;
+    name: string;
     discount: number;
     creditApplied: number;
     bankDue: number;
@@ -946,11 +947,12 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
         discount: number;
         creditApplied: number;
         bankDue: number;
-        coupon: { redeemCode: string } | null;
+        coupon: { redeemCode: string; name: string } | null;
       }>("/api/customer/coupons/apply", { ...selection, redeemCode: code });
       if (!quote.coupon) return;
       setPromo({
         code: quote.coupon.redeemCode,
+        name: quote.coupon.name,
         discount: quote.discount,
         creditApplied: quote.creditApplied,
         bankDue: quote.bankDue,
@@ -1947,7 +1949,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 label={
                   appliedPromo
                     ? t("book.summary.promoCodeWithCode", {
-                        code: appliedPromo.code,
+                        // The coupon's name, not its code (2026-12-15).
+                        code: appliedPromo.name,
                       })
                     : t("common.promoCode")
                 }

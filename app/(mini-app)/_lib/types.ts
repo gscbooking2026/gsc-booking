@@ -98,6 +98,8 @@ export type CustomerBooking = {
   addOns: BookingAddOnLine[];
   discount: number;
   promoCode: string | null;
+  /** The coupon's name — what the ticket's Promo row shows (2026-12-15). */
+  promoName: string | null;
   /** The note the customer typed when booking (2026-11-20); null if none. */
   customerNote: string | null;
   /** Payment method codes that paid ("credits", "khqr", "cash"), in order. */
