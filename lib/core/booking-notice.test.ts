@@ -558,6 +558,12 @@ describe("formatBookingModified", () => {
     expect(text).not.toContain("Paid");
   });
 
+  it("ends with the customer's note, escaped; no line without one", () => {
+    const text = formatBookingModified({ ...modified("20.00", "20.00"), customerNote: "Need <2> rackets" });
+    expect(text.endsWith("📝 Note: Need &lt;2&gt; rackets")).toBe(true);
+    expect(formatBookingModified(modified("20.00", "20.00"))).not.toContain("Note");
+  });
+
   it("same price: no money line", () => {
     const text = formatBookingModified(modified("20.00", "20.00"));
     expect(text).not.toContain("Paid");
@@ -594,6 +600,7 @@ describe("notifyBookingModified", () => {
     await notifyBookingModified(BigInt(2));
     expect(sendMock.mock.calls.map((c) => c[0]).sort()).toEqual(["-100", "28120972"]);
     expect(sendMock.mock.calls[0][1]).toContain("BOOKING MODIFIED");
+    expect(bookingDb.findUnique.mock.calls[0][0].select.customerNote).toBe(true);
   });
 
   it("shows the old session from previous_session (the old row has no slots)", async () => {

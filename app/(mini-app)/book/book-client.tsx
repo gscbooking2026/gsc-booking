@@ -19,6 +19,7 @@ import type { TextKey } from "../_i18n/types";
 import { formatDuration, formatDurationHours, formatShortDate, weekdayShort } from "../_i18n/dates";
 import { CourtTypeIcon } from "../_components/court-type-icon";
 import { SummaryRow } from "../_components/summary-row";
+import { CustomerNoteField } from "../_components/customer-note-field";
 import { PaymentMethodCard } from "../_components/payment-method-card";
 import { AddOnsList, type AddOnPicks } from "../_components/add-ons-list";
 import {
@@ -84,9 +85,6 @@ import type {
   CustomerProfile,
   VenueSummary,
 } from "../_lib/types";
-
-/** Longest customer note the API accepts (lib/core/bookings.ts). */
-const CUSTOMER_NOTE_MAX = 100;
 
 // Courts and duration first, then the time (multi-court booking, 2026-12-04).
 type Step =
@@ -1616,17 +1614,16 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
        *  the whole session. */}
       {step === "time" ? (
         <>
-          {/* The picked courts — a tap goes back to step 1 to change them. */}
+          {/* The picked courts, display only (2026-12-15) — Back changes them. */}
           <section className="flex flex-wrap gap-2 px-5">
             {pickedCourts.map((court) => (
-              <button
+              <div
                 key={court.id}
-                onClick={() => setStep("court")}
                 className="card-shadow flex min-h-9 items-center gap-1.5 rounded-full border border-[#E1DDD3] bg-white px-3 text-[11.5px] font-bold text-[#16151F]"
               >
                 <CourtTypeIcon name={court.courtType.name} size={16} />
                 {court.code}
-              </button>
+              </div>
             ))}
           </section>
 
@@ -1867,7 +1864,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
                 autoCapitalize="characters"
                 autoCorrect="off"
                 spellCheck={false}
-                className={`card-shadow min-h-11 flex-1 scroll-mb-28 rounded-2xl border px-4 text-[13px] font-bold tracking-wide text-[#16151F] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8A8598] focus:outline-none ${
+                className={`card-shadow min-h-11 flex-1 scroll-mb-40 rounded-2xl border px-4 text-[13px] font-bold tracking-wide text-[#16151F] placeholder:font-normal placeholder:tracking-normal placeholder:text-[#8A8598] focus:outline-none ${
                   appliedPromo
                     ? "border-brand-blue bg-[#F3F5FF]"
                     : "border-[#E1DDD3] bg-white"
@@ -1904,12 +1901,18 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             shortRef={creditShortRef}
           />
 
+          {/* Customer note (2026-11-20): optional, saved with the booking and
+           *  shown back on booking detail. Above the summary (2026-12-15) so a
+           *  long one doesn't push it off screen. */}
+          <section className="mt-5 px-5">
+            <CustomerNoteField value={customerNote} onChange={setCustomerNote} />
+          </section>
+
           <section className="mt-5 px-5">
             <div className="card-shadow space-y-2.5 rounded-2xl border border-[#E1DDD3] bg-white p-4">
-              {/* Branch first, above the money. It used to sit between the
-               *  split and the total, which broke the one thing the card has
-               *  to do: read as a single uninterrupted arithmetic — court fee,
-               *  less promo, less credits, equals what you pay now. */}
+              {/* Branch first, above the money, so the amounts read as one
+               *  uninterrupted sum: court fee, less promo, less credits — the
+               *  Total is in the footer above Pay (2026-12-15). */}
               <SummaryRow label={t("book.summary.branch")} value={branchName} />
               {whenLine ? (
                 <SummaryRow
@@ -1970,46 +1973,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
               ) : (
                 <SummaryRow label={t("common.credit")} value="—" />
               )}
-              {/* The bold row IS the bank half when there is one — per the
-               *  spec, and because a gross "Total" sitting under a −$15.00
-               *  credits line reads as though the credits were never applied.
-               *  There is no separate bank line above it: this IS that
-               *  line, which is why it is labelled "Total". */}
-              <div className="flex items-baseline justify-between border-t border-[#E1DDD3] pt-2.5">
-                <span className="text-[13px] font-bold text-[#16151F]">
-                  {t(totalRow.label)}
-                </span>
-                <span
-                  className="text-[22px] text-brand-blue tabular-nums"
-                  style={{ fontFamily: "var(--font-display)" }}
-                >
-                  {formatCurrency(totalRow.amount)}
-                </span>
-              </div>
             </div>
-          </section>
-
-          {/* Customer note (2026-11-20): optional, saved with the booking and
-           *  shown back on booking detail. */}
-          <section className="mt-5 px-5">
-            <label
-              htmlFor="customer-note"
-              className="mb-2 block text-[11px] font-bold uppercase tracking-wide text-[#6B685F]"
-            >
-              {t("book.note.label")}
-            </label>
-            <textarea
-              id="customer-note"
-              value={customerNote}
-              onChange={(e) => setCustomerNote(e.target.value)}
-              maxLength={CUSTOMER_NOTE_MAX}
-              rows={3}
-              placeholder={t("book.note.placeholder")}
-              className="card-shadow block w-full scroll-mb-28 resize-none rounded-2xl border border-[#E1DDD3] bg-white px-4 py-3 text-[13px] text-[#16151F] placeholder:text-[#8A8598] focus:outline-none"
-            />
-            <p className="mt-1 text-right text-[11px] text-[#8A8598] tabular-nums">
-              {customerNote.length}/{CUSTOMER_NOTE_MAX}
-            </p>
           </section>
 
           {courtGone ? (
@@ -2031,9 +1995,24 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
            *  overlaps the summary card on a short page — and grows while the
            *  promo field has focus, to give `revealPromoField` the scroll range
            *  it needs to lift that field clear of the bar. */}
-          <div className={promoFocused ? "h-[60vh]" : "h-24"} />
+          <div className={promoFocused ? "h-[60vh]" : "h-40"} />
 
           <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] border-t border-[#E1DDD3] bg-[#F1EFEA]/95 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-sm">
+            {/* Total, always in view above Pay (2026-12-15; was the summary
+             *  card's last row). It IS the bank half when there is one — a
+             *  gross "Total" beside a credit line would read as though the
+             *  credits were never applied. */}
+            <div className="mb-2 flex items-baseline justify-between">
+              <span className="text-[13px] font-bold text-[#16151F]">
+                {t(totalRow.label)}
+              </span>
+              <span
+                className="text-[22px] text-brand-blue tabular-nums"
+                style={{ fontFamily: "var(--font-display)" }}
+              >
+                {formatCurrency(totalRow.amount)}
+              </span>
+            </div>
             <button
               onClick={confirmBooking}
               // A short balance never disables this — pressing it with

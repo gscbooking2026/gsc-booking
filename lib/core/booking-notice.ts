@@ -422,7 +422,7 @@ type ChangeSide = {
  *  replaced, and which change this is. */
 export type ModifyNoticeData = Pick<
   BookingNoticeData,
-  "no" | "status" | "customer" | "court"
+  "no" | "status" | "customer" | "court" | "customerNote"
 > &
   ChangeSide & { modifiedCount: number; old: ChangeSide };
 
@@ -464,6 +464,7 @@ export function formatBookingModified(booking: ModifyNoticeData): string {
     `💰 Price: ${formatCurrency(booking.total.toString())}`,
     ...(due > 0 ? [`💳 Paid ${formatCurrency(due)}`] : []),
     ...(due < 0 ? [`💸 ${formatCurrency(-due)} back to credit`] : []),
+    ...noteLine(booking),
   ].join("\n");
 }
 
@@ -488,6 +489,7 @@ export async function notifyBookingModified(newBookingId: bigint): Promise<void>
         status: true,
         modifiedCount: true,
         total: true,
+        customerNote: true,
         customer: { select: { name: true, username: true, telegramId: true } },
         court: {
           select: {

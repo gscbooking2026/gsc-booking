@@ -498,6 +498,16 @@ describe("modifyCustomerBooking (apply now)", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it.each([
+    ["left out: keeps the booking's", {}, "Bring shuttles"],
+    ["sent: replaces it", { customerNote: "Two rackets" }, "Two rackets"],
+    ["sent empty: clears it", { customerNote: "" }, null],
+  ])("customer note %s", async (_name, over, expected) => {
+    mockOld({ customerNote: "Bring shuttles" });
+    await modifyCustomerBooking(OLD_ID, CUSTOMER, { ...INPUT, ...over });
+    expect(tx.booking.create.mock.calls[0][0].data.customerNote).toBe(expected);
+  });
+
   it("same price: one transaction, old -> modified, new paid version, slots moved, no ledger", async () => {
     const r = await modifyCustomerBooking(OLD_ID, CUSTOMER, INPUT);
 
