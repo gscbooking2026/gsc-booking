@@ -527,8 +527,10 @@ async function createNewVersionTx(
         source: "mini_app",
         createdBy: null,
         internalNote: null,
-        // The customer's note stays with the booking (2026-11-20).
-        customerNote: old.customerNote,
+        // The customer's note stays with the booking (2026-11-20) unless the
+        // change sends one; sent empty clears it (2026-12-15).
+        customerNote:
+          input.customerNote === undefined ? old.customerNote : input.customerNote || null,
         cancelReason: null,
         cancelNote: null,
         referenceBookingId: old.id,
