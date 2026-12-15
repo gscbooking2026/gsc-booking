@@ -1083,7 +1083,7 @@ const CUSTOMER_BOOKING_INCLUDE = {
   },
   // For the booking's ticket (Mini App /bookings/[id]): the promo it
   // used and how it was paid.
-  coupon: { select: { redeemCode: true } },
+  coupon: { select: { redeemCode: true, name: true } },
   paymentMethod: { select: { code: true } },
   // Net credit spent on the booking, summed by the route.
   creditHistoryLogs: { select: { amount: true, action: true } },

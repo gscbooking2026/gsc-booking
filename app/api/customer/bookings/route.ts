@@ -138,6 +138,7 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: Cha
     })),
     discount: Number(booking.discountTotal),
     promoCode: booking.coupon?.redeemCode ?? null,
+    promoName: booking.coupon?.name ?? null,
     // The customer's own note from booking (2026-11-20).
     customerNote: booking.customerNote,
     // Every method that paid a part, so a split reads "Credits + ABA".
