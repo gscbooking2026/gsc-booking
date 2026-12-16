@@ -485,7 +485,7 @@ function SegmentCell({
   const range = `${seg.hour}, ${seg.minutes} min`;
   const title =
     seg.kind === "booked" && seg.booking
-      ? `${court.code} · ${seg.booking.no} · ${seg.booking.customerName}${seg.booking.phone ? ` · ${seg.booking.phone}` : ""} · ${range} · ${formatCurrency(seg.booking.total)} · ${formatEnum(seg.booking.status)}`
+      ? `${court.code} · ${seg.booking.no ?? "—"} · ${seg.booking.customerName}${seg.booking.phone ? ` · ${seg.booking.phone}` : ""} · ${range} · ${formatCurrency(seg.booking.total)} · ${formatEnum(seg.booking.status)}`
       : seg.kind === "blocked"
         ? `${court.code} · ${range} · Maintenance${seg.block?.reason ? ` — ${seg.block.reason}` : ""}`
         : `${court.code} · ${range} · ${seg.rate == null ? "Open" : formatCurrency(seg.rate)}`;
@@ -565,7 +565,7 @@ function BookingBlock({
     return (
       <div className="flex w-full min-w-0 flex-col justify-center px-2">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="shrink-0">{booking.no}</span>
+          <span className="shrink-0">{booking.no ?? "—"}</span>
           <span className="shrink-0 font-bold">{total}</span>
         </div>
         <div className="flex min-w-0 items-center gap-1.5">
@@ -583,7 +583,7 @@ function BookingBlock({
   if (mode === "one-line") {
     return (
       <div className="flex w-full min-w-0 items-center gap-1.5 px-2">
-        <span className="shrink-0">{booking.no}</span>
+        <span className="shrink-0">{booking.no ?? "—"}</span>
         <span className="min-w-0 truncate font-bold">
           · {booking.customerName}
         </span>
@@ -608,7 +608,7 @@ function BookingBlock({
   ];
   return (
     <div className="flex w-full min-w-0 flex-col justify-center px-1">
-      <span className="shrink-0 whitespace-nowrap">{booking.no}</span>
+      <span className="shrink-0 whitespace-nowrap">{booking.no ?? "—"}</span>
       {rest.slice(0, lines - 1)}
     </div>
   );

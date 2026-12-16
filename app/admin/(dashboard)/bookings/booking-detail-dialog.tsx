@@ -30,7 +30,7 @@ import { versionWhen } from "./version-when";
 
 type BookingDetail = {
   id: string;
-  no: string;
+  no: string | null;
   status: string;
   pricingMode: string;
   rateTier: string;
@@ -134,7 +134,7 @@ export function BookingDetailDialog({
         <DialogHeader className="gap-1 pr-8">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle className="text-[15px]">
-              {booking ? booking.no : "Booking"}
+              {booking?.no ?? "Booking"}
             </DialogTitle>
             {booking ? <BookingStatusBadge status={booking.status} /> : null}
           </div>

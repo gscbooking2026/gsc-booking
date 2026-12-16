@@ -48,13 +48,16 @@ describe("bookingListQuerySchema", () => {
   });
 });
 
-describe("bookingListBaseWhere — active versions only", () => {
-  it("always carries the active-version filter", () => {
-    expect(bookingListBaseWhere({ q: "x", branchId: "3" }).AND).toEqual([ACTIVE_BOOKING_WHERE]);
+/** Active versions only, and never a failed booking (2026-12-16). */
+const LISTED = { AND: [ACTIVE_BOOKING_WHERE, { status: { not: "failed" } }] };
+
+describe("bookingListBaseWhere — what staff see", () => {
+  it("always leaves out replaced versions and failed bookings", () => {
+    expect(bookingListBaseWhere({ q: "x", branchId: "3" }).AND).toEqual([LISTED]);
   });
 });
 
-describe("listBookingsPage — active versions only", () => {
+describe("listBookingsPage — what staff see", () => {
   it("applies the filter to the total, the chip counts and the overall count", async () => {
     db.booking.count.mockResolvedValue(0);
     db.booking.groupBy.mockResolvedValue([]);
@@ -66,6 +69,7 @@ describe("listBookingsPage — active versions only", () => {
       typeof v === "bigint" ? v.toString() : v)).toContain("modifications");
     for (const c of db.booking.count.mock.calls) {
       expect(JSON.stringify(c[0].where)).toContain("modifications");
+      expect(JSON.stringify(c[0].where)).toContain('{"status":{"not":"failed"}}');
     }
   });
 });
@@ -98,7 +102,7 @@ describe("bookingListBaseWhere — created range", () => {
   });
 
   it("leaves createdAt and search off when unset", () => {
-    expect(bookingListBaseWhere({ q: "" })).toEqual({ AND: [ACTIVE_BOOKING_WHERE] });
+    expect(bookingListBaseWhere({ q: "" })).toEqual({ AND: [LISTED] });
   });
 
   it("filters by branch", () => {

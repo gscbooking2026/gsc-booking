@@ -40,7 +40,8 @@ import { cn } from "@/lib/utils";
 
 type Booking = {
   id: string;
-  no: string;
+  /** null while its ABA payment is open — numbered once paid. */
+  no: string | null;
   status: string;
   total: string;
   pricingMode: string;
@@ -55,7 +56,6 @@ const STATUS_CHIPS = [
   { value: "unpaid", label: "Unpaid" },
   { value: "pending", label: "Pending" },
   { value: "cancelled", label: "Cancelled" },
-  { value: "failed", label: "Failed" },
   { value: "today", label: "Today" },
 ];
 
@@ -66,13 +66,12 @@ const STATUS_STYLES: Record<string, string> = {
   unpaid: "bg-[#FCEFD8] text-[#B5731B] hover:bg-[#FCEFD8]",
   cancelled: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   expired: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
-  failed: "bg-[#F6E2DF] text-[#C0392B] hover:bg-[#F6E2DF]",
   modified: "bg-[#ECEBE7] text-[#6B685F] hover:bg-[#ECEBE7]",
 };
 
-/** Failed and cancelled bookings show when they were made in Date / Time,
- *  not the slot they held. */
-const CREATED_AT_STATUSES = ["failed", "cancelled"];
+/** Cancelled bookings show when they were made in Date / Time, not the slot
+ *  they held. */
+const CREATED_AT_STATUSES = ["cancelled"];
 
 // Built from parts so the date reads YYYY-MM-DD, like the slot dates in the
 // same column, and the time is 12-hour like the slot ranges ("6:00 PM").
@@ -292,7 +291,7 @@ export function BookingsClient() {
                 <TableCell className="text-[#6B685F] tabular-nums">
                   {b.id}
                 </TableCell>
-                <TableCell className="font-medium">{b.no}</TableCell>
+                <TableCell className="font-medium">{b.no ?? "—"}</TableCell>
                 <TableCell>{b.customer.name}</TableCell>
                 <TableCell className="text-[#6B685F]">
                   {b.court.branch.name} — {b.court.code}
@@ -321,7 +320,7 @@ export function BookingsClient() {
                       e.stopPropagation();
                       openBooking(b);
                     }}
-                    aria-label={`View ${b.no}`}
+                    aria-label={`View ${b.no ?? "booking"}`}
                   >
                     <Eye className="h-4 w-4" />
                   </Button>

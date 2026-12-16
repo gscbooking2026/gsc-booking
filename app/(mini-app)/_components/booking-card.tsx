@@ -165,7 +165,7 @@ export function BookingCard({
         <button
           type="button"
           onClick={() => onOpen(booking)}
-          aria-label={t("bookings.card.viewTicket", { no: booking.no })}
+          aria-label={t("bookings.card.viewTicket", { no: booking.no ?? "" })}
           className="flex w-full items-start justify-between gap-3 text-left"
         >
           {summary}

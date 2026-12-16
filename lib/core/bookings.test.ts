@@ -82,6 +82,7 @@ const {
       bookingAddOn: txBookingAddOn,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
+      $queryRaw: queryRawMock,
     }),
   );
   const debitMock = vi.fn();
@@ -219,6 +220,7 @@ function resetMocks() {
       bookingAddOn: txBookingAddOn,
       creditHistoryLog: txCreditHistoryLog,
       paymentMethod: txPaymentMethod,
+      $queryRaw: queryRawMock,
     }),
   );
   courtDb.findUnique.mockResolvedValue({
@@ -1101,6 +1103,30 @@ describe("updateBooking — a credit booking keeps its method", () => {
 /* Editing a paid booking into a pricier one can take the extra from the
  * customer's credit (2026-10-03). The server prices the extra itself — the new
  * total less what was already paid — and records it the way Mark as Paid does. */
+/* A failed booking has no number (2026-12-16); reopening it makes it real. */
+describe("updateBooking — numbering a reopened booking", () => {
+  beforeEach(resetMocks);
+
+  const save = () =>
+    updateBooking(BigInt(101), { ...INPUT, customerId: "7", internalNote: null }, BigInt(3));
+  const numbers = () =>
+    txBooking.update.mock.calls.map((c) => c[0].data.no).filter((no) => no !== undefined);
+
+  it("gives a failed booking without a number the next one", async () => {
+    mockExistingBooking({ id: BigInt(101), status: "failed", no: null, discountTotal: 0 });
+    txBooking.findMany.mockResolvedValue([{ id: BigInt(101) }]);
+    queryRawMock.mockResolvedValue([{ n: BigInt(938) }]);
+    await save();
+    expect(numbers()).toEqual(["GSC-0939"]);
+  });
+
+  it("leaves a booking still being paid for without one", async () => {
+    mockExistingBooking({ id: BigInt(101), status: "pending", no: null, discountTotal: 0 });
+    await save();
+    expect(numbers()).toEqual([]);
+  });
+});
+
 describe("updateBooking — paying a price change with credit", () => {
   const CASH = BigInt(3);
   const CREDITS = BigInt(9);
@@ -2918,14 +2944,14 @@ describe("createCustomerBooking — multi-court", () => {
 
   const created = () => txBooking.create.mock.calls.map((c) => c[0].data);
 
-  it("KHQR: one pending booking per court, in court order, with numbers in a row", async () => {
+  it("KHQR: one pending booking per court, in court order, with no number until paid", async () => {
     const result = await createCustomerBooking(MULTI, BigInt(7), { paymentMethod: "aba" });
 
     expect(courtDb.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ orderBy: { code: "asc" } }),
     );
     expect(result.bookings).toHaveLength(2);
-    expect(result.bookings.map((b) => b.no)).toEqual(["GSC-0939", "GSC-0940"]);
+    expect(result.bookings.map((b) => b.no)).toEqual([null, null]);
     expect(result.bookings.map((b) => b.courtId)).toEqual([BigInt(11), BigInt(12)]);
     for (const b of result.bookings) {
       expect(b).toMatchObject({ subTotal: 24, discountTotal: 0, total: 24, status: "pending" });
@@ -2934,7 +2960,7 @@ describe("createCustomerBooking — multi-court", () => {
     expect(result.creditApplied).toBe(0);
     // The first booking's fields, as every single-court caller reads them.
     expect(result.id).toBe(BigInt(601));
-    expect(result.no).toBe("GSC-0939");
+    expect(result.no).toBeNull();
     expect(debitMock).not.toHaveBeenCalled();
     // Each booking holds only its own court.
     expect(created()[1].bookingSlots.createMany.data.every((s: { courtId: bigint }) => s.courtId === BigInt(12))).toBe(true);
@@ -3107,7 +3133,7 @@ describe("createCustomerBooking — multi-court", () => {
     });
 
     expect(result.bookings).toHaveLength(1);
-    expect(result).toMatchObject({ id: BigInt(601), no: "GSC-0939", total: 24, status: "pending", bankDue: 24 });
+    expect(result).toMatchObject({ id: BigInt(601), no: null, total: 24, status: "pending", bankDue: 24 });
   });
 
   it("quotes the checkout: totals across courts plus one line per court", async () => {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireCustomer } from "@/lib/auth/customer-auth";
 import {
   PaymentError,
+  bookingNosOfPayment,
   expireStalePayments,
   getPaymentForCustomer,
   settlePayment,
@@ -75,6 +76,11 @@ export async function GET(_req: NextRequest, { params }: RouteContext<"/api/cust
     // alarming, for the customer whose hold was fine and whose credits are
     // still sitting in their balance untouched.
     creditedReason: settleResult?.creditedReason ?? null,
+    // For the receipt: a booking gets its number once paid (2026-12-16).
+    bookingNo:
+      payment && settleResult?.settledAs === "booking"
+        ? await bookingNosOfPayment(payment)
+        : null,
     credits: payment?.creditsGranted != null ? Number(payment.creditsGranted) : null,
     amount: payment ? Number(payment.amount) : null,
   });

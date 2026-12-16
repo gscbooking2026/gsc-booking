@@ -115,7 +115,7 @@ export {
 
 /** An ABA booking-payment checkout in flight — the booking counterpart of
  *  topup-sheet.tsx's `Checkout`. Self-contained on purpose: everything the
- *  poll and the receipt need (`tranId`, `amount`, `bookingNo`, `court`) is
+ *  poll and the receipt need (`tranId`, `amount`, `court`) is
  *  captured into this one object at the moment the checkout starts. Desktop
  *  needs nothing of ABA's — its popup opens by `tranId`; phones also carry
  *  ABA's app link for AbaHandoff (2026-11-12). */
@@ -127,8 +127,6 @@ type BookingCheckout = {
   /** iPhone: Pay already opened the ABA app from its tap (2026-11-12). */
   appOpened: boolean;
   amount: number;
-  /** Every booking number of the checkout, joined ("GSC-0939, GSC-0940"). */
-  bookingNo: string;
   /** The picked courts' codes, joined. */
   court: string;
   /** Each picked court with its price, for the receipt's rows (2026-12-14). */
@@ -335,6 +333,7 @@ async function expireClosedCheckout(checkout: BookingCheckout) {
     try {
       const res = await customerPost<{
         outcome: "paid" | "released" | "unchanged";
+        bookingNo?: string | null;
       }>(`/api/customer/payments/${checkout.tranId}/abandon`);
       if (res.outcome === "paid") {
         // Paid just before closing: the booking stands. They have moved on
@@ -342,7 +341,7 @@ async function expireClosedCheckout(checkout: BookingCheckout) {
         // the language chosen by now, which may be minutes later.
         toast.success(
           translateNow("book.summary.paymentReceived", {
-            no: checkout.bookingNo,
+            no: res.bookingNo ?? "",
           }),
         );
         globalMutate("/api/customer/me");
@@ -531,6 +530,7 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           status: string;
           settledAs: string | null;
           creditedReason: CreditedReason;
+          bookingNo: string | null;
         }>(`/api/customer/payments/${bookingCheckout.tranId}`);
         if (done) return;
         if (isTerminalBookingPaymentStatus(res.status)) {
@@ -550,7 +550,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
             globalMutate("/api/customer/me");
           } else if (res.status === "confirmed") {
             setReceipt({
-              bookingNo: bookingCheckout.bookingNo,
+              // Numbered when the payment settled, not at Pay (2026-12-16).
+              bookingNo: res.bookingNo ?? "",
               court: bookingCheckout.court,
               courtLines: bookingCheckout.courtLines,
               total: bookingCheckout.amount,
@@ -1032,9 +1033,9 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // and `res.payment` being present (not any arithmetic here) is what
       // says a bank remainder is owed.
       type BookingResponse = {
-        booking: { id: string; no: string };
+        booking: { id: string; no: string | null };
         /** One per court, in court order (2026-12-04). */
-        bookings: { id: string; no: string; courtCode: string }[];
+        bookings: { id: string; no: string | null; courtCode: string }[];
         payment?: {
           tranId: string;
           expiresAt: string;
@@ -1083,9 +1084,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           )
         : await customerPost<BookingResponse>("/api/customer/bookings", request);
 
-      // "GSC-0939, GSC-0940" — every booking of the checkout.
-      const bookingNos = res.bookings.map((b) => b.no).join(", ");
-
       if (res.payment) {
         // Phones: AbaHandoff below tries the ABA app (unless iPhone's Pay
         // already did) and opens the QR sheet (2026-11-12). No usable link
@@ -1100,7 +1098,6 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
           deeplink,
           appOpened,
           amount: res.breakdown.bankDue,
-          bookingNo: bookingNos,
           court: courtCodes,
           courtLines: receiptCourtLines,
           creditApplied: res.breakdown.creditApplied,
@@ -1123,7 +1120,8 @@ function BookWizard({ abaPopup }: { abaPopup: AbaPopupCheckout }) {
       // No bank remainder — credits covered it all, and the booking is
       // already confirmed.
       setReceipt({
-        bookingNo: bookingNos,
+        // "GSC-0939, GSC-0940" — every booking of the checkout.
+        bookingNo: res.bookings.map((b) => b.no).join(", "),
         court: courtCodes,
         courtLines: receiptCourtLines,
         total: res.breakdown.total,

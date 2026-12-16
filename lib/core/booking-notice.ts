@@ -266,6 +266,7 @@ export async function notifyBookingConfirmed(bookingId: bigint): Promise<void> {
     if (!found) return;
     const booking = {
       ...found,
+      no: found.no ?? "", // only bookings that have a number get a notice
       creditPaid: -found.creditHistoryLogs.reduce((sum, l) => sum + Number(l.amount), 0),
     };
 
@@ -341,10 +342,11 @@ export async function notifyBookingCancelled(
       branchChat,
       formatBranchCancelNotice({
         ...found,
+        no: found.no ?? "",
         bookingSlots: cancelled.slots,
         refunded: cancelled.refunded,
       }),
-      { what: "branch cancel notice", bookingNo: found.no },
+      { what: "branch cancel notice", bookingNo: found.no ?? "" },
     );
   } catch (e) {
     console.error("[telegram] branch cancel notice failed", {
@@ -508,17 +510,18 @@ export async function notifyBookingModified(newBookingId: bigint): Promise<void>
     // it held is kept on it as `previous_session`.
     const text = formatBookingModified({
       ...rest,
+      no: rest.no ?? "",
       old: { total: old.total, court: old.court, bookingSlots: sessionSlots(old) },
     });
 
     const sends: Promise<void>[] = [];
     const customerChat = found.customer.telegramId;
     if (customerChat) {
-      sends.push(send(customerChat, text, { what: "booking modified", bookingNo: found.no }));
+      sends.push(send(customerChat, text, { what: "booking modified", bookingNo: found.no ?? "" }));
     }
     const branchChat = found.court.branch.bookingUpdateChatId;
     if (branchChat) {
-      sends.push(send(branchChat, text, { what: "branch booking modified", bookingNo: found.no }));
+      sends.push(send(branchChat, text, { what: "branch booking modified", bookingNo: found.no ?? "" }));
     }
     await Promise.all(sends);
   } catch (e) {

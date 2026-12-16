@@ -100,7 +100,7 @@ function toCustomerBooking(booking: CustomerBookingRow, now: number, chains: Cha
       CUSTOMER_CANCELLATION_WINDOW_HOURS * 60 * 60 * 1000
     : false;
   // A changed booking's money sits on all its versions; read them all.
-  const chain = booking.modifiedCount > 0 ? chains.get(booking.no) : undefined;
+  const chain = booking.modifiedCount > 0 && booking.no ? chains.get(booking.no) : undefined;
   const creditApplied = creditSpent(
     chain ? { total: booking.total, creditHistoryLogs: chain.ledger } : booking,
   );

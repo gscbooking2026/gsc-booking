@@ -102,6 +102,14 @@ describe("bookingChainIdsTx", () => {
       }),
     );
   });
+  it("never matches on a missing number: a booking being paid for is its own chain", async () => {
+    const tx = { booking: { findUnique: vi.fn(), findMany: vi.fn() } };
+    tx.booking.findUnique.mockResolvedValue({ no: null, customerId: BigInt(7), status: "pending" });
+    expect(await bookingChainIdsTx(tx as never, BigInt(2))).toEqual([BigInt(2)]);
+    tx.booking.findUnique.mockResolvedValue({ no: null, customerId: BigInt(7), status: "failed" });
+    expect(await bookingChainIdsTx(tx as never, BigInt(2))).toEqual([]);
+    expect(tx.booking.findMany).not.toHaveBeenCalled();
+  });
   it("is [] for a missing booking", async () => {
     const tx = { booking: { findUnique: vi.fn().mockResolvedValue(null), findMany: vi.fn() } };
     expect(await bookingChainIdsTx(tx as never, BigInt(2))).toEqual([]);

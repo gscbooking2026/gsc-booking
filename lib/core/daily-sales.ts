@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { map, orderBy, sumBy, uniq } from "lodash-es";
+import { compact, map, orderBy, sumBy, uniq } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/format";
 import { reportRangeError, reportStamp, reportWindow } from "./daily-sales-range";
@@ -108,6 +108,10 @@ export function summarizeDailySales(
 ) {
   const sorted = orderBy(bookings, [(b) => b.createdAt.getTime(), "no"], ["asc", "asc"]);
 
+  // Numbers are given when a booking is paid (2026-12-16), so the order they
+  // were made in isn't always the order of their numbers.
+  const byNo = orderBy(bookings, [(b) => b.no.length, "no"], ["asc", "asc"]);
+
   const grossSale = cents(sumBy(sorted, "subTotal"));
   const discount = cents(sumBy(sorted, "discountTotal"));
   const netSale = cents(sumBy(sorted, "total"));
@@ -178,8 +182,8 @@ export function summarizeDailySales(
       cancelled: extras.cancelled,
       // Credit bought this day, all branches — outside Gross Sale.
       topUp: extras.topUp,
-      firstBookingNo: sorted[0]?.no ?? null,
-      lastBookingNo: sorted[count - 1]?.no ?? null,
+      firstBookingNo: byNo[0]?.no ?? null,
+      lastBookingNo: byNo[count - 1]?.no ?? null,
     },
     saleReport: orderBy([...byMethod.values()], ["amount"], ["desc"]),
     discountReport: orderBy([...byDiscount.values()], ["amount"], ["desc"]),
@@ -264,7 +268,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   // keeps its `no`; its credit may sit on the row it replaced). Debits are
   // negative in the ledger, credit given back positive — the net is what
   // credit still pays.
-  const nos = uniq(map(rows, "no"));
+  const nos = uniq(compact(map(rows, "no")));
   const ledger = nos.length
     ? await prisma.creditHistoryLog.findMany({
         where: { booking: { no: { in: nos } } },
@@ -279,7 +283,7 @@ export async function getDailySalesReport(query: DailySalesQuery) {
   }
 
   const bookings: DailySalesBooking[] = map(rows, (r) => ({
-    no: r.no,
+    no: r.no ?? "", // a paid booking always has one
     createdAt: r.createdAt ?? from,
     source: r.source,
     subTotal: Number(r.subTotal),
