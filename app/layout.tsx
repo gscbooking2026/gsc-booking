@@ -22,6 +22,7 @@ const anton = Anton({
 // Khmer rules in globals.css), and its files carry a unicode-range, so the
 // browser fetches them on demand once Khmer text renders. --font-editorial is
 // not referenced by any style yet.
+
 const kantumruyPro = Kantumruy_Pro({
   variable: "--font-khmer",
   subsets: ["khmer", "latin"],
