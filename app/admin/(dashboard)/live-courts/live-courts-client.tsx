@@ -167,7 +167,7 @@ function formatHourList(hours: string[]) {
  *  same endpoint and shape the Bookings page itself consumes. */
 type RawBooking = {
   id: string;
-  no: string;
+  no: string | null;
   status: string;
   total: string;
   createdAt: string | null;

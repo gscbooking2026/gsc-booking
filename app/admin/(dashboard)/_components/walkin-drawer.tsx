@@ -321,7 +321,8 @@ type Prefill = {
 /** Just the slice of the booking detail this form re-seeds itself from. */
 type EditableBooking = {
   id: string;
-  no: string;
+  /** null while its ABA payment is open — numbered once paid. */
+  no: string | null;
   status: string;
   createdBy: string | null;
   /** When the booking was created, and the staff member's name (resolved
@@ -1648,10 +1649,11 @@ export function WalkInDrawer({
                       for a number that is never going to arrive just pulses
                       forever, which is the exact thing the error state exists
                       to replace. */}
-                  {editBooking?.no ??
-                    (editError ? null : (
+                  {editBooking
+                    ? (editBooking.no ?? "—")
+                    : editError ? null : (
                       <TextSkeleton className="h-[13px] w-16" />
-                    ))}
+                    )}
                 </>
               ) : (
                 "New Booking"
@@ -1704,7 +1706,7 @@ export function WalkInDrawer({
         </DialogHeader>
         {editBooking ? (
           <ChangeHistoryDialog
-            bookingNo={editBooking.no}
+            bookingNo={editBooking.no ?? "—"}
             versions={editBooking.versions}
             open={historyOpen}
             onOpenChange={setHistoryOpen}

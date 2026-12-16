@@ -88,7 +88,7 @@ export function BookingDetailClient() {
             </span>
           ),
         }]}
-        bookingNo={booking.no}
+        bookingNo={booking.no ?? "—"}
         footer={paidWithLabel(booking.paidWith, lang)}
       >
         {(booking.addOns ?? []).map((line) => (

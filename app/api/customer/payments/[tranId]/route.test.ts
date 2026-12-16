@@ -143,6 +143,7 @@ describe("GET /api/customer/payments/[tranId]", () => {
       status: "confirmed",
       settledAs: "topup",
       creditedReason: null,
+      bookingNo: null,
       credits: 150,
       amount: 25,
     });

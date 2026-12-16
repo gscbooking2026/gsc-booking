@@ -52,6 +52,13 @@ function nextDayISO(dateISO: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** The bookings staff see: only the active version of each (not a replaced
+ *  row, nor a change still being paid for), and never a failed one — its
+ *  payment never came, so there is nothing to do with it (2026-12-16). */
+const LISTED_BOOKING_WHERE: Prisma.BookingWhereInput = {
+  AND: [ACTIVE_BOOKING_WHERE, { status: { not: "failed" } }],
+};
+
 /** Search, branch, sport and created range: what every chip count is taken
  *  over. */
 export function bookingListBaseWhere(
@@ -60,9 +67,7 @@ export function bookingListBaseWhere(
     "q" | "branchId" | "sportId" | "createdFrom" | "createdTo"
   >,
 ): Prisma.BookingWhereInput {
-  // Only the active version of a booking: not a replaced row, nor a change
-  // still being paid for or failed.
-  const where: Prisma.BookingWhereInput = { AND: [ACTIVE_BOOKING_WHERE] };
+  const where: Prisma.BookingWhereInput = { AND: [LISTED_BOOKING_WHERE] };
 
   if (query.branchId) where.branchId = BigInt(query.branchId);
 
@@ -125,7 +130,8 @@ export function bookingListOrderBy(
   const tieBreak: Prisma.BookingOrderByWithRelationInput = { id: "desc" };
   switch (sort) {
     case "no":
-      return [{ no: dir }, tieBreak];
+      // One still being paid for has no number yet: last either way.
+      return [{ no: { sort: dir, nulls: "last" } }, tieBreak];
     case "customer":
       return [{ customer: { name: dir } }, tieBreak];
     case "court":
@@ -165,7 +171,7 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
     prisma.booking.count({
       where: { AND: [base, bookingChipWhere("today", todayISO)] },
     }),
-    prisma.booking.count({ where: { AND: [ACTIVE_BOOKING_WHERE] } }),
+    prisma.booking.count({ where: LISTED_BOOKING_WHERE }),
     // The Branch and Sport filters' options. Sent here rather than read from
     // /api/admin/branches and /sports, which need settings.manage — booking
     // staff may not have it.
@@ -211,7 +217,7 @@ export async function listBookingsPage(query: BookingListQuery, now = new Date()
  * is taken from a group-by over the slots, then the bookings are loaded and
  * put back in that order.
  *
- * A failed booking has given its slots back and has none at all. Those go
+ * A cancelled booking has given its slots back and has none at all. Those go
  * after every dated booking in both directions (newest first), as an empty
  * cell did when this list sorted in the browser — a group-by over slots alone
  * would silently drop them and leave the last pages blank.

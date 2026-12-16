@@ -103,9 +103,12 @@ export async function bookingChainIdsTx(
 ): Promise<bigint[]> {
   const booking = await tx.booking.findUnique({
     where: { id: bookingId },
-    select: { no: true, customerId: true },
+    select: { no: true, customerId: true, status: true },
   });
   if (!booking) return [];
+  // Not numbered yet (still being paid for, or failed): no chain to look up,
+  // and matching on a null `no` would pull in the customer's other ones.
+  if (booking.no === null) return booking.status === "failed" ? [] : [bookingId];
   const rows = await tx.booking.findMany({
     where: { no: booking.no, customerId: booking.customerId, status: { not: "failed" } },
     orderBy: [{ modifiedCount: "asc" }, { id: "asc" }],
@@ -125,6 +128,7 @@ export async function resolveActiveBookingId(
     select: { id: true, no: true, customerId: true },
   });
   if (!booking || booking.customerId !== customerId) return null;
+  if (booking.no === null) return bookingId; // not numbered yet, so never changed
   const chain = await prisma.booking.findMany({
     where: { no: booking.no, customerId },
     orderBy: [{ modifiedCount: "desc" }, { id: "desc" }],

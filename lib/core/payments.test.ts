@@ -19,6 +19,7 @@ const {
   txCouponRedemption,
   txCustomer,
   txPaymentBooking,
+  txQueryRaw,
   transactionMock,
   paywayMocks,
   topUpMock,
@@ -41,7 +42,9 @@ const {
     // separate mocks from paymentDb/bookingDb, since real Prisma hands the
     // callback a distinct transaction client.
     const txPayment = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
-    const txBooking = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn() };
+    const txBooking = { updateMany: vi.fn(), findUniqueOrThrow: vi.fn(), findMany: vi.fn(), update: vi.fn() };
+    // The highest booking number issued so far (nextBookingNos).
+    const txQueryRaw = vi.fn();
     const txBookingSlot = { deleteMany: vi.fn(), findMany: vi.fn(), createMany: vi.fn() };
     const txCreditHistoryLog = { findFirst: vi.fn(), create: vi.fn() };
     const txCouponRedemption = { updateMany: vi.fn(), create: vi.fn() };
@@ -59,6 +62,7 @@ const {
         couponRedemption: txCouponRedemption,
         customer: txCustomer,
         paymentBooking: txPaymentBooking,
+        $queryRaw: txQueryRaw,
       }),
     );
     const paywayMocks = {
@@ -82,6 +86,7 @@ const {
       txCouponRedemption,
       txCustomer,
       txPaymentBooking,
+      txQueryRaw,
       transactionMock,
       paywayMocks,
       topUpMock,
@@ -161,8 +166,11 @@ function resetMocks() {
       couponRedemption: txCouponRedemption,
       customer: txCustomer,
       paymentBooking: txPaymentBooking,
+      $queryRaw: txQueryRaw,
     }),
   );
+  // Bookings still without a number — none, unless a test says so.
+  txBooking.findMany.mockResolvedValue([]);
   paywayMocks.generateTranId.mockImplementation(() => "GSC-260915-TESTMOCK");
   creditHistoryLogDb.findFirst.mockResolvedValue(null);
   txCreditHistoryLog.findFirst.mockResolvedValue(null);
@@ -2072,6 +2080,63 @@ describe("one payment, many bookings (multi-court)", () => {
       ).rejects.toMatchObject({ status: 500 });
       expect(paymentDb.create).not.toHaveBeenCalled();
       expect(paywayMocks.createTransaction).not.toHaveBeenCalled();
+    });
+  });
+
+  // 2026-12-16: an unpaid checkout must not use up numbers.
+  describe("numbers are given when the payment lands", () => {
+    const conflict = () =>
+      Object.assign(new Error("Unique constraint failed"), {
+        code: "P2002",
+        meta: { target: ["no", "modified_count"] },
+      });
+
+    beforeEach(() => {
+      mockApproved(48);
+      txPaymentBooking.findMany.mockResolvedValue([{ bookingId: B601 }, { bookingId: B602 }]);
+      txBooking.updateMany.mockResolvedValue({ count: 2 });
+      txBooking.findMany.mockResolvedValue([{ id: B601 }, { id: B602 }]);
+      txBooking.update.mockReset();
+      txBooking.update.mockResolvedValue({});
+      txQueryRaw.mockResolvedValue([{ n: BigInt(938) }]);
+    });
+
+    it("gives each booking the next number, in court order", async () => {
+      await settlePayment("TP-1");
+
+      expect(txBooking.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: { in: [B601, B602] }, no: null } }),
+      );
+      expect(txBooking.update.mock.calls.map((c) => c[0])).toEqual([
+        { where: { id: B601 }, data: { no: "GSC-0939" } },
+        { where: { id: B602 }, data: { no: "GSC-0940" } },
+      ]);
+    });
+
+    it("gives none when the hold lapsed and the money became credit", async () => {
+      txBooking.updateMany.mockResolvedValue({ count: 0 });
+
+      const result = await settlePayment("TP-1");
+
+      expect(result.settledAs).toBe("credit");
+      expect(txBooking.update).not.toHaveBeenCalled();
+    });
+
+    it("runs the settlement again when another booking took the number first", async () => {
+      txBooking.update.mockRejectedValueOnce(conflict());
+      txQueryRaw
+        .mockResolvedValueOnce([{ n: BigInt(938) }])
+        .mockResolvedValueOnce([{ n: BigInt(939) }]);
+
+      const result = await settlePayment("TP-1");
+
+      expect(transactionMock).toHaveBeenCalledTimes(2);
+      expect(result).toMatchObject({ settled: true, settledAs: "booking" });
+      expect(txBooking.update.mock.calls.slice(1).map((c) => c[0].data.no)).toEqual([
+        "GSC-0940",
+        "GSC-0941",
+      ]);
+      expect(notifyMock).toHaveBeenCalledTimes(2);
     });
   });
 
