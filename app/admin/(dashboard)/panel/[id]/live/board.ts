@@ -97,7 +97,7 @@ export type Cell = {
   perPersonRate: string | null;
   booking: {
     id: string;
-    no: string;
+    no: string | null;
     customerName: string;
     status: string;
     total: string | null;

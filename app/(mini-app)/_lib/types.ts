@@ -74,7 +74,8 @@ export type CustomerHomeBanner = { id: string; url: string };
 
 export type CustomerBooking = {
   id: string;
-  no: string;
+  /** null until it is paid for. */
+  no: string | null;
   status: string;
   total: number;
   peopleCount: number;

@@ -54,7 +54,16 @@ describe("summarizeDailySales", () => {
     expect(r.addOnItems).toEqual([]);
   });
 
-  it("adds up the summary, first and last booking by time made", () => {
+  it("reads first and last off the numbers, not the time made", () => {
+    // GSC-10000 was made first but paid last.
+    const r = summarizeDailySales([
+      booking({ no: "GSC-10000", createdAt: new Date("2026-11-19T02:00:00Z") }),
+      booking({ no: "GSC-9999", createdAt: new Date("2026-11-19T09:00:00Z") }),
+    ]);
+    expect(r.summary).toMatchObject({ firstBookingNo: "GSC-9999", lastBookingNo: "GSC-10000" });
+  });
+
+  it("adds up the summary, first and last booking by number", () => {
     const r = summarizeDailySales([
       booking({ no: "BK-3", createdAt: new Date("2026-11-19T09:00:00Z"), subTotal: 40, discountTotal: 4, total: 36 }),
       booking({ no: "BK-2", createdAt: new Date("2026-11-19T02:00:00Z"), subTotal: 20, total: 20 }),

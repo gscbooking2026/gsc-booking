@@ -626,7 +626,9 @@ model AddOnBranch {
 model Booking {
   id               BigInt         @id @default(autoincrement())
   uuid             String         @unique @default(uuid()) @db.Uuid
-  no               String         @db.VarChar(255)
+  // GSC-0001, … Null while an ABA payment is open (`pending`) and when it
+  // never came (`failed`): the number is given once paid (2026-12-16).
+  no               String?        @db.VarChar(255)
   branchId         BigInt         @map("branch_id")
   branch           Branch         @relation(fields: [branchId], references: [id])
   customerId       BigInt         @map("customer_id")

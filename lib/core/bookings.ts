@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { map, sum, sumBy, filter, find, includes } from "lodash-es";
+import { compact, map, sum, sumBy, filter, find, includes, uniq } from "lodash-es";
 import { prisma } from "@/lib/prisma";
 import {
   ACTIVE_BOOKING_WHERE,
@@ -727,7 +727,9 @@ export async function createWalkInBooking(
           const price = bookingPriceBreakdown(pricedCourts[i].subTotal, lines, discounts[i]);
           const booking = await tx.booking.create({
             data: {
-              no: nos[i],
+              // An ABA booking gets its number once paid (settlePayment), so a
+              // payment that never comes doesn't use one up (2026-12-16).
+              no: holdForPayment ? null : nos[i],
               branchId: c.branchId,
               customerId: customer.id,
               courtId: c.id,
@@ -1113,9 +1115,9 @@ export function listCustomerBookings(customerId: bigint) {
  */
 export async function listBookingChainMoney(
   customerId: bigint,
-  bookings: { no: string; modifiedCount: number }[],
+  bookings: { no: string | null; modifiedCount: number }[],
 ): Promise<Map<string, { ledger: { amount: unknown; action: string }[]; bankCodes: string[] }>> {
-  const nos = [...new Set(map(filter(bookings, (b) => b.modifiedCount > 0), (b) => b.no))];
+  const nos = uniq(compact(map(filter(bookings, (b) => b.modifiedCount > 0), (b) => b.no)));
   const out = new Map<string, { ledger: { amount: unknown; action: string }[]; bankCodes: string[] }>();
   if (nos.length === 0) return out;
   const rows = await prisma.booking.findMany({
@@ -1136,6 +1138,7 @@ export async function listBookingChainMoney(
     },
   });
   for (const row of rows) {
+    if (row.no === null) continue;
     const entry = out.get(row.no) ?? { ledger: [], bankCodes: [] };
     entry.ledger.push(...row.creditHistoryLogs);
     for (const p of [...row.payments, ...map(row.paymentBookings, (pb) => pb.payment)]) {
@@ -1215,14 +1218,17 @@ export async function listCustomerBookingsInScope(
  *  — one running series across every branch. The next number is read off the
  *  highest one issued so far rather than a counter table, so it stays correct
  *  through restores and manual inserts. */
-export async function nextBookingNos(count: number) {
+export async function nextBookingNos(
+  count: number,
+  db: Pick<Prisma.TransactionClient, "$queryRaw"> = prisma,
+) {
   // The highest plain number, compared as a number: the padding makes a string
   // sort agree with a numeric one only until the series outgrows it. Numbers
   // with a suffix (old modify chains, renamed when modify was removed) aren't
   // part of the series. The digits are cut with a pattern in the SQL, not a
   // position parameter: Prisma sends a JS number as bigint, and Postgres has
   // no substring(varchar, bigint).
-  const [latest] = await prisma.$queryRaw<{ n: bigint | null }[]>`
+  const [latest] = await db.$queryRaw<{ n: bigint | null }[]>`
     SELECT MAX(CAST(SUBSTRING(no FROM '[0-9]+$') AS BIGINT)) AS n
     FROM bookings
     WHERE no ~ ${`^${BOOKING_NO_PREFIX}-[0-9]+$`}
@@ -1251,13 +1257,40 @@ export async function withBookingNos<T>(
   count: number,
   create: (nos: string[]) => Promise<T>,
 ): Promise<T> {
+  return retryOnBookingNoConflict(async () => create(await nextBookingNos(count)));
+}
+
+/** Runs `run` again when it lost the race for a booking number. `run` must be
+ *  a whole transaction: Postgres aborts the one the collision happened in. */
+export async function retryOnBookingNoConflict<T>(run: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const nos = await nextBookingNos(count);
     try {
-      return await create(nos);
+      return await run();
     } catch (e) {
       if (attempt >= 4 || !isBookingNoConflict(e)) throw e;
     }
+  }
+}
+
+/**
+ * Gives these bookings their numbers, in id order (a checkout's court order).
+ * One that already has a number keeps it. For a booking that has just become
+ * real: its ABA payment landed, or staff reopened a failed one. Call it inside
+ * a transaction run by `retryOnBookingNoConflict`.
+ */
+export async function assignBookingNosTx(
+  tx: Prisma.TransactionClient,
+  bookingIds: bigint[],
+): Promise<void> {
+  const missing = await tx.booking.findMany({
+    where: { id: { in: bookingIds }, no: null },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  if (missing.length === 0) return;
+  const nos = await nextBookingNos(missing.length, tx);
+  for (const [i, { id }] of missing.entries()) {
+    await tx.booking.update({ where: { id }, data: { no: nos[i] } });
   }
 }
 
@@ -1538,7 +1571,7 @@ export async function updateBooking(
   const dropOld = existing.couponId != null && (!!input.clearCoupon || replacing);
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await retryOnBookingNoConflict(() => prisma.$transaction(async (tx) => {
       // Claim the row before anything is written: the pre-read above can be
       // stale if a Mini App change replaced this booking meanwhile, and an edit
       // would then reopen it and double-book. The conditional write also takes
@@ -1626,6 +1659,9 @@ export async function updateBooking(
         });
       }
 
+      // A failed booking never got a number; reopened as paid, it needs one.
+      if (reopened && existing.no === null) await assignBookingNosTx(tx, [id]);
+
       return tx.booking.update({
         where: { id },
         data: {
@@ -1673,7 +1709,7 @@ export async function updateBooking(
           court: { include: { branch: true } },
         },
       });
-    }, BOOKING_TRANSACTION_OPTIONS);
+    }, BOOKING_TRANSACTION_OPTIONS));
   } catch (e) {
     if (isUniqueConstraintError(e)) {
       throw new BookingError("That slot was just taken — pick another.", 409);

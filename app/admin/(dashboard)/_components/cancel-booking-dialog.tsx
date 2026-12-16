@@ -49,7 +49,7 @@ export function CancelBookingDialog({
   overlayClassName,
 }: {
   /** The booking to cancel; null keeps the dialog closed. */
-  booking: { id: string; no: string } | null;
+  booking: { id: string; no: string | null } | null;
   onOpenChange: (open: boolean) => void;
   /** Fires after a successful cancel so the caller can refresh its board. */
   onCancelled: () => void;

@@ -21,7 +21,7 @@ export type SlotHour = {
    *  hold (e.g. a Mini App checkout still waiting on ABA) rather than a sale. */
   booking: {
     id: string;
-    no: string;
+    no: string | null;
     customerName: string;
     status: string;
   } | null;
@@ -101,7 +101,7 @@ export type FilterOption = { id: string; name: string };
  *  "cancelled" — the feed never includes those). */
 export type FeedBooking = {
   id: string;
-  no: string;
+  no: string | null;
   customerName: string;
   courtCode: string;
   branchName: string;
@@ -262,7 +262,7 @@ export function slotTitle(
   // Even a past or offline hour still says who booked it — the tooltip is the only
   // place that detail survives once the cell greys out.
   const detail = slot.booking
-    ? `${slot.booking.status === "pending" ? "Pending payment" : slot.booking.status === "unpaid" ? "Unpaid" : "Booked"} — ${slot.booking.customerName} (${slot.booking.no})`
+    ? `${slot.booking.status === "pending" ? "Pending payment" : slot.booking.status === "unpaid" ? "Unpaid" : "Booked"} — ${slot.booking.customerName} (${slot.booking.no ?? "no number yet"})`
     : slot.block
       ? `Blocked for maintenance${slot.block.reason ? ` — ${slot.block.reason}` : ""}`
       : opts.offline

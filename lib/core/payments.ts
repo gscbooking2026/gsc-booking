@@ -18,7 +18,11 @@ import {
   mapStatusCode,
   PaywayError,
 } from "@/lib/payments/payway";
-import { BOOKING_HOLD_MINUTES } from "@/lib/core/bookings";
+import {
+  BOOKING_HOLD_MINUTES,
+  assignBookingNosTx,
+  retryOnBookingNoConflict,
+} from "@/lib/core/bookings";
 import { roundToCents } from "@/lib/core/money";
 // A cycle (booking-modify imports createBookingPayment from here): safe, as
 // neither module touches the other's exports at load time — only inside
@@ -739,7 +743,9 @@ export async function settlePayment(tranId: string) {
   // narrow a `let` to its initial value across the callback.
   const confirmed = { modification: false, bookingIds: [] as bigint[] };
 
-  const result = await prisma.$transaction(async (tx) => {
+  // Retried if another booking took the same number first: the rollback undoes
+  // the claim too, so running it again is safe.
+  const result = await retryOnBookingNoConflict(() => prisma.$transaction(async (tx) => {
     const claimed = await claim(tx);
     if (claimed.count === 0) return lostClaim(tx);
 
@@ -905,6 +911,9 @@ export async function settlePayment(tranId: string) {
           }
         }
 
+        // Paid, so each booking gets its number now (2026-12-16).
+        await assignBookingNosTx(tx, ids);
+
         return {
           settled: true,
           reason: "settled" as SettleReason,
@@ -957,7 +966,7 @@ export async function settlePayment(tranId: string) {
       settledAs: "credit" as SettledAs,
       creditedReason: null as CreditedReason,
     };
-  });
+  }));
 
   // The Telegram confirmation, after the commit and only from the call that
   // won the claim and confirmed a booking (`settled`) — the poll and the ABA
@@ -992,6 +1001,21 @@ export async function settlePayment(tranId: string) {
     await notifyPaymentCredited(payment.id, result.creditedReason);
   }
   return result;
+}
+
+/** The numbers of the bookings a payment paid for, in court order, joined
+ *  ("GSC-0939, GSC-0940") — given when it settled, so the receipt reads them
+ *  here. null when none of them has one. */
+export async function bookingNosOfPayment(payment: {
+  id: bigint;
+  bookingId: bigint | null;
+}): Promise<string | null> {
+  const rows = await prisma.booking.findMany({
+    where: { id: { in: await paymentBookingIds(prisma, payment) } },
+    orderBy: { id: "asc" },
+    select: { no: true },
+  });
+  return rows.flatMap((r) => r.no ?? []).join(", ") || null;
 }
 
 /** Scoped by customer so a poll can never read someone else's payment. */
@@ -1221,6 +1245,8 @@ export async function abandonCheckout(tranId: string, customerId: bigint) {
           outcome: "paid" as const,
           settledAs: settled.settledAs,
           creditedReason: settled.creditedReason,
+          bookingNo:
+            settled.settledAs === "booking" ? await bookingNosOfPayment(payment) : null,
         };
       }
     } catch (e) {

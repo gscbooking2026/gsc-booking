@@ -220,8 +220,8 @@ export function updateCustomer(id: bigint, input: CustomerInput, updatedBy: bigi
  *  credited back (hold expired, change unavailable) is linked only through
  *  its payment. Null for a top-up or adjustment. */
 export function ledgerBookingNo(entry: {
-  booking: { no: string } | null;
-  payment: { booking: { no: string } | null } | null;
+  booking: { no: string | null } | null;
+  payment: { booking: { no: string | null } | null } | null;
 }): string | null {
   return entry.booking?.no ?? entry.payment?.booking?.no ?? null;
 }

@@ -194,11 +194,11 @@ function NewBookingRow({
             <button
               type="button"
               onClick={() => onOpenBooking(booking.id)}
-              title={`Edit ${booking.no}`}
-              aria-label={`Edit ${booking.no}`}
+              title={`Edit ${booking.no ?? "booking"}`}
+              aria-label={`Edit ${booking.no ?? "booking"}`}
               className="cursor-pointer font-semibold text-brand-blue underline hover:underline"
             >
-              {booking.no}
+              {booking.no ?? "—"}
             </button>
             <span className="font-semibold">{booking.customerName}</span>
           </div>
