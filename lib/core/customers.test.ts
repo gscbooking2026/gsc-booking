@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
-import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
+import { LISTED_BOOKING_WHERE } from "./booking-list";
 
 const { customerDb } = vi.hoisted(() => ({
   customerDb: { findMany: vi.fn(), findUniqueOrThrow: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
@@ -10,6 +10,7 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import {
+  getCustomerLedger,
   listCustomers,
   debitCustomerCreditTx,
   InsufficientCreditError,
@@ -163,13 +164,23 @@ describe("ledgerBookingNo", () => {
   });
 });
 
-describe("customer booking counts — active versions only", () => {
-  it("listCustomers counts only the active version of each booking", async () => {
+describe("customer booking counts — same bookings as the admin Bookings list", () => {
+  it("listCustomers leaves out failed bookings and replaced versions", async () => {
     customerDb.findMany.mockResolvedValue([]);
     await listCustomers();
     expect(customerDb.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: { _count: { select: { bookings: { where: ACTIVE_BOOKING_WHERE } } } },
+        include: { _count: { select: { bookings: { where: LISTED_BOOKING_WHERE } } } },
+      }),
+    );
+  });
+
+  it("getCustomerLedger counts the same way", async () => {
+    customerDb.findUniqueOrThrow.mockResolvedValue({ id: BigInt(7) });
+    await getCustomerLedger(BigInt(7));
+    expect(customerDb.findUniqueOrThrow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: { _count: { select: { bookings: { where: LISTED_BOOKING_WHERE } } } },
       }),
     );
   });
