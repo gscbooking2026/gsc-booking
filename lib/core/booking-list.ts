@@ -55,7 +55,7 @@ function nextDayISO(dateISO: string): string {
 /** The bookings staff see: only the active version of each (not a replaced
  *  row, nor a change still being paid for), and never a failed one — its
  *  payment never came, so there is nothing to do with it (2026-12-16). */
-const LISTED_BOOKING_WHERE: Prisma.BookingWhereInput = {
+export const LISTED_BOOKING_WHERE: Prisma.BookingWhereInput = {
   AND: [ACTIVE_BOOKING_WHERE, { status: { not: "failed" } }],
 };
 

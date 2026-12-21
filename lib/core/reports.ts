@@ -1,6 +1,6 @@
 import { map, filter, sumBy, maxBy, orderBy } from "lodash-es";
 import { prisma } from "@/lib/prisma";
-import { ACTIVE_BOOKING_WHERE } from "./booking-versions";
+import { LISTED_BOOKING_WHERE } from "./booking-list";
 
 /** Coupon usage report — per coupon.*/
 export async function getCouponUsageReport() {
@@ -62,7 +62,7 @@ export async function getCustomerCreditReport() {
 export async function getCustomerBookingReport() {
   const customers = await prisma.customer.findMany({
     orderBy: { name: "asc" },
-    include: { bookings: { where: { AND: [ACTIVE_BOOKING_WHERE] } } },
+    include: { bookings: { where: LISTED_BOOKING_WHERE } },
   });
 
   const withBookings = filter(customers, (c) => c.bookings.length > 0);
