@@ -31,6 +31,7 @@ const kantumruyPro = Kantumruy_Pro({
 
 // Editorial/promo register only — News and promotional banners, never
 // transactional UI (docs/DESIGN.md → Typography).
+
 const fraunces = Fraunces({
   variable: "--font-editorial",
   style: ["italic"],
