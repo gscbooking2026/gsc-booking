@@ -13,7 +13,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: { payment: paymentDb, customer: customerDb, coupon: couponDb },
 }));
 
-const { ACTIVE_BOOKING_WHERE } = await import("./booking-versions");
+const { LISTED_BOOKING_WHERE } = await import("./booking-list");
 const { getCustomerPaymentReport, getCustomerBookingReport, getCouponUsageReport } = await import("./reports");
 
 describe("getCustomerPaymentReport — I4: only confirmed payments count", () => {
@@ -53,7 +53,7 @@ describe("getCustomerPaymentReport — I4: only confirmed payments count", () =>
 });
 
 describe("getCustomerBookingReport", () => {
-  it("counts every booking, and spends only paid and completed ones", async () => {
+  it("counts every booking but failed ones, and spends only paid and completed ones", async () => {
     customerDb.findMany.mockResolvedValue([
       {
         id: BigInt(7),
@@ -70,7 +70,7 @@ describe("getCustomerBookingReport", () => {
     expect(row).toMatchObject({ totalBookings: 2, confirmed: 1, cancelled: 1, totalSpent: 20 });
     expect(customerDb.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: { bookings: { where: { AND: [ACTIVE_BOOKING_WHERE] } } },
+        include: { bookings: { where: LISTED_BOOKING_WHERE } },
       }),
     );
   });
